@@ -1,11 +1,10 @@
 # 后端与 DPI 边界
 
-本文是 layer-3 按面拆分的一份：覆盖 shuttle 的两个仿真后端（svdpi、systemc）与 C++ ↔
-SystemVerilog DPI 边界，回答"边界为什么长这样"与"到底什么穿过了边界"，服务于做集成、
-移植或评审后端代码的人。它是 DPI 边界的权威定义：下面的 import/export 表、协议常量
+本文是 layer-3 按面拆分的一篇：覆盖 shuttle 的两个仿真后端（svdpi、systemc）与 C++ ↔
+SystemVerilog DPI 边界，回答"边界为什么长这样"与"到底什么穿过了边界"，写给要做集成、移植或评审后端代码的人。它是 DPI 边界的权威定义：下面的 import/export 表、协议常量
 与字节布局即定义本身。改动必须满足的约束在 [AGENTS.md](../AGENTS.md)
 （见 "Guarantees" 与 "Pitfalls in this environment (already hit)"），定位与首次使用在
-[README.md](../README.md)，broker 内部——投递调度、终态 记账、入口选择——在
+[README.md](../README.md)，broker 内部——投递调度、终态记账、入口选择——在
 [architecture.md](architecture.md)。
 
 ## 后端选择 = 换目录，不是宏
@@ -16,13 +15,12 @@ SystemVerilog DPI 边界，回答"边界为什么长这样"与"到底什么穿�
   `add_files("src/*.cpp")` + `add_files("src/broker/*.cpp")` +
   `add_files("src/backend/<backend>/**.cpp")`。核心与后端分开枚举，保证任何递归规则都
   不会把两个后端编译进同一个库。
-- 没有 `SHUTTLE_BACKEND_*` 宏，后端 TU 外面没有 `#if`：两个后端目录互不 include，
-  也看不到对方的符号。换后端 = 换目录，所以后端契约的每个条目都必须有定义在编译进
-  来的那个目录里（见 "Adding a backend"）。
+- 没有 `SHUTTLE_BACKEND_*` 宏，后端翻译单元外面没有 `#if`：两个后端目录互不 include，
+  也看不到对方的符号。换后端 = 换目录，所以契约的每个条目都得在编译进来的那个目录里
+  有定义（见 "Adding a backend"）。
 - `weave` 依赖按 `configs = { shared = true, backend = get_config("backend") }`
-  引入，shuttle 与 weave 永远按同一后端构建。下限是 weave 0.1.0——当前编号下的第一个
-  发布版本（从早先的 1.x 线重排而来，代码没有改动），也是带 `weave::fatal` 的那个
-  版本，自我等待诊断就经它上报；svdpi 额外依赖 `svdpi` 包，systemc 额外依赖
+  引入，shuttle 与 weave 永远按同一后端构建。下限是 weave 0.1.0：从早先 1.x 线改号而来的
+  第一个发布版本，代码没有改动，`weave::fatal` 也是它带的，自我等待诊断就经它上报；svdpi 额外依赖 `svdpi` 包，systemc 额外依赖
   `systemc` 包（均为 shared）。
 - 每次构建编译什么：`src/*.cpp`（publication、subscription、introspection、
   exception、trigger——后端无关翻译单元）加 `src/broker/*.cpp`（路由、dispatch、
@@ -31,20 +29,20 @@ SystemVerilog DPI 边界，回答"边界为什么长这样"与"到底什么穿�
   `sv/shuttle_pkg.sv` 完全不参与构建。
 
 用真实仿真器跑 svdpi 后端走 `tests/run-eda.sh`——唯一的 VCS 运行器。两个 phony xmake 目标
-`shuttle_examples_svdpi_vcs` 与 `shuttle_tests_svdpi_vcs` 各自经 `SHUTTLE_SV_TB` 指定测试
-平台、经 `SHUTTLE_PASS_MARKER` 指定通过标记（`SHUTTLE_SV_PKG` 可换包，供兼容性探针
+`shuttle_examples_svdpi_vcs` 与 `shuttle_tests_svdpi_vcs` 分别用 `SHUTTLE_SV_TB` 指定测试
+平台、用 `SHUTTLE_PASS_MARKER` 指定通过标记（`SHUTTLE_SV_PKG` 可换包，供兼容性探针
 用）。脚本经 `VCS_HOME`/`PATH` 定位 vcs，编译 `weave_pkg.sv` + `simlog_pkg.sv` + `shuttle_pkg.sv`
-+ 测试平台，通过 `-sv_root`/`-sv_lib` 带载荷库运行 simv，以输出标记加 `Error-[`/`^Error`
-行的缺席判定通过；`PATH` 上没有 vcs 时打印 `[svdpi-test] skipped` 并以 0 退出。simv
++ 测试平台，通过 `-sv_root`/`-sv_lib` 带载荷库运行 simv，凭输出标记判通过，同时要求日志里没有
+`Error-[`/`^Error` 行；`PATH` 上没有 vcs 时打印 `[svdpi-test] skipped` 并以 0 退出。simv
 一律经 `xmake run` 启动，因为 xmake 准备好的运行时搜索路径让 simv 能找到
 `libshuttle.so` → `libweave.so` 以及它们的 simlog/spdlog 依赖。
 
-### 追踪打印：每个模块一个 simlog logger
+### 追踪埋点：每个模块一个 simlog logger
 
 broker 写出的每一行诊断都走 simlog：不用 `printf`、不用 `std::cout`，也不自己搭 sink。理由都在宿主
 进程上：这行要带仿真时间戳，才能与 trace 其余部分（例如 `weave.task` 的行）对得上先后；svdpi
-下 DPI 库自己的 `printf` 进不了 `simv -l`，仿真器只镜像它自己的输出流，而 simlog 的 svdpi sink
-写的正是这一个流。
+下 DPI 库自己的 `printf` 进不了 `simv -l`——仿真器只收自己输出流里的内容，而 simlog 的
+svdpi sink 写的正是这个流。
 
 模块划分采用 weave 的做法（那边的 `src/core/trace.hpp`）：每个模块一个函数内静态 logger，名字全部处于
 `shuttle.` 前缀下，于是 `SIMLOG_LEVEL` 既可整体点名整棵树，也可收窄到单个模块。八个访问器只在
@@ -57,7 +55,7 @@ broker 写出的每一行诊断都走 simlog：不用 `printf`、不用 `std::co
 | `shuttle.broker` | 类型绑定、单目标投递、retained 重放 |
 | `shuttle.sub` | 两侧的订阅生命周期：注册、退订、退订之后才到的投递 |
 | `shuttle.dispatch` | 发布调度：投递单元、链尾交接、完成、记录的失败、带超时的等待 |
-| `shuttle.pub` | 发布入口与 `Publication::wait`；SV 的那部分：被接受的帧、被拒的 `publish_now`、retained 开关 |
+| `shuttle.pub` | 发布入口与 `Publication::wait`；SV 的那部分：接受的帧、拒绝的 `publish_now`、retained 开关 |
 | `shuttle.trigger` | `after_any` 的赛跑；SV 的那部分：拿死边造出来的触发 |
 | `shuttle.svdpi` | 外部门面（`ext_*` / `pub_*`），即同一批操作的 SV 侧 |
 | `shuttle.mailbox` | 队列溢出、收信超时、关闭——两侧同一个对象 |
@@ -79,7 +77,7 @@ SIMLOG_LEVEL='shuttle.dispatch=trace'      # 单个模块全量细节，其余�
 SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 ```
 
-一个事件只发一份声音：失败由拥有那条路径的模块报一次，级别 `error`——失败的 `wait_done`、被拒的
+一个事件只报一次：失败由拥有那条路径的模块报，级别 `error`——失败的 `wait_done`、遭拒的
 `publish_serial`、非法的 `subscribe`、投到了帧用不了的入口的订阅。它之上不再叠一行 `$error`；本来就
 安静的路径才写 `debug`——reject 策略下的 `publish_now`、请求主题与回复主题同名的响应方。同一条规则也
 约束两侧的分工：SV 的订阅由 `shuttle_register` 报（`shuttle.sub`，`error`），所以
@@ -88,14 +86,14 @@ SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 `Broker::remove_sub`。测试通过标记不是诊断，仍用 `$display`。
 
 级别约定与 weave 一致：`debug` 给跑挂或失败时才需要看的生命周期与诊断事件，`trace` 给热路径上的
-记账（逐帧投递、链尾交接、retained 重放、回复分派），`error` 给调用方否则看不见的失败。`error` 及更高
-级别压过默认的 `info`，跑出问题的那一次不设 `SIMLOG_LEVEL` 也会把原因打出来；而既然诊断不再用
-`$error`，`tests/run-eda.sh` 就把日志里带 `[error]` 行的一次运行判为失败，缺陷的响亮程度与仿真器自己
-的错误计数持平。`$fatal` 只留在运行无法继续的地方：编解码帧里的字符串长度超出缓冲区时中止解码，
-而不是读越界。spdlog 先查级别再格式化，被关掉的 C++ 行只花一次级别检查，不分配内存。simlog 不是后端
+记账（逐帧投递、链尾交接、retained 重放、回复分派），`error` 给调用方自己察觉不到的失败。`error` 及更高
+级别压过默认的 `info`，跑出问题的那一次不设 `SIMLOG_LEVEL` 也会把原因打出来；既然诊断不再用
+`$error`，`tests/run-eda.sh` 就把日志里带 `[error]` 行的运行判为失败，让这类缺陷和仿真器自己
+的错误计数一样显眼。`$fatal` 只留在运行无法继续的地方：编解码帧里的字符串长度超出缓冲区时中止解码，
+而不是读越界。spdlog 先查级别再格式化，级别关掉的 C++ 行只花一次级别检查，不分配内存。simlog 不是后端
 API，后端唯一的门仍是 `src/backend/backend.hpp`。
 
-这些行最终落在哪里由后端决定，不由 broker 决定：svdpi 构建的 sink 经仿真器自己的输出例程打印
+这些行最终写到哪里由后端决定，不由 broker 决定：svdpi 构建的 sink 经仿真器自己的输出例程打印
 （`simv -l sim.log`），systemc 构建的打 stdout。
 
 SV 那一半比 C++ 多付一笔：SystemVerilog 没有变参函数，行的文本在调用点用 `$sformatf` 拼好，因此
@@ -120,8 +118,8 @@ svdpi 后端是唯一带外部订阅者通道的构建，由四块关注点严�
 | `src/backend/svdpi/svdpi_internal.hpp` | 目录私有头：`SvScopeGuard`、`FrameContext`、`g_frame`、协议常量、`ext_*`/`pub_*` 声明。 |
 | `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_mailbox`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
 
-声明与定义按"谁调用谁"切开：SV 调进 `dpi.cpp`，后者以 `shuttle::detail::*` 的名义调用
-`facade.cpp`；broker 经 `src/backend/backend.hpp` 的 5 入口契约调用 `bridge.cpp`；
+声明与定义按"谁调用谁"切开：SV 调进 `dpi.cpp`，后者再调 `facade.cpp` 的
+`shuttle::detail::*` 函数；broker 经 `src/backend/backend.hpp` 的 5 入口契约调用 `bridge.cpp`；
 `bridge.cpp` 通过 `sv/shuttle_pkg.sv` 声明的 `shuttle_sv_*` export 回调 SV。
 
 ### 载荷的两种过界方式：SV→C++ 拷贝，C++→SV 反向拉取
@@ -133,12 +131,12 @@ svdpi 后端是唯一带外部订阅者通道的构建，由四块关注点严�
 | SV → C++ | `shuttle_c_publish_now` / `_serial` / `_concurrent`（import function） | `byte payload[]` open array；C++ 经 `svGetArrayPtr` 一次 `memcpy` 拷进 `std::vector<std::byte>`（dpi.cpp 的 `read_payload`），布局非规范时退回 `svGetArrElemPtr1` 逐元素。 |
 | C++ → SV | `shuttle_sv_dispatch`（export task）/ `shuttle_sv_dispatch_nb`（export function） | 不走实参。C++ 调 export 前把帧字节流停放在进程级全局 `g_frame`（经 RAII 的 `FrameContext`）；SV 在 export 函数体内用 `shuttle_c_frame_len()`（分配这么多字节）+ `shuttle_c_frame_payload(b)`（填进去）反向拉取——每帧一次 DPI 调用，C++ 侧一次 `memcpy` 拷完。 |
 
-反向拉取的存在理由是 VCS 2018.09 的 `svdpi.h` 没有 `svCreateArray`：C++ 构造不了
-open array 按值传递；把载荷做实参还会把它的生命期绑在调用方栈帧上。所以被拉取的
+反向拉取是 VCS 2018.09 逼出来的：它的 `svdpi.h` 没有 `svCreateArray`，C++ 构造不了
+open array 按值传递；把载荷做实参还会把生命期绑在调用方的栈帧上。所以拉取用的
 数组归 SV 所有：`shuttle_c_frame_payload` 接收 SV 刚分配好的 `byte payload[]`，经
 `svGetArrayPtr` 写入（一次 `memcpy`）；模拟器报告布局不连续时退回 `svGetArrElemPtr1`
-逐元素写——两种情况都在同一次过界之内，不会变成逐字过界。裸全局之所以安全，
-只有一个理由：[../AGENTS.md](../AGENTS.md) 的单活跃进程契约（"Guarantees" 第一条）
+逐元素写——两种情况都控制在同一次过界之内。这个不加保护的全局之所以安全，
+只有一个理由：[AGENTS.md](../AGENTS.md) 的单活跃进程契约（"Guarantees" 第一条）
 ——export 函数体执行期间没有别的仿真进程能执行 C++ 侧代码，所以拉取途中没有任何东
 西能覆盖 `g_frame`。`FrameContext` 是保存/恢复栈（持有旧指针、析构时恢复），这正是嵌
 套派发——一个订阅者同步发布给另一个 SV 订阅者——安全的机制。
@@ -217,7 +215,7 @@ meta 字段作为独立 DPI 实参过界、不打包成字节，所以 C++ 日�
 解码对每个整数做边界检查（`Reader::take` 抛 `DecodeError`），带长度前缀的解码器在分配
 前先把声明长度与剩余字节数核对，坏长度触发不了巨额预分配。
 
-### 作用域修正只对我们自己的包级 export 需要
+### 只有我们自己的包级 export 才需要作用域修正
 
 VCS 2018.09 上实测：SV 进程调用过返回 `string` 的 import（如 `shuttle_c_last_error`）
 之后，同一进程再调用包级 export 会报 `Error-[DPI-DXFNF]`——import 调用改了当前
@@ -227,18 +225,17 @@ VCS 2018.09 上实测：SV 进程调用过返回 `string` 的 import（如 `shut
 
 推论：
 
-- `dispatch` 与 `dispatch_nb`（bridge.cpp）在 export 调用外面套 `SvScopeGuard`——这些
-  是可被污染的入口。
+- `dispatch` 与 `dispatch_nb`（bridge.cpp）在 export 调用外面套 `SvScopeGuard`——这
+  两个入口可能被污染。
 - 发布 import 可能间接驱动 weave（建任务、挂起），却不需要自己做作用域切换：weave 的
-  DPI 后端在每个自己的 import 外面套了作用域守卫，所以它的 export 在调用方
-  碰巧处于的任何作用域里都能解析。shuttle 因此从不直接调用 weave 的 export，也从不
-  为 `weave_pkg` 切作用域；早年的 `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE` 方案
-  被删，正因为从 dpi.cpp import weave 的 export 会绕过 weave 自己的守卫，并把 shuttle
-  重新耦合到 weave 的包布局上。
+  DPI 后端在每个自己的 import 外面套了作用域守卫，所以无论调用方碰巧处在哪个作用域，它的 export 都能
+  解析。shuttle 因此从不直接调用 weave 的 export，也从不为 `weave_pkg` 切作用域；早年
+  的 `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE` 方案已删，正因为从 dpi.cpp import
+  weave 的 export 会绕过 weave 自己的守卫，把 shuttle 重新耦合到 weave 的包布局上。
 - 从不调 export 的条目不需要守卫：`shuttle_c_set_retained`、`shuttle_c_take_corr_id`
   与只读查询
-  （`shuttle_c_pub_done` / `_pub_stat` / `_pub_error`，以及帧拉取对——它只运行在已经
-  处于守卫之下的 export 函数体内）。
+  （`shuttle_c_pub_done` / `_pub_stat` / `_pub_error`，以及帧拉取那两个函数——它们只运
+  行在已经套好守卫的 export 函数体内）。
 - 包名本身可用 `-DSHUTTLE_SV_PACKAGE=` 覆盖；只有 shuttle 自己的包需要它。
 
 ### publish_now 的同步段只能触碰 nonblocking 入口
@@ -248,8 +245,8 @@ DPI 禁止在 import **function** 调用链里运行 export **task**
 本身是 function 的入口——nonblocking 的那些（`shuttle_sv_dispatch_nb`）。这是结构性
 强制、不是投递时的参数：`dispatch_now` 在同步循环之前按每个注册的能力把目标集分组，
 blocking 入口的目标根本进不了同步段。`defer` 策略下这些目标稍后从后台 weave 任务里
-到达 `shuttle_sv_dispatch`，那时 import 调用链已不存在；`skip` 下它们被计数但不投递；
-`reject` 下该帧在建任何状态之前就被拒。同一个约束也是 `shuttle_sv_dispatch_nb` 必须
+到达 `shuttle_sv_dispatch`，那时 import 调用链已不存在；`skip` 下只计数不投递；
+`reject` 下 broker 在建任何状态之前就拒掉该帧。同一个约束也是 `shuttle_sv_dispatch_nb` 必须
 是 function 的原因：编译器在 SV 侧强制零延迟。
 
 ### SV 注册表把静态 export 名变成整数句柄派发
@@ -264,41 +261,41 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
   `shuttle_serve_sink` 就是这样一个对象：`shuttle_serve` 只注册其中一个入口，由调用哪个
   工厂（`::blocking` 还是 `::nonblocking`）决定。
 - `sv_sid` 的所有权在 SV 侧：注册表分配它、作为 `shuttle_c_subscribe` 的不透明
-  `handle` 传给 C++，派发时 C++ 原样带回。两侧都不维护映射。`pub_id` 所有权是镜像：
+  `handle` 传给 C++，派发时 C++ 原样带回。两侧都不维护映射。`pub_id` 正好反过来：
   C++ 在发布时分配，SV 存进 `shuttle_publication`。
 - 派发是两跳：export（`shuttle_sv_dispatch` / `_nb`）拉取载荷并组装 `shuttle_meta`，
   然后 `shuttle_registry::dispatch[_nb]` 按 id 路由到 `invoke` / `invoke_nb`。
 - 在途退订：`shuttle_registry::remove` 删掉 sink 并置 `retired_[id]`。之后到达的派发
   在 SV 侧静默丢弃——不是错误——但会调 `shuttle_c_sub_retired`，让 C++ 把这次投递记
   为 retired（真实终态）而非幻影 delivered。从未登记过的 id 仍然在 `shuttle.sub` 上写一行
-  `error`，保留真缺陷的可见性。
-- SV 侧的 error 行永不传回 C++：SV 代码成功调用的 import 就成功返回。需要严格错误
+  `error`，真正的缺陷不会因此隐身。
+- SV 侧的 error 行永不传回 C++：SV 代码调通了一个 import，它就按成功返回。需要严格错误
   通道的接口必须显式返回（这就是为什么 `shuttle_c_subscribe` 与发布 import 用返回码
   应答，也是为什么 `shuttle_publisher::publish_now` 失败时保持静默而 `publish_serial` /
   `publish_concurrent` 立即写日志——即发即弃的异步接口没有更晚的时机可以报错）。
 
-### wait_done 通过一个叶子 weave 等待挂起普通 SV 进程
+### wait_done 借一次叶子 weave 等待挂住普通 SV 进程
 
 `shuttle_publication::wait_done()` 要把一个普通 `initial`/`always` 进程停住直到发布完成，
 机制完全是 weave 的公开 C++ API：
 
 1. `shuttle_c_wait_pub` 先问 `pub_state(pub_id)`；已终态的发布不挂起直接回答。
-2. `pub_check_self_blocked(pub_id)` 在任何挂起之前运行：交付链被等待进程自己持有的帧
-   永远等不到完成，所以这里经 `weave::fatal` 结束仿真——诊断与等待图进仿真器日志，
-   wait 不再返回（改成异常只会被 catch 掉，把挂死变成静默挂死）。
+2. `pub_check_self_blocked(pub_id)` 在任何挂起之前运行：交付链上排着自己发布的帧，
+   这个等待永远等不到完成，所以这里经 `weave::fatal` 结束仿真——诊断与等待图进仿真
+   器日志，wait 不再返回（改成异常只会被人 catch 掉，把挂死变成静默挂死）。
 3. 否则注册一个 `pub_on_complete` 钩子来 set 一个私有 `weave::Event`，并让调用进程
    在 `Event::wait()` 上挂起——weave 允许不带任务身份的叶子等待，而这正是一个普通
    SV 进程的身份。
 4. 正的 `timeout_fs` 另起一个 `shuttle-pub-deadline` 任务睡到期限再 set 同一事件——
-   超时是一次取消，所以它需要自己的任务——哪条腿赢，另一条就被取消。
+   超时是一次取消，所以它需要自己的任务——两条腿谁先到，另一条就取消。
 5. 最终 `pub_state` 映射成 `SHUTTLE_WAIT_*` 状态：仍在跑 = 期限赢了（`TIMEOUT`）；
-  `done_with_failures` = `FAILED`（订阅者失败文本来自 `shuttle_c_pub_error`，内部错误
+   `done_with_failures` = `FAILED`（订阅者失败文本来自 `shuttle_c_pub_error`，内部错误
    来自 `shuttle_c_last_error()`）。
 
-完成钩子存在是因为 `pub_complete` 先跑 `on_complete` 钩子再 set done 事件，所以被唤
-醒的等待方永远看不到"已完成但 SV 进程尚未收到信号"的中间态。门面里另一条
+完成钩子存在是因为 `pub_complete` 先跑 `on_complete` 钩子再 set done 事件，所以醒来
+的等待方永远看不到"已完成但 SV 进程尚未收到信号"的中间态。门面里另一条
 `pub_wait`（内部供 `SHUTTLE_TRIG_PUB` 触发器使用，不作为 DPI import 暴露）改为在
-weave 任务上下文内经 `done_ev` / `wait_pub_timed` 回答。
+weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
 
 ### VCS 2018.09 约束
 
@@ -324,13 +321,13 @@ weave 任务上下文内经 `done_ev` / `wait_pub_timed` 回答。
 
 - `available()` 返回 `false`：该构建没有外部订阅者通道。
 - `dispatch` / `dispatch_nb` 抛 `std::logic_error`——正确配置下不可达，但每个入口都
-  必须有定义（换后端 = 换目录不换接口），而 throw 快速失败，缺定义只会到链接期才失
-  败。
+  必须有定义（换后端 = 换目录不换接口）：throw 能当场失败，缺定义却要拖到链接期才
+  暴露。
 - `note_retired_delivery()` 是空操作、`take_retired_delivery()` 恒 `false`：没有 SV
   注册表来报告在途退订。
 - 仿真时间从不走后端，shuttle 也不持有自己的时钟：`Meta::time_fs` 与所有超时算术直
   接读 `weave::now()`（systemc 下 weave 自己的端口读 `sc_time_stamp()`），所以任何后
-  端都不会对"现在几点"产生分歧。
+  端对"现在几点"都不会有不同答案。
 
 broker 不知道自己跑在哪个后端上：纯 C++ 用法在两个后端下完全一致。剩下的不对称只
 在构建中可见——svdpi 目录（和 `shuttle_pkg.sv`）在 systemc 下不参与编译，外部订阅者
@@ -347,8 +344,8 @@ broker 不知道自己跑在哪个后端上：纯 C++ 用法在两个后端下�
 
 边界 C++ 侧唯一的真正进程级状态——`g_frame`、retired 投递标志、last-error 字符串——
 作为普通全局是安全的，理由与拉取协议相同：单活跃进程契约保证任一时刻至多一个仿真
-进程在 C++ 记账代码内，所以不需要锁也不需要 `thread_local`。建立在其上的链所有权与
-自等待诊断属于 broker 层，记在 architecture.md，不在此处。
+进程在 C++ 记账代码内，所以不需要锁也不需要 `thread_local`。链所有权与自等待诊断建立在这份状态之上，但它们属于
+broker 层，记在 architecture.md，不在此处。
 
 ## 加后端 = 实现五个条目
 
@@ -358,12 +355,12 @@ broker 不知道自己跑在哪个后端上：纯 C++ 用法在两个后端下�
 | 条目 | 契约 |
 | --- | --- |
 | `available()` | 该构建是否有外部（SV）订阅者通道。 |
-| `dispatch(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | `serial`/`concurrent` 的 blocking 投递，在 weave 任务上下文调用；`handle` 是订阅者注册时拿到的后端侧数字，不经解释透传；meta 字段原样转发，保证 `Meta` 两种语言一致。 |
+| `dispatch(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | `serial`/`concurrent` 的 blocking 投递，在 weave 任务上下文调用；`handle` 是订阅者注册时拿到的后端侧数字，不经解释透传；meta 字段原样转发，保证 `Meta` 在两种语言里一致。 |
 | `dispatch_nb(...)` | `publish_now` 的投递，在发布者进程上下文调用；完全不许阻塞。 |
 | `note_retired_delivery()` / `take_retired_delivery()` | 在途退订的反馈通道：后端在派发命中已退订目标时置标志；broker 在调用结束后收取，把该投递记为 retired。 |
 
-加后端时 broker 和头文件都不动——除非新后端根本无法提供投递，那说明契约本身的形
-状错了。时间刻意不在契约里：仿真时间归 weave 所有，broker 直接读 `weave::now()`。
+加后端时 broker 和头文件都不动——除非新后端根本无法提供投递，那说明契约本身就
+定错了。时间刻意不在契约里：仿真时间归 weave 所有，broker 直接读 `weave::now()`。
 
 同样的目录切分适用于每一层：DPI-C 面、外部门面、`detail::backend` 实现与 SV 包源码
 都留在后端自己的目录（或 `sv/`）里，永不进入 `backend.hpp` 或公开头文件。
@@ -372,7 +369,7 @@ broker 不知道自己跑在哪个后端上：纯 C++ 用法在两个后端下�
 
 只有 svdpi 有要维护的外部函数接口：它是唯一有外部调用方的后端，所以 `dpi.cpp`（DPI
 面）与 `facade.cpp`（外部门面与 FFI 错误通道）住在 svdpi 目录里，systemc 构建不编译
-它们。代价是一种显式接受、永久的不对称：svdpi 目录看得见 broker 内部
+它们。代价是一种永久的不对称，这是明着接受的：svdpi 目录看得见 broker 内部
 （`broker/broker.hpp`），因为 `facade.cpp` 必须编排 preflight、封套构造与目标集快
-照；而 systemc 后端只通过上面五入口窄口认识 broker。未来带外部订阅者的新后端会沿
+照；而 systemc 后端只经上面那个五入口的窄接口认识 broker。未来带外部订阅者的新后端会沿
 用 svdpi 的安排——FFI 面住自己的目录——而 broker 看见的仍然只有那五入口契约。
