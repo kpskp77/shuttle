@@ -137,7 +137,7 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |
 | Test body that must end the run | `WEAVE_TEST` body in `tests/shuttle_tests_fatal.cpp` (+ the SV top when the SV entry is what dies) + its `xmake.lua` payload target/phoney run + the `justfile` recipe in `test-all` |
 | New rule / guarantee | this file (imperative, diff-checkable); its *why* goes to `docs/architecture.md` |
-| Positioning, mapping, quick start | `README.md` (+ `README_zh.md`) |
+| Positioning, quick start | `README.md` (+ `README_zh.md`) |
 
 Header layering: `types` → `meta` → `codec` → `trigger` → `publisher`/`subscription` →
 `publication` → `mailbox`/`requester` → `broker`, umbrella `shuttle.hpp` last. Dependencies point

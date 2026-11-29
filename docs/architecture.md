@@ -3,8 +3,9 @@
 For people who need to understand or modify the shuttle implementation — the broker model, the
 three publish paths, and why the code is shaped this way. The operational invariant checklist a
 diff is checked against lives in [AGENTS.md](../AGENTS.md); the svdpi/systemc backend boundary and
-the full DPI protocol live in [backends.md](backends.md); positioning and usage live in the
-[README](../README.md).
+the full DPI protocol live in [backends.md](backends.md); positioning lives in the
+[README](../README.md), concepts, terminology and the public API in the
+[user guide](user-guide.md).
 
 ## The model everything derives from
 
@@ -76,19 +77,12 @@ Consequences that are used everywhere below:
 
 ## Terminology
 
-| Term | Meaning |
-|---|---|
-| frame | the immutable snapshot one publish produces: payload + `Meta{topic_name, type_tag, topic_seq, time_fs, corr_id}`. All three flavors build the frame first |
-| target | one subscriber this frame matched. The target set is fixed at the publish call from a registry snapshot |
-| entry | the single function a subscriber is invoked through: `blocking` (may consume simulation time) or `nonblocking` (zero-delay) |
-| delivery | the broker's attempt to pair one target with one frame; ends in exactly one terminal state (below) |
-| delivery unit | the background executor of deliveries: one weave task per frame for `serial`, one per subscriber for `concurrent` |
-| chain | the FIFO ordering structure: one per topic (`Topic::chain`, shared by `serial` and `now`'s defer), or one per (topic, subscriber) for `concurrent` (`Topic::sub_chains`) |
-| terminal state | a target's outcome for a frame: delivered / retired / failed / deferred / skipped |
-| bookkeeping | the per-frame / per-subscriber / per-topic counters for those states |
-
-The SV enums mirror the C++ ones (`Capability::blocking` ↔ `SHUTTLE_CAP_BLOCKING`); on the SV side
-a blocking entry is an export task and a nonblocking entry is an export function.
+The terms used below — frame, target, entry, delivery, chain, terminal state — are defined in the
+[user guide's terminology table](user-guide.md#terminology), and the decisions assume them. Two
+implementation-level terms are local to this document: a **delivery unit** is the background
+executor of deliveries (one weave task per frame for `serial`, one per subscriber for
+`concurrent`), and **bookkeeping** is the per-frame / per-subscriber / per-topic counters for the
+terminal states.
 
 ## Key design decisions
 
@@ -115,8 +109,7 @@ that. The SV bridge's `caps` argument accepts exactly 1 or 2 and rejects everyth
 `blocking` / `nonblocking` state whether the *callback* may consume simulation time — not whether
 the entry blocks its caller. `publish_now`'s synchronous segment invokes only nonblocking entries;
 with the default `defer` policy, blocking targets of the same publish still run, but from the
-background chain, after `publish_now` returns. On the SV side the two entries are an export task
-and an export function.
+background chain, after `publish_now` returns.
 
 `NowPolicy` applies only to blocking targets:
 
@@ -484,10 +477,9 @@ the generated entry points have already constructed the object the handle refers
 
 ### Object references cross the boundary as an internal id
 
-The encoded type space is the encodable payloads: a frame is a value with declared fields, so a
-class carrying a queue, a nested handle or an interface cannot be a payload. Widening the format is
-not an option — a handle breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The
-sanctioned indirection is `sv/shuttle_ref.svh`: the object stays in an SV-side table, the frame
+The user guide states the motivation: a class carrying a queue, a nested handle or an
+interface cannot be a value payload, and widening the codec subset is not an option — a handle
+breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection is `sv/shuttle_ref.svh`: the object stays in an SV-side table, the frame
 carries a 4-byte reference, and its type tag is `$typename(T)`. Nothing in the broker learns about
 it — serial, concurrent, now, triggers, retained replays and cross-language routing apply to the
 reference frame unchanged, and a C++ peer that only routes it back sees one big-endian u32.

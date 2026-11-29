@@ -36,53 +36,6 @@ flowchart TB
 所有并发编排（任务、时间、事件）都委托给
 [weave](https://github.com/kpskp77/weave)。
 
-## shuttle ↔ 主题式消息映射
-
-shuttle 的 API 语义沿用主题式发布-订阅（NATS 风格的 topic、MQTT 风格的 retained），
-调度形态借自 asyncio；下表是完整对照表，差异列在[模型差异](#模型差异相对普通发布订阅必读)
-之下。
-
-| shuttle | 熟悉模型 | 说明 |
-|---|---|---|
-| topic 名 `uart.rx` | NATS subject | 段间用 `.` 连接；发布侧只允许具体名字 |
-| 订阅模式 `uart.*` / `uart.>` | NATS 通配符 `*` / MQTT `+` | `*` = 恰好一段，`>` = 任意尾段（必须在末段）。不是 MQTT `+`/`#` |
-| `Publisher<T>` + `subscribe<T>` | 主题生产者 / 消费者 | topic 在首次声明时绑定类型标签；标签不匹配抛 `TypeMismatchError` |
-| `publish_serial` | 有序主题投递 | 按 topic 先进先出、后台执行；回调按顺序执行 |
-| `publish_concurrent` | 扇出 | 订阅者并行执行，每个订阅者内部保序 |
-| `publish_now` | 内联请求/应答式发布 | nonblocking 入口在发布者栈上同步执行；blocking 入口按 `NowPolicy` 处理 |
-| `NowPolicy{reject,skip,defer}` | ——（无对应物） | `publish_now` 如何处置回调可能消耗仿真时间的订阅者 |
-| retained topic（`set_retained(true)`） | MQTT retained message | 新订阅者注册时立刻补发最新一帧 |
-| `Meta{topic_name, topic_seq, time_fs, corr_id}` | 主题 + 位移 + 时间戳 | `topic_seq` 按 topic 从 1 起编——帧身份就是 `(topic_name, topic_seq)` |
-| blocking / nonblocking 入口 | ——（无对应物） | 注册时决定：回调能否消耗仿真时间 |
-| `Publication` 句柄计数 | ——（无对应物） | 每帧：targets / finished / skipped / deferred / retired / failures |
-| `Trigger`（`after(event/task/duration/edge)`、`after_all/any`） | asyncio 式调度延迟 | 后台发布何时启动 |
-| `Mailbox<T>` | mailbox / 队列 | 一个自带有限队列的 nonblocking 订阅者；溢出策略逐邮箱配置 |
-| `Requester` / `serve`（SV：`shuttle_requester` / `shuttle_publisher::reply`） | 双主题上的请求/应答 | 关联号走帧头（`Meta::corr_id`），不进你的载荷；一个 id 计数器同时服务两种语言 |
-
-### 模型差异（相对普通发布订阅，必读）
-
-对照表之外还有三处结构性差异；大多数误用都源于这三条：
-
-- **回调跑在仿真进程里，而仿真进程是协程，不是线程。** 任一 CPU 时刻只有一个仿真
-  进程在执行，且不会被抢占；一个回调会一直执行到下一个挂起点。broker 里没有任何
-  锁，回调"阻塞"冻结的是自己的进程，不是某个线程。
-- **入口能力决定回调可以跑在哪里，且在注册时定死。** `blocking` 入口（C++
-  `subscribe(fn)`、SV `shuttle_subscribe`）可以消耗仿真时间，由后台链投递；
-  `nonblocking` 入口（`nb(fn)`、`shuttle_subscribe_nb`）必须零延迟，也是
-  `publish_now` 唯一能同步调用的类型。没有运行时开关；想要两个入口就注册两次。
-- **每一帧的结局都被记账。** 每个目标恰好落在一个终态——delivered、failed、retired
-  （快照后被退订）、skipped（策略）或 deferred——`Publication` 句柄把它们全部暴露。
-  `wait()` 返回是对计数值的陈述，不是愿望。
-
-## 已知偏离
-
-- 通配符是 `*`（一段）和 `>`（末段尾通配），NATS 风格——不是 MQTT `+`/`#`。发布与声明
-  接口直接拒绝含通配符的名字（`TopicPatternError`）。
-- retained 是每个 topic 只存最新一帧的锁存器，在订阅时同步补发；没有 retained 历史，
-  也没有 QoS 档位。
-- 没有持久会话和离线缓冲：订阅者只收到注册之后发布的帧（外加 retained 帧，若有）。
-  退订立即生效，对在途帧同样生效（记为 `retired`）。
-
 ## 快速上手
 
 最小端到端示例，裁剪自 [`examples/shuttle_demo_publish.cpp`](examples/shuttle_demo_publish.cpp)

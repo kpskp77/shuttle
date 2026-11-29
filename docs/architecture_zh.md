@@ -2,7 +2,8 @@
 
 写给要理解或改动 shuttle 实现的人：broker 模型、三条发布路径，以及代码为什么长成这样。
 逐条对照 diff 的操作约束在 [AGENTS.md](../AGENTS.md)；svdpi/systemc 的后端边界与完整 DPI
-协议在 [backends.md](backends.md)；定位与用法在 [README](../README.md)。
+协议在 [backends.md](backends.md)；定位在 [README](../README.md)，概念、术语与公开 API 在
+[用户指南](user-guide_zh.md)。
 
 ## 一切推导所依赖的模型
 
@@ -66,19 +67,10 @@
 
 ## 术语
 
-| 术语 | 含义 |
-|---|---|
-| frame | 一次发布产生的不可变快照：载荷 + `Meta{topic_name, type_tag, topic_seq, time_fs, corr_id}`。三种发布方式都是先建帧 |
-| target | 本帧匹配到的一个订阅者。目标集在发布调用时由注册表快照一次定完 |
-| entry | 订阅者被调用时走的唯一入口：`blocking`（可消耗仿真时间）或 `nonblocking`（零延迟） |
-| delivery | broker 把一帧配给一个目标的一次尝试；恰好落在一个终态（见下表） |
-| delivery unit | 投递的后台执行者：`serial` 每帧一个 weave 任务，`concurrent` 每订阅者一个 |
-| chain | FIFO 排序结构：`serial` 与 `now` 的 defer 共用每 topic 一条（`Topic::chain`）；`concurrent` 每 `<topic, subscriber>` 一条（`Topic::sub_chains`） |
-| terminal state | 一个目标对一帧的结局：delivered / retired / failed / deferred / skipped |
-| bookkeeping | 上面这些终态在每帧 / 每订阅者 / 每 topic 上的计数器 |
-
-SV 侧的枚举与 C++ 一一对应（`Capability::blocking` ↔ `SHUTTLE_CAP_BLOCKING`）。SV 侧
-blocking 入口是 export task，nonblocking 入口是 export function。
+下文用到的术语——帧、目标、入口、投递、链、终态——定义见[用户指南的术语表](user-guide_zh.md#术语表)，
+各条决策直接引用它们。只有两个实现层术语是本文档自己的：**delivery unit** 是投递的后台执行者
+（`serial` 每帧一个 weave 任务，`concurrent` 每订阅者一个）；**bookkeeping** 是这些终态在每帧 /
+每订阅者 / 每 topic 上的计数器。
 
 ## 关键设计决策
 
@@ -101,8 +93,7 @@ blocking 入口是 export task，nonblocking 入口是 export function。
 
 `blocking` / `nonblocking` 描述*回调*能不能消耗仿真时间，不是入口是否阻塞它的调用方。
 `publish_now` 的同步段只调用 nonblocking 入口；默认 `defer` 策略下，同一次发布的 blocking
-目标照样执行，但从后台链上、在 `publish_now` 返回之后。SV 侧两个入口分别是 export task 与
-export function。
+目标照样执行，但从后台链上、在 `publish_now` 返回之后。
 
 `NowPolicy` 只对 blocking 目标生效：
 
@@ -411,9 +402,8 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 
 ### 对象引用以内部 id 过界
 
-能跨边界的类型空间就是可编码的载荷：帧是带声明字段的值，所以带队列、嵌套句柄或接口的类天
-生当不了载荷。放宽格式行不通——句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的
-绕法是 `sv/shuttle_ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是
+用户指南已经讲过动机：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也行不通——
+句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle_ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是
 `$typename(T)`。broker 对此一无所知——串行、并发、now、触发器、retained 重放、跨语言路由
 都照常作用在这条引用帧上，只负责转发的 C++ 对端看到的就是一个普通的大端 u32。SV 侧用
 `shuttle_u32`（`pack_obj` / `unpack_into`）编这个 u32，走的是与反射过的 `logic [31:0]` 字段

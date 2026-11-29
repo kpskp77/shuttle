@@ -36,57 +36,6 @@ functional model, and not a UVM layer — it owns exactly one thing: which of a 
 subscribers are called, when, through which entry, and with what recorded outcome. All concurrency
 orchestration (tasks, time, events) is delegated to [weave](https://github.com/kpskp77/weave).
 
-## shuttle ↔ subject-based messaging mapping
-
-Shuttle's API semantics follow subject-based publish-subscribe (NATS-style topics, MQTT-style
-retained messages) combined with asyncio-shaped scheduling; the table is the complete reference and
-the differences are listed under [model differences](#model-differences-versus-plain-pub-sub-must-read).
-
-| shuttle | familiar model | notes |
-|---|---|---|
-| topic name `uart.rx` | NATS subject | segments joined by `.`; concrete names only on the publish side |
-| subscription pattern `uart.*` / `uart.>` | NATS wildcard `*` / MQTT `+` | `*` = exactly one segment, `>` = any tail (must be last). Not MQTT `+`/`#` |
-| `Publisher<T>` + `subscribe<T>` | subject producer / consumer | the topic binds a type tag at first declaration; mismatched tags throw `TypeMismatchError` |
-| `publish_serial` | ordered subject delivery | per-topic FIFO, background; callbacks run in order |
-| `publish_concurrent` | fan-out | subscribers run in parallel, each subscriber's frames stay FIFO |
-| `publish_now` | inline request/reply publish | nonblocking subscribers are called synchronously on the publisher's stack; blocking subscribers follow `NowPolicy` |
-| `NowPolicy{reject,skip,defer}` | — (no counterpart) | what `publish_now` does about subscribers whose callback may consume simulation time |
-| retained topic (`set_retained(true)`) | MQTT retained message | a new subscriber immediately receives the latest frame |
-| `Meta{topic_name, topic_seq, time_fs, corr_id}` | subject + offset + timestamp | `topic_seq` is per-topic, from 1 — frame identity is `(topic_name, topic_seq)` |
-| blocking / nonblocking entry | — (no counterpart) | decided at registration: may the callback consume simulation time |
-| `Publication` handle counters | — (no counterpart) | per-frame: targets / finished / skipped / deferred / retired / failures |
-| `Trigger` (`after(event/task/duration/edge)`, `after_all/any`) | asyncio-style scheduling delays | when a background publish may start |
-| `Mailbox<T>` | mailbox / queue | a nonblocking subscriber with its own bounded queue; overflow policy per mailbox |
-| `Requester` / `serve` (SV: `shuttle_requester` / `shuttle_publisher::reply`) | request/response over two subjects | correlation id rides in the frame header (`Meta::corr_id`), not in your payload; one id counter serves both languages |
-
-### Model differences (versus plain pub-sub, must read)
-
-Beyond the mapping table there are three structural differences; most misuse stems from these:
-
-- **Callbacks run in simulation processes, which are coroutines, not threads.** Exactly one
-  simulation process runs at a CPU instant and it is never preempted; a callback runs to its next
-  suspension point without interference. There are no locks anywhere in the broker, and a callback
-  that "blocks" freezes its own process, not a thread.
-- **The entry capability decides where a callback may run, and it is fixed at registration.**
-  A `blocking` entry (C++ `subscribe(fn)`, SV `shuttle_subscribe`) may consume simulation time and
-  is delivered by background chains; a `nonblocking` entry (`nb(fn)`, `shuttle_subscribe_nb`) must
-  be zero-delay and is the only kind `publish_now` can call synchronously. There is no runtime
-  switch; registering twice is how you get both.
-- **Every frame's outcome is counted.** Each target ends in exactly one terminal state —
-  delivered, failed, retired (unsubscribed after the snapshot), skipped (policy), or deferred —
-  and the `Publication` handle exposes all of them. A `wait()` that returns is a statement about
-  counter values, not a hope.
-
-## Known deviations
-
-- Wildcards are `*` (one segment) and `>` (terminal tail), NATS-style — not MQTT `+`/`#`. Publish
-  and declare APIs reject wildcard names outright (`TopicPatternError`).
-- Retained is a per-topic latch of the *latest* frame, replayed synchronously at subscribe time;
-  there is no retained history and no QoS levels.
-- There are no persistent sessions or offline buffering: a subscriber receives frames published
-  after its registration (plus the retained frame, if any). Unsubscribe takes effect immediately,
-  including for in-flight frames (counted as `retired`).
-
 ## Quick start
 
 The smallest end-to-end case, trimmed from [`examples/shuttle_demo_publish.cpp`](examples/shuttle_demo_publish.cpp)
