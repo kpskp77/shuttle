@@ -352,6 +352,8 @@ class FastMon implements shuttle_sink_nb;              // nonblocking 入口
   endfunction
 endclass
 
+Monitor mon = new;
+FastMon fast = new;
 shuttle_subscription sub  = shuttle_subscribe("uart0.tx", mon, UartTx::type_tag);
 shuttle_subscription subn = shuttle_subscribe_nb("uart0.*", fast, UartTx::type_tag);
 sub.unsubscribe();                // 幂等
@@ -391,6 +393,7 @@ class Doubler implements shuttle_responder #(Req, Resp);
   endfunction
 endclass
 
+Doubler doubler = new;
 shuttle_serve #(Req, Resp) svc = shuttle_serve #(Req, Resp)::blocking(
     "dev.req", "dev.resp", doubler);     // 另一个入口用 ::nonblocking(...)
 
