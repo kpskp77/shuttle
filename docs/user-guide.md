@@ -38,8 +38,10 @@ segment (`uart0.*`, `uart.>`). A wildcard in a publish/declare name throws
 Each topic binds one **type tag** at first declaration; a publisher or
 subscriber declaring the same topic with a different tag throws
 `TypeMismatchError`. The tag is the string given to `SHUTTLE_REFLECT` on the
-C++ side, and the `localparam type_tag` / `type_tag` argument on the SV side —
-the two must agree for cross-language delivery.
+C++ side; a type without reflection falls back to `typeid(T).name()`
+(compiler-dependent, fit only for pure-C++ topics). On the SV side it is the
+`localparam type_tag` / `type_tag` argument — the two must agree for
+cross-language delivery.
 
 ### Subscriber and entry
 
@@ -191,7 +193,7 @@ order).
 |---|---|
 | topic | dotted message name; concrete on the publish side, may be a wildcard pattern on the subscribe side |
 | pattern | subscription name with wildcards: `*` = one segment, `>` = terminal tail |
-| type tag | string binding a topic to one message type; from `SHUTTLE_REFLECT` / SV `type_tag` |
+| type tag | string binding a topic to one message type; from `SHUTTLE_REFLECT` (falling back to the `typeid` name) / SV `type_tag` |
 | frame | one published message plus its `Meta`; identified by `(topic_name, topic_seq)` |
 | subscriber | one registered callback; one registration = one subscriber |
 | entry | the callback's capability class: blocking or nonblocking, fixed at registration |

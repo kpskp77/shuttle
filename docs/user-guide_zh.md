@@ -27,8 +27,9 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 `uart.>`）。在发布/声明名里写通配符会抛 `TopicPatternError`。
 
 每个 topic 在首次声明时绑定一个 **type tag**；同一 topic 用不同的 tag 再声明，抛
-`TypeMismatchError`。tag 在 C++ 侧是 `SHUTTLE_REFLECT` 给的那个字符串，在 SV 侧是
-`localparam type_tag` / `type_tag` 实参——跨语言投递要求两边一致。
+`TypeMismatchError`。tag 在 C++ 侧是 `SHUTTLE_REFLECT` 给的那个字符串；没写反射的类型回退
+为 `typeid(T).name()`（编译器相关，只适合纯 C++ topic）。SV 侧是 `localparam type_tag` /
+`type_tag` 实参——跨语言投递要求两边一致。
 
 ### 订阅者与入口
 
@@ -155,7 +156,7 @@ trigger 只决定*何时*，不决定*发给谁*、*发什么*。等待期间的
 |---|---|
 | topic | 点分的消息名；发布侧用具体名，订阅侧可用通配 pattern |
 | pattern | 带通配符的订阅名：`*` = 一段，`>` = 结尾任意段 |
-| type tag | 把 topic 绑定到一个消息类型的字符串；来自 `SHUTTLE_REFLECT` / SV `type_tag` |
+| type tag | 把 topic 绑定到一个消息类型的字符串；来自 `SHUTTLE_REFLECT`（无反射时回退 `typeid` 名）/ SV `type_tag` |
 | frame | 一次发布的报文加它的 `Meta`；以 `(topic_name, topic_seq)` 标识 |
 | subscriber | 一次注册的回调；一次注册 = 一个订阅者 |
 | entry | 回调的能力类别：blocking 或 nonblocking，注册时定死 |
