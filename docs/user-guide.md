@@ -447,14 +447,24 @@ client.inflight(); client.stale_responses(); client.last_error();
 
 ### Object references
 
-For SV classes that have no value semantics, `shuttle_ref_*` passes an object
-across the boundary as a 4-byte internal id (tagged `$typename(T)`): a value
-message carries the reference through `typedef shuttle_ref_codec #(T) alias;`
-plus `` `shuttle_field(f, alias) ``, and the standalone facades are
-`shuttle_ref_publisher #(T)`, `shuttle_ref_subscription #(T)`
-(`::blocking` / `::nonblocking` factories over `shuttle_ref_sink` /
-`shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)`. Lifetime verbs are
-`free(obj)` and `clear()` only; ids are monotonic and never reused.
+The codec subset is a *cross-language* constraint: SV and C++ have different
+type systems, so a message that crosses the boundary can only carry what both
+sides encode — a restriction you accept once and design around. Inside one
+language there is no such excuse, yet an SV class holding a queue, a nested
+handle or an interface still cannot be a value payload. **Reference messaging**
+closes that gap: the object stays on the SV side and the frame carries a
+4-byte internal id (tagged `$typename(T)` by default), so the topic behaves
+like any other — name ∩ type targeting, retained replay, triggers, ordering.
+A cross-language peer can still relay the frame as opaque data; only the
+owning side resolves the id.
+
+The standalone facades are `shuttle_ref_publisher #(T)`,
+`shuttle_ref_subscription #(T)` (`::blocking` / `::nonblocking` factories over
+`shuttle_ref_sink` / `shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)`. A
+value message embeds a reference next to its data through
+`typedef shuttle_ref_codec #(T) alias;` plus `` `shuttle_field(f, alias) ``.
+Lifetime verbs are `free(obj)` and `clear()` only; ids are monotonic and never
+reused.
 
 ## Choosing the right primitive
 

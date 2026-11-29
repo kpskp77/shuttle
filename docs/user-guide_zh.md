@@ -407,11 +407,17 @@ client.inflight(); client.stale_responses(); client.last_error();
 
 ### 对象引用
 
-没有值语义的 SV 类用 `shuttle_ref_*` 跨边界传递：对象表示为 4 字节的内部 id（tag 为
-`$typename(T)`）。值消息经 `typedef shuttle_ref_codec #(T) alias;` 加
-`` `shuttle_field(f, alias) `` 携带引用；独立的封装有 `shuttle_ref_publisher #(T)`、
-`shuttle_ref_subscription #(T)`（`::blocking` / `::nonblocking` 工厂，配
-`shuttle_ref_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`。生命周期动词
+codec 子集是*跨语言*的约束：SV 和 C++ 类型系统不同，要跨边界的消息只能带两边都能编码
+的字段——这是必须接受、绕开设计就行的限制。语言内部本不该有这层限制，可一个带队列、
+嵌套句柄或 interface 的 SV 类就是没法编码成值消息。**对象引用**补上这个缺口：对象留在
+SV 侧，帧里只带一个 4 字节的内部 id（tag 默认 `$typename(T)`），于是这个 topic 和普通
+topic 一样工作——名字 ∩ 类型匹配、retained 重放、trigger、顺序语义全都照旧。跨语言的
+另一端也可以把它当不透明数据转发，只有持有对象的一侧才解析 id。
+
+独立的封装有 `shuttle_ref_publisher #(T)`、`shuttle_ref_subscription #(T)`
+（`::blocking` / `::nonblocking` 工厂，配 `shuttle_ref_sink` / `shuttle_ref_sink_nb`）和
+`shuttle_ref_mailbox #(T)`。值消息里要捎带引用，用
+`typedef shuttle_ref_codec #(T) alias;` 加 `` `shuttle_field(f, alias) ``。生命周期动词
 只有 `free(obj)` 和 `clear()`；id 单调递增，绝不复用。
 
 ## 该选哪个原语
