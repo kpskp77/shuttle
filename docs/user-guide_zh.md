@@ -9,11 +9,11 @@ shuttle 的概念、术语与公开 API。建议在读完 [README](../README.md)
 ## 执行模型
 
 shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线程。** 任一时刻只有一个进程在
-跑，它只在 weave 的显式阻塞点挂起，绝不抢占。日常要用的推论：
+跑，它只在 weave 的显式阻塞点挂起，没有任何东西能抢占它。由此而来的推论，日常都会用到：
 
 - 回调一路跑到下一个挂起点，中间不受打扰。broker 里没有锁，订阅者代码里也不需要。
 - "阻塞"指的是*本进程等仿真时间*，不是*线程停摆*。回调里等待，冻住的只有自己。
-- `publish_now` 的同步段跑在发布者自己的栈上：发布者不会被重入，也不会在那里挂起。
+- `publish_now` 的同步段跑在发布者自己的栈上：发布者不会重入，也不会在那里挂起。
 
 并发编排（任务、时间、事件）全部交给 weave。shuttle 没有自己的时钟和调度器——仿真时间
 永远是 `weave::now()`。
@@ -24,7 +24,7 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 
 **topic** 是点分的名字（`uart0.tx`）。发布侧只用具体名。订阅侧可以用 NATS 风格的通配
 **pattern**：`*` 恰好匹配一段，`>` 匹配任意非空尾巴且必须是最后一段（`uart0.*`、
-`uart.>`）。在发布/声明名里写通配符会抛 `TopicPatternError`。
+`uart.>`）。发布名、声明名里写了通配符，抛 `TopicPatternError`。
 
 每个 topic 在首次声明时绑定一个 **type tag**；同一 topic 用不同的 tag 再声明，抛
 `TypeMismatchError`。tag 在 C++ 侧是 `SHUTTLE_REFLECT` 给的那个字符串；没写反射的类型回退
@@ -44,8 +44,8 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 入口决定回调*能在哪里跑*：
 
 - `publish_serial` / `publish_concurrent` 调注册时用的那个入口。
-- `publish_now` **只同步调用 nonblocking 入口**（跑在发布者栈上）；blocking 目标先被分
-  流出去，按 `NowPolicy` 处理。
+- `publish_now` **只同步调用 nonblocking 入口**（跑在发布者栈上）；blocking 目标先分流
+  出去，按 `NowPolicy` 处理。
 
 一次注册 = 一个订阅者 = 一个入口。同一个对象想要两种行为，就注册两次（两个句柄、两套
 计数器、各自退订）。
@@ -55,8 +55,8 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 
 ### 三种发布方式
 
-`Publisher<T>`（C++）与 `shuttle_publisher #(T)`（SV）提供同一组三件套。方法名只表达
-**调度**；回调用哪个入口由订阅者的注册决定：
+`Publisher<T>`（C++）与 `shuttle_publisher #(T)`（SV）提供同样的三个发布方法。方法名只
+表达**调度**；回调用哪个入口由订阅者的注册决定：
 
 | 方式 | 回调在哪里跑 | 顺序 | 句柄 |
 |---|---|---|---|
@@ -68,18 +68,20 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 本帧发给谁。退订仍然立即生效——快照里的订阅者若在回调运行前退订，这一帧落在 `retired`
 终态，而不是 `delivered`。
 
-跨方式的顺序不作承诺：同一 topic 的一个 `concurrent` 帧和一个 `serial` 帧可能互相超车。
+不同发布方式之间不承诺顺序：同一 topic 的一个 `concurrent` 帧和一个 `serial` 帧可能互
+相超车。
 
-**自等待陷阱。** 在回调里向自己的 topic 发布，再对新帧 `wait()`，按构造就是死锁（内层帧
-排在那帧正在等待的帧后面）。shuttle 在等待点诊断出这种情况并经 `weave::fatal` 终止运
-行。只发布不等待（转发）是合法的；换一个 topic，或者用 `Mailbox`。
+**自等待陷阱。** 在回调里向自己的 topic 发布，再对新帧 `wait()`——这样写本身就是死
+锁：新帧排在当前帧后面，而当前帧正在等新帧。shuttle 会在等待点诊断出这种情况，经
+`weave::fatal` 终止运行。只发布不等待（转发）没有问题；要等待就换一个 topic，或者用
+`Mailbox`。
 
 ### NowPolicy
 
 `publish_now` 遇到入口为 blocking 的订阅者（无法在发布者栈上调用）时怎么办：
 
-- `NowPolicy::defer`（默认）——交给该 topic 的后台串行链；返回的 `Publication` 覆盖它
-  们的完成。
+- `NowPolicy::defer`（默认）——交给该 topic 的后台串行链；返回的 `Publication` 会跟踪
+  它们的完成。
 - `NowPolicy::skip`——从本帧目标集合中去掉；计入 `skipped()` 和 `dropped()` 的
   skipped 分量。
 - `NowPolicy::reject`——抛 `CapabilityError`，帧根本不发布（类型绑定、seq、retained
@@ -92,7 +94,7 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 | 终态 | 含义 |
 |---|---|
 | `delivered` | 回调跑到结束 |
-| `failed` | 回调抛异常 / 帧无法实体化 / 投递被取消 / 触发条件失败 |
+| `failed` | 回调抛异常 / 帧无法还原成消息 / 投递被取消 / 触发条件失败 |
 | `retired` | 快照之后、回调之前退了订 |
 | `skipped` | 发布者策略决定不投递（仅 `NowPolicy::skip`） |
 | `deferred` | 被 `publish_now` 移交后台串行链（`NowPolicy::defer`） |
@@ -100,8 +102,8 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 `Publication` 句柄把这些都暴露成计数器，不变式有两条：`finished() ≤
 subscriber_count()`，`done() ≡ finished() == subscriber_count()`；且
 `subscriber_count() + skipped()` 等于本帧的完整目标集。一个订阅者失败不影响其他订阅者；
-`result()` 等待并重抛第一个失败。`wait()` 返回只是关于计数器的陈述——相信它之前先看
-`failures()`（C++）或 `first_error()`（SV）。
+`result()` 等待全部结束，再抛出第一个失败。`wait()` 返回只说明计数器到位了——先看过
+`failures()`（C++）或 `first_error()`（SV）再下结论。
 
 ### 帧的标识与 Meta
 
@@ -111,7 +113,7 @@ subscriber_count()`，`done() ≡ finished() == subscriber_count()`；且
 |---|---|
 | `topic_name` | 实际发布的具体 topic（通配订阅拿到的也是真名，不是 pattern） |
 | `type_tag` | 消息类型 tag |
-| `topic_seq` | 每 topic 从 1 起的计数器，由 broker 分配，跨两种语言、跨所有 publisher 连续——`(topic_name, topic_seq)` 就是帧的身份 |
+| `topic_seq` | 每个 topic 一个从 1 起的计数器，由 broker 分配，两种语言、所有 publisher 共用一条序列——`(topic_name, topic_seq)` 就是帧的身份 |
 | `corr_id` | 关联 id，由 `Requester` 分配、应答方回显；0 = 无关联。放在帧头里，payload 不需要加字段 |
 | `time_fs` | 发布时的仿真时间（飞秒），取自 `weave::now()` |
 
@@ -128,16 +130,16 @@ nonblocking 入口（内部回调只把帧拷进队列），所以 `publish_now`
 mailbox 是普通订阅者：计入 `subscriber_count()`，收 retained 重放，也支持通配 pattern。
 
 有界 mailbox（`SubOptions{max_pending, overflow}`）必须选 `drop_oldest`、
-`drop_newest` 或 `reject`——`block` 在构造时就被拒绝，因为投递回调绝不能阻塞。溢出记账
+`drop_newest` 或 `reject`——构造时就拒绝 `block`，因为投递回调绝不能阻塞。溢出记账
 与订阅记账分开：`overflowed()` 数的是进队后又被丢掉的帧，`Subscription::dropped()` 数的
 是根本没到订阅者的帧。
 
 ### Requester / serve
 
-在同一组原语之上的请求/应答语法糖：一个请求 topic、一个应答 topic，关联 id 放在帧头
-里。`Requester` 分配 `corr_id`、订阅应答 topic，把应答按 id 分派到每个 `Call` 的队列；
-`serve` 订阅请求 topic，调用你的 handler，把返回值带上回显的 id 发出去。请求与应答
-topic 必须不同（应答方在请求回调里发应答——同一个 topic 会把串行链死锁）。
+请求/应答的语法糖，底下是同一组原语：一个请求 topic、一个应答 topic，关联 id 放在帧
+头里。`Requester` 分配 `corr_id`、订阅应答 topic，把应答按 id 分派到每个 `Call` 的队
+列；`serve` 订阅请求 topic，调用你的 handler，把返回值连同回显的 id 发出去。请求与应
+答 topic 必须不同：应答方在请求回调里发应答，两边共用同一个 topic，串行链必然死锁。
 
 `wait_all(timeout)` 采用"每个目标订阅者恰好应答一次"的约定（`n =
 subscriber_count()`）；应答方可能不答时，用 `wait_for(n, timeout)` 或
@@ -147,7 +149,7 @@ subscriber_count()`）；应答方可能不答时，用 `wait_for(n, timeout)` �
 
 `Trigger` 推迟后台（`serial`/`concurrent`）发布的*启动*时机；快照仍在调用时做，所以
 trigger 只决定*何时*，不决定*发给谁*、*发什么*。等待期间的帧不占住 topic 的链——触发时
-才入链，所以延迟的 `publish_serial` 不会堵住同 topic 的后到的帧（这类帧的投递顺序是入链
+才入链，所以延迟的 `publish_serial` 不会堵住同 topic 后到的帧（这类帧的投递顺序是入链
 顺序，不是发布顺序）。
 
 ## 术语表
@@ -203,7 +205,7 @@ pub.set_retained(true);
 pub.topic();                                        // topic 名
 ```
 
-报文按值传入：prvalue 实参（`publish_serial(Msg{...})`）直接省略拷贝进帧，不会多拷一次。
+报文按值传入：prvalue 实参（`publish_serial(Msg{...})`）省掉拷贝直接进帧，不会多拷一次。
 
 ### 订阅
 
@@ -239,7 +241,7 @@ for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 ### 触发器
 
 ```cpp
-shuttle::after(weave_event);        // 粘性的 weave::Event
+shuttle::after(weave_event);        // 粘滞的 weave::Event
 shuttle::after(pulse);              // weave::Pulse（边沿语义）
 shuttle::after(edge);               // weave::sv::Edge，按名字跨语言
 shuttle::after(10_us);              // 仿真延迟
@@ -289,7 +291,7 @@ auto info = shuttle::broker::topic_info("uart0.tx");
 
 ### 异常
 
-都派生自 `shuttle::ShuttleError`（本身是 `std::runtime_error`）：`PublishError`（类型绑
+这些异常都派生自 `shuttle::ShuttleError`（它本身继承 `std::runtime_error`）：`PublishError`（类型绑
 定冲突、编码失败）、`CapabilityError`（`NowPolicy::reject`）、`TypeMismatchError`、
 `TopicPatternError`（通配符误用）、`DecodeError`、`MailboxClosed`、
 `MailboxOverflowError`。
@@ -404,7 +406,7 @@ client.inflight(); client.stale_responses(); client.last_error();
 
 没有值语义的 SV 类用 `shuttle_ref_*` 跨边界传递：对象表示为 4 字节的内部 id（tag 为
 `$typename(T)`）。值消息经 `typedef shuttle_ref_codec #(T) alias;` 加
-`` `shuttle_field(f, alias) `` 携带引用；独立门面有 `shuttle_ref_publisher #(T)`、
+`` `shuttle_field(f, alias) `` 携带引用；独立的封装有 `shuttle_ref_publisher #(T)`、
 `shuttle_ref_subscription #(T)`（`::blocking` / `::nonblocking` 工厂，配
 `shuttle_ref_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`。生命周期动词
 只有 `free(obj)` 和 `clear()`；id 单调递增，绝不复用。
@@ -420,4 +422,4 @@ client.inflight(); client.stale_responses(); client.last_error();
 | 在我进程里"等到 N 帧" | `Mailbox` |
 | 带超时的问答 | `Requester` + `serve` |
 | 迟到者也能拿到最新值 | retained topic |
-| 不关心类型地旁观一个 topic | `subscribe_bytes` / `shuttle_mailbox` |
+| 旁观一个 topic，不关心类型 | `subscribe_bytes` / `shuttle_mailbox` |
