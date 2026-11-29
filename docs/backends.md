@@ -172,7 +172,7 @@ the pull fills is therefore SV-owned: `shuttle_c_frame_payload` takes the
 when the simulator reports a non-contiguous layout — both inside one crossing,
 never one crossing per word. A plain
 global is safe for exactly one reason: the single-active-process contract from
-[../AGENTS.md](../AGENTS.md) ("Invariants that must hold", invariant 1) —
+[AGENTS.md](../AGENTS.md) ("Invariants that must hold", invariant 1) —
 while an export body runs, no other simulation process can run C++-side code,
 so nothing can overwrite `g_frame` mid-pull. `FrameContext` is a save/restore
 stack (hold the previous pointer, restore on destruction), which is what makes
