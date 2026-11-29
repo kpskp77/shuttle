@@ -186,6 +186,67 @@ per-订阅者变体。
 说不通。反过来的方案——SV 侧也把帧留住——代价更大：要跨语言的在途引用计数，还要
 `unsubscribe()` 返回之后仍有回调在跑，两样都比丢一帧更糟。
 
+### 撤销是帧在途时做的决定，不是一条新的投递路径
+
+`unsubscribe()` 说的是"这个订阅者走了"；`revoke()` 说的是"这一帧不该到达"。两者正交：撤销
+的对象是 `Publication`，退订的对象是 `Subscriber`；已经退订的订阅者在被撤销的帧里仍然记
+retired，不记 revoked。
+
+撤销不是新的投递路径，而是第二个终态来源，所以它沿用同一套记账。目标是记账单位，撤销动作落
+在*投递单元*上，而这两者不是同一个数：
+
+- `concurrent`、以及 `now(defer)` 的后台半段：每个订阅者一个 task，一个目标一个单元；
+- `serial`：**整个帧就一个** task，取消它等于取消帧，而不是取消"当前这个目标"。所以
+  `PubState::slots` 逐目标记录它此刻是否正在回调里（`TargetSlot::active`）以及它的终态
+  （`TargetSlot::end`）；正在跑的串行目标交给自己收到的 `CancelledError` 了结，它后面的目标
+  因为永远不会启动，直接结算成 `revoked`。
+
+帧落在哪个时间窗里，撤销的含义就不同，代码不能把三者混为一谈：
+
+| 时间窗 | 状态 | 撤销做什么 |
+|---|---|---|
+| 排队中 | task 已建、body 未跑，或帧还排在串行链后面 | 立即把该目标结算成 `revoked`；它不会跑；链尾照常释放 |
+| 运行中 | C++ 回调停在 weave 阻塞点上 | 先同步跑清理钩子，再取消该单元的 task（weave 在它的阻塞点注入 `CancelledError`）；单元退出时结算该目标 |
+| 已完成 | 所有目标都是终态 | 拒绝（`revoke()` 返回 false），计数不变 |
+
+为什么非得有清理钩子：`Task::cancel` 是协作式的，它只能在阻塞点停下回调，撤不回回调已经改
+过的东西（弹掉的队列槽、写进 scoreboard 的条目、驱动过的 SV 信号）。钩子是收拾这一帧残留
+的唯一地方，而且它跑在取消**之前**——取消之后回调已经在退栈，晚跑的清理会和它要修补的代码
+互相踩。
+
+钩子是注册的属性，不是帧的属性：它在订阅时传入（`subscribe_revocable<T>(topic, cb,
+on_revoke)`、`shuttle_subscribe_revocable`），因此静态可知、只跑一次、且写在订阅者的类型
+里。于是它**只**对撤销时处于 `active` 的目标调用——没启动的目标没有残留要收，已经返回的目标
+早就收完了；它拿到的载荷是帧载荷（raw 帧为 nil），不是回调解码出来的那份。
+
+SV 侧从外面根本取消不了：export task 就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制
+权。所以 SV 那一半的契约是协作式的——钩子置标志，回调在自己的等待点轮询它，然后通过
+`shuttle_delivery_revoked()` *声明*自己停了。这个声明是 `Broker::deliver` 把该目标结算成
+`revoked` 而不是 `delivered` 的依据（否则每个被撤销的 SV 回调都会看起来像成功）。因此两个后
+端都在 retired 通道旁边提供一条 `revoked` 投递通道；任何后端都不许自造终态。
+
+一次撤销的作用域是快照，不是策略：
+
+- `Publication::revoke()`——这一帧；
+- `revoke_topic(pattern)`——所有在途帧中 `meta.topic_name` 具体名匹配该模式的帧（NATS 语
+  法，与订阅用同一个匹配器）。它匹配的是帧的主题名而不是订阅模式，所以形参 `string_view`
+  够用，broker 状态也不用改形状；
+- `revoke_all()`——所有在途帧。
+
+两个批量形式都返回"本次调用新推进到撤销中的帧数"，所以第二次调用返回 0、什么都不会重跑；
+它们都不等待（等待仍然由 `wait()` 负责），也不碰 retained 值、topic 序号、topic 生命期，更
+不阻止后续发布。匹配需要一张在途发布登记表（`Broker::active_pubs`，发布时加入、`pub_complete`
+里删除），批量调用先取它的快照再逐个撤销——钩子可能自己发布或完成帧，直接遍历活表等于自己
+把迭代器弄失效。
+
+两个特例是模型的推论，不需要各自的规则：
+
+- `publish_now` 的同步段撤不了——调用还在发布方的栈帧里，别人根本没机会跑。它的 defer 半段
+  是一个完整的后台发布，所以句柄上的撤销转发给它（`PubState::deferred_pub`），计数在完成时
+  合并回来，`publish_now` 句柄上的 `revoked()` 才对得上账。
+- `Requester::call()` 是一次发布加一个回执订阅；撤销不会悄悄取消这次调用。两侧都归调用方所
+  有，由它显式组合（`call.publication().revoke(); call.cancel();`）。
+
 ### 目标集 = 名字 ∩ 类型，快照时定死；类型不相交即非目标
 
 目标选择在发布调用时一次做完（`Broker::match_subs(topic, tag)`，拿 `Subscriber::filter_tag`
@@ -224,16 +285,20 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 | delivered | 回调完整执行（SV：export 返回） | `Topic::delivered`、`Subscriber::received` |
 | retired | 没进回调、无人过错：快照后、回调前被退订 | `Publication::retired()`、`Topic::retired`、`Subscriber::retired` |
 | failed | 投递没干净完成：回调抛异常、帧物化失败、被取消、单元级失败 | `Topic::failed`、`Subscriber::failed`、`failures()` |
-| deferred | 返回时还没启动（仅 `now` 的 defer 段）；之后落入上面三者之一 | `Publication::deferred()`（一个标记） |
+| revoked | 帧在途时撤销被接受：没进回调，或被取消（C++）／自己停下并声明（SV） | `Publication::revoked()`、`Topic::revoked`、`Subscriber::revoked` |
+| deferred | 返回时还没启动（仅 `now` 的 defer 段）；之后落入上面四者之一 | `Publication::deferred()`（一个标记） |
 | skipped | 没进回调、无人过错：被策略从帧级目标集里拿掉（仅 `now` + `skip`） | `Publication::skipped()`、`Topic::skipped`、`Subscriber::skipped` |
 
-记账不变量（topic 与订阅者两级都是 `dropped = retired + skipped + failed`）：
+记账不变量（topic 与订阅者两级都是 `dropped = retired + skipped + failed + revoked`）：
 
 1. 三种方式都无例外：`done()` 当且仅当 `finished() == subscriber_count()`；
 2. `subscriber_count() + skipped()` = 本帧的目标订阅者数（名字 ∩ 类型，快照时固定）；
-3. `finished()` 只算 delivered + retired + failed，故 `finished() ≤ subscriber_count()`；
+3. `finished()` 只算 delivered + retired + failed + revoked，故 `finished() ≤ subscriber_count()`；
 4. 订阅者级的 `received() + dropped()` 统计每一帧名字 ∩ 类型匹配上它的帧——注意帧级与订阅
    者级的分母差一步 `skip`：`dropped()` 算上被策略跳过的帧，`subscriber_count()` 不算。
+
+每个终态只在一个地方产生：`Broker::settle_target(pub, idx, end)`，它读的是该目标的 slot。
+这让同一个目标不可能被结算两次，也让上面几条计数在四种调度方式下都成立。
 
 ### 通配符只属于订阅模式
 

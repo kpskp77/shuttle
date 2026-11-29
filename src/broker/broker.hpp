@@ -33,7 +33,13 @@ public:
   // transparent comparator: string_view can query directly
   std::map<std::string, Topic, std::less<>> topics;
   std::vector<std::shared_ptr<Subscriber>> subs;
+  // SV-facing publications only (pub_id ↔ handle translation).
   std::map<int, std::shared_ptr<PubState>> pubs;
+  // Every publication that has not completed yet, ordered by creation: the
+  // addressable set of Publication::revoke / revoke_topic / revoke_all.
+  // Entries leave in pub_complete, so a revoked-then-finished frame cannot be
+  // revoked twice.
+  std::map<int, std::shared_ptr<PubState>> active_pubs;
   int next_sub_id = 1;
   int next_pub_id = 1;
 
@@ -64,13 +70,15 @@ public:
                       const std::optional<Publication::Failure>& failure);
   void pub_complete(const std::shared_ptr<PubState>& pub);
   void target_finished(const std::shared_ptr<PubState>& pub);
-  void unit_finished(const std::shared_ptr<PubState>& pub,
-                     std::optional<Publication::Failure> failure);
+  // Settle one target exactly once: advance its slot, the pub / topic /
+  // subscriber counters that belong to that terminal state, and `finished`.
+  // Returns false when the target was already settled (a settled target never
+  // changes state again).
+  bool settle_target(const std::shared_ptr<PubState>& pub, std::size_t idx, TargetEnd end);
   static std::string failure_error_what(const Publication::Failure& failure);
   static std::exception_ptr cancelled_exc();
   static std::exception_ptr unknown_exc();
   static Publication::Failure failure_of(std::string label, std::exception_ptr error);
-  static void count_failed(Topic& topic, const std::shared_ptr<Subscriber>& sub);
 
   // Build the immutable frame: bind the type, assign seq, read the backend
   // time, and update the retained snapshot. `corr_id` is publisher-supplied and
@@ -95,11 +103,19 @@ public:
                                              std::vector<std::shared_ptr<Subscriber>> targets);
   static std::string describe(const std::shared_ptr<Subscriber>& sub);
 
+  // Revocation: accept the revocation of one frame (false when it is already
+  // done or already revoked), revoke every active frame matching a topic
+  // pattern / every active frame, and register the frame in the active set.
+  bool revoke_pub(const std::shared_ptr<PubState>& pub);
+  std::size_t revoke_matching(std::string_view pattern, bool all);
+  void track_active(const std::shared_ptr<PubState>& pub);
+
   // Subscription registration, retained replay, and unsubscription.
   void retained_catchup(const std::shared_ptr<Subscriber>& sub);
   std::shared_ptr<Subscriber> register_sub(std::string pattern, SubKind kind, Capability cap,
                                            std::string filter_tag, const TypeOps* ops,
-                                           ErasedCallback cb, ByteCallback cb_bytes, int handle);
+                                           ErasedCallback cb, ByteCallback cb_bytes, int handle,
+                                           ErasedCallback on_revoke = {}, bool revocable = false);
   void remove_sub(const std::shared_ptr<Subscriber>& sub);
 };
 

@@ -51,6 +51,15 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
                  std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
                  const std::vector<std::byte>& payload);
 
+// Revocation of one delivery that is running in the external process: drop the
+// staged frame and run the registration's cleanup hook (`revoke` on the SV
+// sink). Non-blocking, and must tolerate "nothing is staged" (the export may
+// have returned already) — the broker calls it synchronously from the revoking
+// process, before it cancels the delivery task.
+void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
+            std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+            const std::vector<std::byte>& payload);
+
 // Unsubscribe feedback channel: when the backend finds during dispatch that
 // the target has already unsubscribed (an in-flight delivery was dropped), it
 // calls `note_retired_delivery()`; after the export returns, the broker calls
@@ -58,6 +67,16 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
 // invariant 7).
 void note_retired_delivery();
 bool take_retired_delivery();
+
+// Revocation feedback channel, the sibling of the retired one: an SV sink that
+// honoured a revocation (its `revoke` hook fired and its callback returned
+// early) calls `note_revoked_delivery()`; after the export returns, the broker
+// calls `take_revoked_delivery()` and settles the target as revoked instead of
+// delivered. Without it an SV sink that cooperatively aborted would be counted
+// as delivered — the C++ half cannot tell (it never regains control until the
+// export returns).
+void note_revoked_delivery();
+bool take_revoked_delivery();
 
 }  // namespace backend
 }  // namespace shuttle::detail

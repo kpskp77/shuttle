@@ -58,7 +58,7 @@ Consequences that are used everywhere below:
 
 - The broker core knows nothing about DPI or SystemC. It reaches the outside only through the
   5-entry `detail::backend` facade in `src/backend/backend.hpp` (`available` / `dispatch` /
-  `dispatch_nb` / `note_retired_delivery` / `take_retired_delivery`). Time is **not** in that
+  `dispatch_nb` / `revoke` / the two delivery-feedback channels). Time is **not** in that
   facade: `Meta::time_fs` and all timeout arithmetic read `weave::now()` directly.
 - `src/backend/<backend>/` directories never include each other; there are no
   `SHUTTLE_BACKEND_*` macros. Switching backend = switching directory (selected by
@@ -219,6 +219,77 @@ removed callbacks — a backend-specific terminal state, which is a category err
 reference counting and callbacks running after `unsubscribe()` returned, both worse than dropping
 a frame.
 
+### Revocation is a decision taken while the frame is in flight
+
+`unsubscribe()` says "this subscriber leaves"; `revoke()` says "this frame should not arrive". They are
+orthogonal: a revocation targets a `Publication`, an unsubscription targets a `Subscriber`, and
+a revoked frame still counts the unsubscribed subscriber's target as retired, not revoked.
+
+Revocation is not a new delivery path — it is a second terminal-state source, so it reuses the same
+accounting. The target is the accounting unit, but a revocation acts on the *delivery unit*, and the
+two are not the same number:
+
+- `concurrent`, and `now(defer)`'s background half: one task per subscriber, one unit per target;
+- `serial`: **one** task for the whole frame, and canceling it is canceling the frame, not the
+  current target. So `PubState::slots` records, per target, whether it is currently inside a callback
+  (`TargetSlot::active`) and how it ended (`TargetSlot::end`); an active serial target is left to
+  its own `CancelledError`, and everything after it is settled `revoked` because it will never
+  start.
+
+Three arrival windows decide what revocation means, and the code must not conflate them:
+
+| Window | State | What revoke does |
+|---|---|---|
+| queued / pending | task created, body not running, or the frame is behind the serial chain | settle the target `revoked` at once; it never runs; the chain tail is released normally |
+| running | C++ callback suspended at a weave blocking point | run the cleanup hook synchronously, then cancel the unit's task (weave injects `CancelledError` at its blocking point); the target settles when the unit exits |
+| done | every target terminal | refuse (`revoke()` returns false); counters unchanged |
+
+Why the cleanup hook exists at all: `Task::cancel` is cooperative, so it stops a callback only at a
+blocking point and cannot undo what the callback already touched (a queue slot popped, a scoreboard
+entry written, an SV signal driven). The hook is the one place to put that frame's residue back, and
+it runs *before* the cancel — after the cancel the callback is in an unwinding state, and a cleanup
+that runs later would race the very code it is supposed to repair.
+
+The hook is a property of the registration, not of the frame: it is passed at subscribe time
+(`subscribe_revocable<T>(topic, cb, on_revoke)`, `shuttle_subscribe_revocable`), which makes it
+statically known, one-shot, and visible in the subscriber's type. Consequently it is invoked *only*
+for targets that are `active` at revocation time — a target that never started has nothing to clean
+up, and one that already returned has already cleaned up — and its payload is the frame payload
+(nil for raw frames), not the callback's decoded copy.
+
+SV cannot be cancelled from the outside at all: the export task is the C++ caller's frame, and C++ does
+not regain control until it returns. So the SV half of the contract is cooperative — the hook sets a
+flag, the callback polls it at its own waits, and then *declares* it stopped through
+`shuttle_delivery_revoked()`. That declaration is what lets `Broker::deliver` settle the target
+`revoked` instead of `delivered` (otherwise every cancelled SV callback would look successful). The
+backends therefore expose a `revoked` delivery channel next to the `retired` one; neither backend may
+invent a terminal state of its own.
+
+Scope of a revocation call is a snapshot, never a policy:
+
+- `Publication::revoke()` — this frame;
+- `revoke_topic(pattern)` — every in-flight frame whose *concrete* `meta.topic_name` matches the
+  pattern (NATS syntax, the same matcher as subscriptions). It matches frame topics, not
+  subscription patterns, so `std::string_view` is enough and no broker state changes shape;
+- `revoke_all()` — every in-flight frame.
+
+Both bulk forms return the number of frames this call moved into revoking, so a second call returns
+0 and nothing is re-run; they do not wait for anything (`wait()` still does the waiting), do not
+touch retained values, topic sequences, or topic lifetimes, and do not block future publishes.
+Matching needs a registry of in-flight publications (`Broker::active_pubs`, filled at publish, erased
+in `pub_complete`), and a bulk call takes a snapshot of it before revoking — a hook may publish or
+complete frames, and iterating the live map would make that a self-inflicted invalidation.
+
+Two special cases fall out of the model rather than getting a rule of their own:
+
+- `publish_now`'s synchronous segment cannot be revoked — the call is still inside the publisher's
+  stack frame, and nobody else can run while it does. Its deferred half is a full background
+  publication, so the handle's revocation is forwarded to it (`PubState::deferred_pub`) and its counts
+  merge back on completion, which is what makes `revoked()` on a `publish_now` handle add up.
+- `Requester::call()` is a publication plus a response subscription; revocation does not silently
+  cancel the call. The caller owns both halves and composes them explicitly
+  (`call.publication().revoke(); call.cancel();`).
+
 ### The target set is name ∩ type, fixed at snapshot; type mismatch is not a target
 
 Target selection happens once, at the publish call (`Broker::match_subs(topic, tag)` intersecting
@@ -261,15 +332,21 @@ The five terminal states:
 | delivered | callback ran to completion (SV: export returned) | `Topic::delivered`, `Subscriber::received` |
 | retired | never entered the callback, nobody at fault: unsubscribed after snapshot, before callback | `Publication::retired()`, `Topic::retired`, `Subscriber::retired` |
 | failed | delivery did not complete cleanly: callback threw, frame failed to materialize, cancelled, unit-level failure | `Topic::failed`, `Subscriber::failed`, `failures()` |
-| deferred | not yet started at return time (only `now`'s defer segment); later falls into one of the three above | `Publication::deferred()` (a marker) |
+| revoked | revocation accepted while the frame was in flight: never entered the callback, or was cancelled (C++) / stopped itself and declared it (SV) | `Publication::revoked()`, `Topic::revoked`, `Subscriber::revoked` |
+| deferred | not yet started at return time (only `now`'s defer segment); later falls into one of the four above | `Publication::deferred()` (a marker) |
 | skipped | never entered the callback, nobody at fault: removed from the frame-level target set by policy (only `now` + `skip`) | `Publication::skipped()`, `Topic::skipped`, `Subscriber::skipped` |
 
-Accounting invariants (`dropped = retired + skipped + failed` at both topic and subscriber level):
+Accounting invariants (`dropped = retired + skipped + failed + revoked` at both topic and subscriber
+level):
 
 1. `done()` iff `finished() == subscriber_count()`, all three flavors, no exceptions;
 2. `subscriber_count() + skipped()` = this frame's target-subscriber count (name ∩ type, fixed at snapshot);
-3. `finished()` counts only delivered + retired + failed; hence `finished() ≤ subscriber_count()`;
+3. `finished()` counts only delivered + retired + failed + revoked; hence `finished() ≤ subscriber_count()`;
 4. subscriber-level `received() + dropped()` counts every frame whose name ∩ type matched it — note the frame-level/subscriber-level denominator differs by the `skip` step: `dropped()` counts policy-skipped frames, `subscriber_count()` does not.
+
+Every terminal state is produced by one place, `Broker::settle_target(pub, idx, end)`, which reads the
+target's slot: that is what makes a second settlement of the same target impossible, and what keeps
+the counters above true across the four scheduling flavors.
 
 ### Wildcards belong to subscription patterns only
 

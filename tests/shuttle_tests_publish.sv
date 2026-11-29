@@ -205,4 +205,172 @@ module shuttle_tests_publish;
     check(late.blk_count == 0, "snapshot.late_sub_not_target");
   endtask
 
+  // ── Revocable sink: records the cleanup hook and honours it cooperatively ──────────────────
+  // Revocation in SV is cooperative by construction: a C++ cancel cannot unwind an SV process
+  // (the export task keeps running until its own wait returns), so the hook is the signal and the
+  // callback polls it — exactly the shape a real EDA callback has (waiting on a queue slot, an
+  // event, a scoreboard entry). Once the callback stops it declares it via
+  // shuttle_delivery_revoked(), which is what lets the broker count the target as revoked.
+  class RevRec implements shuttle_revocable_sink;
+    int  blk_count  = 0;
+    int  hook_count = 0;
+    bit  revoked    = 0;
+    XMsg last;
+    XMsg hook_last;
+    longint hook_seq = -1;
+
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XMsg m = XMsg::unpack(payload);
+      blk_count++;
+      last = m;
+      // Bounded wait: the callback keeps working for a while and honours the hook if it fired.
+      for (int i = 0; i < 20 && !revoked; i++) #(1ns);
+      if (revoked) begin
+        revoked = 0;
+        shuttle_delivery_revoked();
+      end
+    endtask
+
+    virtual function void revoke(input byte payload[], input shuttle_meta meta);
+      XMsg m = XMsg::unpack(payload);
+      hook_count++;
+      hook_last = m;
+      hook_seq  = meta.topic_seq;
+      revoked   = 1;
+    endfunction
+  endclass
+
+  // ── Revocation of a frame that has not started: no callback runs, the target is counted revoked ──
+  task automatic case_revoke_queued();
+    automatic Rec                 rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe("sv.t.rev.queued", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.queued");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      h1, h2, h3;
+    m.addr = 32'h10;
+    m.data = 1;
+    h1 = pub.publish_serial(m);
+    m.addr = 32'h20;
+    h2 = pub.publish_serial(m);
+    // Both frames are queued: the driver has not yielded, so no delivery process has run yet.
+    check(h2.done() == 0, "rev_queued.not_started");
+    check(h2.revoke() != 0, "rev_queued.accepted");
+    check(h2.revoke_requested() != 0, "rev_queued.flag");
+    check(h2.done() != 0, "rev_queued.terminal_at_once");
+    check(h2.revoked() == 1, "rev_queued.counted_revoked");
+    check(h2.first_error() == "", "rev_queued.no_failure");
+    check(h2.revoke() == 0, "rev_queued.idempotent");
+    h2.wait_done();
+    check(h2.finished() == 1, "rev_queued.finished");
+    h1.wait_done();
+    check(rec.blk_count == 1 && rec.order.size() == 1 && rec.order[0] == 32'h10,
+          "rev_queued.revoked_callback_never_ran");
+    // A frame announced after the revocation is delivered normally (the chain was released).
+    m.addr = 32'h30;
+    h3 = pub.publish_serial(m);
+    h3.wait_done();
+    check(rec.blk_count == 2, "rev_queued.chain_continues");
+  endtask
+
+  // ── Revocation of a finished frame is a no-op ─────────────────────────────────────────
+  task automatic case_revoke_done();
+    automatic Rec                 rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe("sv.t.rev.done", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.done");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      h;
+    m.addr = 32'h77;
+    h = pub.publish_serial(m);
+    h.wait_done();
+    check(h.done() != 0, "rev_done.completed");
+    check(h.revoke() == 0, "rev_done.refused");
+    check(h.revoke_requested() == 0, "rev_done.no_flag");
+    check(h.revoked() == 0, "rev_done.no_revoked_count");
+    check(rec.blk_count == 1, "rev_done.delivery_unchanged");
+  endtask
+
+  // ── Revocation of a running delivery: the hook runs with the same payload and metadata, the
+  //    callback stops at its wait, and the target is counted revoked (not delivered) ─────────
+  task automatic case_revoke_active();
+    automatic RevRec              rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe_revocable(
+        "sv.t.rev.active", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.active");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      h, later;
+    m.addr = 32'hABC;
+    m.data = 32'hDEF;
+    h = pub.publish_serial(m);
+    for (int i = 0; i < 10_000 && rec.blk_count == 0; i++) #(1ns);  // let the callback enter
+    check(rec.blk_count == 1, "rev_active.callback_entered");
+    check(h.done() == 0, "rev_active.still_running");
+    check(h.revoke() != 0, "rev_active.accepted");
+    check(rec.hook_count == 1, "rev_active.hook_ran");
+    check(rec.hook_last.addr == 32'hABC && rec.hook_last.data == 32'hDEF,
+          "rev_active.hook_payload");
+    check(rec.hook_seq > 0, "rev_active.hook_meta");
+    h.wait_done();
+    check(h.revoked() == 1, "rev_active.counted_revoked");
+    check(h.finished() == 1 && h.subscriber_count() == 1, "rev_active.finished");
+    check(h.first_error() == "", "rev_active.no_failure");
+    check(h.revoke() == 0, "rev_active.idempotent");
+    // The chain was released, so a later frame still arrives.
+    m.addr = 32'h123;
+    later = pub.publish_serial(m);
+    later.wait_done();
+    check(rec.blk_count == 2, "rev_active.chain_continues");
+    check(later.revoked() == 0, "rev_active.later_frame_delivered");
+  endtask
+
+  // ── revoke_topic matches the concrete topic of every in-flight frame ─────────────────────
+  task automatic case_revoke_topic();
+    automatic Rec                 ra = new();
+    automatic Rec                 rb = new();
+    automatic Rec                 rc = new();
+    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.rev.batch.a", ra, "XMsg");
+    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.rev.batch.b", rb, "XMsg");
+    automatic shuttle_subscription         sc = shuttle_subscribe("sv.t.rev.other", rc, "XMsg");
+    automatic shuttle_publisher #(XMsg) pa = new("sv.t.rev.batch.a");
+    automatic shuttle_publisher #(XMsg) pb = new("sv.t.rev.batch.b");
+    automatic shuttle_publisher #(XMsg) other = new("sv.t.rev.other");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      ha, hb, hc;
+    automatic int                 n;
+    m.addr = 1;
+    ha = pa.publish_serial(m);
+    hb = pb.publish_serial(m);
+    hc = other.publish_serial(m);
+    n = shuttle_revoke_topic("sv.t.rev.batch.*");
+    check(n == 2, "rev_topic.both_matching");
+    check(shuttle_revoke_topic("sv.t.rev.batch.*") == 0, "rev_topic.already_revoked");
+    ha.wait_done();
+    hb.wait_done();
+    check(ha.revoked() == 1 && hb.revoked() == 1, "rev_topic.counted");
+    check(ra.blk_count == 0 && rb.blk_count == 0, "rev_topic.callbacks_never_ran");
+    hc.wait_done();
+    check(rc.blk_count == 1 && hc.revoked() == 0, "rev_topic.other_topic_untouched");
+  endtask
+
+  // ── publish_now(defer): the handle covers both halves, so revoking it reaches the deferred
+  //    background frame ─────────────────────────────────────────────────────────────────
+  task automatic case_revoke_now_defer();
+    automatic RevRec              rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe_revocable(
+        "sv.t.rev.now", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.now");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      h;
+    m.addr = 32'h99;
+    h = pub.publish_now(m);  // default: blocking targets deferred
+    check(h != null, "rev_now.handle");
+    check(h.subscriber_count() == 1, "rev_now.counted_as_target");
+    check(h.deferred() == 1, "rev_now.deferred");
+    check(h.revoke() != 0, "rev_now.accepted");
+    h.wait_done();
+    check(rec.blk_count == 0, "rev_now.deferred_callback_never_ran");
+    check(rec.hook_count == 0, "rev_now.no_hook_for_a_target_that_never_started");
+    check(h.revoked() == 1, "rev_now.deferred_half_merged_back");
+    check(h.finished() == 1, "rev_now.finished");
+  endtask
+
 endmodule

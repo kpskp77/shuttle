@@ -38,10 +38,21 @@ void dispatch_nb(int, std::string_view, std::string_view, std::uint64_t, std::in
   throw std::logic_error("shuttle: the systemc backend has no SV subscriber channel");
 }
 
+void revoke(int, std::string_view, std::string_view, std::uint64_t, std::int64_t, std::uint32_t,
+            const std::vector<std::byte>&) {
+  throw std::logic_error("shuttle: the systemc backend has no SV subscriber channel");
+}
+
 // The systemc backend has no SV registry and never reports an in-flight
 // delivery as retired.
 void note_retired_delivery() {}
 bool take_retired_delivery() {
+  return false;
+}
+
+// Likewise no SV sink can report that it honoured a revocation.
+void note_revoked_delivery() {}
+bool take_revoked_delivery() {
   return false;
 }
 

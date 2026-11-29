@@ -151,6 +151,14 @@ void shuttle_c_sub_retired(int /*sv_sid*/) {
   shuttle::detail::backend::note_retired_delivery();
 }
 
+// A running SV delivery honoured a revocation: its callback saw the frame's
+// cleanup hook fire and returned early, so the broker must settle the target as
+// revoked rather than delivered. Paired with shuttle_c_sub_retired; both are
+// one-shot flags on the same dispatch, cleared before the export is entered.
+void shuttle_c_delivery_revoked(void) {
+  shuttle::detail::backend::note_revoked_delivery();
+}
+
 // `publish_now`: returns this frame's pub_id (>0), or 0 on failure (see
 // shuttle_c_last_error). The nonblocking part has finished before returning;
 // the deferred subscribers are still on the background serial chain, and the
@@ -253,7 +261,7 @@ int shuttle_c_pub_done(int pub_id) {
 }
 
 // Publication counter query: kind 0=target_count 1=finished 2=skipped-by-policy
-// 3=deferred 4=retired; unknown pub_id returns -1
+// 3=deferred 4=retired 5=revoked; unknown pub_id returns -1
 int shuttle_c_pub_stat(int pub_id, int kind) {
   const long long v = shuttle::detail::pub_stat(pub_id, kind);
   return v > 2147483647LL ? 2147483647 : static_cast<int>(v);
@@ -278,6 +286,24 @@ int shuttle_c_subscribe(const char* topic_pattern, int caps, const char* type_ta
   }
 }
 
+// Revocable SV registration: the same blocking entry as shuttle_c_subscribe, plus
+// a cleanup hook reached through backend::revoke when a frame targeting this
+// subscriber is revoked while its callback runs. Nonblocking entries have no
+// delivery task to cancel, so they have no revocable variant.
+int shuttle_c_subscribe_revocable(const char* topic_pattern, const char* type_tag, int sv_sid) {
+  try {
+    // Same wire value as shuttle_subscribe's caps argument (1 = blocking entry).
+    return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", /*caps=*/1,
+                                    type_tag ? type_tag : "", sv_sid, /*revocable=*/true);
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    return 1;
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    return 1;
+  }
+}
+
 void shuttle_c_unsubscribe(int sv_sid) {
   shuttle::detail::ext_unsub(sv_sid);
 }
@@ -288,6 +314,43 @@ void shuttle_c_set_retained(const char* topic, int retained) {
   } catch (const std::exception& e) {
     set_last_error(e.what());
   }
+}
+
+// Revocation of one frame: 1 = accepted (this call changed the frame's state),
+// 0 = already done or already revoked, -1 = unknown pub_id.
+int shuttle_c_pub_revoke(int pub_id) {
+  try {
+    return shuttle::detail::pub_revoke(pub_id);
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    return -1;
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    return -1;
+  }
+}
+
+int shuttle_c_pub_revoking(int pub_id) {
+  return shuttle::detail::pub_revoking(pub_id) ? 1 : 0;
+}
+
+// Batch revocation: returns how many frames this call newly revoked; a
+// malformed pattern (revoke_topic) is reported through the last-error channel
+// and yields 0.
+int shuttle_c_revoke_topic(const char* pattern) {
+  try {
+    return static_cast<int>(shuttle::detail::revoke_topic(pattern ? pattern : ""));
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    return 0;
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    return 0;
+  }
+}
+
+int shuttle_c_revoke_all() {
+  return static_cast<int>(shuttle::detail::revoke_all());
 }
 
 // Request/response: allocate the next correlation id. SV has no counterpart to

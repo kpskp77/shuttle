@@ -168,8 +168,19 @@ int pub_id(const Publication& p);
 // External subscription registration: handle = SV registry id, recorded by the
 // broker as-is and passed back at dispatch time.
 // Returns 0 on success, non-zero on failure (type-binding conflict, etc.).
-int ext_sub(std::string topic_pattern, int caps, std::string type_tag, int handle);
+// `revocable` marks the registration as carrying an SV-side cleanup hook
+// (`shuttle_revocable_sink::revoke`), reached through backend::revoke.
+int ext_sub(std::string topic_pattern, int caps, std::string type_tag, int handle,
+            bool revocable = false);
 void ext_unsub(int handle);
+
+// Revocation surface: accept the revocation of one frame (1 = accepted,
+// 0 = already done or already revoked, -1 = unknown pub_id), query whether a
+// frame was revoked, and revoke the active set by topic pattern / wholesale.
+int pub_revoke(int pub_id);
+bool pub_revoking(int pub_id);
+std::size_t revoke_topic(std::string_view pattern);
+std::size_t revoke_all();
 
 // Publication completion tracking (pub_id assigned at publish time)
 bool pub_done(int pub_id);
@@ -177,10 +188,17 @@ bool pub_done(int pub_id);
 // Publication counter query kinds: the values correspond 1:1 to the protocol
 // codes 0-4 (see the constant table in docs/backends.md, invariant across
 // DPI). The enum lets the compiler check switch exhaustiveness.
-enum class PubStatKind { target_count = 0, finished = 1, skipped = 2, deferred = 3, retired = 4 };
+enum class PubStatKind {
+  target_count = 0,
+  finished = 1,
+  skipped = 2,
+  deferred = 3,
+  retired = 4,
+  revoked = 5,
+};
 
 // Publication counter query: kind 0=target_count 1=finished 2=skipped-by-policy
-// 3=deferred 4=retired; unknown pub_id returns -1
+// 3=deferred 4=retired 5=revoked; unknown pub_id returns -1
 long long pub_stat(int pub_id, int kind);
 std::string pub_error(int pub_id);
 // Blocking wait (must be called in a weave task / simulation-process context).

@@ -118,6 +118,7 @@ both languages:
 | `delivered` | callback ran to completion |
 | `failed` | callback threw / frame could not be materialized / delivery cancelled / trigger failed |
 | `retired` | unsubscribed after the snapshot, before the callback |
+| `revoked` | the frame was revoked in flight: never started, or stopped for the revocation |
 | `skipped` | publisher's policy chose not to deliver (`NowPolicy::skip` only) |
 | `deferred` | handed to the background serial chain by `publish_now` (`NowPolicy::defer`) |
 
@@ -276,6 +277,37 @@ h2.skipped(); h2.deferred(); h2.retired();
 for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 ```
 
+### Revoking a frame
+
+`unsubscribe()` retracts a subscriber; `revoke()` retracts a frame that is still in flight. It is
+nonblocking and idempotent: targets that have not started are never called, a running callback is
+cancelled at its next weave blocking point, and the frame still completes normally for
+`wait()` / `done()`.
+
+```cpp
+auto s = shuttle::subscribe_revocable<UartTx>("uart0.tx",
+    [](const UartTx& tx, const shuttle::Meta& m) {
+      try {
+        // ... may reach a weave blocking point ...
+      } catch (const weave::CancelledError&) {
+        throw;  // run the cleanup hook, then let the frame record the revocation
+      }
+    },
+    [](const UartTx& tx, const shuttle::Meta& m) { /* cleanup hook, must not block */ });
+
+if (h2.revoke()) { /* accepted: it was still in flight */ }
+h2.revoke_requested();                  // a revocation was accepted (latched)
+h2.revoked();                           // targets counted revoked
+
+shuttle::revoke_topic("uart0.*");       // every in-flight frame on a matching topic
+shuttle::revoke_all();                  // every in-flight frame
+```
+
+The cleanup hook is a property of the registration (blocking entries only, one-shot) and runs
+synchronously in the revoking process *before* the cancellation, for the targets that were inside a
+callback at that moment. `revoke_topic()` / `revoke_all()` return how many frames this call moved
+into revoking (0 on a repeat call) and do not wait for them.
+
 ### Triggers
 
 ```cpp
@@ -412,6 +444,36 @@ shuttle_trigger::after_delay(fs);        // simulation delay
 shuttle_trigger::after_pub(h);           // another publication completes
 shuttle_trigger::after_edge(new("clk")); // weave edge, by name
 ```
+
+### Revoking a frame
+
+Revocation on the SV side is cooperative — the broker cannot unwind an SV process, so the hook tells
+the callback *why* to stop and the callback decides *when*, at its own waits:
+
+```systemverilog
+class Mon implements shuttle_revocable_sink;           // blocking entry + cleanup hook
+  bit cancelled = 0;
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    UartTx tx = UartTx::unpack(payload);
+    if (cancelled) begin                              // poll at your own waits
+      cancelled = 0;
+      shuttle_delivery_revoked();                     // "I stopped for the revocation"
+      return;
+    end
+    // ...
+  endtask
+  virtual function void revoke(input byte payload[], input shuttle_meta meta);
+    cancelled = 1;                                    // must not consume time, must be idempotent
+  endfunction
+endclass
+
+shuttle_subscription sub = shuttle_subscribe_revocable("uart0.tx", mon, UartTx::type_tag);
+h2.revoke();  h2.revoked();  h2.revoke_requested();
+shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
+```
+
+A callback that never checks the hook keeps running and is counted `delivered` — the frame did
+arrive; the sink simply ignored the request.
 
 ### Mailbox
 

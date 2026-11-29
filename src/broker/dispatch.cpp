@@ -23,9 +23,41 @@
 #include <weave/task.hpp>
 #include <weave/time.hpp>
 
+#include "backend/backend.hpp"
 #include "broker/broker.hpp"
 
 namespace shuttle::detail {
+
+// Delivery outcome → terminal target state, in one place: `revoked` comes from
+// the external channel (the SV sink reported it stopped) and must not be
+// flattened into `delivered`.
+TargetEnd end_of(Delivery result) {
+  switch (result) {
+    case Delivery::delivered:
+      return TargetEnd::delivered;
+    case Delivery::retired:
+      return TargetEnd::retired;
+    case Delivery::revoked:
+      return TargetEnd::revoked;
+  }
+  return TargetEnd::none;  // unreachable: every enumerator is handled above
+}
+
+// One target entered ("the callback is running") and left again. `active` is the
+// only state in which revoking has to run a hook and cancel a unit, so it must
+// be cleared on every exit path, including the throwing ones.
+void leave_target(const std::shared_ptr<PubState>& pub, std::size_t idx) {
+  if (idx < pub->slots.size()) pub->slots[idx].active = false;
+}
+
+// Terminal state of a target this unit will not deliver (any more): revoked
+// when the frame was revoked, failed when the unit died for another reason —
+// and failed as well when the target's cleanup hook threw, because a
+// half-released subscriber is a failure, not a clean revocation.
+TargetEnd backfill_end(const std::shared_ptr<PubState>& pub, std::size_t idx) {
+  if (idx < pub->slots.size() && pub->slots[idx].cleanup_failed) return TargetEnd::failed;
+  return pub->revoke_requested ? TargetEnd::revoked : TargetEnd::failed;
+}
 
 // ── Unified completion and failure accounting ────────────────────────────
 
@@ -53,9 +85,14 @@ void Broker::pub_complete(const std::shared_ptr<PubState>& pub) {
   // still be empty here.
   const std::string_view topic =
       pub->topic_view.empty() ? std::string_view("<unregistered topic>") : pub->topic_view;
-  trace_dispatch()->debug("pub {} on '{}': complete — {}/{} finished, {} retired, {} failure(s)",
-                          pub->id, topic, pub->finished, pub->target_count, pub->retired,
-                          pub->failures.size());
+  trace_dispatch()->debug(
+      "pub {} on '{}': complete — {}/{} finished, {} delivered, {} retired, {} revoked, {} "
+      "failure(s)",
+      pub->id, topic, pub->finished, pub->target_count, pub->topic ? pub->topic->delivered : 0,
+      pub->retired, pub->revoked, pub->failures.size());
+  // A completed frame is no longer revocable, and the hooks must not be able to
+  // resurrect it.
+  active_pubs.erase(pub->id);
   // Completion hooks run first: the SV wait_done relies on them to wake
   // waiting processes; a hook failure does not affect delivery results.
   auto hooks = std::exchange(pub->on_complete, {});
@@ -74,10 +111,143 @@ void Broker::target_finished(const std::shared_ptr<PubState>& pub) {
   if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 }
 
-void Broker::unit_finished(const std::shared_ptr<PubState>& pub,
-                           std::optional<Publication::Failure> failure) {
-  record_failure(pub, failure);
+// One target, one terminal state. The topic/subscriber half of the accounting
+// lives here too, so "who counts what" is not repeated by the three flavors:
+//   delivered  topic.delivered (subscriber.received was counted by deliver)
+//   retired    subscriber + topic were counted by deliver's retired path
+//   failed     topic.failed + subscriber.failed
+//   revoked    topic.revoked + subscriber.revoked
+bool Broker::settle_target(const std::shared_ptr<PubState>& pub, std::size_t idx, TargetEnd end) {
+  if (idx >= pub->slots.size()) return false;
+  TargetSlot& slot = pub->slots[idx];
+  if (slot.end != TargetEnd::none) return false;
+  slot.end = end;
+  const auto& sub = pub->target_subs[idx];
+  switch (end) {
+    case TargetEnd::delivered:
+      if (pub->topic) ++pub->topic->delivered;
+      break;
+    case TargetEnd::retired:
+      ++pub->retired;
+      break;
+    case TargetEnd::failed:
+      if (pub->topic) ++pub->topic->failed;
+      ++sub->failed;
+      break;
+    case TargetEnd::revoked:
+      if (pub->topic) ++pub->topic->revoked;
+      ++sub->revoked;
+      ++pub->revoked;
+      break;
+    case TargetEnd::none:
+      return false;  // unreachable
+  }
   target_finished(pub);
+  return true;
+}
+
+// ── Revocation ───────────────────────────────────────────────────────────
+//
+// Revocation is a decision of the publisher, taken while the frame is in
+// flight. A target is in exactly one of three states, and each is settled
+// exactly once:
+//
+//   not started (slot not active, frame still queued behind its trigger/chain)
+//     -> settled revoked right here; the unit is cancelled so it never delivers
+//        and never keeps its chain tail.
+//   running (the callback is on the stack of a delivery task)
+//     -> the registration's cleanup hook runs synchronously (payload + meta,
+//        the same pair the callback received) and then the unit is cancelled:
+//        weave injects CancelledError at the callback's next blocking point, and
+//        the unit's own catch settles the target (revoked, or failed when the
+//        hook threw).
+//   settled
+//     -> untouched: a settled target never changes state again.
+//
+// A frame that is already done or already revoked returns false: revocation is
+// idempotent, and "accepted" means "this call changed the frame's state".
+bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
+  if (!pub || pub->done_flag || pub->revoke_requested) return false;
+  pub->revoke_requested = true;
+  trace_dispatch()->debug("pub {} on '{}': revoke accepted ({} target(s), {} finished)", pub->id,
+                          pub->topic_view, pub->target_count, pub->finished);
+
+  // 1. Cleanup hooks, synchronously, before any cancellation: the hook is the
+  //    only way a running callback's resources are released at a well-defined
+  //    point (a cancelled callback cannot be relied on to run its own cleanup).
+  //    Hooks run in the revoking process, so they must not block.
+  const std::shared_ptr<const Envelope> env = pub->env;
+  for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
+    const TargetSlot& slot = pub->slots[idx];
+    if (slot.end != TargetEnd::none || !slot.active) continue;
+    const auto& sub = pub->target_subs[idx];
+    try {
+      if (sub->on_revoke && env) {
+        sub->on_revoke(env->payload.get(), env->meta);
+      } else if (sub->kind == SubKind::external && sub->revocable && env) {
+        backend::revoke(sub->handle, env->meta.topic_name, env->meta.type_tag, env->meta.topic_seq,
+                        env->meta.time_fs, env->meta.corr_id, envelope_bytes(*env));
+      }
+    } catch (const std::exception&) {
+      pub->slots[idx].cleanup_failed = true;
+      record_failure(pub, failure_of(describe(sub), std::current_exception()));
+      trace_dispatch()->debug("pub {}: cleanup hook of {} threw; the target settles as failed",
+                              pub->id, describe(sub));
+    } catch (...) {
+      pub->slots[idx].cleanup_failed = true;
+      record_failure(pub, failure_of(describe(sub), unknown_exc()));
+    }
+  }
+
+  // 2. Cancel the delivery units before their targets are settled: a cancelled
+  //    unit must not deliver, and a pending unit still holding a chain tail must
+  //    reach a terminal state or the chain stalls forever. The list is copied
+  //    because a cancellation can re-enter this frame's state machine.
+  const std::vector<weave::Task> units = pub->units;
+  for (const weave::Task& unit : units) {
+    if (unit.valid() && !unit.done()) unit.cancel("publication revoked");
+  }
+
+  // 3. Settle every target that has not started. Targets that were running are
+  //    settled by their unit's own catch when the cancellation reaches them.
+  for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
+    if (pub->slots[idx].end == TargetEnd::none && !pub->slots[idx].active)
+      settle_target(pub, idx, backfill_end(pub, idx));
+  }
+
+  // 4. publish_now(defer) hands its blocking targets to a background chain
+  //    frame; the handle the caller holds covers both halves, so revocation has
+  //    to reach both.
+  const auto deferred = pub->deferred_pub;
+  if (deferred) revoke_pub(deferred);
+
+  if (pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
+  return true;
+}
+
+// Batch revocation over the active set. The snapshot is taken first: cleanup
+// hooks may publish or revoke, and mutating `active_pubs` while iterating it
+// would be a use-after-free. `all` is the only caller-provided switch; a
+// pattern goes through the same validation as a subscription pattern, so a
+// malformed pattern throws before any frame is touched.
+std::size_t Broker::revoke_matching(std::string_view pattern, bool all) {
+  if (!all) check_pattern(pattern);
+  std::vector<std::shared_ptr<PubState>> snapshot;
+  snapshot.reserve(active_pubs.size());
+  for (const auto& [id, pub] : active_pubs) {
+    if (all || match(pattern, pub->topic_view)) snapshot.push_back(pub);
+  }
+  std::size_t revoked = 0;
+  for (const auto& pub : snapshot) {
+    if (revoke_pub(pub)) ++revoked;
+  }
+  trace_dispatch()->debug("revoke {}: {} of {} active publication(s) newly revoked",
+                          all ? std::string_view("<all>") : pattern, revoked, snapshot.size());
+  return revoked;
+}
+
+void Broker::track_active(const std::shared_ptr<PubState>& pub) {
+  if (!pub->done_flag) active_pubs[pub->id] = pub;
 }
 
 void Broker::wait_trigger(const Trigger& trig) {
@@ -187,6 +357,10 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
 
   Topic& frame_topic = topic_for(topic);
   pub->topic_view = frame_topic.name_view;
+  pub->topic = &frame_topic;
+  pub->env = std::move(env);
+  pub->target_subs = std::move(targets);
+  pub->slots.resize(pub->target_subs.size());
   // `mine` — the chain-tail link this frame must release — is always created
   // here and never re-read from the topic later (invariant 5). Its task handle is
   // filled in as soon as the unit exists (below), because that handle is the
@@ -206,15 +380,20 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
     if (prev) pub->blocked_by.push_back(prev);
   }
   trace_dispatch()->debug("pub {} on '{}': serial delivery, {} target(s){}", pub->id, topic,
-                          targets.size(), queued ? "" : " (deferred trigger)");
+                          pub->target_subs.size(), queued ? "" : " (deferred trigger)");
   Topic* const topic_state = &frame_topic;
   mine->task = weave::create_task(
       std::string("shuttle-serial-") + std::string(topic),
-      [this, pub, env, queued, trig = std::move(trig), targets = std::move(targets), prev, mine,
-       topic_state]() mutable {
-        std::optional<Publication::Failure> failure;
+      [this, pub, queued, trig = std::move(trig), prev, mine, topic_state]() mutable {
         Topic& t = *topic_state;
+        // Keep the frame alive for the length of this unit: completion releases
+        // PubState::env, and a settlement can complete the frame mid-loop.
+        const std::shared_ptr<const Envelope> env = pub->env;
         std::size_t idx = 0;
+        // Unit-level outcome (trigger failure / plain cancellation). Per-target
+        // failures are recorded where they happen, before their settlement, so
+        // a settlement that completes the frame still sees them.
+        std::optional<Publication::Failure> unit_failure;
         try {
           wait_trigger(trig);
           if (!queued) {
@@ -226,46 +405,62 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
           }
           await_chain(prev);
           trace_dispatch()->trace("pub {}: serial unit starts delivery ({} target(s))", pub->id,
-                                  targets.size());
-          for (; idx < targets.size(); ++idx) {
-            const auto& sub = targets[idx];
+                                  pub->slots.size());
+          for (; idx < pub->slots.size(); ++idx) {
+            // Revoked while this frame was queued: the target already reached
+            // its terminal state, so the unit neither invokes nor settles it.
+            if (pub->slots[idx].end != TargetEnd::none) continue;
+            const auto& sub = pub->target_subs[idx];
+            pub->slots[idx].active = true;
+            Delivery result = Delivery::delivered;
             try {
-              if (deliver(sub, *env, t) == Delivery::delivered)
-                ++t.delivered;
-              else
-                ++pub->retired;
+              result = deliver(sub, *env, t);
             } catch (const weave::CancelledError&) {
-              throw;  // handled by the outer scope as a unit-level failure
+              leave_target(pub, idx);
+              throw;  // settled by the backfill below, as revoked or failed
             } catch (const std::exception&) {
-              count_failed(t, sub);
-              if (!failure) failure = failure_of(describe(sub), std::current_exception());
+              leave_target(pub, idx);
+              record_failure(pub, failure_of(describe(sub), std::current_exception()));
+              settle_target(pub, idx, TargetEnd::failed);
+              continue;
             } catch (...) {
-              count_failed(t, sub);
-              if (!failure) failure = failure_of(describe(sub), unknown_exc());
+              leave_target(pub, idx);
+              record_failure(pub, failure_of(describe(sub), unknown_exc()));
+              settle_target(pub, idx, TargetEnd::failed);
+              continue;
             }
-            target_finished(pub);
+            leave_target(pub, idx);
+            settle_target(pub, idx, end_of(result));
           }
         } catch (const weave::CancelledError&) {
-          failure = failure_of("<delivery>", cancelled_exc());
+          // Nothing but revocation holds a delivery unit's handle, so a plain
+          // cancellation still counts as a failure; a revoked frame records no
+          // Failure (revocation is a decision, not an error).
+          if (!pub->revoke_requested) unit_failure = failure_of("<delivery>", cancelled_exc());
         } catch (const std::exception&) {
-          failure = failure_of("<trigger>", std::current_exception());
+          unit_failure = failure_of("<trigger>", std::current_exception());
         } catch (...) {
-          failure = failure_of("<trigger>", unknown_exc());
+          unit_failure = failure_of("<trigger>", unknown_exc());
         }
-        // On trigger failure, cancellation, or unit-level failure, the
-        // untried targets must also reach a terminal (failed) state.
-        for (; idx < targets.size(); ++idx) {
-          ++t.failed;
-          ++targets[idx]->failed;
-          target_finished(pub);
+        record_failure(pub, unit_failure);
+        // Backfill: every target the unit never attempted reaches a terminal
+        // state — revoked for a revoked frame, failed otherwise. Bounded by the
+        // live slot vector: a settlement above may already have completed the
+        // frame and released it.
+        for (; idx < pub->slots.size(); ++idx) {
+          if (pub->slots[idx].end != TargetEnd::none) continue;
+          settle_target(pub, idx, backfill_end(pub, idx));
         }
         // Release the next frame regardless of outcome, to prevent chain stall
         // (harmless when a deferred frame never installed it). The release is this
         // task's terminal state, so nothing has to be cleared first: a waiter that
         // arrives after completion awaits an already-terminal task.
-        record_failure(pub, failure);
         if (pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
       });
+  // The unit handle is what revocation cancels: `mine->task` releases the chain,
+  // `units` is the target of Task::cancel. One serial frame has exactly one unit.
+  pub->units.push_back(mine->task);
+  track_active(pub);
   return pub;
 }
 
@@ -285,6 +480,10 @@ std::shared_ptr<PubState> Broker::start_concurrent(
   }
   Topic& frame_topic = topic_for(topic);
   pub->topic_view = frame_topic.name_view;
+  pub->topic = &frame_topic;
+  pub->env = std::move(env);
+  pub->target_subs = std::move(targets);
+  pub->slots.resize(pub->target_subs.size());
   Topic* const topic_state = &frame_topic;
   // Chains are per (topic, subscriber): two frames in flight for the same
   // subscriber are serialized, and different subscribers still run in parallel
@@ -297,8 +496,9 @@ std::shared_ptr<PubState> Broker::start_concurrent(
   // trigger hold the tail and stall that subscriber's later frames).
   const bool queued = trig.immediate();
   trace_dispatch()->debug("pub {} on '{}': concurrent delivery, {} target(s){}", pub->id, topic,
-                          targets.size(), queued ? "" : " (deferred trigger)");
-  for (const auto& sub : targets) {
+                          pub->target_subs.size(), queued ? "" : " (deferred trigger)");
+  for (std::size_t idx = 0; idx < pub->target_subs.size(); ++idx) {
+    const auto& sub = pub->target_subs[idx];
     const int key = sub->id;
     const auto mine = std::make_shared<ChainLink>();
     ChainLinkPtr prev;
@@ -306,11 +506,11 @@ std::shared_ptr<PubState> Broker::start_concurrent(
       prev = chain_join(frame_topic, key, mine);
       if (prev) pub->blocked_by.push_back(prev);
     }
-    mine->task = weave::create_task(
+    auto unit = weave::create_task(
         std::string("shuttle-concurrent-") + std::string(topic),
-        [this, pub, env, trig, sub, topic_state, mine, prev, queued]() mutable {
-          std::optional<Publication::Failure> failure;
+        [this, pub, trig, sub, idx, topic_state, mine, prev, queued]() mutable {
           Topic& t = *topic_state;
+          const std::shared_ptr<const Envelope> env = pub->env;
           try {
             wait_trigger(trig);
             if (!queued && !sub->removed) {
@@ -322,27 +522,39 @@ std::shared_ptr<PubState> Broker::start_concurrent(
               if (prev) pub->blocked_by.push_back(prev);
             }
             await_chain(prev);
+            // Revoked while this unit waited: the target already reached its
+            // terminal state. Nothing to deliver and nothing to settle.
+            if (idx >= pub->slots.size() || pub->slots[idx].end != TargetEnd::none) return;
+            pub->slots[idx].active = true;
             trace_dispatch()->trace("pub {}: concurrent unit starts for sub #{}", pub->id, sub->id);
-            if (deliver(sub, *env, t) == Delivery::delivered)
-              ++t.delivered;
-            else
-              ++pub->retired;
+            const Delivery result = deliver(sub, *env, t);
+            leave_target(pub, idx);
+            settle_target(pub, idx, end_of(result));
           } catch (const weave::CancelledError&) {
-            count_failed(t, sub);
-            failure = failure_of(describe(sub), cancelled_exc());
+            leave_target(pub, idx);
+            if (!pub->revoke_requested) {
+              record_failure(pub, failure_of(describe(sub), cancelled_exc()));
+              settle_target(pub, idx, TargetEnd::failed);
+            } else {
+              settle_target(pub, idx, backfill_end(pub, idx));
+            }
           } catch (const std::exception&) {
-            count_failed(t, sub);
-            failure = failure_of(describe(sub), std::current_exception());
+            leave_target(pub, idx);
+            record_failure(pub, failure_of(describe(sub), std::current_exception()));
+            settle_target(pub, idx, TargetEnd::failed);
           } catch (...) {
-            count_failed(t, sub);
-            failure = failure_of(describe(sub), unknown_exc());
+            leave_target(pub, idx);
+            record_failure(pub, failure_of(describe(sub), unknown_exc()));
+            settle_target(pub, idx, TargetEnd::failed);
           }
           // Release the next frame of this chain regardless of outcome; a link
           // that was never installed is harmless. This task's terminal state is
           // the release itself, so there is no stale id to clear first.
-          unit_finished(pub, failure);
         });
+    mine->task = unit;
+    pub->units.push_back(unit);
   }
+  track_active(pub);
   return pub;
 }
 
@@ -398,6 +610,8 @@ std::shared_ptr<PubState> dispatch_now(Broker& b, std::shared_ptr<const Envelope
   auto pub = std::make_shared<PubState>();
   pub->id = b.next_pub_id++;
   pub->topic_view = t.name_view;
+  pub->topic = &t;
+  pub->env = env;
   const bool defer = (policy == NowPolicy::defer) && blocking_count != 0;
   pub->target_count = nb_count + (defer ? blocking_count : 0);
   pub->deferred = defer ? blocking_count : 0;
@@ -406,31 +620,43 @@ std::shared_ptr<PubState> dispatch_now(Broker& b, std::shared_ptr<const Envelope
                           pub->id, topic, nb_count, blocking_count, defer ? "deferred" : "skipped",
                           env->meta.corr_id);
 
+  // The synchronous section is a target list like any other: the frame is
+  // revocable from inside its own callbacks (publish_now runs on the
+  // publisher's stack, so a callback can revoke the very frame it is part of),
+  // and a revoked frame must not run the callbacks after the one that revoked
+  // it. Registered before the loop for that reason.
+  pub->target_subs.assign(matched.begin(), nb_end);
+  pub->slots.resize(pub->target_subs.size());
+  b.track_active(pub);
   // A single callback failure does not interrupt the remaining targets; the
   // first exception is rethrown to the publisher only after the defer chain
   // has started.
   std::exception_ptr first_exc;
-  for (auto it = matched.begin(); it != nb_end; ++it) {
-    const auto& sub = *it;
+  for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
+    // Revoked by a callback earlier in this loop: already settled, never run.
+    if (pub->slots[idx].end != TargetEnd::none) continue;
+    const auto& sub = pub->target_subs[idx];
+    pub->slots[idx].active = true;
     try {
-      if (b.deliver(sub, *env, t) == Delivery::delivered)
-        ++t.delivered;
-      else
-        ++pub->retired;
+      const Delivery result = b.deliver(sub, *env, t);
+      leave_target(pub, idx);
+      b.settle_target(pub, idx, end_of(result));
     } catch (const weave::CancelledError&) {
-      Broker::count_failed(t, sub);
+      leave_target(pub, idx);
       b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::cancelled_exc()));
+      b.settle_target(pub, idx, backfill_end(pub, idx));
       if (!first_exc) first_exc = pub->failures.back().error;
     } catch (const std::exception&) {
-      Broker::count_failed(t, sub);
+      leave_target(pub, idx);
       b.record_failure(pub, Broker::failure_of(Broker::describe(sub), std::current_exception()));
+      b.settle_target(pub, idx, TargetEnd::failed);
       if (!first_exc) first_exc = pub->failures.back().error;
     } catch (...) {
-      Broker::count_failed(t, sub);
+      leave_target(pub, idx);
       b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::unknown_exc()));
+      b.settle_target(pub, idx, TargetEnd::failed);
       if (!first_exc) first_exc = pub->failures.back().error;
     }
-    b.target_finished(pub);
   }
   if (policy == NowPolicy::skip) {
     t.skipped += blocking_count;
@@ -448,11 +674,13 @@ std::shared_ptr<PubState> dispatch_now(Broker& b, std::shared_ptr<const Envelope
   auto deferred_targets = std::vector<std::shared_ptr<Subscriber>>(
       std::make_move_iterator(nb_end), std::make_move_iterator(matched.end()));
   auto chain = b.start_serial(topic, std::move(env), Trigger{}, deferred_targets);
+  pub->deferred_pub = chain;  // revoking this handle reaches the deferred half
   const std::size_t n = chain->target_count;
   chain->on_complete.push_back([pub, chain, n]() {
     for (const auto& failure : chain->failures) pub->failures.push_back(failure);
     if (pub->first_error.empty()) pub->first_error = chain->first_error;
     pub->retired += chain->retired;
+    pub->revoked += chain->revoked;
     pub->finished += n;
     if (!pub->done_flag) Broker::get().pub_complete(pub);
   });

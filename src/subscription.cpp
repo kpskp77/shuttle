@@ -42,6 +42,18 @@ Subscription sub_typed(std::string pattern, const TypeOps* ops, ErasedCallback c
   return Subscription(std::move(impl));
 }
 
+Subscription sub_typed_revocable(std::string pattern, const TypeOps* ops, ErasedCallback cb,
+                                 ErasedCallback on_revoke, Capability cap, SubOptions opts) {
+  (void)opts;
+  Broker& b = Broker::get();
+  if (ops && !Broker::has_wildcard(pattern)) topic_declare(pattern, ops);
+  const auto sub = b.register_sub(std::move(pattern), SubKind::typed, cap, ops ? ops->tag : "", ops,
+                                  std::move(cb), {}, 0, std::move(on_revoke), /*revocable=*/true);
+  auto impl = std::make_shared<Subscription::Impl>();
+  impl->sub = sub;
+  return Subscription(std::move(impl));
+}
+
 Subscription sub_raw(std::string pattern, ByteCallback cb, Capability cap, SubOptions opts) {
   (void)opts;
   Broker& b = Broker::get();
@@ -71,6 +83,9 @@ Capability Subscription::capability() const {
 }
 std::uint64_t Subscription::received() const {
   return impl_->sub->received;
+}
+std::uint64_t Subscription::revoked() const {
+  return impl_->sub->revoked;
 }
 std::uint64_t Subscription::dropped() const {
   return impl_->sub->dropped();

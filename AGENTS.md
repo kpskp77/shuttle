@@ -44,12 +44,37 @@ no locks, no atomics, no threads anywhere in the broker.
   (`Subscriber::removed`, checked in `deliver` before the kind dispatch) and SV (registry
   `retired_[id]` → `shuttle_c_sub_retired` → `take_retired_delivery()`). It counts into `dropped`,
   never into `delivered`, and produces no `Failure`. No backend-specific terminal states.
+- Revocation is a second terminal-state source for an in-flight frame, not a delivery path:
+  `settle_target(pub, idx, end)` is the only producer, a target settles at most once, and
+  `finished = delivered + retired + failed + revoked` / `dropped = retired + skipped + failed +
+  revoked` hold at topic and subscriber level.
+- `Publication::revoke()` is nonblocking and idempotent (false when already terminal or already
+  revoking); a pending or queued target settles `revoked` at once, a running one gets the cleanup
+  hook and then `Task::cancel` on its delivery unit, never "let the active callback finish". A
+  `serial` frame has one unit, so targets behind the active one settle `revoked` through the
+  backfill path. Completion still goes through `target_finished` / `pub_complete`.
+- `revoke_topic(pattern)` matches the concrete `Meta::topic_name` of the in-flight snapshot
+  (`Broker::active_pubs`, erased in `pub_complete`), never future publishes, retained values,
+  topic sequences or topic lifetimes; the snapshot is copied before revoking. Both bulk forms return
+  the count they newly moved into revoking (0 on a repeat call) and never wait.
+- The cleanup hook is a property of the registration (`subscribe_revocable` /
+  `shuttle_subscribe_revocable`), blocking entries only, invoked only for targets `active` at
+  revocation time, synchronously in the revoking process and before the cancel; it receives the
+  frame payload, must not block, must be idempotent, and its failure is a `Failure` on the frame
+  without stopping the revocation.
+- SV revocation is cooperative: the sink polls the hook's flag at its own waits and declares
+  `shuttle_delivery_revoked()` (`→ note_revoked_delivery()` → `take_revoked_delivery()` in
+  `deliver`); a callback that never declares it runs to completion and counts `delivered`.
+  `shuttle_revocable_sink` is a separate interface class — `shuttle_sink` gains no `revoke`.
+- `publish_now`'s synchronous segment is not revocable; the handle forwards revocation to
+  `PubState::deferred_pub` and merges its counts back on completion. `Requester::call()` is never
+  cancelled implicitly: the caller composes `publication().revoke()` with `call.cancel()`.
 - Target set = name ∩ type, fixed at snapshot (`match_subs`). Type-disjoint subscribers are not
   targets: no `target_count`, no delivery unit, no `dropped`. Typed subscribers never receive
   `raw_ops` frames (`deliver` throws `PublishError`).
 - `finished` advances only in `Broker::target_finished()`; every terminal path goes through it,
-  including unit-level failure backfill of unattempted targets. Zero-target publishes complete
-  immediately (`publish_serial` short-circuits).
+  including the backfill of unattempted targets (unit-level failure, revocation). Zero-target
+  publishes complete immediately (`publish_serial` short-circuits).
 - Wildcards appear in subscription patterns only. Validate names/patterns in `check_topic_name` /
   `check_pattern` before building any state; `now_preflight` validates before the policy decision.
   Read-only queries do not validate.
@@ -95,7 +120,7 @@ no locks, no atomics, no threads anywhere in the broker.
 - `add_headerfiles` in `xmake.lua` stays `include/(shuttle/**.hpp)` — a narrower glob silently
   drops `detail/abi.hpp` from installed packages.
 - Backend selection is the `src/backend/<backend>/` directory enumeration in `xmake.lua` only: no
-  `SHUTTLE_BACKEND_*` macros, no cross-backend includes. A new backend implements the 5 entries of
+  `SHUTTLE_BACKEND_*` macros, no cross-backend includes. A new backend implements the 7 entries of
   `src/backend/backend.hpp` and changes nothing else in the broker.
 
 ## Build and verify (mandatory after changes)
@@ -130,8 +155,8 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 | New public API surface | `include/shuttle/<name>.hpp` + umbrella include from `shuttle.hpp` |
 | New broker state or publish scheduling | `src/broker/` + a chapter in `docs/architecture.md` |
 | New internal data model | `src/broker/model.hpp` only (backend-independent) |
-| New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle_pkg.sv` + the tables in `docs/backends.md` |
-| New backend | `src/backend/<name>/` implementing the 5 entries of `backend.hpp` + the `add_files` line in `xmake.lua` + a chapter in `docs/backends.md` |
+| New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle_dpi.svh` + the tables in `docs/backends.md` (+ `_zh`) |
+| New backend | `src/backend/<name>/` implementing the 7 entries of `backend.hpp` + the `add_files` line in `xmake.lua` + a chapter in `docs/backends.md` |
 | New SV-only API (no DPI) | `sv/shuttle_<name>.svh` + an `` `include `` line in `sv/shuttle_pkg.sv` + the API list in `docs/backends.md` |
 | New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) + a row in `examples/README.md` |
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |

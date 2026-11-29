@@ -57,12 +57,42 @@ class shuttle_publication;
   function int retired();
     return valid() ? shuttle_c_pub_stat(pub_id_, 4) : 0;
   endfunction
+  // Subscribers the publisher revoked before they started (counted in finished)
+  function int revoked();
+    return valid() ? shuttle_c_pub_stat(pub_id_, 5) : 0;
+  endfunction
+  // ── Revocation ──
+  // Revoke this frame: targets not started are dropped, running callbacks get
+  // their cleanup hook and are cancelled. 1 = this call revoked the frame,
+  // 0 = already done or already revoked (idempotent per frame).
+  function bit revoke();
+    if (!valid()) return 0;
+    return shuttle_c_pub_revoke(pub_id_) == 1;
+  endfunction
+  // Whether revocation was ever accepted for this frame (stays 1 after completion)
+  function bit revoke_requested();
+    return valid() && shuttle_c_pub_revoking(pub_id_) != 0;
+  endfunction
   // Error message of the first failed subscriber (empty = no failure)
   function string first_error();
     if (!valid()) return "";
     return shuttle_c_pub_error(pub_id_);
   endfunction
 endclass
+
+// ── Batch revocation (corresponds to shuttle::revoke_topic / revoke_all) ──
+// Revoke every in-flight publication whose topic name matches `pattern` (NATS
+// wildcards) / every in-flight publication; returns how many frames this call
+// newly revoked. Active set only: future frames, retained values and topic
+// sequence numbers are untouched, and neither call waits for the cancelled
+// deliveries to unwind.
+function automatic int shuttle_revoke_topic(string pattern);
+  return shuttle_c_revoke_topic(pattern);
+endfunction
+
+function automatic int shuttle_revoke_all();
+  return shuttle_c_revoke_all();
+endfunction
 
 // ── Deferred trigger (corresponds to shuttle::Trigger) ─────────────────
 // Snapshot semantics match C++: the subscriber set and the message copy are

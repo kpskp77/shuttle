@@ -23,6 +23,8 @@ void shuttle_sv_dispatch(int sv_sid, const char* topic_name, const char* type_ta
                          long long topic_seq, long long time_fs, unsigned int corr_id);
 void shuttle_sv_dispatch_nb(int sv_sid, const char* topic_name, const char* type_tag,
                             long long topic_seq, long long time_fs, unsigned int corr_id);
+void shuttle_sv_revoke(int sv_sid, const char* topic_name, const char* type_tag,
+                       long long topic_seq, long long time_fs, unsigned int corr_id);
 }
 
 namespace shuttle::detail {
@@ -34,6 +36,9 @@ namespace {
 // dispatch (see shuttle_c_sub_retired in dpi.cpp). The single-active-process
 // guarantee makes atomics unnecessary.
 bool g_retired_hit = false;
+// Whether the SV sink reported "I stopped because the frame was revoked"
+// during this dispatch (see shuttle_c_delivery_revoked in dpi.cpp).
+bool g_revoked_hit = false;
 
 }  // namespace
 
@@ -47,6 +52,7 @@ void dispatch(int handle, std::string_view topic_name, std::string_view type_tag
   SvScopeGuard scope;
   FrameContext ctx(payload);
   g_retired_hit = false;
+  g_revoked_hit = false;
   // The export table takes NUL-terminated C strings, and a Meta view is not
   // guaranteed to be one: materialize here (on the SV-delivery path only).
   const std::string topic{topic_name};
@@ -61,11 +67,25 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
   SvScopeGuard scope;
   FrameContext ctx(payload);
   g_retired_hit = false;
+  g_revoked_hit = false;
   // Same materialization as dispatch(): the view may not be NUL-terminated.
   const std::string topic{topic_name};
   const std::string tag{type_tag};
   shuttle_sv_dispatch_nb(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
                          static_cast<long long>(time_fs), corr_id);
+}
+
+void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
+            std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+            const std::vector<std::byte>& payload) {
+  SvScopeGuard scope;
+  // Same frame channel as dispatch: the SV export pulls the payload inside its
+  // own body, so no byte array crosses the DPI argument list.
+  FrameContext ctx(payload);
+  const std::string topic{topic_name};
+  const std::string tag{type_tag};
+  shuttle_sv_revoke(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
+                    static_cast<long long>(time_fs), corr_id);
 }
 
 void note_retired_delivery() {
@@ -75,6 +95,16 @@ void note_retired_delivery() {
 bool take_retired_delivery() {
   const bool hit = g_retired_hit;
   g_retired_hit = false;
+  return hit;
+}
+
+void note_revoked_delivery() {
+  g_revoked_hit = true;
+}
+
+bool take_revoked_delivery() {
+  const bool hit = g_revoked_hit;
+  g_revoked_hit = false;
   return hit;
 }
 

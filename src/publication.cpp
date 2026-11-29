@@ -18,17 +18,18 @@
 #include <exception>
 #include <memory>
 #include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/trace.hpp>
 #include <shuttle/exception.hpp>
 #include <shuttle/publication.hpp>
 #include <shuttle/trigger.hpp>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <weave/time.hpp>
 
 #include "broker/broker.hpp"
-#include <shuttle/detail/trace.hpp>
 
 namespace shuttle::detail {
 
@@ -144,10 +145,30 @@ std::size_t Publication::deferred() const {
 std::size_t Publication::retired() const {
   return valid() ? impl_->pub->retired : 0;
 }
+std::size_t Publication::revoked() const {
+  return valid() ? impl_->pub->revoked : 0;
+}
+
+bool Publication::revoke() {
+  if (!valid()) return false;
+  return detail::Broker::get().revoke_pub(impl_->pub);
+}
+
+bool Publication::revoke_requested() const {
+  return valid() && impl_->pub->revoke_requested;
+}
 
 std::vector<Publication::Failure> Publication::failures() const {
   if (!valid()) return {};
   return impl_->pub->failures;
+}
+
+std::size_t revoke_topic(std::string_view pattern) {
+  return detail::Broker::get().revoke_matching(pattern, /*all=*/false);
+}
+
+std::size_t revoke_all() {
+  return detail::Broker::get().revoke_matching({}, /*all=*/true);
 }
 
 }  // namespace shuttle

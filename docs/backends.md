@@ -84,7 +84,7 @@ consists of four pieces with strictly separated concerns:
 | --- | --- |
 | `src/backend/svdpi/dpi.cpp` | The DPI-C surface: `shuttle_c_*` imports (called by the simulator) and the SV export prototypes. Only DPI type translation and error reporting; no broker state. |
 | `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
-| `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `dispatch` / `dispatch_nb` / `note_retired_delivery` / `take_retired_delivery` plus the frame-pull channel. |
+| `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `note_revoked_delivery` / `take_revoked_delivery` plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
 | `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
 
@@ -137,9 +137,15 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_publish_concurrent` | function | same as `_serial` | Background publish, one task per subscriber; returns `pub_id` or 0. |
 | `shuttle_c_wait_pub` | task | `(int pub_id, longint timeout_fs, output int status)` | Blocks the calling SV process until the publication completes, the deadline passes, or the wait fails; `status` is a `SHUTTLE_WAIT_*` code. `timeout_fs <= 0` means wait forever. |
 | `shuttle_c_pub_done` | function | `(int pub_id) → int` | Nonzero when the publication has reached a terminal state. |
-| `shuttle_c_pub_stat` | function | `(int pub_id, int kind) → int` | Publication counter query; `kind` 0–4 = target / finished / skipped-by-policy / deferred / retired; unknown `pub_id` returns −1. |
+| `shuttle_c_pub_stat` | function | `(int pub_id, int kind) → int` | Publication counter query; `kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked; unknown `pub_id` returns −1. |
+| `shuttle_c_pub_revoke` | function | `(int pub_id) → int` | Requests revocation of this publication: 1 = accepted, 0 = already terminal or already revoking, −1 = unknown `pub_id`. Nonblocking: it runs the cleanup hooks, cancels the running delivery, settles the targets that will never start, and returns; completion still needs `shuttle_c_wait_pub` / `done()`. |
+| `shuttle_c_pub_revoking` | function | `(int pub_id) → int` | Nonzero when a revocation was accepted for this publication (latched, independent of the outcome counters). |
+| `shuttle_c_revoke_topic` | function | `(string pattern) → int` | Revokes every in-flight publication whose concrete `topic_name` matches the NATS pattern; returns how many this call moved into revoking (0 for a second call). |
+| `shuttle_c_revoke_all` | function | `() → int` | Same for every in-flight publication. |
+| `shuttle_c_subscribe_revocable` | function | `(string topic, string type_tag, int sv_sid) → int` | Registers an external blocking subscriber whose sink also implements `shuttle_revocable_sink`; the blocking capability is implied (a nonblocking callback runs on the publisher's stack and has no delivery task to cancel). Returns 0 on success. |
 | `shuttle_c_pub_error` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
 | `shuttle_c_sub_retired` | function | `(int sv_sid)` | Called back by the SV registry when a dispatch finds its target already unsubscribed; lets C++ record that delivery as retired instead of delivered. |
+| `shuttle_c_delivery_revoked` | function | `()` | Called back by the SV side when a callback stopped itself because its frame was revoked; lets C++ record that delivery as revoked instead of delivered. One-shot, consumed by the dispatch that is returning. |
 | `shuttle_c_subscribe` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success. |
 | `shuttle_c_unsubscribe` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
 | `shuttle_c_set_retained` | function | `(string topic, bit retained)` | Enables/disables the retained latch on a topic. |
@@ -155,6 +161,7 @@ Exports — provided by `shuttle_pkg.sv`, called back by the C++ broker
 | --- | --- | --- | --- |
 | `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint time_fs, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry` to the subscriber's `shuttle_sink::invoke`. |
 | `shuttle_sv_dispatch_nb` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, lands in `shuttle_sink_nb::invoke_nb`. |
+| `shuttle_sv_revoke` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_revocable_sink::revoke` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
 logs and SV `$display` can align on `(topic_name, topic_seq)` directly.
@@ -173,7 +180,7 @@ so the two sides cannot drift.
 | Wait status (`status` of `shuttle_c_wait_pub`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error). |
 | Mailbox overflow | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`, `SHUTTLE_OVERFLOW_DROP_NEWEST = 1` (no `block`/`reject` on the SV side). |
 | Publication lifecycle (`pub_state`) | 0 = running, 1 = done, 2 = done with failures; −1 = unknown `pub_id` (`kUnknownPub`). |
-| Publication counters (`shuttle_c_pub_stat`) | 0 = target, 1 = finished, 2 = skipped-by-policy, 3 = deferred, 4 = retired. |
+| Publication counters (`shuttle_c_pub_stat`) | 0 = target, 1 = finished, 2 = skipped-by-policy, 3 = deferred, 4 = retired, 5 = revoked. |
 
 The frame meta (`shuttle::Meta` / `shuttle_meta`) has five fields in the same
 logical content on both sides: `topic_name`, `type_tag`, `topic_seq`,
@@ -276,6 +283,24 @@ integers:
   records the delivery as retired (a real terminal state) instead of a phantom
   delivered. An id that was never registered still logs an `error` line on
   `shuttle.sub`, preserving visibility of genuine defects.
+- Revocable registrations are a third, independent array: `shuttle_revocable_sink
+  extends shuttle_sink`, and `shuttle_subscribe_revocable` registers the object in
+  `sinks_` *and* `sinks_rev_`. Keeping it out of `shuttle_sink` is deliberate —
+  a cleanup hook is a property of the registration, not of every subscriber, and
+  adding a `revoke` method to `shuttle_sink` would force every existing sink to
+  implement a body it never needs. `shuttle_sv_revoke` routes by id to
+  `dispatch_revoke`, which is silent for an id whose subscriber already left
+  (nothing can be running) and an `error` for an id that was never registered
+  that way (a broker/registry mismatch).
+- Revocation cannot be pushed into an SV process the way it is into a C++
+  coroutine: the C++ broker is inside the export call, so it has no continuation
+  to resume and no blocking point to inject `CancelledError` at. The SV contract
+  is therefore cooperative, and both halves are visible in the API: the hook
+  (`revoke`) tells the callback *what* to stop for, the callback decides *when*
+  (at its own waits), and `shuttle_delivery_revoked()` tells C++ that it did. A
+  callback that never calls it keeps running to completion and is counted
+  `delivered` — which is honest: the frame did arrive, the sink merely ignored
+  the request.
 - An error-level log line on the SV side never propagates back to C++: an import that the SV
   code called successfully returns successfully. Interfaces that need a strict
   error channel must return it explicitly (which is why `shuttle_c_subscribe`
@@ -346,12 +371,13 @@ weave task context instead.
 `detail::backend` entries as a set of contract stubs:
 
 - `available()` returns `false`: the build has no external subscriber channel.
-- `dispatch` / `dispatch_nb` throw `std::logic_error` — unreachable in a
-  correct configuration, but every entry must have a definition (switching
+- `dispatch` / `dispatch_nb` / `revoke` throw `std::logic_error` — unreachable
+  in a correct configuration, but every entry must have a definition (switching
   backends is switching directories, not interfaces), and a throw fails fast
   where a missing definition would only fail at link time.
-- `note_retired_delivery()` is a no-op and `take_retired_delivery()` is
-  constantly `false`: no SV registry exists to report in-flight unsubscribes.
+- `note_retired_delivery()` and `note_revoked_delivery()` are no-ops, and the
+  matching `take_*` entries are constantly `false`: no SV registry exists to
+  report in-flight unsubscribes or revocations.
 - Simulation time never passes through the backend, and shuttle owns no clock:
   `Meta::time_fs` and all timeout arithmetic read `weave::now()` directly
   (under systemc, weave's own port reads `sc_time_stamp()`), so no backend can
@@ -380,17 +406,19 @@ at any moment, so no locking and no `thread_local` is needed. Chain ownership
 and the self-wait diagnosis built on top of it belong to the broker layer and
 live in architecture.md, not here.
 
-## Adding a backend means implementing five entries
+## Adding a backend means implementing seven entries
 
 A new backend is a new directory `src/backend/<name>/` whose `bridge.cpp`
-provides the five entries declared in `src/backend/backend.hpp`:
+provides the seven entries declared in `src/backend/backend.hpp`:
 
 | Entry | Contract |
 | --- | --- |
 | `available()` | Whether this build has an external (SV) subscriber channel. |
 | `dispatch(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | Blocking delivery of `serial`/`concurrent`, called in a weave task context; `handle` is the backend-side number the subscriber received at registration, passed through without interpretation; the meta fields are forwarded verbatim so `Meta` is identical in both languages. |
 | `dispatch_nb(...)` | Delivery for `publish_now`, called in the publisher's process context; must not block at all. |
+| `revoke(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | Runs the cleanup hook of a delivery that is in flight (revocation of an external subscriber). Called in the revoking process, never in the cancelled one; must not block or consume time. |
 | `note_retired_delivery()` / `take_retired_delivery()` | The unsubscribe feedback channel: the backend sets a flag when a dispatch finds its target already unsubscribed; the broker collects it after the call to record the delivery as retired. |
+| `note_revoked_delivery()` / `take_revoked_delivery()` | Its revocation twin: the backend sets it when a callback stopped itself because its frame was revoked, so the broker records the delivery as revoked instead of delivered. |
 
 Neither the broker nor the header changes when a backend is added — unless the
 new backend cannot provide delivery at all, in which case the contract itself

@@ -574,5 +574,230 @@ void shuttle_tests_publish() {
     expect(order == "12", "fire-and-forget publishing from a callback is not a deadlock");
   });
 
+  // case21: a frame still queued behind the topic chain is revoked without ever running its
+  // callback — the target is counted revoked, and a second revoke changes nothing
+  run_case(__func__, "case21", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.queued");
+    weave::Event gate;
+    std::vector<std::uint32_t> seen;
+    bool entered = false;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.rev.queued", [&](const PubMsg& m, const shuttle::Meta&) {
+          entered = true;
+          seen.push_back(m.v);
+          gate.wait();
+        });
+    auto first = pub.publish_serial(PubMsg{1});
+    auto second = pub.publish_serial(PubMsg{2});
+    while (!entered) weave::sleep(1_us);  // frame 1 is now inside its callback
+    expect(!second.done(), "the queued frame is not finished while frame 1 holds the chain");
+    expect(second.revoke(), "a queued frame can be revoked before it starts");
+    expect(second.done(), "a revoked queued frame is terminal immediately");
+    expect_eq(static_cast<long long>(second.revoked()), 1, "the target is counted revoked");
+    expect_eq(static_cast<long long>(second.finished()), 1, "revocation is a terminal state");
+    expect(second.failures().empty(), "revocation is not a failure");
+    expect(second.revoke_requested(), "the frame remembers the decision");
+    expect(!second.revoke(), "revocation is idempotent");
+    gate.set();
+    first.wait();
+    expect(seen.size() == 1 && seen[0] == 1, "the revoked frame's callback never ran");
+  });
+
+  // case22: revoking a finished frame is a no-op — nothing changes, nothing is recounted
+  run_case(__func__, "case22", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.done");
+    std::size_t hits = 0;
+    auto sub = shuttle::subscribe<PubMsg>("pub.rev.done",
+                                          [&](const PubMsg&, const shuttle::Meta&) { ++hits; });
+    auto h = pub.publish_serial(PubMsg{3});
+    h.wait();
+    expect(h.done(), "the frame completed");
+    expect(!h.revoke(), "a completed frame cannot be revoked");
+    expect(!h.revoke_requested(), "no revocation was recorded");
+    expect_eq(static_cast<long long>(h.revoked()), 0, "no target is counted revoked");
+    expect_eq(static_cast<long long>(hits), 1, "the delivered target stays delivered");
+    expect_eq(static_cast<long long>(h.finished()), 1, "finished is unchanged");
+  });
+
+  // case23: revoking a frame whose callback is already running — the cleanup hook runs
+  // synchronously with the payload the callback got, then the unit is cancelled at its blocking
+  // point, so the target ends revoked and no Failure is recorded
+  run_case(__func__, "case23", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.active");
+    weave::Event gate;
+    bool entered = false;
+    int cancelled = 0;
+    int completed = 0;
+    int hook_calls = 0;
+    std::uint32_t hook_v = 0;
+    std::string hook_topic;
+    auto sub = shuttle::subscribe_revocable<PubMsg>(
+        "pub.rev.active",
+        [&](const PubMsg&, const shuttle::Meta&) {
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;
+          }
+          ++completed;
+        },
+        [&](const PubMsg& m, const shuttle::Meta& meta) {
+          ++hook_calls;
+          hook_v = m.v;
+          hook_topic = std::string(meta.topic_name);
+        });
+    auto h = pub.publish_serial(PubMsg{7});
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "an in-flight frame can be revoked");
+    expect_eq(hook_calls, 1, "the cleanup hook runs synchronously inside revoke()");
+    expect_eq(static_cast<long long>(hook_v), 7, "the hook sees the payload the callback got");
+    expect(hook_topic == "pub.rev.active", "the hook sees the frame's metadata");
+    expect(h.revoke_requested(), "the frame remembers the decision");
+    h.wait();
+    expect_eq(cancelled, 1, "the callback saw the cancellation at its blocking point");
+    expect_eq(completed, 0, "the callback never finished");
+    expect_eq(static_cast<long long>(h.revoked()), 1, "the cancelled target is counted revoked");
+    expect(h.failures().empty(), "revocation leaves no Failure behind");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "the frame reached a terminal state");
+    expect(!h.revoke(), "a revoked frame cannot be revoked again");
+  });
+
+  // case24: a cleanup hook that throws is a failure, not a clean revocation — the target is
+  // settled failed, the cancellation of the unit still happens
+  run_case(__func__, "case24", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.hookfail");
+    weave::Event gate;
+    bool entered = false;
+    int cancelled = 0;
+    auto sub = shuttle::subscribe_revocable<PubMsg>(
+        "pub.rev.hookfail",
+        [&](const PubMsg&, const shuttle::Meta&) {
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;
+          }
+        },
+        [&](const PubMsg&, const shuttle::Meta&) { throw std::runtime_error("hook blew up"); });
+    auto h = pub.publish_serial(PubMsg{4});
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "the frame is revoked even though the hook throws");
+    h.wait();
+    expect_eq(cancelled, 1, "the unit is cancelled regardless of the hook");
+    expect_eq(static_cast<long long>(h.failures().size()), 1, "the hook failure is recorded");
+    expect(h.failures()[0].subscriber.rfind("cpp sub ", 0) == 0,
+           "the Failure names the subscriber handle");
+    expect_eq(static_cast<long long>(h.revoked()), 0,
+              "a half-released target is not a clean revocation");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "the frame still terminates");
+  });
+
+  // case25: revoke_topic matches the concrete topic of every in-flight frame — a second call
+  // returns 0, and frames outside the pattern are untouched
+  run_case(__func__, "case25", [] {
+    shuttle::Publisher<PubMsg> pub_a("pub.rev.batch.alpha");
+    shuttle::Publisher<PubMsg> pub_b("pub.rev.batch.beta");
+    shuttle::Publisher<PubMsg> pub_c("pub.rev.other");
+    weave::Event gate;
+    int entered = 0;
+    auto blocker = [&](const PubMsg&, const shuttle::Meta&) {
+      ++entered;
+      gate.wait();
+    };
+    auto sa = shuttle::subscribe<PubMsg>("pub.rev.batch.alpha", blocker);
+    auto sb = shuttle::subscribe<PubMsg>("pub.rev.batch.beta", blocker);
+    auto sc = shuttle::subscribe<PubMsg>("pub.rev.other", blocker);
+    auto ha = pub_a.publish_serial(PubMsg{1});
+    auto hb = pub_b.publish_serial(PubMsg{2});
+    auto hc = pub_c.publish_serial(PubMsg{3});
+    weave::sleep(1_us);
+    while (entered < 3) weave::sleep(1_us);
+    expect_eq(static_cast<long long>(shuttle::revoke_topic("pub.rev.batch.*")), 2,
+              "both matching in-flight frames are revoked");
+    expect_eq(static_cast<long long>(shuttle::revoke_topic("pub.rev.batch.*")), 0,
+              "an already revoked set revokes nothing new");
+    ha.wait();
+    hb.wait();
+    expect(ha.done() && hb.done(), "both revoked frames are terminal");
+    expect_eq(static_cast<long long>(ha.revoked()), 1, "alpha counts its target revoked");
+    expect_eq(static_cast<long long>(hb.revoked()), 1, "beta counts its target revoked");
+    gate.set();
+    hc.wait();
+    expect(hc.done(), "the frame outside the pattern delivered normally");
+    expect_eq(static_cast<long long>(hc.revoked()), 0,
+              "the frame outside the pattern was not revoked");
+  });
+
+  // case26: publish_now(defer) hands its blocking targets to a background chain frame; the handle
+  // covers both halves, so revoking it reaches the deferred half and merges the count back
+  run_case(__func__, "case26", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.defer");
+    weave::Event gate;
+    bool entered = false;
+    int cancelled = 0;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.rev.defer", [&](const PubMsg&, const shuttle::Meta&) {
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;
+          }
+        });
+    auto h = pub.publish_now(PubMsg{9});  // default policy: defer
+    expect_eq(static_cast<long long>(h.subscriber_count()), 1,
+              "the blocking target belongs to the frame");
+    expect_eq(static_cast<long long>(h.deferred()), 1, "its delivery is deferred");
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "a publish_now frame is revocable while its deferred half runs");
+    h.wait();
+    expect_eq(cancelled, 1, "the deferred delivery was cancelled");
+    expect_eq(static_cast<long long>(h.revoked()), 1,
+              "the deferred half's revoked count is merged back");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "the handle covers both halves");
+    expect(h.failures().empty(), "no Failure is recorded for a clean revocation");
+  });
+
+  // case27: revoking queued frames must not strand the topic chain — the revoked units reach a
+  // terminal state, release the tail, and a later frame is delivered normally
+  run_case(__func__, "case27", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.chain");
+    weave::Event gate;
+    bool entered = false;
+    std::vector<std::uint32_t> seen;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.rev.chain", [&](const PubMsg& m, const shuttle::Meta&) {
+          seen.push_back(m.v);
+          if (m.v == 1) {
+            entered = true;
+            gate.wait();
+          }
+        });
+    auto first = pub.publish_serial(PubMsg{1});
+    auto second = pub.publish_serial(PubMsg{2});
+    auto third = pub.publish_serial(PubMsg{3});
+    while (!entered) weave::sleep(1_us);
+    expect(second.revoke(), "frame 2 is revoked while queued");
+    expect(third.revoke(), "frame 3 is revoked while queued");
+    gate.set();
+    first.wait();
+    second.wait();
+    third.wait();
+    auto fourth = pub.publish_serial(PubMsg{4});
+    fourth.wait();
+    expect(seen.size() == 2 && seen[0] == 1 && seen[1] == 4,
+           "revoked frames never ran and did not stall the chain");
+    expect_eq(static_cast<long long>(second.revoked() + third.revoked()), 2,
+              "both revoked frames counted their target");
+  });
+
   report(__func__);
 }

@@ -61,7 +61,7 @@ public:
   // whose name∩type matched this subscription)
   [[nodiscard]] std::uint64_t received() const;  // frames successfully delivered
   // Frames not successfully delivered = unsubscribed-after-snapshot +
-  // skipped-by-policy + failed, the sum of the three (the breakdown is not on
+  // skipped-by-policy + failed + revoked, the sum of the four (the breakdown is not on
   // this handle; read the three fields of broker::topic_info()). The criterion
   // is "did not end with a successful callback", not "the callback never
   // ran" — the failed kind did enter the callback (and threw after receiving
@@ -69,6 +69,11 @@ public:
   // subscriber_count() does not count them, while subscriber-level dropped
   // does — "I failed to receive" must be observable.
   [[nodiscard]] std::uint64_t dropped() const;
+  // Subset of dropped(): frames the publisher revoked before this subscriber
+  // finished them — never started, or cancelled while running. Kept apart from
+  // failed, because "the publisher withdrew the frame" and "the attempt failed"
+  // are different facts.
+  [[nodiscard]] std::uint64_t revoked() const;
 
 private:
   struct Impl;
@@ -79,6 +84,9 @@ private:
   friend Subscription detail::sub_typed(std::string, const detail::TypeOps*, detail::ErasedCallback,
                                         Capability, SubOptions);
   friend Subscription detail::sub_raw(std::string, ByteCallback, Capability, SubOptions);
+  friend Subscription detail::sub_typed_revocable(std::string, const detail::TypeOps*,
+                                                  detail::ErasedCallback, detail::ErasedCallback,
+                                                  Capability, SubOptions);
 };
 
 // ── Typed subscription ──────────────────────────────────────────────────
@@ -130,6 +138,41 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
                 "const shuttle::Meta&)");
   return detail::sub_raw(std::move(topic), ByteCallback(std::move(cb.fn)), Capability::nonblocking,
                          std::move(opts));
+}
+
+// ── Revocable typed subscription ────────────────────────────────────────
+// `cb` receives frames exactly like subscribe<T>; `on_revoke` is the
+// registration's cleanup hook: when a frame targeting this subscriber is
+// revoked while its callback is running, the revoking process calls
+// on_revoke(payload, meta) with the same pair `cb` received, before the
+// delivery task is cancelled at its next weave blocking point.
+//
+// The hook is the only cleanup a cancelled callback can rely on, so it must
+// release whatever the callback acquired (queued items, semaphores, scoreboard
+// entries) and must be idempotent (a frame may be revoked twice, or revoked
+// after the callback finished). It runs in the *revoking* process: it must not
+// block and must not throw (a throw is recorded as a Failure and the target
+// settles as failed).
+//
+// Revocable registrations are blocking entries: a nonblocking callback runs
+// synchronously inside publish_now on the publisher's stack and therefore has
+// no delivery task to cancel. One registration = one entry still holds; a
+// revocable registration is just a blocking one that carries a cleanup hook.
+template <typename T, typename F, typename R>
+Subscription subscribe_revocable(std::string topic, F&& cb, R&& on_revoke, SubOptions opts = {}) {
+  static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
+                "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
+  static_assert(std::is_invocable_v<R&, const T&, const Meta&>,
+                "shuttle: revoke hook signature should be void(const T&, const shuttle::Meta&)");
+  return detail::sub_typed_revocable(
+      std::move(topic), detail::type_ops<T>(),
+      [fn = std::forward<F>(cb)](const void* p, const Meta& m) mutable {
+        fn(*static_cast<const T*>(p), m);
+      },
+      [fn = std::forward<R>(on_revoke)](const void* p, const Meta& m) mutable {
+        fn(*static_cast<const T*>(p), m);
+      },
+      Capability::blocking, std::move(opts));
 }
 
 }  // namespace shuttle

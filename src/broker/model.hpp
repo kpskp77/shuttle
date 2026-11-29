@@ -88,12 +88,43 @@ struct Subscriber {
   std::uint64_t retired = 0;
   std::uint64_t skipped = 0;
   std::uint64_t failed = 0;
-  [[nodiscard]] std::uint64_t dropped() const { return retired + skipped + failed; }
+  std::uint64_t revoked = 0;
+  [[nodiscard]] std::uint64_t dropped() const { return retired + skipped + failed + revoked; }
+
+  // ── Revocable registration (one hook per registration) ─────────────────
+  // `kind == external`: the hook lives on the SV side (backend::revoke), so
+  // only the flag is set here. `kind != external`: `on_revoke` is the
+  // registration's cleanup callback, called synchronously by
+  // Broker::revoke_pub before the delivery task is cancelled. Either way the
+  // hook must be idempotent and must not block (it runs inside the revoking
+  // process, not in the cancelled one).
+  bool revocable = false;
+  ErasedCallback on_revoke;
+};
+
+// Terminal state of one target of one publication. `none` = not settled yet;
+// every target reaches exactly one of the others (AGENTS.md invariant 7).
+enum class TargetEnd : std::uint8_t { none, delivered, retired, failed, revoked };
+
+// One target's delivery state, parallel to PubState::target_subs. `active`
+// means the callback has been entered and not yet returned, i.e. the only
+// state in which revoking has to invoke the cleanup hook and cancel the unit.
+struct TargetSlot {
+  TargetEnd end = TargetEnd::none;
+  bool active = false;
+  // The cleanup hook threw: the target still settles, but as failed (and the
+  // exception is one Failure of the frame), because a half-released callback
+  // is a failure, not a clean revocation.
+  bool cleanup_failed = false;
 };
 
 // Successful terminal state of a single delivery; failures are reported via
 // exceptions and accounted uniformly by the delivery unit.
-enum class Delivery { delivered, retired };
+// Outcome of one delivery. `revoked` is reported by the external channel: the
+// SV sink observed the revocation through its cleanup hook and returned
+// without finishing the callback (a cancelled SV process cannot be unwound from
+// C++, so the sink is the one that says it stopped).
+enum class Delivery { delivered, retired, revoked };
 
 // One link of an ordered delivery chain: the delivery task whose reaching a
 // terminal state releases the next frame. The handle is recorded once, from the
@@ -124,8 +155,9 @@ struct Topic {
   std::uint64_t retired = 0;
   std::uint64_t skipped = 0;
   std::uint64_t failed = 0;
+  std::uint64_t revoked = 0;
   std::uint64_t deferred = 0;
-  [[nodiscard]] std::uint64_t dropped() const { return retired + skipped + failed; }
+  [[nodiscard]] std::uint64_t dropped() const { return retired + skipped + failed + revoked; }
   // Tail of the background serial chain shared by publish_serial and publish_now(defer).
   // Held by pointer (not by value) so that a waiter awaits the very task it read
   // from the link; an empty tail means nothing is in flight on this chain.
@@ -155,6 +187,24 @@ struct PubState {
   std::size_t skipped = 0;
   std::size_t deferred = 0;
   std::size_t retired = 0;
+  std::size_t revoked = 0;
+  // Revocation state: `revoke_requested` is the latch that makes "who settles
+  // this target" unambiguous (once set, every unsettled target becomes
+  // revoked, never failed). Set only by Broker::revoke_pub.
+  bool revoke_requested = false;
+  // The frame and its owners: the hook payload (`env`), the target snapshot
+  // (`target_subs` + `slots`, parallel) and the delivery units this frame owns
+  // (`units`, one for serial, one per target for concurrent). All of it is
+  // released by pub_complete: no delivery can start after completion, and a
+  // unit cancelled while waiting only walks the backfill path afterwards.
+  std::shared_ptr<const Envelope> env;
+  Topic* topic = nullptr;  // owning topic (map nodes are stable), null for zero-target frames
+  std::vector<std::shared_ptr<Subscriber>> target_subs;
+  std::vector<TargetSlot> slots;
+  std::vector<weave::Task> units;
+  // publish_now(defer): the background serial frame that owns the deferred
+  // targets. Revoking this handle forwards the revocation there.
+  std::shared_ptr<PubState> deferred_pub;
   bool done_flag = false;
   weave::Event done_ev;
   std::vector<Publication::Failure> failures;

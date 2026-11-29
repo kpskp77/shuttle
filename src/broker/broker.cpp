@@ -222,6 +222,14 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       else
         backend::dispatch(sub->handle, env.meta.topic_name, env.meta.type_tag, env.meta.topic_seq,
                           env.meta.time_fs, env.meta.corr_id, envelope_bytes(env));
+      // The SV sink stopped because the frame was revoked (its cleanup hook
+      // fired, the callback returned early without finishing): the target is
+      // revoked, not delivered — the C++ half cannot see that by itself.
+      if (backend::take_revoked_delivery()) {
+        trace_sub()->trace("deliver: {} revoked during delivery, topic '{}' seq={}", describe(sub),
+                           env.meta.topic_name, env.meta.topic_seq);
+        return Delivery::revoked;
+      }
       // The SV registry has already dropped this sink: this in-flight
       // delivery is retired, not delivered.
       if (backend::take_retired_delivery()) {
@@ -258,11 +266,6 @@ std::exception_ptr Broker::unknown_exc() {
 
 Publication::Failure Broker::failure_of(std::string label, std::exception_ptr error) {
   return Publication::Failure{std::move(label), std::move(error)};
-}
-
-void Broker::count_failed(Topic& topic, const std::shared_ptr<Subscriber>& sub) {
-  ++topic.failed;
-  ++sub->failed;
 }
 
 // ── Frame construction and type binding ──────────────────────────────────
@@ -394,7 +397,8 @@ void Broker::retained_catchup(const std::shared_ptr<Subscriber>& sub) {
 std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind kind, Capability cap,
                                                  std::string filter_tag, const TypeOps* ops,
                                                  ErasedCallback cb, ByteCallback cb_bytes,
-                                                 int handle) {
+                                                 int handle, ErasedCallback on_revoke,
+                                                 bool revocable) {
   check_pattern(pattern);
   auto sub = std::make_shared<Subscriber>();
   sub->id = next_sub_id++;
@@ -407,12 +411,14 @@ std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind ki
   sub->cb = std::move(cb);
   sub->cb_bytes = std::move(cb_bytes);
   sub->handle = handle;
+  sub->on_revoke = std::move(on_revoke);
+  sub->revocable = revocable || bool(sub->on_revoke);
   check_filter_early(*sub);
   subs.push_back(sub);
-  trace_sub()->debug("subscriber registered: {} pattern=\"{}\" kind={} cap={} filter=\"{}\"",
+  trace_sub()->debug("subscriber registered: {} pattern=\"{}\" kind={} cap={} filter=\"{}\"{}",
                      describe(sub), sub->pattern, kind_name(sub->kind),
                      sub->cap == Capability::nonblocking ? "nonblocking" : "blocking",
-                     sub->filter_tag);
+                     sub->filter_tag, sub->revocable ? " revocable" : "");
   retained_catchup(sub);
   return sub;
 }

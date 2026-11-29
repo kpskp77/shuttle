@@ -19,7 +19,19 @@
 // only receives the type it declared" is a property of the target-set
 // decision, not a per-frame filter.
 //
-// ── Accounting semantics: every target subscriber has exactly five
+// ── Revocation: a decision taken while the frame is in flight ───────────
+//   pub.revoke();           // drop this frame's undelivered targets
+//   revoke_topic("log.>");  // every active frame on a topic pattern
+//   revoke_all();           // every active frame
+// Revocation is not "the same as not having published": targets that already
+// ran stay delivered, targets that had not started are dropped (revoked), and
+// a target whose callback was running gets its registration's cleanup hook
+// (see subscribe_revocable) and is then cancelled at its next weave blocking
+// point. Only a frame that is still in flight can be revoked; the call returns
+// false once the frame is done or already revoked, so revocation is idempotent
+// per frame and `revoke()` reports whether *this* call changed anything.
+
+// ── Accounting semantics: every target subscriber has exactly six
 //    possible outcomes, identical across all three flavors ──────────────
 //   delivered  callback ran to completion (SV side = the export returned)
 //   retired    unsubscribed after the snapshot but before the callback: the
@@ -35,6 +47,10 @@
 //   deferred   not yet started when the handle was returned (only the defer
 //              section of publish_now, taken over by the background serial
 //              chain)
+//   revoked    the publisher revoked the frame before this target finished: it
+//              either never started or its callback was cancelled at a blocking
+//              point. A decision of the publisher, not an error, so it produces
+//              no Failure; it is the revoked component of dropped()
 //   skipped    the publisher's policy chose not to deliver at all (only
 //              NowPolicy::skip of publish_now): removed from the frame's
 //              target set by policy, not in subscriber_count()
@@ -47,11 +63,13 @@
 //   · finished() ≤ subscriber_count(), and done() ≡ finished() == subscriber_count()
 //   · subscriber_count() + skipped() == number of target subscribers of this
 //     frame (name ∩ type, fixed at snapshot)
-//   · finished() == the cumulative delivered + retired + failed; a deferred
-//     delivery always lands in one of the first three once it completes
-//   · subscriber- and topic-level dropped() is the sum of these three
-//     non-delivery terminal states (skipped included):
-//     dropped() == retired + skipped + failed
+//   · finished() == the cumulative delivered + retired + failed + revoked; a
+//     deferred delivery always lands in one of the first four once it completes
+//   · previously published frames are never affected by a later revocation:
+//     revoke only ever moves targets that have not reached a terminal state
+//   · subscriber- and topic-level dropped() is the sum of the non-delivery
+//     terminal states (skipped included):
+//     dropped() == retired + skipped + failed + revoked
 //
 // Exception semantics: one subscriber's callback throwing does not affect the
 // others; failure aggregation granularity varies by flavor: `concurrent`
@@ -68,6 +86,7 @@
 #include <exception>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <weave/time.hpp>
 
@@ -127,6 +146,20 @@ public:
   // be invoked": unsubscribe takes effect immediately, in both languages.
   // This is a terminal count, not an error detail; it does not enter failures()
   [[nodiscard]] std::size_t retired() const;
+  // Targets the publisher revoked before they started (counted in finished and
+  // in the revoked component of dropped). This is a terminal count.
+  [[nodiscard]] std::size_t revoked() const;
+
+  // ── Revocation ──
+  // Revoke this frame: targets not started are dropped, running callbacks get
+  // their cleanup hook and are cancelled. Returns false when the frame is
+  // already done or already revoked (nothing changed). Never throws for a
+  // revoked frame; a cleanup hook that throws is recorded as a Failure and the
+  // target settles as failed.
+  bool revoke();
+  // Whether revocation was ever accepted for this frame (it stays true after
+  // the frame completes, so "was this frame revoked?" is answerable late).
+  [[nodiscard]] bool revoke_requested() const;
 
   [[nodiscard]] std::vector<Failure> failures() const;
 
@@ -141,5 +174,18 @@ private:
   friend struct detail_pub_access;
   friend class detail::Broker;
 };
+
+// ── Batch revocation ──────────────────────────────────────────────────────
+// Revoke every currently in-flight publication whose topic name matches
+// `pattern` (NATS wildcards, same syntax as a subscription pattern) / every
+// in-flight publication. Both return how many frames this call newly revoked
+// (frames that were already done or already revoked are not counted), and both
+// apply to the active set only: future frames are unaffected, retained values
+// and topic sequence numbers are untouched, and neither waits for the cancelled
+// deliveries to unwind (use the frames' handles for that). A revoked frame
+// stops counting as active immediately, so calling either twice in a row
+// revokes nothing the second time.
+std::size_t revoke_topic(std::string_view pattern);
+std::size_t revoke_all();
 
 }  // namespace shuttle

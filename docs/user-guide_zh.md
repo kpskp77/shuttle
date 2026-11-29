@@ -96,6 +96,7 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 | `delivered` | 回调跑到结束 |
 | `failed` | 回调抛异常 / 帧无法还原成消息 / 投递被取消 / 触发条件失败 |
 | `retired` | 快照之后、回调之前退了订 |
+| `revoked` | 帧在途时被撤销：没启动，或为撤销而停下 |
 | `skipped` | 发布者策略决定不投递（仅 `NowPolicy::skip`） |
 | `deferred` | 被 `publish_now` 移交后台串行链（`NowPolicy::defer`） |
 
@@ -238,6 +239,35 @@ h2.skipped(); h2.deferred(); h2.retired();
 for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 ```
 
+### 撤销一帧
+
+`unsubscribe()` 收回的是一个订阅者；`revoke()` 收回的是一帧还在途的发布。它不阻塞、可重
+复调用：还没启动的目标永远不会被调用，正在跑的回调在下一个 weave 阻塞点被取消，帧照常走完
+`wait()` / `done()`。
+
+```cpp
+auto s = shuttle::subscribe_revocable<UartTx>("uart0.tx",
+    [](const UartTx& tx, const shuttle::Meta& m) {
+      try {
+        // ... 中间可能走到 weave 阻塞点 ...
+      } catch (const weave::CancelledError&) {
+        throw;  // 让清理钩子跑完，再让帧记下这次撤销
+      }
+    },
+    [](const UartTx& tx, const shuttle::Meta& m) { /* 清理钩子，不许阻塞 */ });
+
+if (h2.revoke()) { /* 接受：它当时还在途 */ }
+h2.revoke_requested();                  // 撤销被接受过（锁存）
+h2.revoked();                           // 记为 revoked 的目标数
+
+shuttle::revoke_topic("uart0.*");       // 所有主题匹配的在途帧
+shuttle::revoke_all();                  // 所有在途帧
+```
+
+清理钩子是注册的属性（仅 blocking 入口、只跑一次），由撤销方进程在自己这边同步执行，跑在
+取消**之前**，只对被调用的那一刻正在回调里的目标触发。`revoke_topic()` / `revoke_all()`
+返回本次新推进到撤销中的帧数（重复调用返回 0），并且不等它们结束。
+
 ### 触发器
 
 ```cpp
@@ -372,6 +402,35 @@ shuttle_trigger::after_delay(fs);        // 仿真延迟
 shuttle_trigger::after_pub(h);           // 另一个 Publication 完成
 shuttle_trigger::after_edge(new("clk")); // weave 边沿，按名字
 ```
+
+### 撤销一帧
+
+SV 侧的撤销是协作式的——broker 拆不开一个 SV 进程，所以钩子只告诉回调*为什么*该停，什么时
+候停由回调在自己的等待点上决定：
+
+```systemverilog
+class Mon implements shuttle_revocable_sink;           // blocking 入口 + 清理钩子
+  bit cancelled = 0;
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    UartTx tx = UartTx::unpack(payload);
+    if (cancelled) begin                              // 在自己的等待点上检查
+      cancelled = 0;
+      shuttle_delivery_revoked();                     // "我是为撤销停下的"
+      return;
+    end
+    // ...
+  endtask
+  virtual function void revoke(input byte payload[], input shuttle_meta meta);
+    cancelled = 1;                                    // 不许消耗时间，必须幂等
+  endfunction
+endclass
+
+shuttle_subscription sub = shuttle_subscribe_revocable("uart0.tx", mon, UartTx::type_tag);
+h2.revoke();  h2.revoked();  h2.revoke_requested();
+shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
+```
+
+从不检查钩子的回调会照常跑完并记为 `delivered`——帧确实到了，只是 sink 忽略了撤销请求。
 
 ### Mailbox
 

@@ -131,7 +131,7 @@ int pub_id(const Publication& p) {
   return pub ? pub->id : kNoPub;
 }
 
-int ext_sub(std::string pattern, int caps, std::string type_tag, int handle) {
+int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, bool revocable) {
   try {
     Broker& b = Broker::get();
     // One registration = one entry: caps must be exactly 1 (`shuttle_subscribe`) or 2
@@ -143,7 +143,7 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle) {
       throw std::invalid_argument(
           "shuttle: subscription capability must be exactly one bit (blocking=1 / nonblocking=2)");
     b.register_sub(std::move(pattern), SubKind::external, *entry, std::move(type_tag), nullptr, {},
-                   {}, handle);
+                   {}, handle, {}, revocable);
     return kFacadeOk;
   } catch (const std::exception& e) {
     // The reason travels to SV through the last-error channel and is logged there
@@ -206,7 +206,7 @@ long long pub_stat(int pub_id, int kind) {
   const std::shared_ptr<PubState> pub = pub_of(pub_id);
   // The protocol value is a bare int: validate the range before converting to
   // the enum; out-of-range and unknown pub_id share the same answer.
-  if (!pub || kind < code_of(PubStatKind::target_count) || kind > code_of(PubStatKind::retired))
+  if (!pub || kind < code_of(PubStatKind::target_count) || kind > code_of(PubStatKind::revoked))
     return kUnknownPub;
   switch (static_cast<PubStatKind>(kind)) {
     case PubStatKind::target_count:
@@ -219,8 +219,29 @@ long long pub_stat(int pub_id, int kind) {
       return static_cast<long long>(pub->deferred);
     case PubStatKind::retired:
       return static_cast<long long>(pub->retired);
+    case PubStatKind::revoked:
+      return static_cast<long long>(pub->revoked);
   }
   return kUnknownPub;  // unreachable (range validated, enum fully covered)
+}
+
+int pub_revoke(int pub_id) {
+  const std::shared_ptr<PubState> pub = pub_of(pub_id);
+  if (!pub) return kUnknownPub;
+  return Broker::get().revoke_pub(pub) ? 1 : 0;
+}
+
+bool pub_revoking(int pub_id) {
+  const std::shared_ptr<PubState> pub = pub_of(pub_id);
+  return pub && pub->revoke_requested;
+}
+
+std::size_t revoke_topic(std::string_view pattern) {
+  return Broker::get().revoke_matching(pattern, /*all=*/false);
+}
+
+std::size_t revoke_all() {
+  return Broker::get().revoke_matching({}, /*all=*/true);
 }
 
 int pub_state(int pub_id) {

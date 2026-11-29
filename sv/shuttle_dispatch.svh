@@ -28,4 +28,17 @@ function automatic void shuttle_sv_dispatch_nb(input int sub_id, input string to
   shuttle_registry::dispatch_nb(sub_id, payload, m);
 endfunction
 
+// Revocation of a running delivery: C++ calls this from the revoking process
+// (never from the cancelled one) to run the sink's cleanup hook on exactly the
+// frame its callback received. A function, not a task: the hook must not
+// consume time. The payload still travels the frame-pull channel.
+function automatic void shuttle_sv_revoke(input int sub_id, input string topic_name,
+                                          input string type_tag, input longint topic_seq,
+                                          input longint time_fs, input int unsigned corr_id);
+  shuttle_meta m = new(topic_name, type_tag, topic_seq, time_fs, corr_id);
+  byte payload[];
+  shuttle_frame_bytes(payload);
+  shuttle_registry::dispatch_revoke(sub_id, payload, m);
+endfunction
+
 `endif  // SHUTTLE_DISPATCH_SVH
