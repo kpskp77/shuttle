@@ -234,10 +234,12 @@ nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可�
 响应方一侧是同一个注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler,
 on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通
 可调用对象，可以阻塞。SV 的 `shuttle_serve` 没有 `::with_cleanup` 工厂，理由不是它的 responder
-无法挂起：blocking responder 是 task，照样会停在 weave 阻塞点。真正的原因是 SV 侧的投递还没接上
-中断（见下文“SV 侧的撤销是协作式的”），钩子只可能打到一个仍在跑的回调上。今天需要可中断的响应
-方就手写组合——用 `shuttle_cleanup_sink` 加 `shuttle_subscribe_with_cleanup` 登记，稍后再用
-`shuttle_publisher::reply` 应答。
+无法挂起：blocking responder 是 task，照样会停在 weave 阻塞点上。真正的原因是 `serve` 自己持有
+订阅与应答路径，钩子必须穿过工厂交给它替用户建立的那次注册；而真正在意清理的服务，往往也采用
+异步应答（等一段延迟之后、从另一个进程里），这种应答任何 adapter 都写不出来。这种响应方就手写
+组合——用 `shuttle_cleanup_sink` 加 `shuttle_subscribe_with_cleanup` 登记，稍后再用
+`shuttle_publisher::reply` 应答。两条路都是正经支持，谁也不比谁更像变通：工厂管同步应答，手写
+形态管其余一切（包括钩子）。
 
 两侧的应答都是回调的*返回值*，注册形态由它决定，而不是反过来。C++ 写成 `TResp fn(req, meta)`，
 交给类型去区分。SV 的入口不能重载，所以形态由两个 interface class 承载：`shuttle_responder` 是
@@ -245,11 +247,19 @@ on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++
 形态），`shuttle_responder_nb` 是普通的 `function TResp respond_nb`，在请求方的栈上应答。
 `shuttle_serve::blocking` / `::nonblocking` 选定 adapter，所以一次注册仍然只是一个入口。
 
-SV 侧从外面根本取消不了：export task 就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制
-权。所以 SV 那一半的契约是协作式的——钩子置标志，回调在自己的等待点轮询它，然后通过
-`shuttle_delivery_revoked()` *声明*自己停了。这个声明是 `Broker::deliver` 把该目标结算成
-`revoked` 而不是 `delivered` 的依据（否则每个被撤销的 SV 回调都会看起来像成功）。因此两个后
-端都在 retired 通道旁边提供一条 `revoked` 投递通道；任何后端都不许自造终态。
+export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制权。
+撤销还是进得去，因为 SV 代码真正睡下去的等待点是框架自己的：`shuttle_c_wait_pub` 挂在一个 weave
+`Event` 上，而调用进程是 weave 任务时这次等待带中止腿。取消投递单元就取消了那次等待，入口回答
+`SHUTTLE_WAIT_CANCELLED` 并把取消重挂到调用任务上，于是 SV 回调余下部分在它下一个 C++ 侧等待点
+被中断。卡在 weave 看不见的地方——普通 `#delay`、等一个 SV event——的回调中断不了，撤销只能等它
+返回。
+
+所以终态不由任何人声明，而由 `Broker::deliver` 在整次派发期间*发布*该帧的撤销标志
+（`backend::FrameScope`，读的就是帧自己的 `revoke_requested`），export 返回后 broker 按自己的
+数据把目标结算成 `revoked`——可中断与不可中断两个窗口都一样。responder adapter 在应答前问的是
+同一个事实（`shuttle_c_frame_revoked`），所以被撤销的请求永远不会被回答：撤销之后才算出来的答
+案谁也收不到。它不是终态通道，所以任何后端都不许自造终态；后端唯一上报的仍然是 retired 通道
+（在途退订只有 SV 注册表知道）。
 
 ### 撤销够不到的地方
 
@@ -265,22 +275,24 @@ SV 侧从外面根本取消不了：export task 就是 C++ 调用方的那一帧
 - **外部阻塞。** 回调卡在 weave 不驱动的东西里——另一个 DPI export、经 import 进 SV 的
   `#delay` / `@`、第三方或 HLS 调用——它不在任何 weave 阻塞点上。取消保持挂起，等这段区域返回
   后、回调遇到下一个 weave 等待时才落地。如果回调没再遇到这样的等待就返回，那它内部什么都没被
-  打断：task 本身仍然以 CANCELLED 结束，但目标按 `deliver` 看到的事实结算，即 `delivered`。
+  打断：task 本身仍然以 CANCELLED 结束，目标按 `deliver` 看到的事实结算，即 `delivered`——
+  外部（SV）目标除外，`deliver` 在那里读的是帧被撤销这一事实（SV 回调根本没有办法观察到取
+  消）。
 - **走过最后一个阻塞点**是不含“外部”部分的同一件事：blocking 回调的尾段、以及所有 nonblocking
   入口，根本打断不了。
 - **回调在 await 的 task。** `Task::await` 从不把取消传播给被等的 task，所以取消投递单元不会
   取消回调自己派出去的活：回调在 await 处退栈，子任务继续跑。要级联到子任务，得用回调自己帧内
   的 `TaskGroup` 或被取消的 `gather`。
 - **拒绝取消的回调。** 捕获 `CancelledError` 后正常返回是 asyncio 合法行为；吞掉它的回调会继续
-  跑，并结算成 `delivered`。SV 那一侧只有这一种模式——sink 通过 `shuttle_delivery_revoked()`
-  声明自己停了，而不是被取消。
+  跑，并结算成 `delivered`。SV 代码根本抓不到它，所以被打断后又继续跑的 SV 投递仍由 broker 结算
+  成 `revoked`——sink 不会被问，SV 的 API 也没有任何入口能让它声明别的结果。
 
-于是 `delivered` 的意思是“回调跑完了”，`revoked` 的意思是“它被打断了，或者（SV）自己声明停
-了”——两者都不是“`revoke()` 一返回代码就停了”。钩子跑在取消**之前**，所以它可能已经把帧残留
+于是 `delivered` 的意思是“回调跑完了”，`revoked` 的意思是“它 active 期间帧被撤销了，或者它在
+这门语言能被打断的地方被打断了”——两者都不是“`revoke()` 一返回代码就停了”。钩子跑在取消**之前**，所以它可能已经把帧残留
 收掉了，而被 shield 的段或外部区域还在用；两者都要的设计必须把它们分开（钩子管 shield 外面，
 段管 shield 里面，或者钩子的释放是提示性的、幂等的）。broker 保证的是结果始终可数、不撒谎：
-钩子对撤销时 active 的每个目标只跑一次，而没有被真正打断过的回调，永远不会被记成 `revoked`
-（case 29、30 把 shield 形态和拒绝形态钉住）。
+钩子对撤销时 active 的每个目标只跑一次，而没有被真正打断过的 C++ 回调，永远不会被记成
+`revoked`（case 29、30 把 shield 形态和拒绝形态钉住）。
 
 一次撤销的作用域是快照，不是策略：
 

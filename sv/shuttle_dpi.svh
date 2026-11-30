@@ -31,9 +31,13 @@ import "DPI-C" context function string shuttle_c_pub_error(int pub_id);
 // Report back to C++ when an in-flight delivery reaches an already-unsubscribed id
 // (no error — just lets C++ record that delivery as retired)
 import "DPI-C" context function void shuttle_c_sub_retired(int sv_sid);
-// A running SV delivery honoured a revocation (its callback returned early
-// after the cleanup hook fired): the broker settles the target as revoked.
-import "DPI-C" context function void shuttle_c_delivery_revoked();
+// Whether the frame of the delivery now in flight is revoked (0 outside a
+// delivery). This is the one revocation fact an SV callback cannot observe for
+// itself, so the framework reads it instead: a responder's adapter drops the
+// answer it must not publish, and the broker settles the target as revoked
+// without any declaration on the SV side. shuttle_c_wait_pub additionally
+// answers SHUTTLE_WAIT_CANCELLED when the revocation cancelled the wait itself.
+import "DPI-C" context function int shuttle_c_frame_revoked();
 import "DPI-C" context function int shuttle_c_subscribe(
     string topic, int caps, string type_tag, int sv_sid);
 // Registration with a cleanup hook: the blocking entry plus

@@ -36,9 +36,10 @@ namespace {
 // dispatch (see shuttle_c_sub_retired in dpi.cpp). The single-active-process
 // guarantee makes atomics unnecessary.
 bool g_retired_hit = false;
-// Whether the SV sink reported "I stopped because the frame was revoked"
-// during this dispatch (see shuttle_c_delivery_revoked in dpi.cpp).
-bool g_revoked_hit = false;
+// Frame whose delivery is in flight here (see FrameScope). Only one coroutine runs
+// at any instant, so a plain pointer is enough; nesting (an SV callback that
+// publishes before returning) is handled by the scope saving the previous value.
+const bool* g_frame_revoked = nullptr;
 
 }  // namespace
 
@@ -52,7 +53,6 @@ void dispatch(int handle, std::string_view topic_name, std::string_view type_tag
   SvScopeGuard scope;
   FrameContext ctx(payload);
   g_retired_hit = false;
-  g_revoked_hit = false;
   // The export table takes NUL-terminated C strings, and a Meta view is not
   // guaranteed to be one: materialize here (on the SV-delivery path only).
   const std::string topic{topic_name};
@@ -67,7 +67,6 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
   SvScopeGuard scope;
   FrameContext ctx(payload);
   g_retired_hit = false;
-  g_revoked_hit = false;
   // Same materialization as dispatch(): the view may not be NUL-terminated.
   const std::string topic{topic_name};
   const std::string tag{type_tag};
@@ -98,14 +97,16 @@ bool take_retired_delivery() {
   return hit;
 }
 
-void note_revoked_delivery() {
-  g_revoked_hit = true;
+FrameScope::FrameScope(const bool* revoked) : revoked_(revoked), prev_(g_frame_revoked) {
+  g_frame_revoked = revoked;
 }
 
-bool take_revoked_delivery() {
-  const bool hit = g_revoked_hit;
-  g_revoked_hit = false;
-  return hit;
+FrameScope::~FrameScope() {
+  g_frame_revoked = prev_;
+}
+
+bool frame_revoked() {
+  return g_frame_revoked != nullptr && *g_frame_revoked;
 }
 
 int frame_len() {

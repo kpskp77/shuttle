@@ -68,15 +68,31 @@ void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
 void note_retired_delivery();
 bool take_retired_delivery();
 
-// Revocation feedback channel, the sibling of the retired one: an SV sink that
-// honoured a revocation (its `revoke` hook fired and its callback returned
-// early) calls `note_revoked_delivery()`; after the export returns, the broker
-// calls `take_revoked_delivery()` and settles the target as revoked instead of
-// delivered. Without it an SV sink that cooperatively aborted would be counted
-// as delivered — the C++ half cannot tell (it never regains control until the
-// export returns).
-void note_revoked_delivery();
-bool take_revoked_delivery();
+// Revocation probe: the one revocation fact an SV callback cannot observe for
+// itself. It is not an exception the sink could catch (`CancelledError` unwinds
+// C++, never an SV process) and the framework's own wait may not even be able to
+// interrupt it, so the fact is published instead of inferred: Broker::deliver
+// installs the frame's flag for the duration of the backend dispatch, asks it
+// afterwards to settle the target `revoked` rather than `delivered`, and an SV
+// adapter asks it before publishing an answer — a revoked request is never
+// answered. No declaration by the sink exists (AGENTS.md).
+class FrameScope {
+public:
+  explicit FrameScope(const bool* revoked);  // nullptr = no frame in flight
+  ~FrameScope();
+  FrameScope(const FrameScope&) = delete;
+  FrameScope& operator=(const FrameScope&) = delete;
+
+  [[nodiscard]] bool revoked() const { return revoked_ && *revoked_; }
+
+private:
+  const bool* revoked_;
+  const bool* prev_;
+};
+
+// Whether the frame of the delivery now in flight is revoked (false outside a
+// dispatch, i.e. when no FrameScope is active).
+bool frame_revoked();
 
 }  // namespace backend
 }  // namespace shuttle::detail

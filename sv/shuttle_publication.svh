@@ -32,7 +32,12 @@ class shuttle_publication;
       automatic string why = first_error();
       if (why == "") why = shuttle_c_last_error();
       trace_pub().error($sformatf("wait on Publication %0d failed: %s", pub_id_, why));
-    end else
+    end else if (status == SHUTTLE_WAIT_CANCELLED)
+      // Revoked while this wait was suspended. Not an error and not a failure: the broker
+      // settles the target as revoked, and whoever answers for it must not.
+      trace_pub().trace($sformatf("wait on Publication %0d was cancelled: the frame is revoked",
+                                  pub_id_));
+    else
       trace_pub().trace($sformatf("publication %0d done (%0d/%0d subscribers finished)",
                                   pub_id_, finished(), subscriber_count()));
   endtask

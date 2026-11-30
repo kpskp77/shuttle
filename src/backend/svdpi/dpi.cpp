@@ -137,6 +137,14 @@ int publish_frame_bg(const char* topic, const char* type_tag, const svOpenArrayH
   }
 }
 
+// A wait of the running SV delivery was cancelled because its frame was revoked.
+// Returning into SV swallows that cancellation (no SV code can observe it), so it
+// is re-armed here: the callback's next C++-side wait aborts again, and the
+// delivery unit still ends CANCELLED instead of looking like a completed body.
+void rearm_cancellation() {
+  if (auto me = weave::current_task()) me->cancel();
+}
+
 }  // namespace
 
 extern "C" {
@@ -151,12 +159,12 @@ void shuttle_c_sub_retired(int /*sv_sid*/) {
   shuttle::detail::backend::note_retired_delivery();
 }
 
-// A running SV delivery honoured a revocation: its callback saw the frame's
-// cleanup hook fire and returned early, so the broker must settle the target as
-// revoked rather than delivered. Paired with shuttle_c_sub_retired; both are
-// one-shot flags on the same dispatch, cleared before the export is entered.
-void shuttle_c_delivery_revoked(void) {
-  shuttle::detail::backend::note_revoked_delivery();
+// Whether the frame of the delivery now in flight is revoked. The SV adapter that
+// drives a responder asks before publishing its answer: an answer to a revoked
+// request is discarded by the broker anyway, and must not reach the reply topic.
+// Zero outside a delivery (a plain SV process asking has no frame).
+int shuttle_c_frame_revoked(void) {
+  return shuttle::detail::backend::frame_revoked() ? 1 : 0;
 }
 
 // `publish_now`: returns this frame's pub_id (>0), or 0 on failure (see
@@ -200,10 +208,11 @@ int shuttle_c_publish_concurrent(const char* topic, const char* type_tag,
 }
 
 // DPI task: block until one publication completes.
-// The suspension is a leaf wait on a weave event (weave allows an ownerless leaf
-// wait: the importing SV process runs no weave task, and there is nothing to
-// cancel or to publish in the wait graph), so an ordinary initial/always process
-// can wait directly.
+// The suspension is a leaf wait on a weave event: when the importing SV process
+// is itself a weave task (an SV subscriber, a responder), that task is the owner
+// and the wait takes an abort leg — so revoking the frame cancels this wait and
+// arrives here as weave::CancelledError. An ordinary initial/always process owns
+// no task, and its wait simply has nothing to cancel.
 // timeout_fs<=0 means wait forever.
 void shuttle_c_wait_pub(int pub_id, long long timeout_fs, int* status) {
   int sink = 0;
@@ -237,7 +246,16 @@ void shuttle_c_wait_pub(int pub_id, long long timeout_fs, int* status) {
         wake->set();
       });
     }
-    wake->wait();
+    // The cancellation leg and the deadline leg both take the other one down:
+    // a wait that ends by cancellation must not leave the deadline task alive.
+    try {
+      wake->wait();
+    } catch (const weave::CancelledError&) {
+      if (deadline.valid()) deadline.cancel();
+      rearm_cancellation();
+      *status = code_of(WaitStatus::cancelled);
+      return;
+    }
     if (deadline.valid()) deadline.cancel();
 
     const int fin = shuttle::detail::pub_state(pub_id);
@@ -247,11 +265,16 @@ void shuttle_c_wait_pub(int pub_id, long long timeout_fs, int* status) {
     }
     *status = (fin == code_of(PubLifecycle::done_with_failures)) ? code_of(WaitStatus::failed)
                                                                  : code_of(WaitStatus::ok);
+  } catch (const weave::CancelledError&) {
+    // Revoked while waiting elsewhere on this path: not a failure, and the target
+    // is settled by the broker, not by anything the SV side says.
+    rearm_cancellation();
+    *status = code_of(WaitStatus::cancelled);
   } catch (const std::exception& e) {
     set_last_error(e.what());
     *status = code_of(WaitStatus::failed);
   } catch (...) {
-    set_last_error("shuttle: wait cancelled or unknown exception");
+    set_last_error("shuttle: unknown exception");
     *status = code_of(WaitStatus::failed);
   }
 }

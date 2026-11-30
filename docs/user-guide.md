@@ -447,23 +447,24 @@ shuttle_trigger::after_edge(new("clk")); // weave edge, by name
 
 ### Revoking a frame
 
-Revocation on the SV side is cooperative — the broker cannot unwind an SV process, so the hook tells
-the callback *why* to stop and the callback decides *when*, at its own waits:
+Revocation reaches an SV callback through the waits the framework owns: a `wait_done()` on a
+publication that is still in flight returns `SHUTTLE_WAIT_CANCELLED` immediately, and every later
+`wait_done()` / `wait()` in the same callback throws the cancellation further. A callback parked in
+a plain `#delay` or an `@` on an SV event cannot be interrupted — the revocation waits for it to
+return. Either way you declare nothing: the target is counted `revoked`, and the `shuttle_serve`
+adapters drop an answer that was computed after the revocation, so a revoked request is never
+answered.
 
 ```systemverilog
 class Mon implements shuttle_cleanup_sink;             // blocking entry + cleanup hook
-  bit cancelled = 0;
+  shuttle_publication gate;                           // a frame this callback waits on
   virtual task invoke(input byte payload[], input shuttle_meta meta);
     UartTx tx = UartTx::unpack(payload);
-    if (cancelled) begin                              // poll at your own waits
-      cancelled = 0;
-      shuttle_delivery_revoked();                     // "I stopped for the revocation"
-      return;
-    end
+    gate.wait_done();                                 // cancelled when the frame is revoked
     // ...
   endtask
   virtual function void cleanup(input byte payload[], input shuttle_meta meta);
-    cancelled = 1;                                    // must not consume time, must be idempotent
+    // runs in the revoking process, before the cancel: must not consume time, must be idempotent
   endfunction
 endclass
 
@@ -472,8 +473,8 @@ h2.revoke();  h2.revoked();  h2.revoke_requested();
 shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
 ```
 
-A callback that never checks the hook keeps running and is counted `delivered` — the frame did
-arrive; the sink simply ignored the request.
+A callback that never waits on anything keeps running to completion — the frame did arrive, and a
+service that answered from inside a `#delay` is still counted `revoked` with its answer withheld.
 
 ### Mailbox
 

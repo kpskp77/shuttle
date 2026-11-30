@@ -102,7 +102,12 @@ class shuttle_serve_sink #(type TReq, type TResp) implements shuttle_sink;
     TResp resp;
     req = TReq::unpack(payload);
     handler_.respond(req, meta, resp);
-    void'(pub_.reply(resp, meta));
+    // A revoked request is settled by the broker and never answered. Whether this delivery's
+    // frame was revoked is the framework's fact, not the responder's: it is true both when a
+    // revocation cancelled the responder's own wait (SHUTTLE_WAIT_CANCELLED) and when the
+    // callback could not be interrupted at all, so the answer it computed afterwards is dropped
+    // here instead of published to a requester that already gave up.
+    if (shuttle_c_frame_revoked() == 0) void'(pub_.reply(resp, meta));
   endtask
 endclass
 
@@ -128,12 +133,12 @@ endclass
 // shuttle_publisher::reply, which echoes the request's corr_id into the
 // response frame. Failures are reported through valid()/last_error() — never
 // silently, never by an error-level line from here.
-// No ::with_cleanup factory: the cleanup hook only means something once a
-// revoked delivery can be interrupted, and interrupting an SV delivery is not
-// wired yet (the SV half still declares it through shuttle_delivery_revoked()).
-// A responder that must be interruptible today is the manual composition — a
-// shuttle_cleanup_sink subscribed with shuttle_subscribe_with_cleanup, answering
-// later through shuttle_publisher::reply.
+// No ::with_cleanup factory: the hook is registered with the subscription, and
+// serve owns its subscription. A responder that must release something on
+// revocation is the manual composition — a shuttle_cleanup_sink subscribed with
+// shuttle_subscribe_with_cleanup, answering later through
+// shuttle_publisher::reply. What the target counts as is never the service's
+// call: the broker settles it from its own state.
 class shuttle_serve #(type TReq, type TResp);
   local shuttle_subscription sub_;
   local string               error_;

@@ -62,13 +62,18 @@ no locks, no atomics, no threads anywhere in the broker.
   entries only, invoked only for targets `active` at
   revocation time, synchronously in the revoking process and before the cancel; it receives the
   frame payload, must not block, must be idempotent, and its failure is a `Failure` on the frame
-  without stopping the revocation. SV `shuttle_serve` gains no `::with_cleanup` factory: a
-  blocking responder is a task that may suspend, but an SV delivery is not interruptible yet — the
-  cooperative declaration below is the only SV terminal-state channel.
-- SV revocation is cooperative: the sink polls the hook's flag at its own waits and declares
-  `shuttle_delivery_revoked()` (`→ note_revoked_delivery()` → `take_revoked_delivery()` in
-  `deliver`); a callback that never declares it runs to completion and counts `delivered`.
-  `shuttle_cleanup_sink` is a separate interface class — `shuttle_sink` gains no `cleanup`.
+  without stopping the revocation. SV `shuttle_serve` gains no `::with_cleanup` factory: `serve`
+  owns the subscription and the answer path it makes, and a service that needs a hook usually also
+  answers asynchronously; that form is the manual `shuttle_cleanup_sink` composition.
+- Nothing on the SV side declares a terminal state. A revocation reaches an SV callback as a
+  cancelled wait (`shuttle_c_wait_pub` → `SHUTTLE_WAIT_CANCELLED`, then the cancellation is
+  re-raised on the calling task) and the broker publishes the frame's `revoke_requested` for the
+  duration of the dispatch (`backend::FrameScope` → `frame_revoked()`), so `deliver` settles the
+  target `revoked` itself; the responder adapters read the same fact to skip the reply. A callback
+  weave cannot reach (a plain SV `#delay`) is still counted `revoked`, and its answer is still
+  dropped. No `shuttle_delivery_revoked`, no `note_/take_revoked_delivery`, no user-called DPI
+  entry for a terminal state. `shuttle_cleanup_sink` is a separate interface class — `shuttle_sink`
+  gains no `cleanup`.
 - Revocation interrupts a delivery unit only at a weave blocking point: never cancel through
   `weave::shield` (the shielded task runs to completion), a callback inside a region weave cannot
   see (a foreign blocking call, the tail after its last blocking point) runs on and settles

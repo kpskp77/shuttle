@@ -118,7 +118,7 @@ enum class PubLifecycle : int { running = 0, done = 1, done_with_failures = 2 };
 
 // Outcome of one blocking wait (shuttle_c_wait_pub; SHUTTLE_WAIT_*):
 // done -> ok, deadline won -> timeout, failure present or internal error -> failed.
-enum class WaitStatus : int { ok = 0, timeout = 1, failed = 2 };
+enum class WaitStatus : int { ok = 0, timeout = 1, failed = 2, cancelled = 3 };
 
 // The protocol carries ints, so the comparisons there read
 // `code_of(WaitStatus::timeout)` instead of a bare 1. (Enums only: there is no

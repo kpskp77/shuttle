@@ -243,7 +243,7 @@ Three arrival windows decide what revocation means, and the code must not confla
 |---|---|---|
 | queued / pending | task created, body not running, or the frame is behind the serial chain | settle the target `revoked` at once; it never runs; the chain tail is released normally |
 | running, at a weave blocking point | C++ callback suspended in (or reaching) a weave wait | run the cleanup hook synchronously, then cancel the unit's task (weave injects `CancelledError` at that point); the target settles when the unit exits |
-| running, outside weave | callback inside a region weave cannot see: a foreign blocking call (an SV wait through an export, a third-party blocking call) or its tail after the last blocking point | the hook runs, the cancel stays armed; if the callback returns without reaching a weave wait, nothing inside it was interrupted and the target settles `delivered` |
+| running, outside weave | callback inside a region weave cannot see: a foreign blocking call (an SV `#delay`, a third-party blocking call) or its tail after the last blocking point | the hook runs, the cancel stays armed; if the callback returns without reaching a weave wait, nothing inside it was interrupted — the target settles `delivered`, except for an external (SV) target, which the broker settles `revoked` from the frame it dispatched |
 | running, behind a shield | callback awaiting a `weave::shield` proxy | the callback unwinds at the proxy await and settles `revoked`; the shielded task is never cancelled and runs to completion |
 | done | every target terminal | refuse (`revoke()` returns false); counters unchanged |
 
@@ -277,11 +277,14 @@ The responder side carries the same registration: `serve_with_cleanup<Req, Resp>
 resp_topic, handler, on_cleanup)` reuses `serve`'s body and goes through
 `subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. The SV
 `shuttle_serve` has no `::with_cleanup` factory, and the reason is not that its responder cannot
-suspend: a blocking responder is a task and reaches weave blocking points like any other. It is that
-interrupting an SV delivery is not wired yet (§ *SV cancellation is cooperative*), so a hook could
-only ever fire against a callback that keeps running. A responder that must be interruptible today is
-written out by hand — a `shuttle_cleanup_sink` registered through
-`shuttle_subscribe_with_cleanup`, answering later with `shuttle_publisher::reply`.
+suspend: a blocking responder is a task and suspends at the same weave waits any other callback does.
+It is that `serve` owns its subscription and its answer path, so the hook would have to be passed
+*through* the factory for the registration it makes — and a service whose cleanup matters is usually
+one that also answers asynchronously (after a delay, from another process), which no adapter can
+write for it. Such a responder is written out by hand — a `shuttle_cleanup_sink` registered through
+`shuttle_subscribe_with_cleanup`, answering later with `shuttle_publisher::reply`. Both halves are
+supported and neither is a workaround: the factory covers the synchronous answer, the manual form
+covers everything else, including a hook.
 
 A responder's answer is the handler's *return value* on both sides, which fixes the registration
 shape rather than the other way round. C++ spells it `TResp fn(req, meta)` and lets the type decide.
@@ -291,13 +294,24 @@ shape that may suspend before answering), `shuttle_responder_nb` is a plain `fun
 that answers on the requester's stack. `shuttle_serve::blocking` / `::nonblocking` pick the adapter,
 which is why one registration still means one entry.
 
-SV cannot be cancelled from the outside at all: the export task is the C++ caller's frame, and C++ does
-not regain control until it returns. So the SV half of the contract is cooperative — the hook sets a
-flag, the callback polls it at its own waits, and then *declares* it stopped through
-`shuttle_delivery_revoked()`. That declaration is what lets `Broker::deliver` settle the target
-`revoked` instead of `delivered` (otherwise every cancelled SV callback would look successful). The
-backends therefore expose a `revoked` delivery channel next to the `retired` one; neither backend may
-invent a terminal state of its own.
+An export task cannot be unwound from C++ either: it is the C++ caller's frame, and C++ does not
+regain control until it returns. The revocation still reaches SV, because the waits SV code actually
+sleeps in are the framework's: `shuttle_c_wait_pub` suspends on a weave `Event`, whose wait registers
+an abort leg when the calling process is a weave task. Cancelling the delivery unit cancels that wait;
+the entry answers `SHUTTLE_WAIT_CANCELLED` and re-raises the cancellation on the calling task, so the
+rest of the SV callback is interrupted at its next C++-side wait. A callback parked in something weave
+cannot see — a plain `#delay`, an `@` on an SV event — is not interruptible, and the revocation waits
+for its return.
+
+The terminal state is therefore not declared by anyone. The frame's revocation flag is *published* by
+`Broker::deliver` for the duration of the dispatch (`backend::FrameScope`, reading the frame's own
+`revoke_requested`), so after the export returns the broker settles the target `revoked` from its own
+data — in both windows, the interruptible one and the one where the callback could not be stopped. The
+same flag is what the responder adapters ask (`shuttle_c_frame_revoked`) before publishing an answer,
+which is why a revoked request is never answered: an answer computed after the revocation reaches
+nobody. It is not a terminal-state channel, so neither backend may invent a terminal state of its
+own, and the `retired` channel stays the only one the backend reports (an in-flight unsubscribe is a
+fact only the SV registry has).
 
 ### What a cancellation cannot reach
 
@@ -316,7 +330,9 @@ not a defect of the broker.
   SV `#delay` / `@` reached through an import, a third-party or HLS call — is not at a weave
   blocking point. The cancel stays armed and lands at the callback's next weave wait after the region
   returns. If the callback returns without reaching one, nothing inside it was interrupted: the task
-  itself still ends CANCELLED, but the target settles by what `deliver` saw, i.e. `delivered`.
+  itself still ends CANCELLED, and the target settles by what `deliver` saw, i.e. `delivered` — except
+  for an external target, where the frame's revocation is the fact `deliver` reads (an SV callback has
+  no way to observe the cancellation at all).
 - **A body past its last blocking point** is the same case without the foreign part: the tail of a
   blocking callback, and every nonblocking entry, cannot be interrupted at all.
 - **A task the callback awaits.** `Task::await` never propagates a cancellation to the task being
@@ -324,16 +340,18 @@ not a defect of the broker.
   unwinds at the await and the child keeps running. Cascading to children is `TaskGroup` or a
   cancelled `gather` *inside* the callback's own frame.
 - **A callback that refuses.** Catching `CancelledError` and returning is asyncio-legal; a callback
-  that swallows it runs on and settles `delivered`. On the SV side refusal is the only mode there is
-  — the sink declares through `shuttle_delivery_revoked()` instead of being cancelled.
+  that swallows it runs on and settles `delivered`. SV code cannot catch it at all, so an SV delivery
+  that was interrupted and then continued is still settled `revoked` by the broker — the sink is never
+  asked, and nothing in the SV API lets it claim otherwise.
 
-So `delivered` means "the callback ran to completion" and `revoked` means "it was interrupted, or in
-SV declared itself stopped" — neither means "the code stopped the instant `revoke()` returned". The
+So `delivered` means "the callback ran to completion" and `revoked` means "its frame was revoked while
+it was active, or it was interrupted where the language could be interrupted" — neither means "the
+code stopped the instant `revoke()` returned". The
 hook runs *before* the cancel, so it may already have released the frame's residue while a shielded
 span or a foreign region is still using it; a design that needs both keeps them disjoint (the hook
 owns what is outside the span, the span owns what is inside, or the hook's release is advisory and
 idempotent). What the broker does guarantee is that the outcome stays countable and honest: the hook
-runs once per target active at revocation time, and a callback that was never interrupted is never
+runs once per target active at revocation time, and a C++ callback that was never interrupted is never
 reported as `revoked` (cases 29 and 30 pin the shield and the refusal shape).
 
 Scope of a revocation call is a snapshot, never a policy:

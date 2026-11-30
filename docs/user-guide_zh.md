@@ -405,23 +405,22 @@ shuttle_trigger::after_edge(new("clk")); // weave 边沿，按名字
 
 ### 撤销一帧
 
-SV 侧的撤销是协作式的——broker 拆不开一个 SV 进程，所以钩子只告诉回调*为什么*该停，什么时
-候停由回调在自己的等待点上决定：
+撤销经由框架自己掌握的等待点打进 SV 回调：对一个还在途的发布调 `wait_done()` 会立刻返回
+`SHUTTLE_WAIT_CANCELLED`，同一回调里之后的每个 `wait_done()` / `wait()` 都继续带着这次取消。
+卡在普通 `#delay` 或 SV event 的 `@` 上的回调中断不了，撤销只能等它返回。两种情况都不用声明
+任何东西：目标一律记 `revoked`，`shuttle_serve` 的 adapter 会丢掉撤销之后才算出来的回执，被
+撤销的请求永远不会被回答。
 
 ```systemverilog
 class Mon implements shuttle_cleanup_sink;             // blocking 入口 + 清理钩子
-  bit cancelled = 0;
+  shuttle_publication gate;                           // 这个回调等的另一帧
   virtual task invoke(input byte payload[], input shuttle_meta meta);
     UartTx tx = UartTx::unpack(payload);
-    if (cancelled) begin                              // 在自己的等待点上检查
-      cancelled = 0;
-      shuttle_delivery_revoked();                     // "我是为撤销停下的"
-      return;
-    end
+    gate.wait_done();                                 // 该帧被撤销时这次等待被取消
     // ...
   endtask
   virtual function void cleanup(input byte payload[], input shuttle_meta meta);
-    cancelled = 1;                                    // 不许消耗时间，必须幂等
+    // 在撤销方进程里跑、在取消之前跑：不许消耗时间，必须幂等
   endfunction
 endclass
 
@@ -430,7 +429,8 @@ h2.revoke();  h2.revoked();  h2.revoke_requested();
 shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
 ```
 
-从不检查钩子的回调会照常跑完并记为 `delivered`——帧确实到了，只是 sink 忽略了撤销请求。
+从不等待任何东西的回调会照常跑完——帧确实到了；而在 `#delay` 里应答的服务仍会被记成
+`revoked`，它算出的回执被扣下。
 
 ### Mailbox
 

@@ -189,8 +189,8 @@ void Broker::now_preflight(std::string_view topic, std::string_view tag, NowPoli
 
 // ── Single-target delivery and failure objects ───────────────────────────
 
-Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope& env,
-                         Topic& topic) {
+Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope& env, Topic& topic,
+                         const std::shared_ptr<PubState>& pub) {
   const bool use_nb = sub->cap == Capability::nonblocking;
   // The snapshot holds a shared_ptr, so the object may stay alive after
   // unsubscribing; `removed` must be checked before the kind branch.
@@ -212,9 +212,14 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
     case SubKind::bytes:
       sub->cb_bytes(envelope_bytes(env), env.meta);
       break;
-    case SubKind::external:
+    case SubKind::external: {
       // An import function's call chain cannot invoke an export task; `now`
       // has already partitioned by cap, so here we only follow the registered entry.
+      // The frame's revocation flag stays reachable for the whole dispatch: an SV
+      // callback can be suspended when the revocation arrives, and unlike C++ code
+      // it can observe nothing about it — not as an exception it could catch and,
+      // in a plain SV delay, not even as a cancelled wait.
+      const backend::FrameScope frame_scope(pub ? &pub->revoke_requested : nullptr);
       if (use_nb)
         backend::dispatch_nb(sub->handle, env.meta.topic_name, env.meta.type_tag,
                              env.meta.topic_seq, env.meta.time_fs, env.meta.corr_id,
@@ -222,10 +227,13 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       else
         backend::dispatch(sub->handle, env.meta.topic_name, env.meta.type_tag, env.meta.topic_seq,
                           env.meta.time_fs, env.meta.corr_id, envelope_bytes(env));
-      // The SV sink stopped because the frame was revoked (its cleanup hook
-      // fired, the callback returned early without finishing): the target is
-      // revoked, not delivered — the C++ half cannot see that by itself.
-      if (backend::take_revoked_delivery()) {
+      // The frame was revoked while this target was active, and the SV side said
+      // nothing about it (it cannot: the answer it may have produced is dropped by
+      // its adapter, the wait it was suspended on was cancelled or simply ran on).
+      // The target is therefore revoked, and the broker decides it from its own
+      // state alone. Only the blocking entry qualifies: `publish_now`'s synchronous
+      // segment is not revocable, so a target there settles by what it did.
+      if (!use_nb && frame_scope.revoked()) {
         trace_sub()->trace("deliver: {} revoked during delivery, topic '{}' seq={}", describe(sub),
                            env.meta.topic_name, env.meta.topic_seq);
         return Delivery::revoked;
@@ -240,6 +248,7 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
         return Delivery::retired;
       }
       break;
+    }
   }
   ++sub->received;
   return Delivery::delivered;

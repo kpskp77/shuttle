@@ -414,7 +414,7 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
             pub->slots[idx].active = true;
             Delivery result = Delivery::delivered;
             try {
-              result = deliver(sub, *env, t);
+              result = deliver(sub, *env, t, pub);
             } catch (const weave::CancelledError&) {
               leave_target(pub, idx);
               throw;  // settled by the backfill below, as revoked or failed
@@ -527,7 +527,7 @@ std::shared_ptr<PubState> Broker::start_concurrent(
             if (idx >= pub->slots.size() || pub->slots[idx].end != TargetEnd::none) return;
             pub->slots[idx].active = true;
             trace_dispatch()->trace("pub {}: concurrent unit starts for sub #{}", pub->id, sub->id);
-            const Delivery result = deliver(sub, *env, t);
+            const Delivery result = deliver(sub, *env, t, pub);
             leave_target(pub, idx);
             settle_target(pub, idx, end_of(result));
           } catch (const weave::CancelledError&) {
@@ -638,7 +638,7 @@ std::shared_ptr<PubState> dispatch_now(Broker& b, std::shared_ptr<const Envelope
     const auto& sub = pub->target_subs[idx];
     pub->slots[idx].active = true;
     try {
-      const Delivery result = b.deliver(sub, *env, t);
+      const Delivery result = b.deliver(sub, *env, t, pub);
       leave_target(pub, idx);
       b.settle_target(pub, idx, end_of(result));
     } catch (const weave::CancelledError&) {

@@ -157,20 +157,18 @@ module shuttle_tests_ref;
   endtask
 
   // Reference receiver whose registration carries a cleanup hook: the hook runs in the revoking
-  // process, gets the *resolved* handle (the same object invoke_ref got), and the callback stops
-  // cooperatively — declaring through shuttle_delivery_revoked() is what makes the target count as
-  // revoked instead of delivered.
+  // process and gets the *resolved* handle (the same object invoke_ref got), while the callback
+  // itself runs on — it is suspended in a plain SV delay, which weave cannot interrupt — and the
+  // target is still counted revoked. The broker decides that; the sink declares nothing.
   class FRevoke implements shuttle_ref_cleanup_sink #(FObj);
     int     n;
     int     hook_n;
-    bit     revoked;
     FObj    last;
     FObj    hook_last;
     longint hook_seq;
     function new();
       n         = 0;
       hook_n    = 0;
-      revoked   = 0;
       last      = null;
       hook_last = null;
       hook_seq  = -1;
@@ -178,17 +176,12 @@ module shuttle_tests_ref;
     virtual task invoke_ref(input FObj value, input shuttle_meta meta);
       n++;
       last = value;
-      for (int i = 0; i < 20 && !revoked; i++) #(1ns);
-      if (revoked) begin
-        revoked = 0;
-        shuttle_delivery_revoked();
-      end
+      #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
     virtual function void cleanup_ref(input FObj value, input shuttle_meta meta);
       hook_n++;
       hook_last = value;
       hook_seq  = meta.topic_seq;
-      revoked   = 1;
     endfunction
   endclass
 

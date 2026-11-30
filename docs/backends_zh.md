@@ -65,7 +65,7 @@ svdpi 后端是唯一带外部订阅者通道的构建，由四块关注点严�
 | --- | --- |
 | `src/backend/svdpi/dpi.cpp` | DPI-C 面：`shuttle_c_*` import（仿真器调用）与 SV export 原型。只做 DPI 类型翻译与错误上报；无 broker 状态。 |
 | `src/backend/svdpi/facade.cpp` | 外部门面：`ext_*`（字节帧发布、外部订阅者注册）与 `pub_*`（按 `pub_id` 的查询/等待）。只做 broker 编排；不认识 DPI。 |
-| `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `note_revoked_delivery` / `take_revoked_delivery` 加帧拉取通道。 |
+| `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `FrameScope` / `frame_revoked` 加帧拉取通道。 |
 | `src/backend/svdpi/svdpi_internal.hpp` | 目录私有头：`SvScopeGuard`、`FrameContext`、`g_frame`、协议常量、`ext_*`/`pub_*` 声明。 |
 | `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_mailbox`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
 
@@ -107,7 +107,7 @@ Import——由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`shuttle_pkg.
 | `shuttle_c_publish_now` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | 同步发布；返回本帧的 `pub_id`（>0）或失败时的 0（见 `shuttle_c_last_error`）。返回时 nonblocking 部分已完成。 |
 | `shuttle_c_publish_serial` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | 后台发布，走该 topic 的串行链；返回 `pub_id` 或 0。 |
 | `shuttle_c_publish_concurrent` | function | 同 `_serial` | 后台发布，每订阅者一个任务；返回 `pub_id` 或 0。 |
-| `shuttle_c_wait_pub` | task | `(int pub_id, longint timeout_fs, output int status)` | 挂起调用它的 SV 进程直到该发布完成、到期或等待失败；`status` 是 `SHUTTLE_WAIT_*` 码。`timeout_fs <= 0` 表示无限等。 |
+| `shuttle_c_wait_pub` | task | `(int pub_id, longint timeout_fs, output int status)` | 挂起调用它的 SV 进程直到该发布完成、到期、被取消或失败；`status` 是 `SHUTTLE_WAIT_*` 码。`timeout_fs <= 0` 表示无限等。`SHUTTLE_WAIT_CANCELLED` 不是失败：它表示调用方正在处理的那帧被撤销了，该入口会把取消重挂到调用任务上，于是 SV 回调余下部分在它下一个 C++ 侧等待点被中断。 |
 | `shuttle_c_pub_done` | function | `(int pub_id) → int` | 发布到达终态时非零。 |
 | `shuttle_c_pub_stat` | function | `(int pub_id, int kind) → int` | 发布计数查询；`kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked；未知 `pub_id` 返回 −1。 |
 | `shuttle_c_pub_revoke` | function | `(int pub_id) → int` | 请求撤销这次发布：1 = 接受，0 = 已终态或已在撤销中，−1 = 未知 `pub_id`。不阻塞：跑清理钩子、取消正在跑的投递、结算永远不会启动的目标，然后返回；完成仍由 `shuttle_c_wait_pub` / `done()` 负责。 |
@@ -117,7 +117,7 @@ Import——由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`shuttle_pkg.
 | `shuttle_c_subscribe_with_cleanup` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力隐含为 blocking（只有 blocking 入口能带钩子，理由见 `docs/architecture.md` 的"撤销一帧"）。成功返回 0。 |
 | `shuttle_c_pub_error` | function | `(int pub_id) → string` | 首个失败订阅者的错误信息（空 = 无失败）。 |
 | `shuttle_c_sub_retired` | function | `(int sv_sid)` | SV 注册表在派发时命中已退订目标后回呼；让 C++ 把这次投递记为 retired 而非 delivered。 |
-| `shuttle_c_delivery_revoked` | function | `()` | SV 侧回调因子知道自己的帧被撤销而自己停下后回呼；让 C++ 把这次投递记为 revoked 而非 delivered。只生效一次，由正在返回的那次派发消费。 |
+| `shuttle_c_frame_revoked` | function | `() → int` | 正在投递给 SV 的这一帧是否已被撤销（0 = 否，不在任何投递里调用也是 0）。responder adapter 在 handler 返回后读它，据此不发布一个已经无人等待的回执；`Broker::deliver` 读同一个事实，把该目标结算成 `revoked`。 |
 | `shuttle_c_subscribe` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | 注册外部订阅者；`caps` 为 1（`SHUTTLE_CAP_BLOCKING`）或 2（`SHUTTLE_CAP_NONBLOCKING`）；`sv_sid` 是 SV 注册表 id，不透明存储、派发时原样带回。成功返回 0。 |
 | `shuttle_c_unsubscribe` | function | `(int sv_sid)` | 按句柄删除外部订阅者。 |
 | `shuttle_c_set_retained` | function | `(string topic, bit retained)` | 开关某 topic 的 retained 锁存器。 |
@@ -147,7 +147,7 @@ meta 字段作为独立 DPI 实参过界、不打包成字节，所以 C++ 日�
 | 订阅入口（`shuttle_c_subscribe` 的 `caps`） | `SHUTTLE_CAP_BLOCKING = 1`、`SHUTTLE_CAP_NONBLOCKING = 2`——一次注册恰好是其一；其余值拒绝。 |
 | `publish_now` 策略（`now_policy`） | `SHUTTLE_NOW_REJECT = 0`、`SHUTTLE_NOW_SKIP = 1`、`SHUTTLE_NOW_DEFER = 2`（默认：其余值回落到 defer）。 |
 | 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_PUB = 2`（`trig_arg` = 另一个 `pub_id`）、`SHUTTLE_TRIG_EDGE = 3`（`trig_name` = `weave_edge` 名；其余种类为空串）。 |
-| 等待状态（`shuttle_c_wait_pub` 的 `status`） | `SHUTTLE_WAIT_OK = 0`、`SHUTTLE_WAIT_TIMEOUT = 1`、`SHUTTLE_WAIT_FAILED = 2`（订阅者失败或内部错误）。 |
+| 等待状态（`shuttle_c_wait_pub` 的 `status`） | `SHUTTLE_WAIT_OK = 0`、`SHUTTLE_WAIT_TIMEOUT = 1`、`SHUTTLE_WAIT_FAILED = 2`（订阅者失败或内部错误）、`SHUTTLE_WAIT_CANCELLED = 3`（该帧被撤销、等待被取消，不是失败）。 |
 | 邮箱溢出 | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`、`SHUTTLE_OVERFLOW_DROP_NEWEST = 1`（SV 侧没有 `block`/`reject`）。 |
 | 发布生命期（`pub_state`） | 0 = running、1 = done、2 = done with failures；−1 = 未知 `pub_id`（`kUnknownPub`）。 |
 | 发布计数（`shuttle_c_pub_stat`） | 0 = target、1 = finished、2 = skipped-by-policy、3 = deferred、4 = retired、5 = revoked。 |
@@ -238,11 +238,14 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
   "可撤销"——每个目标都可撤销——而是这帧被撤销时清理跑在哪里。
   `shuttle_sv_revoke` 按 id 路由到 `dispatch_cleanup`：订阅者已经离开的 id 静默（没有东西在
   跑），从未按那种方式登记的 id 写 `error`（broker 与注册表不一致）。
-- 撤销不能像对 C++ 协程那样推进 SV 进程：C++ broker 正停在 export 调用里，没有续体可以恢复，
-  也没有阻塞点可以注入 `CancelledError`。所以 SV 的契约是协作式的，两半都摆在 API 上：钩子
-  （`revoke`）告诉回调*为了什么*停，回调自己决定*什么时候*停（在自己的等待点上），
-  `shuttle_delivery_revoked()` 告诉 C++ 它确实停了。从不调用的回调会照常跑完并被记为
-  `delivered`——这不算撒谎：帧确实到了，只是 sink 忽略了撤销请求。
+- 撤销不能像对 C++ 协程那样推进 SV 进程：C++ broker 正停在 export 调用里，没有续体可以恢复。
+  但它借框架自己掌握的等待点仍然进得去：`shuttle_c_wait_pub` 的挂起是一次带中止腿的 weave
+  `Event` 等待，取消投递单元就取消这次等待，该入口回答 `SHUTTLE_WAIT_CANCELLED`（见
+  *wait_done 借一次叶子 weave 等待挂住普通 SV 进程*）。卡在 weave 看不见的地方——普通
+  `#delay`、等一个 SV event——的回调中断不了，撤销只能等它返回。
+  两种情况下终态都由 broker 判，不由 sink 报：钩子（`revoke`）告诉回调*为了什么*停，
+  `deliver` 在整次派发期间发布该帧的撤销标志（`FrameScope`），所以目标一律记 `revoked`，
+  responder adapter 则丢掉回调可能还是算出来的回执。SV 的 API 里没有任何声明终态的入口。
 - SV 侧的 error 行永不传回 C++：SV 代码调通了一个 import，它就按成功返回。需要严格错误
   通道的接口必须显式返回（这就是为什么 `shuttle_c_subscribe` 与发布 import 用返回码
   应答，也是为什么 `shuttle_publisher::publish_now` 失败时保持静默而 `publish_serial` /
@@ -265,6 +268,11 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
 5. 最终 `pub_state` 映射成 `SHUTTLE_WAIT_*` 状态：仍在跑 = 期限赢了（`TIMEOUT`）；
    `done_with_failures` = `FAILED`（订阅者失败文本来自 `shuttle_c_pub_error`，内部错误
    来自 `shuttle_c_last_error()`）。
+6. 这次事件等待也是撤销打进 SV 的入口：调用方本身是 weave 任务时（投递里跑的 SV 回调
+   就是），`Event::wait()` 会挂上中止腿，取消投递单元就取消了这次等待。该入口抓住这个
+   `CancelledError`，先收拾期限任务，再把取消重挂到调用任务上——SV 回调抓不到 C++
+   异常，重挂才是让回调余下部分在它下一个 C++ 侧等待点被中断的手段——并回答
+   `SHUTTLE_WAIT_CANCELLED`。
 
 完成钩子存在是因为 `pub_complete` 先跑 `on_complete` 钩子再 set done 事件，所以醒来
 的等待方永远看不到"已完成但 SV 进程尚未收到信号"的中间态。门面里另一条
@@ -297,8 +305,9 @@ weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
 - `dispatch` / `dispatch_nb` / `revoke` 抛 `std::logic_error`——正确配置下不可达，但每
   个入口都必须有定义（换后端 = 换目录不换接口）：throw 能当场失败，缺定义却要拖到链接
   期才暴露。
-- `note_retired_delivery()` / `note_revoked_delivery()` 是空操作、对应的 `take_*` 恒
-  `false`：没有 SV 注册表来报告在途退订或在途撤销。
+- `note_retired_delivery()` 是空操作、`take_retired_delivery()` 恒 `false`：没有 SV
+  注册表来报告在途退订。`frame_revoked()` 同样恒 `false`——这个构建里没有投递属于被撤销
+  的帧。
 - 仿真时间从不走后端，shuttle 也不持有自己的时钟：`Meta::time_fs` 与所有超时算术直
   接读 `weave::now()`（systemc 下 weave 自己的端口读 `sc_time_stamp()`），所以任何后
   端对"现在几点"都不会有不同答案。
@@ -333,7 +342,7 @@ broker 层，记在 architecture.md，不在此处。
 | `dispatch_nb(...)` | `publish_now` 的投递，在发布者进程上下文调用；完全不许阻塞。 |
 | `revoke(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | 给在途投递跑清理钩子（外部订阅者的撤销）。在撤销方进程调用，永不在被取消方；不许阻塞、不许消耗时间。 |
 | `note_retired_delivery()` / `take_retired_delivery()` | 在途退订的反馈通道：后端在派发命中已退订目标时置标志；broker 在调用结束后收取，把该投递记为 retired。 |
-| `note_revoked_delivery()` / `take_revoked_delivery()` | 它的撤销孪生：回调因子知道帧被撤销而自行停下时由后端置标志，broker 据此把该投递记为 revoked 而非 delivered。 |
+| `FrameScope(const bool* revoked)` / `frame_revoked()` | 撤销这个事实由 broker 发布，不由后端上报：`Broker::deliver` 在 `dispatch` 周围对着该帧的 `revoke_requested` 构造一个 `FrameScope`（`dispatch_nb` 周围传 `nullptr`，因为 `publish_now` 的同步段不可撤销），后端只负责把当前那个通过 `frame_revoked()` 露出。作用域值可以嵌套，所以从回调里触发的投递返回后会恢复外层。两个读者：SV responder adapter（扣下回执）与 `Broker::deliver`（把目标结算成 `revoked`）。 |
 
 加后端时 broker 和头文件都不动——除非新后端根本无法提供投递，那说明契约本身就
 定错了。时间刻意不在契约里：仿真时间归 weave 所有，broker 直接读 `weave::now()`。

@@ -26,16 +26,9 @@ endclass
 // It must not block, must be idempotent, and must release whatever `invoke`
 // acquired; `payload`/`meta` are exactly what `invoke` was handed and are only
 // valid for the duration of the call. Every target of a frame is revocable;
-// implementing this class only says where the cleanup runs.
-// Called by a sink with a cleanup hook from inside `invoke` once it observed the
-// revocation and stopped: without this declaration the broker cannot tell an
-// aborted delivery from a finished one (it never regains control until the
-// export returns) and would count the target as delivered. One call per
-// delivery; the flag is consumed by the dispatch that is running right now.
-function automatic void shuttle_delivery_revoked();
-  shuttle_c_delivery_revoked();
-endfunction
-
+// implementing this class only says where the cleanup runs. What the target ends
+// up counted as is decided by the broker: a revoked frame's target is revoked
+// whether or not the callback got the cancellation (see shuttle_c_wait_pub).
 interface class shuttle_cleanup_sink extends shuttle_sink;
   pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
 endclass

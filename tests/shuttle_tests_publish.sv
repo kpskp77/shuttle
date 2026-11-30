@@ -205,30 +205,23 @@ module shuttle_tests_publish;
     check(late.blk_count == 0, "snapshot.late_sub_not_target");
   endtask
 
-  // ── Sink with a cleanup hook: records it and honours it cooperatively ─────────────────────
-  // Revocation in SV is cooperative by construction: a C++ cancel cannot unwind an SV process
-  // (the export task keeps running until its own wait returns), so the hook is the signal and the
-  // callback polls it — exactly the shape a real EDA callback has (waiting on a queue slot, an
-  // event, a scoreboard entry). Once the callback stops it declares it via
-  // shuttle_delivery_revoked(), which is what lets the broker count the target as revoked.
+  // ── Sink with a cleanup hook: the hook releases, the callback is never consulted ─────────────
+  // The hook runs in the revoking process. The callback itself may be suspended anywhere — here on
+  // a plain SV delay, which weave cannot interrupt — and it returns as if nothing had happened.
+  // The target is still counted revoked: the broker decides that from the frame's own state, so
+  // nothing has to be declared from the sink.
   class CleanupRec implements shuttle_cleanup_sink;
-    int  blk_count  = 0;
-    int  hook_count = 0;
-    bit  revoked    = 0;
-    XMsg last;
-    XMsg hook_last;
+    int     blk_count  = 0;
+    int     hook_count = 0;
+    XMsg    last;
+    XMsg    hook_last;
     longint hook_seq = -1;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XMsg m = XMsg::unpack(payload);
       blk_count++;
       last = m;
-      // Bounded wait: the callback keeps working for a while and honours the hook if it fired.
-      for (int i = 0; i < 20 && !revoked; i++) #(1ns);
-      if (revoked) begin
-        revoked = 0;
-        shuttle_delivery_revoked();
-      end
+      #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
 
     virtual function void cleanup(input byte payload[], input shuttle_meta meta);
@@ -236,7 +229,6 @@ module shuttle_tests_publish;
       hook_count++;
       hook_last = m;
       hook_seq  = meta.topic_seq;
-      revoked   = 1;
     endfunction
   endclass
 
@@ -290,7 +282,8 @@ module shuttle_tests_publish;
   endtask
 
   // ── Revocation of a running delivery: the hook runs with the same payload and metadata, the
-  //    callback stops at its wait, and the target is counted revoked (not delivered) ─────────
+  //    callback is not interrupted (it is suspended in an SV delay) and the target is still
+  //    counted revoked rather than delivered ──────────────────────────────────────────────────
   task automatic case_revoke_active();
     automatic CleanupRec              rec = new();
     automatic shuttle_subscription         sub = shuttle_subscribe_with_cleanup(

@@ -45,6 +45,105 @@ module shuttle_tests_requester;
     endtask
   endclass
 
+  // ── A blocking responder that stays suspended for a while: the revocation case needs a callback
+  //    still inside its own SV delay (weave cannot interrupt it) when the frame is revoked ──────
+  class SvRqSlow implements shuttle_responder #(XRqReq, XRqResp);
+    int entered = 0;
+    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+      entered++;
+      #(10ns);
+      resp      = new();
+      resp.data = req.op + 2000;
+    endtask
+  endclass
+
+  // ── A blocking responder suspended in a *C++* wait instead of an SV delay: the revocation is
+  //    injected at that wait, so the responder returns before the frame it waits for completes ───
+  class SvRqGate implements shuttle_responder #(XRqReq, XRqResp);
+    shuttle_publication gate;     // a frame that is still in flight when the request is revoked
+    int                 entered = 0;
+    time                left_at = 0;
+    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+      entered++;
+      gate.wait_done();           // a real weave wait: cancellable, unlike #(N)
+      left_at   = $time;
+      resp      = new();
+      resp.data = req.op;
+    endtask
+  endclass
+
+  // A blocking sink that holds its frame, so the case owns a publication that stays in flight.
+  class SvHold implements shuttle_sink;
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      #(10us);
+    endtask
+  endclass
+
+  // ── Revoking a request: the target is counted revoked and no reply is published, and the SV side
+  //    declares nothing — a callback suspended in an SV delay runs on, one suspended in a C++ wait
+  //    is released early (SHUTTLE_WAIT_CANCELLED) and the framework withholds its answer ─────────
+  task automatic case_sv_responder_revoked();
+    automatic SvRqSlow                             slow  = new ();
+    automatic shuttle_serve #(XRqReq, XRqResp)     slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking(
+        "sv.rq.rev.slow.req", "sv.rq.rev.slow.resp", slow);
+    automatic shuttle_requester #(XRqReq, XRqResp) slow_rq = new ("sv.rq.rev.slow.req",
+                                                                  "sv.rq.rev.slow.resp");
+    automatic SvRqGate                             gt    = new ();
+    automatic shuttle_serve #(XRqReq, XRqResp)     gt_svc = shuttle_serve #(XRqReq, XRqResp)::blocking(
+        "sv.rq.rev.gate.req", "sv.rq.rev.gate.resp", gt);
+    automatic shuttle_requester #(XRqReq, XRqResp) gt_rq = new ("sv.rq.rev.gate.req",
+                                                                "sv.rq.rev.gate.resp");
+    automatic SvHold                               hold = new ();
+    automatic shuttle_subscription                 hsub = shuttle_subscribe("sv.rq.rev.hold", hold,
+                                                                            "XMsg");
+    automatic shuttle_publisher #(XMsg)            hpub = new ("sv.rq.rev.hold");
+    automatic XMsg                                 hm   = new ();
+    automatic XRqReq                               req  = new ();
+    automatic shuttle_call #(XRqResp)              call;
+    automatic XRqResp                              all[$];
+    automatic time                                 t0;
+
+    check(slow_svc.valid() && slow_rq.valid(), "svrq.rev_slow_valid");
+    check(gt_svc.valid() && gt_rq.valid() && hsub != null, "svrq.rev_gate_valid");
+    req.op = 5;
+
+    // (1) suspended in an SV delay: the callback finishes its wait and returns as if nothing had
+    //     happened, and the target is still settled revoked
+    call = slow_rq.send_serial(req);
+    check(call != null, "svrq.rev_slow_call");
+    for (int i = 0; i < 1_000 && slow.entered == 0; i++) #(1ns);
+    check(slow.entered == 1, "svrq.rev_slow_entered");
+    check(call.publication().revoke() != 0, "svrq.rev_slow_accepted");
+    call.publication().wait_done();
+    check(call.publication().revoked() == 1, "svrq.rev_slow_counted");
+    check(call.publication().finished() == 1 && call.publication().subscriber_count() == 1,
+          "svrq.rev_slow_finished");
+    check(call.publication().first_error() == "", "svrq.rev_slow_no_failure");
+    call.wait_all(all, 1_000_000);
+    check(all.size() == 0, "svrq.rev_slow_no_reply");
+
+    // (2) suspended in a C++ wait: that wait is cancelled, so the responder returns long before the
+    //     frame it waits for (held for 10us) completes — and still no reply goes out
+    hm.addr     = 1;
+    gt.gate     = hpub.publish_serial(hm);
+    check(gt.gate != null && gt.gate.done() == 0, "svrq.rev_gate_in_flight");
+    call = gt_rq.send_serial(req);
+    check(call != null, "svrq.rev_gate_call");
+    for (int i = 0; i < 1_000 && gt.entered == 0; i++) #(1ns);
+    check(gt.entered == 1, "svrq.rev_gate_entered");
+    t0 = $time;
+    check(call.publication().revoke() != 0, "svrq.rev_gate_accepted");
+    call.publication().wait_done();
+    check(gt.left_at < t0 + 1_000, "svrq.rev_gate_wait_cancelled");  // 1us == 1000 ticks
+    check(gt.gate.done() == 0, "svrq.rev_gate_still_in_flight");
+    check(call.publication().revoked() == 1, "svrq.rev_gate_counted");
+    check(call.publication().first_error() == "", "svrq.rev_gate_no_failure");
+    call.wait_all(all, 1_000_000);
+    check(all.size() == 0, "svrq.rev_gate_no_reply");
+    gt.gate.wait_done();            // the held frame still completes normally
+    check(gt.gate.revoked() == 0, "svrq.rev_gate_not_revoked");
+  endtask
+
   // ── Cross-language request/response: the responder service the C++ requester case (case5 in
   //    tests/shuttle_tests_xlang.cpp) calls ─────────
   // Subscribe, announce readiness (retained — the C++ side may subscribe before or after it is

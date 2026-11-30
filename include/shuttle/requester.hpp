@@ -402,8 +402,9 @@ private:
 // request. The handler may throw: that is recorded as the request frame's
 // delivery Failure. `serve_with_cleanup` is the same registration plus the
 // cleanup hook subscribe_with_cleanup takes; `shuttle_serve` on the SV side has
-// no such twin (an SV delivery is not interruptible yet, so a hook could only
-// fire against a callback that keeps running).
+// no such twin, because `serve` owns the subscription and the answer path it
+// makes, and a service that needs a hook usually answers asynchronously too —
+// that form is written out by hand as a `shuttle_cleanup_sink`.
 //
 // The entry is chosen exactly like subscribe(): a plain handler registers the
 // blocking entry (a responder usually consumes simulation time), nb(handler) the
