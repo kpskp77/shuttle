@@ -799,5 +799,41 @@ void shuttle_tests_publish() {
               "both revoked frames counted their target");
   });
 
+  // case28: a running plain callback (no cleanup hook) is revoked all the same — Task::cancel
+  // reaches its blocking point, the callback's own catch rethrows, and the target ends revoked
+  // with no Failure. The hook adds out-of-band cleanup; it is not a precondition for revocation.
+  run_case(__func__, "case28", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.plain");
+    weave::Event gate;
+    bool entered = false;
+    int cancelled = 0;
+    int completed = 0;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.rev.plain", [&](const PubMsg&, const shuttle::Meta&) {
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;  // the only cleanup a non-revocable callback has is its own frame
+          }
+          ++completed;
+        });
+    auto h = pub.publish_serial(PubMsg{5});
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "a frame running a plain callback can be revoked");
+    h.wait();
+    expect_eq(cancelled, 1, "the cancellation reached the callback at its blocking point");
+    expect_eq(completed, 0, "the callback never finished");
+    expect_eq(static_cast<long long>(h.revoked()), 1,
+              "the target is counted revoked without a cleanup hook");
+    expect_eq(static_cast<long long>(sub.revoked()), 1,
+              "the subscriber counts the revoked delivery");
+    expect(h.failures().empty(), "a clean revocation records no Failure");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "the frame reached a terminal state");
+    expect(!h.revoke(), "a revoked frame cannot be revoked again");
+  });
+
   report(__func__);
 }
