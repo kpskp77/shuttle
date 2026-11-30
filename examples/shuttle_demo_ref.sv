@@ -77,8 +77,8 @@ module shuttle_demo_ref;
 
   // Reads the object the request carried: possible only because the field resolved through the
   // table to the sender's handle, not to a copy.
-  class SampleEcho implements shuttle_responder #(SampleAsk, SampleAnswer);
-    virtual function SampleAnswer respond(input SampleAsk req, input shuttle_meta meta);
+  class SampleEcho implements shuttle_responder_nb #(SampleAsk, SampleAnswer);
+    virtual function SampleAnswer respond_nb(input SampleAsk req, input shuttle_meta meta);
       SampleAnswer r = new ();
       r.mode = req.mode;
       r.seq  = (req.obj != null) ? req.obj.seq + req.obj.hist.size() : -1;

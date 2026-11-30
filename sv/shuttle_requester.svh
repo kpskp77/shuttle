@@ -52,35 +52,45 @@ class shuttle_response_sink implements shuttle_sink_nb;
 endclass
 
 // ── Serve: the responder's half of request/response ────────────────────
-// Counterpart of shuttle::serve() in include/shuttle/requester.hpp. The user
-// implements shuttle_responder (one typed function); the service owns everything
-// else — the response publisher, unpacking, and the corr_id echo through
-// shuttle_publisher::reply — so the responder never sees bytes or correlation:
+// Counterpart of shuttle::serve() in include/shuttle/requester.hpp. The reply's
+// payload is the answer the handler produces — the same thing C++ spells
+// `TResp resp = fn(req, meta)`. SV has no overloading and no value-returning
+// task, so the handler shape is named by the interface instead of by the
+// argument's type:
+//
+//   shuttle_responder      -> ::blocking     task respond(req, meta, output resp)
+//   shuttle_responder_nb   -> ::nonblocking  function TResp respond_nb(req, meta)
 //
 //   class Doubler implements shuttle_responder #(Rq, Rsp);
-//     virtual function Rsp respond(input Rq req, input shuttle_meta meta);
-//       Rsp r = new(); r.data = req.op * 2; return r;
-//     endfunction
+//     virtual task respond(input Rq req, input shuttle_meta meta, output Rsp resp);
+//       #(10ns);                       // a blocking responder may wait to answer
+//       resp      = new();
+//       resp.data = req.op * 2;
+//     endtask
 //   endclass
-//   svc = shuttle_serve #(Rq, Rsp)::nonblocking("sv.rq.req", "sv.rq.resp", new Doubler());
+//   svc = shuttle_serve #(Rq, Rsp)::blocking("sv.rq.req", "sv.rq.resp", new Doubler());
 //   if (!svc.valid()) $fatal(1, "%s", svc.last_error());
 //
-// The entry is chosen by which factory is called — ::blocking(...) answers from
-// the serial chain (the export task), ::nonblocking(...) inline on the caller's
-// stack — one-to-one with C++ serve(handler) vs serve(nb(handler)) and with
-// shuttle_subscribe vs shuttle_subscribe_nb. respond must not consume simulation
-// time (SV functions cannot suspend): a responder that needs time before
-// answering keeps the manual composition — a shuttle_sink that later calls
-// pub.reply(resp, meta).
+// Everything else stays the service's: the response publisher, unpacking, and
+// the corr_id echo through shuttle_publisher::reply, so a responder never sees
+// bytes or correlation ids. The entry is chosen by which factory is called —
+// ::blocking(...) answers from the background chain (the export task, so it may
+// consume simulation time), ::nonblocking(...) inline on the caller's stack —
+// one-to-one with C++ serve(handler) vs serve(nb(handler)) and with
+// shuttle_subscribe vs shuttle_subscribe_nb.
 interface class shuttle_responder #(type TReq, type TResp);
-  pure virtual function TResp respond(input TReq req, input shuttle_meta meta);
+  pure virtual task respond(input TReq req, input shuttle_meta meta, output TResp resp);
 endclass
 
-// Delivery adapter: implements both entry interfaces; shuttle_serve registers
-// exactly one of them (the entry is decided by the factory call, never inferred
-// from the object). invoke being a task and invoke_nb a function only routes
-// the frame; the answer itself is the same zero-time function in both.
-class shuttle_serve_sink #(type TReq, type TResp) implements shuttle_sink, shuttle_sink_nb;
+interface class shuttle_responder_nb #(type TReq, type TResp);
+  pure virtual function TResp respond_nb(input TReq req, input shuttle_meta meta);
+endclass
+
+// Delivery adapters: one registration = one entry, so each adapter implements
+// exactly the interface its factory registers and accepts exactly the handler
+// shape that entry allows. The adapter only unpacks, calls the handler, and asks
+// shuttle_publisher::reply for the corr_id echo.
+class shuttle_serve_sink #(type TReq, type TResp) implements shuttle_sink;
   local shuttle_responder #(TReq, TResp) handler_;
   local shuttle_publisher #(TResp)       pub_;
   function new(shuttle_responder #(TReq, TResp) handler, shuttle_publisher #(TResp) pub);
@@ -88,14 +98,26 @@ class shuttle_serve_sink #(type TReq, type TResp) implements shuttle_sink, shutt
     pub_     = pub;
   endfunction
   virtual task invoke(input byte payload[], input shuttle_meta meta);
-    answer(payload, meta);
+    TReq  req;
+    TResp resp;
+    req = TReq::unpack(payload);
+    handler_.respond(req, meta, resp);
+    void'(pub_.reply(resp, meta));
   endtask
-  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    answer(payload, meta);
+endclass
+
+class shuttle_serve_sink_nb #(type TReq, type TResp) implements shuttle_sink_nb;
+  local shuttle_responder_nb #(TReq, TResp) handler_;
+  local shuttle_publisher #(TResp)          pub_;
+  function new(shuttle_responder_nb #(TReq, TResp) handler, shuttle_publisher #(TResp) pub);
+    handler_ = handler;
+    pub_     = pub;
   endfunction
-  local function void answer(input byte payload[], input shuttle_meta meta);
-    TReq  req  = TReq::unpack(payload);
-    TResp resp = handler_.respond(req, meta);
+  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    TReq  req;
+    TResp resp;
+    req  = TReq::unpack(payload);
+    resp = handler_.respond_nb(req, meta);
     void'(pub_.reply(resp, meta));
   endfunction
 endclass
@@ -106,24 +128,38 @@ endclass
 // shuttle_publisher::reply, which echoes the request's corr_id into the
 // response frame. Failures are reported through valid()/last_error() — never
 // silently, never by an error-level line from here.
-// No ::with_cleanup factory, unlike shuttle_ref_subscription: respond is a
-// function, so a serve delivery never suspends and has no weave blocking point
-// to cancel at — a hook could only ever fire if respond revoked its own frame.
-// A responder that must be interruptible is the manual composition instead (a
+// No ::with_cleanup factory: the cleanup hook only means something once a
+// revoked delivery can be interrupted, and interrupting an SV delivery is not
+// wired yet (the SV half still declares it through shuttle_delivery_revoked()).
+// A responder that must be interruptible today is the manual composition — a
 // shuttle_cleanup_sink subscribed with shuttle_subscribe_with_cleanup, answering
-// later through shuttle_publisher::reply).
+// later through shuttle_publisher::reply.
 class shuttle_serve #(type TReq, type TResp);
   local shuttle_subscription sub_;
   local string               error_;
 
   static function shuttle_serve #(TReq, TResp) blocking(string req_pattern, string resp_topic,
                                                         shuttle_responder #(TReq, TResp) handler);
-    return make(req_pattern, resp_topic, handler, 1'b1);
+    shuttle_serve #(TReq, TResp)      svc = new();
+    shuttle_publisher #(TResp)        pub;
+    shuttle_serve_sink #(TReq, TResp) sink;
+    if (!svc.prepare(req_pattern, resp_topic, pub)) return svc;
+    sink     = new (handler, pub);
+    svc.sub_ = shuttle_subscribe(req_pattern, sink, TReq::type_tag);
+    svc.report(req_pattern, resp_topic, 1'b1);
+    return svc;
   endfunction
 
   static function shuttle_serve #(TReq, TResp) nonblocking(string req_pattern, string resp_topic,
-                                                           shuttle_responder #(TReq, TResp) handler);
-    return make(req_pattern, resp_topic, handler, 1'b0);
+                                                           shuttle_responder_nb #(TReq, TResp) handler);
+    shuttle_serve #(TReq, TResp)         svc = new();
+    shuttle_publisher #(TResp)           pub;
+    shuttle_serve_sink_nb #(TReq, TResp) sink;
+    if (!svc.prepare(req_pattern, resp_topic, pub)) return svc;
+    sink     = new (handler, pub);
+    svc.sub_ = shuttle_subscribe_nb(req_pattern, sink, TReq::type_tag);
+    svc.report(req_pattern, resp_topic, 1'b0);
+    return svc;
   endfunction
 
   function bit valid();
@@ -138,41 +174,40 @@ class shuttle_serve #(type TReq, type TResp);
     return sub_;
   endfunction
 
-  local static function shuttle_serve #(TReq, TResp) make(string req_pattern, string resp_topic,
-                                                          shuttle_responder #(TReq, TResp) handler,
-                                                          bit blocking_entry);
-    shuttle_serve #(TReq, TResp) svc = new();
-    shuttle_publisher #(TResp) pub;
-    shuttle_serve_sink #(TReq, TResp) sink;
-    svc.error_ = "";
+  // Topic validation shared by both factories: on failure the handle stays
+  // invalid with the reason in error_ and no publisher is created. A response
+  // topic is an ordinary topic to the broker: replies go out with
+  // NowPolicy::skip, so a blocking entry there is simply never a reply target.
+  local function bit prepare(string req_pattern, string resp_topic,
+                             output shuttle_publisher #(TResp) pub);
+    pub    = null;
+    error_ = "";
     if (req_pattern.len() == 0 || resp_topic.len() == 0) begin
-      svc.error_ = "shuttle: serve needs two non-empty topic names";
-      trace_requester().debug(svc.error_);
-      return svc;
+      error_ = "shuttle: serve needs two non-empty topic names";
+      trace_requester().debug(error_);
+      return 0;
     end
     if (req_pattern == resp_topic) begin
-      svc.error_ = "shuttle: request and response topics must differ";
+      error_ = "shuttle: request and response topics must differ";
       trace_requester().debug($sformatf("serve rejected: request and response topic are both '%s'",
                                         req_pattern));
-      return svc;
+      return 0;
     end
-    // A response topic is an ordinary topic to the broker: replies go out with
-    // NowPolicy::skip, so a blocking entry here is simply never a reply target.
-    pub  = new (resp_topic);
-    sink = new (handler, pub);
-    if (blocking_entry)
-      svc.sub_ = shuttle_subscribe(req_pattern, sink, TReq::type_tag);
-    else
-      svc.sub_ = shuttle_subscribe_nb(req_pattern, sink, TReq::type_tag);
-    if (svc.sub_ == null) begin
-      svc.error_ = shuttle_c_last_error();
+    pub = new (resp_topic);
+    return 1;
+  endfunction
+
+  // Registration outcome: the registry logs the registration itself
+  // (shuttle.sub), so this reports only the service's own reason on failure.
+  local function void report(string req_pattern, string resp_topic, bit blocking_entry);
+    if (sub_ == null) begin
+      error_ = shuttle_c_last_error();
       trace_requester().debug($sformatf("serve failed (request pattern '%s'): %s", req_pattern,
-                                        svc.error_));
+                                        error_));
     end else
       trace_requester().debug($sformatf("responder registered on '%s' -> '%s' (%s entry)",
                                         req_pattern, resp_topic,
                                         shuttle_entry_name(blocking_entry)));
-    return svc;
   endfunction
 endclass
 

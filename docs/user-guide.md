@@ -489,15 +489,27 @@ mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ### Request / response
 
 ```systemverilog
-class Doubler implements shuttle_responder #(Req, Resp);
-  virtual function Resp respond(input Req req, input shuttle_meta meta);
+class Doubler implements shuttle_responder_nb #(Req, Resp);
+  virtual function Resp respond_nb(input Req req, input shuttle_meta meta);
     return ...;
   endfunction
 endclass
 
 Doubler doubler = new;
-shuttle_serve #(Req, Resp) svc = shuttle_serve #(Req, Resp)::blocking(
-    "dev.req", "dev.resp", doubler);     // ::nonblocking(...) for the other entry
+shuttle_serve #(Req, Resp) svc = shuttle_serve #(Req, Resp)::nonblocking(
+    "dev.req", "dev.resp", doubler);     // ::nonblocking drives respond_nb on the caller's stack
+
+// The blocking shape answers from a task, so it may consume simulation time first; the reply is
+// still the handler's value, it just arrives on the background chain.
+class SlowDoubler implements shuttle_responder #(Req, Resp);
+  virtual task respond(input Req req, input shuttle_meta meta, output Resp resp);
+    #(10ns);
+    resp = ...;
+  endtask
+endclass
+
+shuttle_serve #(Req, Resp) slow = shuttle_serve #(Req, Resp)::blocking(
+    "dev.slow.req", "dev.slow.resp", new SlowDoubler);
 
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // send_now / send_concurrent

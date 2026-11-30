@@ -17,22 +17,32 @@ module shuttle_tests_requester;
   import shuttle_tests_runner::*;
 
   // ── Responder logic behind shuttle_serve: the service owns the response publisher and the
-  //    corr_id echo (through pub.reply), so the responder only computes the answer ──────────
+  //    corr_id echo (through pub.reply), so the responder only computes the answer — here in a
+  //    blocking task, which is the only entry shape that may wait before answering ──────────
   class SvRqPlusOne implements shuttle_responder #(XRqReq, XRqResp);
-    virtual function XRqResp respond(input XRqReq req, input shuttle_meta meta);
-      XRqResp resp = new();
+    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+      resp      = new();
       resp.data = req.op * 2 + 1;
-      return resp;
-    endfunction
+    endtask
   endclass
 
-  // ── Same doubling used by the SV-local cases ──
-  class SvRqDouble implements shuttle_responder #(XRqReq, XRqResp);
-    virtual function XRqResp respond(input XRqReq req, input shuttle_meta meta);
+  // ── Same doubling used by the SV-local cases, in the nonblocking shape ──
+  class SvRqDouble implements shuttle_responder_nb #(XRqReq, XRqResp);
+    virtual function XRqResp respond_nb(input XRqReq req, input shuttle_meta meta);
       XRqResp resp = new();
       resp.data = req.op * 2;
       return resp;
     endfunction
+  endclass
+
+  // ── A blocking responder that consumes simulation time before answering: the reply's payload is
+  //    still the handler's value, it just cannot be produced on the requester's stack ────────────
+  class SvRqDelay implements shuttle_responder #(XRqReq, XRqResp);
+    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+      #(1ns);
+      resp      = new();
+      resp.data = req.op + 1000;
+    endtask
   endclass
 
   // ── Cross-language request/response: the responder service the C++ requester case (case5 in
@@ -71,6 +81,10 @@ module shuttle_tests_requester;
     automatic shuttle_requester #(XRqReq, XRqResp) same;
     automatic shuttle_requester #(XRqReq, XRqResp) nameless;
     automatic shuttle_serve #(XRqReq, XRqResp)     same_svc;
+    automatic SvRqDelay                            slow = new ();
+    automatic shuttle_serve #(XRqReq, XRqResp)     slow_svc;
+    automatic shuttle_requester #(XRqReq, XRqResp) brq = new ("sv.rq.block.req",
+                                                              "sv.rq.block.resp");
     automatic bit                                  ok;
     automatic time                                 t0;
 
@@ -104,6 +118,22 @@ module shuttle_tests_requester;
       call.wait_all(all, 1_000_000);
       check(all.size() == 1, "svrq.serial_reply_count");
       if (all.size() == 1) check(all[0].data == 42, "svrq.serial_reply_value");
+    end
+
+    // blocking entry: the responder waits 1ns before answering, so the reply is produced on the
+    // background chain, not on this stack, and the call suspends on its own event
+    slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking("sv.rq.block.req", "sv.rq.block.resp",
+                                                          slow);
+    check(slow_svc.valid() && brq.valid(), "svrq.block_valid");
+    t0   = $time;
+    call = brq.send_serial(req);
+    check(call != null, "svrq.block_call");
+    if (call != null) begin
+      check(call.queued() == 0, "svrq.block_not_inline");
+      call.wait_all(all, 1_000_000);
+      check(all.size() == 1, "svrq.block_reply_count");
+      if (all.size() == 1) check(all[0].data == 21 + 1000, "svrq.block_reply_value");
+      check($time == t0 + 1, "svrq.block_suspended");  // 1 tick == 1ns in this module
     end
 
     // a cancelled call stops accepting replies: the answer that still arrives is counted as stale,

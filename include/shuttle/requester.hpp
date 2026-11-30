@@ -44,10 +44,12 @@
 //
 // ── Scope ───────────────────────────────────────────────────────────────
 // This is C++-side sugar with an SV mirror: `shuttle_serve` (sv/shuttle_requester.svh)
-// takes a `shuttle_responder` and owns the same plumbing. The manual composition —
-// subscribe to the request topic and answer with `pub.reply(resp, meta)`, which echoes
-// meta.corr_id into the response frame (see docs/backends.md) — stays for responders that
-// must consume simulation time before answering. Request and response topics must differ:
+// takes a `shuttle_responder` (a task, so it may wait) or a `shuttle_responder_nb` (a
+// function, so it answers on the caller's stack) and owns the same plumbing. The manual
+// composition — subscribe to the request topic and answer with `pub.reply(resp, meta)`,
+// which echoes meta.corr_id into the response frame (see docs/backends.md) — stays for a
+// responder that needs its own entry (a cleanup hook, a reply that is not the handler's
+// return value). Request and response topics must differ:
 // a responder publishes the response from inside its request callback, and using the same
 // topic would put that frame behind the very callback that publishes it.
 
@@ -400,13 +402,15 @@ private:
 // request. The handler may throw: that is recorded as the request frame's
 // delivery Failure. `serve_with_cleanup` is the same registration plus the
 // cleanup hook subscribe_with_cleanup takes; `shuttle_serve` on the SV side has
-// no such twin (its responder is a function, so its delivery never suspends).
+// no such twin (an SV delivery is not interruptible yet, so a hook could only
+// fire against a callback that keeps running).
 //
 // The entry is chosen exactly like subscribe(): a plain handler registers the
 // blocking entry (a responder usually consumes simulation time), nb(handler) the
 // nonblocking one. Deliberately no runtime `Capability` flag: one registration =
 // one entry, and the entry must be visible at the call site (the SV API spells
-// the same distinction as shuttle_subscribe vs shuttle_subscribe_nb).
+// the same distinction two ways: shuttle_serve::blocking with a
+// shuttle_responder task vs ::nonblocking with a shuttle_responder_nb function).
 //
 // The response goes out through publish_now with NowPolicy::skip, so with
 // nb(handler) the whole round trip completes on the requester's stack: no task

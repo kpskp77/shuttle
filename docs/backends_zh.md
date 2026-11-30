@@ -67,7 +67,7 @@ svdpi 后端是唯一带外部订阅者通道的构建，由四块关注点严�
 | `src/backend/svdpi/facade.cpp` | 外部门面：`ext_*`（字节帧发布、外部订阅者注册）与 `pub_*`（按 `pub_id` 的查询/等待）。只做 broker 编排；不认识 DPI。 |
 | `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `note_revoked_delivery` / `take_revoked_delivery` 加帧拉取通道。 |
 | `src/backend/svdpi/svdpi_internal.hpp` | 目录私有头：`SvScopeGuard`、`FrameContext`、`g_frame`、协议常量、`ext_*`/`pub_*` 声明。 |
-| `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_mailbox`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
+| `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_mailbox`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
 
 声明与定义按"谁调用谁"切开：SV 调进 `dpi.cpp`，后者再调 `facade.cpp` 的
 `shuttle::detail::*` 函数；broker 经 `src/backend/backend.hpp` 的 5 入口契约调用 `bridge.cpp`；
@@ -216,8 +216,12 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
   个关联数组之一：`sinks_`（实现 `shuttle_sink` 的对象，blocking 入口）与
   `sinks_nb_`（实现 `shuttle_sink_nb` 的对象，nonblocking 入口）。一个对象可以同时实
   现两个接口，但只有注册两次两个入口才都活——一次注册 = 一个入口，与 C++ 同规则。
-  `shuttle_serve_sink` 就是这样一个对象：`shuttle_serve` 只注册其中一个入口，由调用哪个
-  工厂（`::blocking` 还是 `::nonblocking`）决定。
+  `shuttle_serve` 只注册其中一个入口，由调用哪个工厂（`::blocking` 还是
+  `::nonblocking`）决定。它经由两个小 adapter 拿到它们：`shuttle_serve_sink`（持
+  `shuttle_responder`，其 `task respond(..., output TResp resp)` 可以挂起）与
+  `shuttle_serve_sink_nb`（持 `shuttle_responder_nb`，普通
+  `function TResp respond_nb`），于是用户 handler 的形态决定入口，而注册表根本不需要
+  认识 responder。
 - `sv_sid` 的所有权在 SV 侧：注册表分配它、作为 `shuttle_c_subscribe` 的不透明
   `handle` 传给 C++，派发时 C++ 原样带回。两侧都不维护映射。`pub_id` 正好反过来：
   C++ 在发布时分配，SV 存进 `shuttle_publication`。

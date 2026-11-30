@@ -275,12 +275,21 @@ with a hook is a blocking one.
 
 The responder side carries the same registration: `serve_with_cleanup<Req, Resp>(req_pattern,
 resp_topic, handler, on_cleanup)` reuses `serve`'s body and goes through
-`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. SV
-`shuttle_serve` deliberately has no twin: its responder is a *function*, so a serve delivery reaches
-no weave blocking point at all, and a hook could only ever fire when the responder revokes its own
-frame from inside `respond`. A responder that must be interruptible is written out by hand — a
-`shuttle_cleanup_sink` registered through `shuttle_subscribe_with_cleanup`, answering later with
-`shuttle_publisher::reply`.
+`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. The SV
+`shuttle_serve` has no `::with_cleanup` factory, and the reason is not that its responder cannot
+suspend: a blocking responder is a task and reaches weave blocking points like any other. It is that
+interrupting an SV delivery is not wired yet (§ *SV cancellation is cooperative*), so a hook could
+only ever fire against a callback that keeps running. A responder that must be interruptible today is
+written out by hand — a `shuttle_cleanup_sink` registered through
+`shuttle_subscribe_with_cleanup`, answering later with `shuttle_publisher::reply`.
+
+A responder's answer is the handler's *return value* on both sides, which fixes the registration
+shape rather than the other way round. C++ spells it `TResp fn(req, meta)` and lets the type decide.
+SV has no overloading on an entry, so the shape is carried by two interface classes: `shuttle_responder`
+is a `task` with an `output TResp resp` (the SV way to say "this function returns a value", and the only
+shape that may suspend before answering), `shuttle_responder_nb` is a plain `function TResp respond_nb`
+that answers on the requester's stack. `shuttle_serve::blocking` / `::nonblocking` pick the adapter,
+which is why one registration still means one entry.
 
 SV cannot be cancelled from the outside at all: the export task is the C++ caller's frame, and C++ does
 not regain control until it returns. So the SV half of the contract is cooperative — the hook sets a

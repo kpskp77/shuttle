@@ -446,15 +446,26 @@ mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ### 请求 / 应答
 
 ```systemverilog
-class Doubler implements shuttle_responder #(Req, Resp);
-  virtual function Resp respond(input Req req, input shuttle_meta meta);
+class Doubler implements shuttle_responder_nb #(Req, Resp);
+  virtual function Resp respond_nb(input Req req, input shuttle_meta meta);
     return ...;
   endfunction
 endclass
 
 Doubler doubler = new;
-shuttle_serve #(Req, Resp) svc = shuttle_serve #(Req, Resp)::blocking(
-    "dev.req", "dev.resp", doubler);     // 另一个入口用 ::nonblocking(...)
+shuttle_serve #(Req, Resp) svc = shuttle_serve #(Req, Resp)::nonblocking(
+    "dev.req", "dev.resp", doubler);     // ::nonblocking 在调用方栈上跑 respond_nb
+
+// blocking 形态从 task 里应答，因此可以先消耗仿真时间；回执仍是回调的返回值，只是从后台链上到达。
+class SlowDoubler implements shuttle_responder #(Req, Resp);
+  virtual task respond(input Req req, input shuttle_meta meta, output Resp resp);
+    #(10ns);
+    resp = ...;
+  endtask
+endclass
+
+shuttle_serve #(Req, Resp) slow = shuttle_serve #(Req, Resp)::blocking(
+    "dev.slow.req", "dev.slow.resp", new SlowDoubler);
 
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // 也有 send_now / send_concurrent

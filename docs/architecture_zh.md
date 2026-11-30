@@ -233,10 +233,17 @@ nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可�
 
 响应方一侧是同一个注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler,
 on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通
-可调用对象，可以阻塞。SV 的 `shuttle_serve` 故意没有对应版本：它的 responder 是 *function*，
-一次 serve 投递根本到不了 weave 阻塞点，钩子只可能在 responder 自己于 `respond` 里撤销自己那
-一帧时被调到。需要可中断的响应方就手写组合——用 `shuttle_cleanup_sink` 加
-`shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答。
+可调用对象，可以阻塞。SV 的 `shuttle_serve` 没有 `::with_cleanup` 工厂，理由不是它的 responder
+无法挂起：blocking responder 是 task，照样会停在 weave 阻塞点。真正的原因是 SV 侧的投递还没接上
+中断（见下文“SV 侧的撤销是协作式的”），钩子只可能打到一个仍在跑的回调上。今天需要可中断的响应
+方就手写组合——用 `shuttle_cleanup_sink` 加 `shuttle_subscribe_with_cleanup` 登记，稍后再用
+`shuttle_publisher::reply` 应答。
+
+两侧的应答都是回调的*返回值*，注册形态由它决定，而不是反过来。C++ 写成 `TResp fn(req, meta)`，
+交给类型去区分。SV 的入口不能重载，所以形态由两个 interface class 承载：`shuttle_responder` 是
+带 `output TResp resp` 的 `task`（SV 里表达“这个函数有返回值”的方式，也是唯一能先挂起再应答的
+形态），`shuttle_responder_nb` 是普通的 `function TResp respond_nb`，在请求方的栈上应答。
+`shuttle_serve::blocking` / `::nonblocking` 选定 adapter，所以一次注册仍然只是一个入口。
 
 SV 侧从外面根本取消不了：export task 就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制
 权。所以 SV 那一半的契约是协作式的——钩子置标志，回调在自己的等待点轮询它，然后通过

@@ -322,8 +322,8 @@ module shuttle_tests_ref;
     `shuttle_reflect_end
   endclass
 
-  class FObjResponder implements shuttle_responder #(AskObj, RspVal);
-    virtual function RspVal respond(input AskObj req, input shuttle_meta meta);
+  class FObjResponder implements shuttle_responder_nb #(AskObj, RspVal);
+    virtual function RspVal respond_nb(input AskObj req, input shuttle_meta meta);
       RspVal r = new ();
       // Reading the object here is possible only because the frame carried a reference.
       r.mode = req.mode;

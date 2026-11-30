@@ -86,7 +86,8 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `note_revoked_delivery` / `take_revoked_delivery` plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
-| `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
+| `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
+`shuttle_responder_nb`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -266,9 +267,13 @@ integers:
   implementing `shuttle_sink_nb`, the nonblocking entry). One object may
   implement both interfaces, but only registering twice makes both entries
   live — one registration is one entry, matching the C++ rule.
-  `shuttle_serve_sink` is one such object: `shuttle_serve` registers exactly
-  one of its entries, decided by which factory — `::blocking` or
-  `::nonblocking` — was called.
+  `shuttle_serve` registers exactly one of them, decided by which factory —
+  `::blocking` or `::nonblocking` — was called. It reaches them through two
+  small adapters, `shuttle_serve_sink` (holds a `shuttle_responder`, whose
+  `task respond(..., output TResp resp)` may suspend) and
+  `shuttle_serve_sink_nb` (holds a `shuttle_responder_nb`, a plain
+  `function TResp respond_nb`), so the shape of the user's handler decides the
+  entry without the registry knowing about responders at all.
 - `sv_sid` ownership is SV-side: the registry allocates it, passes it to C++
   as the opaque `handle` of `shuttle_c_subscribe`, and C++ returns it verbatim
   at dispatch time. Neither side maintains a mapping. `pub_id` ownership is
