@@ -180,19 +180,29 @@ class shuttle_ref_codec #(type T);
 endclass
 
 // ── Callback interfaces ────────────────────────────────────────────────
-// Two interfaces, one entry kind each, mirroring shuttle_sink / shuttle_sink_nb. invoke_ref is a
-// task, so a blocking receiver may consume simulation time (it runs inside the topic's background
-// delivery task, on the serial chain). invoke_ref_nb is a function and must not suspend (it is
-// invoked inline, also by publish_now). Resolving the handle itself never costs time; what a
-// blocking receiver does with it afterwards is its own business. The _ref spelling, rather than a
-// bare invoke / invoke_nb, is what keeps a class that consumes value frames and reference frames
-// at once possible — see "SV has no overloading" above.
+// Three interfaces, one entry kind each plus the hook, mirroring shuttle_sink / shuttle_sink_nb /
+// shuttle_cleanup_sink. invoke_ref is a task, so a blocking receiver may consume simulation time
+// (it runs inside the topic's background delivery task, on the serial chain). invoke_ref_nb is a
+// function and must not suspend (it is invoked inline, also by publish_now). cleanup_ref is the ref
+// flavour of the hook: it runs in the revoking process, before the delivery task is cancelled, and
+// receives the *resolved* handle. Resolving the handle itself never costs time; what a blocking
+// receiver does with it afterwards is its own business. The _ref spelling, rather than a bare
+// invoke / invoke_nb / cleanup, is what keeps a class that consumes value frames and reference
+// frames at once possible — see "SV has no overloading" above.
 interface class shuttle_ref_sink #(type T);
   pure virtual task invoke_ref(input T value, input shuttle_meta meta);
 endclass
 
 interface class shuttle_ref_sink_nb #(type T);
   pure virtual function void invoke_ref_nb(input T value, input shuttle_meta meta);
+endclass
+
+// A blocking reference receiver whose registration also carries a cleanup hook: the ref twin of
+// shuttle_cleanup_sink. Extending the task sink keeps it one object — the receiver and the hook are
+// the same class — and, as on the value side, implementing it says where the cleanup runs, not
+// whether the subscriber can be revoked.
+interface class shuttle_ref_cleanup_sink #(type T) extends shuttle_ref_sink #(T);
+  pure virtual function void cleanup_ref(input T value, input shuttle_meta meta);
 endclass
 
 // Landing implementation per entry kind: each resolves the id and hands the handle over. Distinct
@@ -216,6 +226,23 @@ class shuttle_ref_cb_nb #(type T) implements shuttle_sink_nb;
   virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
     T obj = shuttle_ref_msg #(T)::unpack(payload);
     if (obj != null) sink_.invoke_ref_nb(obj, meta);
+  endfunction
+endclass
+
+// Landing implementation for a registration with a hook: the id is resolved for both calls, so the
+// hook sees the same handle the callback did.
+class shuttle_ref_cb_cleanup #(type T) implements shuttle_cleanup_sink;
+  local shuttle_ref_cleanup_sink #(T) sink_;
+  function new(shuttle_ref_cleanup_sink #(T) sink);
+    sink_ = sink;
+  endfunction
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    T obj = shuttle_ref_msg #(T)::unpack(payload);
+    if (obj != null) sink_.invoke_ref(obj, meta);
+  endtask
+  virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    T obj = shuttle_ref_msg #(T)::unpack(payload);
+    if (obj != null) sink_.cleanup_ref(obj, meta);
   endfunction
 endclass
 
@@ -346,6 +373,24 @@ class shuttle_ref_subscription #(type T);
     end
     cb       = new (sink);
     sub.sub_ = shuttle_subscribe_nb(topic, cb, (type_tag == "") ? $typename(T) : type_tag);
+    return sub;
+  endfunction
+
+  // ::with_cleanup mirrors shuttle_subscribe_with_cleanup: the same blocking entry, plus the hook
+  // the registration carries. Every target is revocable either way; this only says where the
+  // cleanup of a revoked frame runs. There is no nonblocking twin — a function entry cannot carry
+  // a hook.
+  static function shuttle_ref_subscription #(T) with_cleanup(string topic,
+                                                             shuttle_ref_cleanup_sink #(T) sink,
+                                                             string type_tag = "");
+    shuttle_ref_subscription #(T) sub = new ();
+    shuttle_ref_cb_cleanup #(T) cb;
+    if (sink == null) begin
+      trace_sub().error($sformatf("reference subscription without a sink (topic='%s')", topic));
+      return sub;
+    end
+    cb = new (sink);
+    sub.sub_ = shuttle_subscribe_with_cleanup(topic, cb, (type_tag == "") ? $typename(T) : type_tag);
     return sub;
   endfunction
 

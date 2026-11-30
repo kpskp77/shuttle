@@ -524,9 +524,10 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 | `shuttle_ref_publisher #(T)::publish_now/serial/concurrent(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
 | `set_retained(bit)` | 同上 |
 | `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`、`try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
-| `shuttle_ref_subscription #(T)::blocking/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_nb` |
+| `shuttle_ref_subscription #(T)::blocking/with_cleanup/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_with_cleanup` / `shuttle_subscribe_nb` |
 | `shuttle_ref_sink #(T)::invoke_ref(value, meta)`（task） | `shuttle_sink::invoke`（替你解包） |
 | `shuttle_ref_sink_nb #(T)::invoke_ref_nb(value, meta)`（function） | `shuttle_sink_nb::invoke_nb` |
+| `shuttle_ref_cleanup_sink #(T)::cleanup_ref(value, meta)`（function） | `shuttle_cleanup_sink::cleanup` |
 | 非参数化 sink 里的 `shuttle_ref_msg #(T)::unpack(payload)` | `T::unpack(payload)` |
 | `typedef shuttle_ref_codec #(T) MyLink;` 配 `` `shuttle_field(obj, MyLink) `` | 声明字段的 codec（嵌套、向量、枚举同理） |
 
@@ -536,8 +537,15 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 （就地调用，`publish_now` 也会调到）。两个方法名不同，所以一个类可以两个都实现，各持一个入
 口。解析句柄本身从不耗时。
 
-`_ref` 这个后缀不是装饰：直接叫 `invoke` / `invoke_nb` 的话，任何同时消费值帧与引用帧的类都
-会和 `shuttle_sink` / `shuttle_sink_nb` 撞名，而 SV 没有重载能按参数类型区分。
+`::with_cleanup` 是引用通路上的 `shuttle_subscribe_with_cleanup`：同一个阻塞入口，另带注册时
+声明的那只钩子。它收 `shuttle_ref_cleanup_sink #(T)`——即额外声明了 `cleanup_ref` 的
+`shuttle_ref_sink #(T)`——所以接收方和钩子是同一个对象，钩子拿到的是解析后的句柄，与
+`invoke_ref` 当初拿到的是同一个。和值通路一样：每个 target 都可撤销，钩子只决定被撤销帧的
+清理在哪里跑；没有非阻塞版本。
+
+`_ref` 这个后缀不是装饰：直接叫 `invoke` / `invoke_nb` / `cleanup` 的话，任何同时消费值帧与
+引用帧的类都会和 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` 撞名，而 SV
+没有重载能按参数类型区分。
 
 SV 没有重载，一个类不能同时 implements `shuttle_ref_sink #(A)` 与 `shuttle_ref_sink #(B)`：
 两者都声明 `invoke_ref`，编译器把第二个当重复声明拒掉（两个 `shuttle_ref_sink_nb` 同理，都声

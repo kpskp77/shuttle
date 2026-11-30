@@ -156,6 +156,42 @@ module shuttle_tests_ref;
     pub.free(obj);
   endtask
 
+  // Reference receiver whose registration carries a cleanup hook: the hook runs in the revoking
+  // process, gets the *resolved* handle (the same object invoke_ref got), and the callback stops
+  // cooperatively — declaring through shuttle_delivery_revoked() is what makes the target count as
+  // revoked instead of delivered.
+  class FRevoke implements shuttle_ref_cleanup_sink #(FObj);
+    int     n;
+    int     hook_n;
+    bit     revoked;
+    FObj    last;
+    FObj    hook_last;
+    longint hook_seq;
+    function new();
+      n         = 0;
+      hook_n    = 0;
+      revoked   = 0;
+      last      = null;
+      hook_last = null;
+      hook_seq  = -1;
+    endfunction
+    virtual task invoke_ref(input FObj value, input shuttle_meta meta);
+      n++;
+      last = value;
+      for (int i = 0; i < 20 && !revoked; i++) #(1ns);
+      if (revoked) begin
+        revoked = 0;
+        shuttle_delivery_revoked();
+      end
+    endtask
+    virtual function void cleanup_ref(input FObj value, input shuttle_meta meta);
+      hook_n++;
+      hook_last = value;
+      hook_seq  = meta.topic_seq;
+      revoked   = 1;
+    endfunction
+  endclass
+
   // One receiver, two reference types. SV has no overloading, so FMulti cannot implement
   // shuttle_ref_sink #(FObj) and shuttle_ref_sink #(SObj) at once; it implements the untyped
   // nonblocking entry once and resolves each arm through shuttle_ref_msg #(T)::unpack — the
@@ -363,11 +399,43 @@ module shuttle_tests_ref;
     pub.free(obj);
   endtask
 
+  // ── Revocation of a running reference delivery: the hook sees the resolved handle ──────
+  task automatic case_ref_revoke();
+    automatic shuttle_ref_publisher #(FObj) pub = new ("ref.revoke");
+    automatic FRevoke sink = new ();
+    automatic shuttle_ref_subscription #(FObj) sub = null;
+    automatic FObj obj = new (31, "thirty-one");
+    automatic FObj obj2 = new (32, "thirty-two");
+    automatic shuttle_publication h = null;
+    automatic shuttle_publication later = null;
+    sub = shuttle_ref_subscription #(FObj)::with_cleanup("ref.revoke", sink);
+    check(sub.valid(), "ref.rev_subscribed");
+    h = pub.publish_serial(obj);
+    for (int i = 0; i < 10_000 && sink.n == 0; i++) #(1ns);  // let the callback enter
+    check(sink.n == 1, "ref.rev_callback_entered");
+    check(h.done() == 0, "ref.rev_still_running");
+    check(h.revoke() != 0, "ref.rev_accepted");
+    check(sink.hook_n == 1, "ref.rev_hook_ran");
+    check(sink.hook_last == obj, "ref.rev_hook_same_handle");
+    check(sink.hook_seq > 0, "ref.rev_hook_meta");
+    h.wait_done();
+    check(h.revoked() == 1, "ref.rev_counted_revoked");
+    check(h.first_error() == "", "ref.rev_no_failure");
+    check(h.revoke() == 0, "ref.rev_idempotent");
+    // The chain was released, so a later frame still arrives.
+    later = pub.publish_serial(obj2);
+    later.wait_done();
+    check(sink.n == 2 && sink.last == obj2, "ref.rev_chain_continues");
+    sub.unsubscribe();
+    pub.clear();
+  endtask
+
   task automatic run_cases();
     case_ref_basic();
     case_ref_mutation();
     case_ref_modes();
     case_ref_callbacks();
+    case_ref_revoke();
     case_ref_blocking_time();
     case_ref_multi();
     case_ref_retained();

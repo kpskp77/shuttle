@@ -624,9 +624,10 @@ never appears in user code:
 | `shuttle_ref_publisher #(T)::publish_now/serial/concurrent(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
 | `set_retained(bit)` | the same |
 | `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`, `try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
-| `shuttle_ref_subscription #(T)::blocking/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_nb` |
+| `shuttle_ref_subscription #(T)::blocking/with_cleanup/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_with_cleanup` / `shuttle_subscribe_nb` |
 | `shuttle_ref_sink #(T)::invoke_ref(value, meta)` (task) | `shuttle_sink::invoke` (unpacked for you) |
 | `shuttle_ref_sink_nb #(T)::invoke_ref_nb(value, meta)` (function) | `shuttle_sink_nb::invoke_nb` |
+| `shuttle_ref_cleanup_sink #(T)::cleanup_ref(value, meta)` (function) | `shuttle_cleanup_sink::cleanup` |
 | `shuttle_ref_msg #(T)::unpack(payload)` inside an untyped sink | `T::unpack(payload)` |
 | `typedef shuttle_ref_codec #(T) MyLink;` + `` `shuttle_field(obj, MyLink) `` | a codec for a declared field (nested, vector, enum) |
 
@@ -637,9 +638,16 @@ the topic's background delivery task, on the serial chain), `::nonblocking` take
 inline, also by `publish_now`). The method names differ, so one class may implement both and hold
 one entry of each kind. Resolving the handle itself never costs time.
 
-The `_ref` spelling is not decoration: a bare `invoke` / `invoke_nb` would collide with
-`shuttle_sink` / `shuttle_sink_nb` in any class that consumes value frames and reference frames at
-once, and SV has no overloading to separate them by parameter type.
+`::with_cleanup` is the ref twin of `shuttle_subscribe_with_cleanup`: the same blocking entry, plus
+the hook the registration carries. It takes a `shuttle_ref_cleanup_sink #(T)` — a
+`shuttle_ref_sink #(T)` that also declares `cleanup_ref` — so the receiver and the hook stay one
+object, and the hook is handed the resolved handle, the same one `invoke_ref` got. As on the value
+path, every target is revocable and the hook only says where the cleanup of a revoked frame runs;
+there is no nonblocking twin.
+
+The `_ref` spelling is not decoration: a bare `invoke` / `invoke_nb` / `cleanup` would collide with
+`shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` in any class that consumes value frames
+and reference frames at once, and SV has no overloading to separate them by parameter type.
 
 SV has no overloading, so one class cannot implement `shuttle_ref_sink #(A)` and
 `shuttle_ref_sink #(B)`: both declare `invoke_ref`, and the compiler rejects the second as already

@@ -521,8 +521,9 @@ A cross-language peer can still relay the frame as opaque data; only the
 owning side resolves the id.
 
 The standalone facades are `shuttle_ref_publisher #(T)`,
-`shuttle_ref_subscription #(T)` (`::blocking` / `::nonblocking` factories over
-`shuttle_ref_sink` / `shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)`. A
+`shuttle_ref_subscription #(T)` (`::blocking` / `::with_cleanup` /
+`::nonblocking` factories over `shuttle_ref_sink` / `shuttle_ref_cleanup_sink` /
+`shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)`. A
 value message embeds a reference next to its data through
 `typedef shuttle_ref_codec #(T) alias;` plus `` `shuttle_field(f, alias) ``.
 Lifetime verbs are `free(obj)` and `clear()` only; ids are monotonic and never
