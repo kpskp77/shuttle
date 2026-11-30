@@ -154,17 +154,10 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // block and must not throw (a throw is recorded as a Failure and the target
 // settles as failed).
 //
-// Registrations with a hook are blocking entries. The hook exists because
-// cancellation is cooperative — it only stops a callback at a weave blocking
-// point — so something has to undo what the callback already touched, before
-// that point is allowed to throw. A nonblocking callback has no blocking
-// point: cancellation never lands in it, and while it runs no other coroutine
-// can (single active process), so a revocation never observes it in flight on
-// any path — `dispatch_now` has no delivery unit to cancel, and the `serial` /
-// `concurrent` units that do invoke nonblocking entries are never interruptible
-// there. A hook would only ever run against a callback that keeps running. One
-// registration = one entry still holds; a registration with a cleanup hook is
-// just a blocking one that carries it.
+// The capability is blocking, and only a blocking registration can carry this
+// hook; why that follows from cancellation (and not from the registration
+// surface) is in `docs/architecture.md`, "Revoking a frame". One registration =
+// one entry still holds: this overload is just subscribe<T> with a hook.
 template <typename T, typename F, typename R>
 Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
                                     SubOptions opts = {}) {

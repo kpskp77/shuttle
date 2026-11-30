@@ -255,10 +255,21 @@ The hook is a property of the registration, not of the frame: it is passed at su
 (`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), which makes
 it statically known, one-shot, and visible in the subscriber's type. Every target of a frame is
 revocable whether or not its registration carries a hook; the hook decides only *where* the cleanup
-of a revoked frame runs. Consequently it is invoked *only*
-for targets that are `active` at revocation time — a target that never started has nothing to clean
-up, and one that already returned has already cleaned up — and its payload is the frame payload
-(nil for raw frames), not the callback's decoded copy.
+of a revoked frame runs. Consequently it is invoked *only* for targets that are `active` at
+revocation time — a target that never started has nothing to clean up, and one that already returned
+has already cleaned up — and its payload is the frame payload (nil for raw frames), not the
+callback's decoded copy.
+
+Only a blocking entry can carry a hook, and that follows from cancellation, not from the registration
+surface. `Task::cancel` stops a callback only at a weave blocking point, so a hook is useful exactly
+where such a point exists: it has to have run before that point is allowed to throw. A nonblocking
+callback has no such point — cancellation never lands in it, and while it runs no other coroutine can
+(single active process), so a revocation never observes it in flight on any path: the synchronous
+segment of `publish_now` has no delivery unit to cancel, and the `serial` / `concurrent` units that
+do invoke nonblocking entries are never interruptible there. A hook registered on one would only ever
+run against a callback that keeps running, which is worse than no hook at all. The capability is
+therefore fixed by the registering call, and one registration = one entry still holds: a registration
+with a hook is a blocking one.
 
 SV cannot be cancelled from the outside at all: the export task is the C++ caller's frame, and C++ does
 not regain control until it returns. So the SV half of the contract is cooperative — the hook sets a

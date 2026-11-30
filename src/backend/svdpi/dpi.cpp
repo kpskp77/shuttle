@@ -288,9 +288,9 @@ int shuttle_c_subscribe(const char* topic_pattern, int caps, const char* type_ta
 
 // SV registration with a cleanup hook: the same blocking entry as
 // shuttle_c_subscribe, plus a cleanup hook reached through backend::revoke when
-// a frame targeting this subscriber is revoked while its callback runs.
-// Nonblocking entries never suspend, so cancellation cannot land in them; they
-// have no such variant.
+// a frame targeting this subscriber is revoked while its callback runs. Only a
+// blocking entry can carry a hook (see docs/architecture.md, "Revoking a
+// frame"), so there is no nonblocking variant.
 int shuttle_c_subscribe_with_cleanup(const char* topic_pattern, const char* type_tag, int sv_sid) {
   try {
     // Same wire value as shuttle_subscribe's caps argument (1 = blocking entry).
