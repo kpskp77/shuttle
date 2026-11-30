@@ -195,8 +195,9 @@ retired，不记 revoked。
 撤销不是新的投递路径，而是第二个终态来源，所以它沿用同一套记账。目标是记账单位，撤销动作落
 在*投递单元*上，而这两者不是同一个数：
 
-- `concurrent`、以及 `now(defer)` 的后台半段：每个订阅者一个 task，一个目标一个单元；
-- `serial`：**整个帧就一个** task，取消它等于取消帧，而不是取消"当前这个目标"。所以
+- `concurrent`：每个订阅者一个 task，一个目标一个单元；
+- `serial`、以及 `now(defer)` 的后台半段（它的 blocking 目标交给一条独立的串行帧）：
+  **整个帧就一个** task，取消它等于取消帧，而不是取消"当前这个目标"。所以
   `PubState::slots` 逐目标记录它此刻是否正在回调里（`TargetSlot::active`）以及它的终态
   （`TargetSlot::end`）；正在跑的串行目标交给自己收到的 `CancelledError` 了结，它后面的目标
   因为永远不会启动，直接结算成 `revoked`。

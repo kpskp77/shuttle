@@ -229,8 +229,9 @@ Revocation is not a new delivery path — it is a second terminal-state source, 
 accounting. The target is the accounting unit, but a revocation acts on the *delivery unit*, and the
 two are not the same number:
 
-- `concurrent`, and `now(defer)`'s background half: one task per subscriber, one unit per target;
-- `serial`: **one** task for the whole frame, and canceling it is canceling the frame, not the
+- `concurrent`: one task per subscriber, one unit per target;
+- `serial`, and `now(defer)`'s background half (its blocking targets are handed to a serial frame of
+  their own): **one** task for the whole frame, and canceling it is canceling the frame, not the
   current target. So `PubState::slots` records, per target, whether it is currently inside a callback
   (`TargetSlot::active`) and how it ended (`TargetSlot::end`); an active serial target is left to
   its own `CancelledError`, and everything after it is settled `revoked` because it will never
