@@ -305,7 +305,8 @@ shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
 auto call = client.send_serial(Req{21});        // 也有 send_now / send_concurrent
 auto rsps = call.wait_all(1_ms);                // n = 请求帧的 subscriber_count()
 auto rsp  = call.recv(1_ms);                    // 等一个应答，optional
-call.wait_for(2, 1_ms); call.cancel();
+call.wait_for(2, 1_ms); call.cancel();          // 不再接收回执
+call.revoke();                                  // 同一件事加上撤销请求帧
 call.corr_id(); call.publication(); call.queued(); call.cancelled();
 client.inflight(); client.stale_responses();
 ```
@@ -467,11 +468,27 @@ endclass
 shuttle_serve #(Req, Resp) slow = shuttle_serve #(Req, Resp)::blocking(
     "dev.slow.req", "dev.slow.resp", new SlowDoubler);
 
+// ::with_cleanup 带上撤销时、释放 responder 之前执行的钩子；handler 实现
+// shuttle_cleanup_responder（respond 加 cleanup），钩子拿到的是 respond 手上那份已解码的请求。
+class GuardedDoubler implements shuttle_cleanup_responder #(Req, Resp);
+  virtual task respond(input Req req, input shuttle_meta meta, output Resp resp);
+    resp = ...;
+  endtask
+  virtual function void cleanup(input Req req, input shuttle_meta meta);
+    // 释放 respond 占用的东西；在撤销进程里、cancel 之前执行
+  endfunction
+endclass
+
+shuttle_serve #(Req, Resp) guarded = shuttle_serve #(Req, Resp)::with_cleanup(
+    "dev.guard.req", "dev.guard.resp", new GuardedDoubler);
+
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // 也有 send_now / send_concurrent
 Resp out[$];
 call.wait_all(out, 1ms);                 // 还有 wait_for(n, out, timeout)、recv(...)
-call.corr_id(); call.publication(); call.cancel();
+call.cancel();                           // 不再接收回执
+call.revoke();                           // 一并撤销请求帧
+call.corr_id(); call.publication(); call.cancelled();
 client.inflight(); client.stale_responses(); client.last_error();
 ```
 

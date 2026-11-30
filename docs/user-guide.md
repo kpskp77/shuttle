@@ -345,7 +345,8 @@ shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
 auto call = client.send_serial(Req{21});        // send_now / send_concurrent too
 auto rsps = call.wait_all(1_ms);                // n = request's subscriber_count()
 auto rsp  = call.recv(1_ms);                    // one reply, optional
-call.wait_for(2, 1_ms); call.cancel();
+call.wait_for(2, 1_ms); call.cancel();          // stop accepting replies
+call.revoke();                                  // ... and revoke the request frame too
 call.corr_id(); call.publication(); call.queued(); call.cancelled();
 client.inflight(); client.stale_responses();
 ```
@@ -512,11 +513,28 @@ endclass
 shuttle_serve #(Req, Resp) slow = shuttle_serve #(Req, Resp)::blocking(
     "dev.slow.req", "dev.slow.resp", new SlowDoubler);
 
+// ::with_cleanup adds the hook a revocation runs before releasing the responder;
+// the handler implements shuttle_cleanup_responder (respond plus cleanup), and the
+// hook gets the decoded request respond was handed.
+class GuardedDoubler implements shuttle_cleanup_responder #(Req, Resp);
+  virtual task respond(input Req req, input shuttle_meta meta, output Resp resp);
+    resp = ...;
+  endtask
+  virtual function void cleanup(input Req req, input shuttle_meta meta);
+    // release what respond acquired; runs in the revoking process, before the cancel
+  endfunction
+endclass
+
+shuttle_serve #(Req, Resp) guarded = shuttle_serve #(Req, Resp)::with_cleanup(
+    "dev.guard.req", "dev.guard.resp", new GuardedDoubler);
+
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // send_now / send_concurrent
 Resp out[$];
 call.wait_all(out, 1ms);                 // also wait_for(n, out, timeout), recv(...)
-call.corr_id(); call.publication(); call.cancel();
+call.cancel();                           // stop accepting replies
+call.revoke();                           // revoke the request frame as well
+call.corr_id(); call.publication(); call.cancelled();
 client.inflight(); client.stale_responses(); client.last_error();
 ```
 

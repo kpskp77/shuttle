@@ -339,5 +339,51 @@ void shuttle_tests_requester() {
     (void)server;
   });
 
+  // case14: Call::revoke() — one verb for "this request is no longer wanted": the frame is revoked
+  // (so a suspended responder is released and its answer withheld) and the call stops accepting
+  // replies, which is what composing publication().revoke() with cancel() used to take
+  run_case(__func__, "case14", [] {
+    weave::Event entered;
+    weave::Event gate;
+    std::size_t hook_count = 0;
+
+    auto server = shuttle::serve_with_cleanup<RqReq, RqResp>(
+        "rq.cancel.req", "rq.cancel.resp",
+        [&entered, &gate](const RqReq& req, const shuttle::Meta&) {
+          entered.set();
+          gate.wait();  // never opened: the revocation must cancel this wait
+          return RqResp{req.op};
+        },
+        [&hook_count](const RqReq&, const shuttle::Meta&) { ++hook_count; });
+
+    shuttle::Requester<RqReq, RqResp> client("rq.cancel.req", "rq.cancel.resp");
+    auto call = client.send_serial(RqReq{7});
+    entered.wait();
+    expect(!call.cancelled(), "an in-flight call is not cancelled yet");
+    expect(call.revoke(), "revoke() revokes the frame");
+    expect(call.cancelled(), "and cancels the call in the same step");
+    expect_eq(static_cast<long long>(hook_count), 1, "the responder's hook ran");
+    auto pub = call.publication();
+    pub.wait();
+    expect_eq(static_cast<long long>(pub.revoked()), 1, "the request target settled revoked");
+    expect(pub.failures().empty(), "a released responder is not a failure");
+    expect(call.wait_all(200_us).empty(), "the released responder published no reply");
+    expect(!call.revoke(), "a second revoke() is refused");
+
+    // A finished frame cannot be revoked any more; the call half still applies, and a reply that is
+    // already queued is dropped rather than handed to a caller who gave up
+    auto nb_server = shuttle::serve<RqReq, RqResp>(
+        "rq.cancel.nb.req", "rq.cancel.nb.resp",
+        shuttle::nb([](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op + 1}; }));
+    shuttle::Requester<RqReq, RqResp> nb_client("rq.cancel.nb.req", "rq.cancel.nb.resp");
+    auto done = nb_client.send_now(RqReq{1});
+    expect_eq(static_cast<long long>(done.queued()), 1, "a nonblocking responder answers inline");
+    expect(!done.revoke(), "revoke() on a finished frame is refused");
+    expect(done.cancelled(), "the call is cancelled anyway");
+    expect(done.wait_all(200_us).empty(), "the dropped reply is not handed out");
+    (void)server;
+    (void)nb_server;
+  });
+
   report(__func__);
 }

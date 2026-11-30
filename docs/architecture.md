@@ -275,24 +275,23 @@ with a hook is a blocking one.
 
 The responder side carries the same registration: `serve_with_cleanup<Req, Resp>(req_pattern,
 resp_topic, handler, on_cleanup)` reuses `serve`'s body and goes through
-`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. The SV
-`shuttle_serve` has no `::with_cleanup` factory, and the reason is not that its responder cannot
-suspend: a blocking responder is a task and suspends at the same weave waits any other callback does.
-It is that `serve` owns its subscription and its answer path, so the hook would have to be passed
-*through* the factory for the registration it makes — and a service whose cleanup matters is usually
-one that also answers asynchronously (after a delay, from another process), which no adapter can
-write for it. Such a responder is written out by hand — a `shuttle_cleanup_sink` registered through
-`shuttle_subscribe_with_cleanup`, answering later with `shuttle_publisher::reply`. Both halves are
-supported and neither is a workaround: the factory covers the synchronous answer, the manual form
-covers everything else, including a hook.
+`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. SV spells the
+same registration `shuttle_serve::with_cleanup`, whose handler implements `shuttle_cleanup_responder`
+(the blocking shape plus a `cleanup(TReq, meta)` method — decoded, like C++'s `const Req&`, because
+the adapter that owns the interface is parameterized): `serve` owns its subscription, so the hook has to be
+passed *through* the factory for the registration it makes, and the factory is the only place that
+can name it. A service that answers asynchronously — after a delay, from another process — is still
+written out by hand as a `shuttle_cleanup_sink` registered through `shuttle_subscribe_with_cleanup`,
+answering later with `shuttle_publisher::reply`, because no adapter can decide *when* such a service
+is done. Both forms are supported and neither is a workaround.
 
 A responder's answer is the handler's *return value* on both sides, which fixes the registration
 shape rather than the other way round. C++ spells it `TResp fn(req, meta)` and lets the type decide.
 SV has no overloading on an entry, so the shape is carried by two interface classes: `shuttle_responder`
 is a `task` with an `output TResp resp` (the SV way to say "this function returns a value", and the only
 shape that may suspend before answering), `shuttle_responder_nb` is a plain `function TResp respond_nb`
-that answers on the requester's stack. `shuttle_serve::blocking` / `::nonblocking` pick the adapter,
-which is why one registration still means one entry.
+that answers on the requester's stack. `shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking`
+pick the adapter, which is why one registration still means one entry.
 
 An export task cannot be unwound from C++ either: it is the C++ caller's frame, and C++ does not
 regain control until it returns. The revocation still reaches SV, because the waits SV code actually
@@ -376,8 +375,10 @@ Two special cases fall out of the model rather than getting a rule of their own:
   publication, so the handle's revocation is forwarded to it (`PubState::deferred_pub`) and its counts
   merge back on completion, which is what makes `revoked()` on a `publish_now` handle add up.
 - `Requester::call()` is a publication plus a response subscription; revocation does not silently
-  cancel the call. The caller owns both halves and composes them explicitly
-  (`call.publication().revoke(); call.cancel();`).
+  cancel the call, and `Call::revoke()` is the one verb that does both halves
+  (`publication().revoke()` + `cancel()`) and answers with what the frame said. Writing the two out
+  by hand still works — that is what the handle exposes — but a caller that wants "this request is
+  no longer wanted" should not have to remember both.
 
 ### The target set is name ∩ type, fixed at snapshot; type mismatch is not a target
 
@@ -565,8 +566,8 @@ and `recv`/`wait_*` report `ok == 0` for both timeout and cancellation (`Timeout
 queue belongs to a parameterized class, so `shuttle_reply_target` is a non-parameterized base
 whose `accept_response` the requester overrides. Requests go out through the publish DPI entries
 directly, not through `shuttle_publisher` — the public trio has no `corr_id` parameter, on purpose, and
-that is exactly why `shuttle_publisher::reply` bypasses it too. Cancellation is explicit (`cancel()`)
-because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune()` can only
+that is exactly why `shuttle_publisher::reply` bypasses it too. Cancellation is explicit
+(`cancel()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune()` can only
 drop cancelled calls, and replies for those are counted in `stale_responses()`.
 
 ### Mailbox is a subscriber plus a queue, not a new delivery mechanism

@@ -144,6 +144,113 @@ module shuttle_tests_requester;
     check(gt.gate.revoked() == 0, "svrq.rev_gate_not_revoked");
   endtask
 
+  // ── A responder whose registration carries the cleanup hook (`::with_cleanup`): the SV twin of
+  //    C++ serve_with_cleanup. The hook runs in the revoking process with the request the handler
+  //    was handed, before the responder's own wait is cancelled ─────────────────────────────────
+  class SvRqClean implements shuttle_cleanup_responder #(XRqReq, XRqResp);
+    shuttle_publication gate;
+    int                 entered    = 0;
+    int                 hook_count = 0;
+    int unsigned        hook_op    = 0;
+    longint             hook_seq   = 0;
+    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+      entered++;
+      gate.wait_done();          // cancelled by the revocation, so the answer below is dropped
+      resp      = new();
+      resp.data = req.op;
+    endtask
+    virtual function void cleanup(input XRqReq req, input shuttle_meta meta);
+      hook_count++;
+      hook_op  = req.op;
+      hook_seq = meta.topic_seq;
+    endfunction
+  endclass
+
+  // ── The same hook behind an SV delay: the callback cannot be interrupted at all, and the hook
+  //    still runs — it is a pre-cancel side effect, not a report the callback makes ─────────────
+  class SvRqCleanSlow implements shuttle_cleanup_responder #(XRqReq, XRqResp);
+    int entered    = 0;
+    int hook_count = 0;
+    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+      entered++;
+      #(10ns);
+      resp      = new();
+      resp.data = req.op + 3000;
+    endtask
+    virtual function void cleanup(input XRqReq req, input shuttle_meta meta);
+      hook_count++;
+    endfunction
+  endclass
+
+  // ── Revoking through the call: `shuttle_call::revoke()` is the one verb a requester needs (the
+  //    frame is revoked, so the responder is released and its answer withheld, and the call stops
+  //    accepting replies), and `::with_cleanup` gives the service its release hook ───────────────
+  task automatic case_sv_call_revoke();
+    automatic SvRqClean cl = new ();
+
+    automatic shuttle_serve #(XRqReq, XRqResp) cl_svc = shuttle_serve #(XRqReq,
+                                                                       XRqResp)::with_cleanup(
+        "sv.rq.call.rev.req", "sv.rq.call.rev.resp", cl);
+    automatic shuttle_requester #(XRqReq, XRqResp) cl_rq = new ("sv.rq.call.rev.req",
+                                                                "sv.rq.call.rev.resp");
+    automatic SvRqCleanSlow slow = new ();
+    automatic shuttle_serve #(XRqReq, XRqResp) slow_svc = shuttle_serve #(XRqReq,
+                                                                         XRqResp)::with_cleanup(
+        "sv.rq.call.slow.req", "sv.rq.call.slow.resp", slow);
+    automatic shuttle_requester #(XRqReq, XRqResp) slow_rq = new ("sv.rq.call.slow.req",
+                                                                  "sv.rq.call.slow.resp");
+    automatic SvHold               hold = new ();
+    automatic shuttle_subscription hsub = shuttle_subscribe("sv.rq.call.rev.hold", hold, "XMsg");
+    automatic shuttle_publisher #(XMsg) hpub = new ("sv.rq.call.rev.hold");
+    automatic XMsg                  hm   = new ();
+    automatic XRqReq                req  = new ();
+    automatic shuttle_call #(XRqResp) call;
+    automatic XRqResp               all[$];
+
+    check(cl_svc.valid() && cl_rq.valid(), "svrq.crev_valid");
+    check(slow_svc.valid() && slow_rq.valid(), "svrq.crev_slow_valid");
+    check(hsub != null, "svrq.crev_hold_valid");
+    req.op  = 11;
+    hm.addr = 3;
+    cl.gate = hpub.publish_serial(hm);
+    check(cl.gate != null && cl.gate.done() == 0, "svrq.crev_gate_in_flight");
+
+    // (1) responder suspended in a C++ wait: revoke() releases it and the hook runs before that
+    call = cl_rq.send_serial(req);
+    check(call != null && !call.cancelled(), "svrq.crev_call");
+    for (int i = 0; i < 1_000 && cl.entered == 0; i++) #(1ns);
+    check(cl.entered == 1, "svrq.crev_entered");
+    check(cl.hook_count == 0, "svrq.crev_no_hook_before");
+    check(call.revoke() != 0, "svrq.crev_accepted");
+    check(call.cancelled() == 1, "svrq.crev_call_cancelled");
+    check(cl.hook_count == 1, "svrq.crev_hook_ran");
+    check(cl.hook_op == 11, "svrq.crev_hook_request");
+    check(cl.hook_seq != 0, "svrq.crev_hook_meta");
+    call.publication().wait_done();
+    check(call.publication().revoked() == 1, "svrq.crev_counted");
+    check(call.publication().first_error() == "", "svrq.crev_no_failure");
+    call.wait_all(all, 1_000_000);
+    check(all.size() == 0, "svrq.crev_no_reply");
+    check(call.revoke() == 0, "svrq.crev_idempotent");
+    check(cl.hook_count == 1, "svrq.crev_hook_once");
+    cl.gate.wait_done();  // the held frame still completes normally
+    check(cl.gate.revoked() == 0, "svrq.crev_gate_not_revoked");
+
+    // (2) responder suspended in an SV delay: nothing can interrupt it, the hook still runs and the
+    //     answer it computes afterwards is withheld
+    call = slow_rq.send_serial(req);
+    check(call != null, "svrq.crev_slow_call");
+    for (int i = 0; i < 1_000 && slow.entered == 0; i++) #(1ns);
+    check(slow.entered == 1, "svrq.crev_slow_entered");
+    check(call.revoke() != 0, "svrq.crev_slow_accepted");
+    check(slow.hook_count == 1, "svrq.crev_slow_hook_ran");
+    call.publication().wait_done();
+    check(call.publication().revoked() == 1, "svrq.crev_slow_counted");
+    check(call.publication().first_error() == "", "svrq.crev_slow_no_failure");
+    call.wait_all(all, 1_000_000);
+    check(all.size() == 0, "svrq.crev_slow_no_reply");
+  endtask
+
   // ── Cross-language request/response: the responder service the C++ requester case (case5 in
   //    tests/shuttle_tests_xlang.cpp) calls ─────────
   // Subscribe, announce readiness (retained — the C++ side may subscribe before or after it is

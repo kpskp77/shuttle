@@ -62,9 +62,9 @@ no locks, no atomics, no threads anywhere in the broker.
   entries only, invoked only for targets `active` at
   revocation time, synchronously in the revoking process and before the cancel; it receives the
   frame payload, must not block, must be idempotent, and its failure is a `Failure` on the frame
-  without stopping the revocation. SV `shuttle_serve` gains no `::with_cleanup` factory: `serve`
-  owns the subscription and the answer path it makes, and a service that needs a hook usually also
-  answers asynchronously; that form is the manual `shuttle_cleanup_sink` composition.
+  without stopping the revocation. SV `shuttle_serve::with_cleanup` is that hook on a responder
+  (`shuttle_cleanup_responder`, blocking shape only); a service that answers asynchronously keeps
+  using the manual `shuttle_cleanup_sink` composition, and neither form is preferred.
 - Nothing on the SV side declares a terminal state. A revocation reaches an SV callback as a
   cancelled wait (`shuttle_c_wait_pub` → `SHUTTLE_WAIT_CANCELLED`, then the cancellation is
   re-raised on the calling task) and the broker publishes the frame's `revoke_requested` for the
@@ -81,7 +81,8 @@ no locks, no atomics, no threads anywhere in the broker.
   hook must tolerate its callback still running.
 - `publish_now`'s synchronous segment is not revocable; the handle forwards revocation to
   `PubState::deferred_pub` and merges its counts back on completion. `Requester::call()` is never
-  cancelled implicitly: the caller composes `publication().revoke()` with `call.cancel()`.
+  cancelled implicitly: `Call::revoke()` / `shuttle_call::revoke()` is the explicit verb and does
+  both halves (`publication().revoke()` + `cancel()`) in one step, returning the frame's answer.
 - Target set = name ∩ type, fixed at snapshot (`match_subs`). Type-disjoint subscribers are not
   targets: no `target_count`, no delivery unit, no `dropped`. Typed subscribers never receive
   `raw_ops` frames (`deliver` throws `PublishError`).

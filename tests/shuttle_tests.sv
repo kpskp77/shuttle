@@ -82,6 +82,7 @@ module shuttle_tests;
     // SV-side request/response stays in this process: both ends are SV, so it needs no barrier.
     m_requester.case_sv_requester();
     m_requester.case_sv_responder_revoked();
+    m_requester.case_sv_call_revoke();
     // fork...join_none only starts the group; the counter (one increment per task end) is the
     // join, because `wait fork` would also collect weave's C++-spawned delivery processes.
     wait (g_xlang_done == 8);

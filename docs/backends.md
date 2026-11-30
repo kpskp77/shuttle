@@ -87,7 +87,7 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `FrameScope` / `frame_revoked` plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
 | `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
-`shuttle_responder_nb`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
+`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -268,9 +268,12 @@ integers:
   implement both interfaces, but only registering twice makes both entries
   live — one registration is one entry, matching the C++ rule.
   `shuttle_serve` registers exactly one of them, decided by which factory —
-  `::blocking` or `::nonblocking` — was called. It reaches them through two
-  small adapters, `shuttle_serve_sink` (holds a `shuttle_responder`, whose
-  `task respond(..., output TResp resp)` may suspend) and
+  `::blocking`, `::with_cleanup` or `::nonblocking` — was called. It reaches
+  them through three small adapters, `shuttle_serve_sink` (holds a
+  `shuttle_responder`, whose `task respond(..., output TResp resp)` may
+  suspend), `shuttle_serve_cleanup_sink` (the same, plus the `cleanup` of
+  `shuttle_cleanup_responder`, registered through
+  `shuttle_subscribe_with_cleanup` so the id lands in `sinks_cleanup_` too) and
   `shuttle_serve_sink_nb` (holds a `shuttle_responder_nb`, a plain
   `function TResp respond_nb`), so the shape of the user's handler decides the
   entry without the registry knowing about responders at all.
@@ -289,8 +292,9 @@ integers:
   delivered. An id that was never registered still logs an `error` line on
   `shuttle.sub`, preserving visibility of genuine defects.
 - Registrations with a cleanup hook are a third, independent array:
-  `shuttle_cleanup_sink extends shuttle_sink`, and `shuttle_subscribe_with_cleanup`
-  registers the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
+  `shuttle_cleanup_sink extends shuttle_sink` (`shuttle_cleanup_responder` extends
+  `shuttle_responder` the same way, for `shuttle_serve::with_cleanup`), and
+  `shuttle_subscribe_with_cleanup` registers the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
   `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
   not of every subscriber, and adding a `cleanup` method to `shuttle_sink` would
   force every existing sink to implement a body it never needs. Being revocable is

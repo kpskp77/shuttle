@@ -181,7 +181,11 @@ inline void check_topics(const std::string& req_topic, const std::string& resp_t
 
 }  // namespace detail
 
-// Handle for one outstanding request: the replies that belong to it.
+// Handle for one outstanding request: the replies that belong to it. revoke() is
+// "this request is no longer wanted" in one step — the frame is revoked (so a
+// suspended responder is released and its answer withheld) and the call stops
+// accepting replies; cancel() keeps only the call half, for a caller that wants
+// to stop listening while the responders still do their work.
 template <typename TResp>
 class Call {
 public:
@@ -239,6 +243,19 @@ public:
   std::vector<TResp> wait_all(weave::duration timeout) {
     const std::size_t expected = pub_.valid() ? pub_.subscriber_count() : 0;
     return wait_for(expected, timeout);
+  }
+
+  // Revoke the request frame and stop accepting replies: the composition a
+  // caller would otherwise write by hand (`publication().revoke()` plus
+  // `cancel()`), because the request's own frame inherits the caller's
+  // decision and a reply to a frame nobody wants is not worth delivering. The
+  // return value is what `revoke()` on the frame answered — false when the
+  // frame was already terminal or already revoking; the call is cancelled
+  // either way.
+  bool revoke() {
+    const bool accepted = pub_.valid() && pub_.revoke();
+    cancel();
+    return accepted;
   }
 
   // Stop accepting replies: the slot is freed, later replies become stale, and
@@ -401,10 +418,11 @@ private:
 // return value on the response topic, with the correlation id echoed from the
 // request. The handler may throw: that is recorded as the request frame's
 // delivery Failure. `serve_with_cleanup` is the same registration plus the
-// cleanup hook subscribe_with_cleanup takes; `shuttle_serve` on the SV side has
-// no such twin, because `serve` owns the subscription and the answer path it
-// makes, and a service that needs a hook usually answers asynchronously too —
-// that form is written out by hand as a `shuttle_cleanup_sink`.
+// cleanup hook subscribe_with_cleanup takes; `shuttle_serve::with_cleanup` is its
+// SV twin (a `shuttle_cleanup_responder`). A service that answers asynchronously
+// — later, from another process — is still written out by hand as a
+// `shuttle_cleanup_sink`, answering through `shuttle_publisher::reply`, because no
+// adapter can decide when such a service is done.
 //
 // The entry is chosen exactly like subscribe(): a plain handler registers the
 // blocking entry (a responder usually consumes simulation time), nb(handler) the

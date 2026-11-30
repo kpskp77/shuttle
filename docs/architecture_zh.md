@@ -233,19 +233,20 @@ nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可�
 
 响应方一侧是同一个注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler,
 on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通
-可调用对象，可以阻塞。SV 的 `shuttle_serve` 没有 `::with_cleanup` 工厂，理由不是它的 responder
-无法挂起：blocking responder 是 task，照样会停在 weave 阻塞点上。真正的原因是 `serve` 自己持有
-订阅与应答路径，钩子必须穿过工厂交给它替用户建立的那次注册；而真正在意清理的服务，往往也采用
-异步应答（等一段延迟之后、从另一个进程里），这种应答任何 adapter 都写不出来。这种响应方就手写
-组合——用 `shuttle_cleanup_sink` 加 `shuttle_subscribe_with_cleanup` 登记，稍后再用
-`shuttle_publisher::reply` 应答。两条路都是正经支持，谁也不比谁更像变通：工厂管同步应答，手写
-形态管其余一切（包括钩子）。
+可调用对象，可以阻塞。SV 侧同一个注册写作 `shuttle_serve::with_cleanup`，它的 handler 实现
+`shuttle_cleanup_responder`（blocking 形态再加一个 `cleanup(TReq, meta)`——参数已解码，与 C++ 的
+`const Req&` 一致，因为持有这个接口的 adapter 本身带类型参数）：`serve` 自己持有订阅，钩子必须
+穿过工厂交给它替用户建立的那次注册，而工厂是唯一能把它命名出来的地方。异步应答的服务——等一段
+延迟之后、从另一个进程里——仍然手写组合：用 `shuttle_cleanup_sink` 加
+`shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答，因为没有任何
+adapter 能替它决定“什么时候算答完”。两条路都是正经支持，谁也不比谁更像变通。
 
 两侧的应答都是回调的*返回值*，注册形态由它决定，而不是反过来。C++ 写成 `TResp fn(req, meta)`，
 交给类型去区分。SV 的入口不能重载，所以形态由两个 interface class 承载：`shuttle_responder` 是
 带 `output TResp resp` 的 `task`（SV 里表达“这个函数有返回值”的方式，也是唯一能先挂起再应答的
 形态），`shuttle_responder_nb` 是普通的 `function TResp respond_nb`，在请求方的栈上应答。
-`shuttle_serve::blocking` / `::nonblocking` 选定 adapter，所以一次注册仍然只是一个入口。
+`shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking` 选定 adapter，所以一次注册仍然只是
+一个入口。
 
 export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制权。
 撤销还是进得去，因为 SV 代码真正睡下去的等待点是框架自己的：`shuttle_c_wait_pub` 挂在一个 weave
@@ -313,8 +314,10 @@ export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧�
 - `publish_now` 的同步段撤不了——调用还在发布方的栈帧里，别人根本没机会跑。它的 defer 半段
   是一个完整的后台发布，所以句柄上的撤销转发给它（`PubState::deferred_pub`），计数在完成时
   合并回来，`publish_now` 句柄上的 `revoked()` 才对得上账。
-- `Requester::call()` 是一次发布加一个回执订阅；撤销不会悄悄取消这次调用。两侧都归调用方所
-  有，由它显式组合（`call.publication().revoke(); call.cancel();`）。
+- `Requester::call()` 是一次发布加一个回执订阅；撤销不会悄悄取消这次调用，而
+  `Call::revoke()` 是唯一把两侧一起做完的动词（`publication().revoke()` 加 `cancel()`），
+  返回值就是帧给出的答复。手写两步仍然可以——句柄本来就暴露这两半——只是“这个请求不要了”
+  的调用方不该被迫记住两件事。
 
 ### 目标集 = 名字 ∩ 类型，快照时定死；类型不相交即非目标
 
@@ -470,7 +473,7 @@ id，乱序回执就会错配（两个在途请求、FIFO 顺序、答案互换�
 `TimeoutError` / `CancelledError`）。分发需要一个能持句柄的订阅回调，而队列属于参数化类，所
 以 `shuttle_reply_target` 是个非参数化的基类，请求者覆写它的 `accept_response`。请求直接走发
 布的 DPI 入口，不经 `shuttle_publisher`——公开三件套故意没有 `corr_id` 参数，
-`shuttle_publisher::reply` 绕开它的原因也在这里。取消是显式的（`cancel()`）：SV 没有
+`shuttle_publisher::reply` 绕开它的原因也在这里。取消是显式的（`cancel()`，或把帧与调用一起收掉的 `revoke()`）：SV 没有
 `weak_ptr`，调用方丢掉的槽不可见，`prune()` 只能清掉已取消的调用，它们的回执计进
 `stale_responses()`。
 
