@@ -835,5 +835,72 @@ void shuttle_tests_publish() {
     expect(!h.revoke(), "a revoked frame cannot be revoked again");
   });
 
+  // case29: revocation never cancels through a shield — the callback unwinds at the proxy await
+  // and its target ends revoked, while the shielded span keeps running to completion
+  run_case(__func__, "case29", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.shield");
+    weave::Event gate;
+    bool span_entered = false;
+    int span_done = 0;
+    int cancelled = 0;
+    weave::Task span;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.rev.shield", [&](const PubMsg&, const shuttle::Meta&) {
+          span = weave::create_task("shielded span", [&] {
+            span_entered = true;
+            gate.wait();
+            ++span_done;
+          });
+          weave::Task proxy = weave::shield(span);
+          try {
+            proxy.await();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;
+          }
+        });
+    auto h = pub.publish_serial(PubMsg{6});
+    while (!span_entered) weave::sleep(1_us);
+    expect(h.revoke(), "a frame whose callback awaits a shielded span is revocable");
+    h.wait();
+    expect_eq(cancelled, 1, "the callback is interrupted at the proxy await");
+    expect_eq(static_cast<long long>(h.revoked()), 1, "the interrupted target is counted revoked");
+    expect_eq(span_done, 0, "the shielded span is still running when the frame lands");
+    gate.set();
+    span.await();
+    expect_eq(span_done, 1, "the shielded span ran to completion on its own");
+  });
+
+  // case30: a callback that swallows CancelledError and returns counts delivered — cancellation
+  // is cooperative, so `revoked` is reserved for a callback that was actually interrupted
+  run_case(__func__, "case30", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.refuse");
+    weave::Event gate;
+    bool entered = false;
+    int cancelled = 0;
+    int completed = 0;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.rev.refuse", [&](const PubMsg&, const shuttle::Meta&) {
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;  // refusal: swallow it and run on
+          }
+          ++completed;
+        });
+    auto h = pub.publish_serial(PubMsg{8});
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "the frame is revoked while the callback runs");
+    h.wait();
+    expect_eq(cancelled, 1, "the cancellation was delivered at the blocking point");
+    expect_eq(completed, 1, "the callback refused it and ran to completion");
+    expect_eq(static_cast<long long>(sub.received()), 1,
+              "a callback that returns normally counts delivered");
+    expect_eq(static_cast<long long>(h.revoked()), 0,
+              "nothing was interrupted, so nothing is revoked");
+    expect(h.failures().empty(), "refusing a cancellation is not a failure");
+  });
+
   report(__func__);
 }

@@ -155,7 +155,10 @@ public:
   // their cleanup hook and are cancelled. Returns false when the frame is
   // already done or already revoked (nothing changed). Never throws for a
   // revoked frame; a cleanup hook that throws is recorded as a Failure and the
-  // target settles as failed.
+  // target settles as failed. Cancellation is cooperative: a callback inside a
+  // `weave::shield`ed task or a region weave cannot see is not interrupted and
+  // settles as delivered (see `docs/architecture.md`, "What a cancellation
+  // cannot reach").
   bool revoke();
   // Whether revocation was ever accepted for this frame (it stays true after
   // the frame completes, so "was this frame revoked?" is answerable late).

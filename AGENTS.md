@@ -66,6 +66,11 @@ no locks, no atomics, no threads anywhere in the broker.
   `shuttle_delivery_revoked()` (`→ note_revoked_delivery()` → `take_revoked_delivery()` in
   `deliver`); a callback that never declares it runs to completion and counts `delivered`.
   `shuttle_cleanup_sink` is a separate interface class — `shuttle_sink` gains no `cleanup`.
+- Revocation interrupts a delivery unit only at a weave blocking point: never cancel through
+  `weave::shield` (the shielded task runs to completion), a callback inside a region weave cannot
+  see (a foreign blocking call, the tail after its last blocking point) runs on and settles
+  `delivered` unless it is interrupted later, and the cleanup hook runs before any cancel — so a
+  hook must tolerate its callback still running.
 - `publish_now`'s synchronous segment is not revocable; the handle forwards revocation to
   `PubState::deferred_pub` and merges its counts back on completion. `Requester::call()` is never
   cancelled implicitly: the caller composes `publication().revoke()` with `call.cancel()`.

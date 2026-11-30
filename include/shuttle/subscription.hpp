@@ -150,9 +150,11 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // The hook is the only cleanup a cancelled callback can rely on, so it must
 // release whatever the callback acquired (queued items, semaphores, scoreboard
 // entries) and must be idempotent (a frame may be revoked twice, or revoked
-// after the callback finished). It runs in the *revoking* process: it must not
-// block and must not throw (a throw is recorded as a Failure and the target
-// settles as failed).
+// after the callback finished). It may also run while the callback keeps
+// running: a shielded span and a region weave cannot see are never interrupted
+// (see `docs/architecture.md`, "What a cancellation cannot reach"). It runs in
+// the *revoking* process: it must not block and must not throw (a throw is
+// recorded as a Failure and the target settles as failed).
 //
 // The capability is blocking, and only a blocking registration can carry this
 // hook; why that follows from cancellation (and not from the registration
