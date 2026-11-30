@@ -101,11 +101,12 @@ Publication pub_concurrent(const std::string& topic, std::shared_ptr<const void>
 Subscription sub_typed(std::string topic_pattern, const TypeOps* ops, ErasedCallback cb,
                        Capability cap, SubOptions opts);
 Subscription sub_raw(std::string topic_pattern, ByteCallback cb, Capability cap, SubOptions opts);
-// Revocable registration: `cb` is the ordinary callback, `on_revoke` the
-// registration's cleanup hook (same payload/meta pair), invoked synchronously by
-// the revoking process before the delivery unit is cancelled.
-Subscription sub_typed_revocable(std::string topic_pattern, const TypeOps* ops, ErasedCallback cb,
-                                 ErasedCallback on_revoke, Capability cap, SubOptions opts);
+// Registration with a cleanup hook: `cb` is the ordinary callback, `on_cleanup`
+// the registration's cleanup hook (same payload/meta pair), invoked
+// synchronously by the revoking process before the delivery unit is cancelled.
+Subscription sub_typed_with_cleanup(std::string topic_pattern, const TypeOps* ops,
+                                    ErasedCallback cb, ErasedCallback on_cleanup, Capability cap,
+                                    SubOptions opts);
 
 // retained (latched): once enabled, new subscribers immediately receive the latest frame
 void topic_set_retained(const std::string& topic, bool on);

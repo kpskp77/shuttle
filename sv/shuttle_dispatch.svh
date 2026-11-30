@@ -38,7 +38,7 @@ function automatic void shuttle_sv_revoke(input int sub_id, input string topic_n
   shuttle_meta m = new(topic_name, type_tag, topic_seq, time_fs, corr_id);
   byte payload[];
   shuttle_frame_bytes(payload);
-  shuttle_registry::dispatch_revoke(sub_id, payload, m);
+  shuttle_registry::dispatch_cleanup(sub_id, payload, m);
 endfunction
 
 `endif  // SHUTTLE_DISPATCH_SVH

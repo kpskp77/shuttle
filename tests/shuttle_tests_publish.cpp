@@ -631,7 +631,7 @@ void shuttle_tests_publish() {
     int hook_calls = 0;
     std::uint32_t hook_v = 0;
     std::string hook_topic;
-    auto sub = shuttle::subscribe_revocable<PubMsg>(
+    auto sub = shuttle::subscribe_with_cleanup<PubMsg>(
         "pub.rev.active",
         [&](const PubMsg&, const shuttle::Meta&) {
           entered = true;
@@ -672,7 +672,7 @@ void shuttle_tests_publish() {
     weave::Event gate;
     bool entered = false;
     int cancelled = 0;
-    auto sub = shuttle::subscribe_revocable<PubMsg>(
+    auto sub = shuttle::subscribe_with_cleanup<PubMsg>(
         "pub.rev.hookfail",
         [&](const PubMsg&, const shuttle::Meta&) {
           entered = true;

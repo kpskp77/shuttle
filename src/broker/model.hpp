@@ -91,15 +91,15 @@ struct Subscriber {
   std::uint64_t revoked = 0;
   [[nodiscard]] std::uint64_t dropped() const { return retired + skipped + failed + revoked; }
 
-  // ── Revocable registration (one hook per registration) ─────────────────
+  // ── Cleanup hook (one per registration) ────────────────────────────────
   // `kind == external`: the hook lives on the SV side (backend::revoke), so
-  // only the flag is set here. `kind != external`: `on_revoke` is the
+  // only the flag is set here. `kind != external`: `on_cleanup` is the
   // registration's cleanup callback, called synchronously by
   // Broker::revoke_pub before the delivery task is cancelled. Either way the
   // hook must be idempotent and must not block (it runs inside the revoking
   // process, not in the cancelled one).
-  bool revocable = false;
-  ErasedCallback on_revoke;
+  bool has_cleanup = false;
+  ErasedCallback on_cleanup;
 };
 
 // Terminal state of one target of one publication. `none` = not settled yet;

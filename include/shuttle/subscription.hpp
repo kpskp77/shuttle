@@ -84,9 +84,9 @@ private:
   friend Subscription detail::sub_typed(std::string, const detail::TypeOps*, detail::ErasedCallback,
                                         Capability, SubOptions);
   friend Subscription detail::sub_raw(std::string, ByteCallback, Capability, SubOptions);
-  friend Subscription detail::sub_typed_revocable(std::string, const detail::TypeOps*,
-                                                  detail::ErasedCallback, detail::ErasedCallback,
-                                                  Capability, SubOptions);
+  friend Subscription detail::sub_typed_with_cleanup(std::string, const detail::TypeOps*,
+                                                     detail::ErasedCallback, detail::ErasedCallback,
+                                                     Capability, SubOptions);
 };
 
 // ── Typed subscription ──────────────────────────────────────────────────
@@ -140,11 +140,11 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
                          std::move(opts));
 }
 
-// ── Revocable typed subscription ────────────────────────────────────────
-// `cb` receives frames exactly like subscribe<T>; `on_revoke` is the
+// ── Typed subscription with a cleanup hook ─────────────────────────────
+// `cb` receives frames exactly like subscribe<T>; `on_cleanup` is the
 // registration's cleanup hook: when a frame targeting this subscriber is
 // revoked while its callback is running, the revoking process calls
-// on_revoke(payload, meta) with the same pair `cb` received, before the
+// on_cleanup(payload, meta) with the same pair `cb` received, before the
 // delivery task is cancelled at its next weave blocking point.
 //
 // The hook is the only cleanup a cancelled callback can rely on, so it must
@@ -154,7 +154,7 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // block and must not throw (a throw is recorded as a Failure and the target
 // settles as failed).
 //
-// Revocable registrations are blocking entries. The hook exists because
+// Registrations with a hook are blocking entries. The hook exists because
 // cancellation is cooperative — it only stops a callback at a weave blocking
 // point — so something has to undo what the callback already touched, before
 // that point is allowed to throw. A nonblocking callback has no blocking
@@ -163,20 +163,21 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // any path — `dispatch_now` has no delivery unit to cancel, and the `serial` /
 // `concurrent` units that do invoke nonblocking entries are never interruptible
 // there. A hook would only ever run against a callback that keeps running. One
-// registration = one entry still holds; a revocable registration is just a
-// blocking one that carries a cleanup hook.
+// registration = one entry still holds; a registration with a cleanup hook is
+// just a blocking one that carries it.
 template <typename T, typename F, typename R>
-Subscription subscribe_revocable(std::string topic, F&& cb, R&& on_revoke, SubOptions opts = {}) {
+Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
+                                    SubOptions opts = {}) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   static_assert(std::is_invocable_v<R&, const T&, const Meta&>,
-                "shuttle: revoke hook signature should be void(const T&, const shuttle::Meta&)");
-  return detail::sub_typed_revocable(
+                "shuttle: cleanup hook signature should be void(const T&, const shuttle::Meta&)");
+  return detail::sub_typed_with_cleanup(
       std::move(topic), detail::type_ops<T>(),
       [fn = std::forward<F>(cb)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
-      [fn = std::forward<R>(on_revoke)](const void* p, const Meta& m) mutable {
+      [fn = std::forward<R>(on_cleanup)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
       Capability::blocking, std::move(opts));

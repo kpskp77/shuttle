@@ -42,13 +42,14 @@ Subscription sub_typed(std::string pattern, const TypeOps* ops, ErasedCallback c
   return Subscription(std::move(impl));
 }
 
-Subscription sub_typed_revocable(std::string pattern, const TypeOps* ops, ErasedCallback cb,
-                                 ErasedCallback on_revoke, Capability cap, SubOptions opts) {
+Subscription sub_typed_with_cleanup(std::string pattern, const TypeOps* ops, ErasedCallback cb,
+                                    ErasedCallback on_cleanup, Capability cap, SubOptions opts) {
   (void)opts;
   Broker& b = Broker::get();
   if (ops && !Broker::has_wildcard(pattern)) topic_declare(pattern, ops);
-  const auto sub = b.register_sub(std::move(pattern), SubKind::typed, cap, ops ? ops->tag : "", ops,
-                                  std::move(cb), {}, 0, std::move(on_revoke), /*revocable=*/true);
+  const auto sub =
+      b.register_sub(std::move(pattern), SubKind::typed, cap, ops ? ops->tag : "", ops,
+                     std::move(cb), {}, 0, std::move(on_cleanup), /*has_cleanup=*/true);
   auto impl = std::make_shared<Subscription::Impl>();
   impl->sub = sub;
   return Subscription(std::move(impl));

@@ -36,10 +36,11 @@ import "DPI-C" context function void shuttle_c_sub_retired(int sv_sid);
 import "DPI-C" context function void shuttle_c_delivery_revoked();
 import "DPI-C" context function int shuttle_c_subscribe(
     string topic, int caps, string type_tag, int sv_sid);
-// Revocable registration: the blocking entry plus a cleanup hook
-// (shuttle_revocable_sink::revoke) that C++ runs when a frame targeting this
-// subscriber is revoked while its callback is running.
-import "DPI-C" context function int shuttle_c_subscribe_revocable(
+// Registration with a cleanup hook: the blocking entry plus
+// shuttle_cleanup_sink::cleanup, which C++ runs when a frame targeting this
+// subscriber is revoked while its callback is running. Every target is
+// revocable; the hook only decides where the cleanup runs.
+import "DPI-C" context function int shuttle_c_subscribe_with_cleanup(
     string topic, string type_tag, int sv_sid);
 import "DPI-C" context function void shuttle_c_unsubscribe(int sv_sid);
 import "DPI-C" context function void shuttle_c_set_retained(string topic, bit retained);

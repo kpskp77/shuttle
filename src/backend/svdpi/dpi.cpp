@@ -286,15 +286,16 @@ int shuttle_c_subscribe(const char* topic_pattern, int caps, const char* type_ta
   }
 }
 
-// Revocable SV registration: the same blocking entry as shuttle_c_subscribe, plus
-// a cleanup hook reached through backend::revoke when a frame targeting this
-// subscriber is revoked while its callback runs. Nonblocking entries have no
-// delivery task to cancel, so they have no revocable variant.
-int shuttle_c_subscribe_revocable(const char* topic_pattern, const char* type_tag, int sv_sid) {
+// SV registration with a cleanup hook: the same blocking entry as
+// shuttle_c_subscribe, plus a cleanup hook reached through backend::revoke when
+// a frame targeting this subscriber is revoked while its callback runs.
+// Nonblocking entries never suspend, so cancellation cannot land in them; they
+// have no such variant.
+int shuttle_c_subscribe_with_cleanup(const char* topic_pattern, const char* type_tag, int sv_sid) {
   try {
     // Same wire value as shuttle_subscribe's caps argument (1 = blocking entry).
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", /*caps=*/1,
-                                    type_tag ? type_tag : "", sv_sid, /*revocable=*/true);
+                                    type_tag ? type_tag : "", sv_sid, /*has_cleanup=*/true);
   } catch (const std::exception& e) {
     set_last_error(e.what());
     return 1;

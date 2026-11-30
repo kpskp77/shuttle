@@ -131,7 +131,7 @@ int pub_id(const Publication& p) {
   return pub ? pub->id : kNoPub;
 }
 
-int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, bool revocable) {
+int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, bool has_cleanup) {
   try {
     Broker& b = Broker::get();
     // One registration = one entry: caps must be exactly 1 (`shuttle_subscribe`) or 2
@@ -143,7 +143,7 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
       throw std::invalid_argument(
           "shuttle: subscription capability must be exactly one bit (blocking=1 / nonblocking=2)");
     b.register_sub(std::move(pattern), SubKind::external, *entry, std::move(type_tag), nullptr, {},
-                   {}, handle, {}, revocable);
+                   {}, handle, {}, has_cleanup);
     return kFacadeOk;
   } catch (const std::exception& e) {
     // The reason travels to SV through the last-error channel and is logged there

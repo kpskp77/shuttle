@@ -205,13 +205,13 @@ module shuttle_tests_publish;
     check(late.blk_count == 0, "snapshot.late_sub_not_target");
   endtask
 
-  // ── Revocable sink: records the cleanup hook and honours it cooperatively ──────────────────
+  // ── Sink with a cleanup hook: records it and honours it cooperatively ─────────────────────
   // Revocation in SV is cooperative by construction: a C++ cancel cannot unwind an SV process
   // (the export task keeps running until its own wait returns), so the hook is the signal and the
   // callback polls it — exactly the shape a real EDA callback has (waiting on a queue slot, an
   // event, a scoreboard entry). Once the callback stops it declares it via
   // shuttle_delivery_revoked(), which is what lets the broker count the target as revoked.
-  class RevRec implements shuttle_revocable_sink;
+  class CleanupRec implements shuttle_cleanup_sink;
     int  blk_count  = 0;
     int  hook_count = 0;
     bit  revoked    = 0;
@@ -231,7 +231,7 @@ module shuttle_tests_publish;
       end
     endtask
 
-    virtual function void revoke(input byte payload[], input shuttle_meta meta);
+    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
       XMsg m = XMsg::unpack(payload);
       hook_count++;
       hook_last = m;
@@ -292,8 +292,8 @@ module shuttle_tests_publish;
   // ── Revocation of a running delivery: the hook runs with the same payload and metadata, the
   //    callback stops at its wait, and the target is counted revoked (not delivered) ─────────
   task automatic case_revoke_active();
-    automatic RevRec              rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_revocable(
+    automatic CleanupRec              rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe_with_cleanup(
         "sv.t.rev.active", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.active");
     automatic XMsg                m   = new();
@@ -354,8 +354,8 @@ module shuttle_tests_publish;
   // ── publish_now(defer): the handle covers both halves, so revoking it reaches the deferred
   //    background frame ─────────────────────────────────────────────────────────────────
   task automatic case_revoke_now_defer();
-    automatic RevRec              rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_revocable(
+    automatic CleanupRec              rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe_with_cleanup(
         "sv.t.rev.now", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.now");
     automatic XMsg                m   = new();

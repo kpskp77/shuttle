@@ -246,7 +246,7 @@ for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 `wait()` / `done()`。
 
 ```cpp
-auto s = shuttle::subscribe_revocable<UartTx>("uart0.tx",
+auto s = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) {
       try {
         // ... 中间可能走到 weave 阻塞点 ...
@@ -409,7 +409,7 @@ SV 侧的撤销是协作式的——broker 拆不开一个 SV 进程，所以钩
 候停由回调在自己的等待点上决定：
 
 ```systemverilog
-class Mon implements shuttle_revocable_sink;           // blocking 入口 + 清理钩子
+class Mon implements shuttle_cleanup_sink;             // blocking 入口 + 清理钩子
   bit cancelled = 0;
   virtual task invoke(input byte payload[], input shuttle_meta meta);
     UartTx tx = UartTx::unpack(payload);
@@ -420,12 +420,12 @@ class Mon implements shuttle_revocable_sink;           // blocking 入口 + 清�
     end
     // ...
   endtask
-  virtual function void revoke(input byte payload[], input shuttle_meta meta);
+  virtual function void cleanup(input byte payload[], input shuttle_meta meta);
     cancelled = 1;                                    // 不许消耗时间，必须幂等
   endfunction
 endclass
 
-shuttle_subscription sub = shuttle_subscribe_revocable("uart0.tx", mon, UartTx::type_tag);
+shuttle_subscription sub = shuttle_subscribe_with_cleanup("uart0.tx", mon, UartTx::type_tag);
 h2.revoke();  h2.revoked();  h2.revoke_requested();
 shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
 ```

@@ -19,14 +19,15 @@ interface class shuttle_sink_nb;
   pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
 endclass
 
-// Revocable callback: a blocking subscriber whose registration also carries a
-// cleanup hook. `revoke` runs in the revoking process (the publisher's, not the
-// cancelled one) when a frame targeting this subscriber is revoked while its
-// callback is running — before the callback is cancelled at its next weave
-// blocking point. It must not block, must be idempotent, and must release
-// whatever `invoke` acquired; `payload`/`meta` are exactly what `invoke` was
-// handed and are only valid for the duration of the call.
-// Called by a revocable sink from inside `invoke` once it observed the
+// Cleanup hook: a blocking subscriber whose registration also carries one.
+// `cleanup` runs in the revoking process (the publisher's, not the cancelled
+// one) when a frame targeting this subscriber is revoked while its callback is
+// running — before the callback is cancelled at its next weave blocking point.
+// It must not block, must be idempotent, and must release whatever `invoke`
+// acquired; `payload`/`meta` are exactly what `invoke` was handed and are only
+// valid for the duration of the call. Every target of a frame is revocable;
+// implementing this class only says where the cleanup runs.
+// Called by a sink with a cleanup hook from inside `invoke` once it observed the
 // revocation and stopped: without this declaration the broker cannot tell an
 // aborted delivery from a finished one (it never regains control until the
 // export returns) and would count the target as delivered. One call per
@@ -35,8 +36,8 @@ function automatic void shuttle_delivery_revoked();
   shuttle_c_delivery_revoked();
 endfunction
 
-interface class shuttle_revocable_sink extends shuttle_sink;
-  pure virtual function void revoke(input byte payload[], input shuttle_meta meta);
+interface class shuttle_cleanup_sink extends shuttle_sink;
+  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
 endclass
 
 // ── Subscription registry: sub_id → callback object ─────────────────────
@@ -47,8 +48,8 @@ class shuttle_registry;
   static local int             next_id_  = 1;
   static local shuttle_sink    sinks_[int];
   static local shuttle_sink_nb sinks_nb_[int];
-  // Revocable registrations only: an id that appears here has a cleanup hook.
-  static local shuttle_revocable_sink sinks_rev_[int];
+  // Registrations with a cleanup hook only: an id that appears here has one.
+  static local shuttle_cleanup_sink sinks_cleanup_[int];
   // Unsubscribed ids: the C++ side may still have in-flight deliveries (the
   // subscriber set was snapshotted at publish time); when such a delivery
   // arrives, drop it silently (not an SV-side error) but report it back via
@@ -58,18 +59,18 @@ class shuttle_registry;
   static local bit             retired_[int];
 
   static function automatic int add(shuttle_sink s, shuttle_sink_nb snb,
-                                   shuttle_revocable_sink sr = null);
+                                   shuttle_cleanup_sink sc = null);
     int id = next_id_++;
-    if (s   != null) sinks_[id]     = s;
-    if (snb != null) sinks_nb_[id]  = snb;
-    if (sr  != null) sinks_rev_[id] = sr;
+    if (s   != null) sinks_[id]         = s;
+    if (snb != null) sinks_nb_[id]      = snb;
+    if (sc  != null) sinks_cleanup_[id] = sc;
     return id;
   endfunction
 
   static function automatic void remove(int id);
     sinks_.delete(id);
     sinks_nb_.delete(id);
-    sinks_rev_.delete(id);
+    sinks_cleanup_.delete(id);
     retired_[id] = 1;
   endfunction
 
@@ -92,17 +93,17 @@ class shuttle_registry;
     sinks_[id].invoke(payload, meta);
   endtask
 
-  // Revocation dispatch: called by the exported function shuttle_sv_revoke from
-  // the revoking process. A retired id has no cleanup to run (the subscriber
-  // left, its callback cannot be running any more); an id that was never
-  // registered as revocable is a broker/registry mismatch and is an error.
-  static function automatic void dispatch_revoke(int id, byte payload[], shuttle_meta meta);
-    if (!sinks_rev_.exists(id)) begin
+  // Cleanup dispatch: called by the exported function shuttle_sv_revoke from the
+  // revoking process. A retired id has no cleanup to run (the subscriber left,
+  // its callback cannot be running any more); an id that was never registered
+  // with a cleanup hook is a broker/registry mismatch and is an error.
+  static function automatic void dispatch_cleanup(int id, byte payload[], shuttle_meta meta);
+    if (!sinks_cleanup_.exists(id)) begin
       if (!retired_.exists(id))
-        trace_sub().error($sformatf("subscriber %0d has no revocable entry", id));
+        trace_sub().error($sformatf("subscriber %0d has no cleanup entry", id));
       return;
     end
-    sinks_rev_[id].revoke(payload, meta);
+    sinks_cleanup_[id].cleanup(payload, meta);
   endfunction
 
   // Nonblocking dispatch (`publish_now`): called by the exported function shuttle_sv_dispatch_nb
@@ -167,13 +168,13 @@ endclass
 function automatic shuttle_subscription shuttle_register(string topic, shuttle_sink s,
                                                 shuttle_sink_nb snb, string type_tag,
                                                 int caps,
-                                                shuttle_revocable_sink sr = null);
-  int                   sid = shuttle_registry::add(s, snb, sr);
+                                                shuttle_cleanup_sink sc = null);
+  int                   sid = shuttle_registry::add(s, snb, sc);
   automatic shuttle_subscription sub;
   // The SV-local id goes to C++ as sv_sid and comes back verbatim at
   // dispatch time; neither side maintains a mapping.
-  automatic int rc = (sr == null) ? shuttle_c_subscribe(topic, caps, type_tag, sid)
-                                  : shuttle_c_subscribe_revocable(topic, type_tag, sid);
+  automatic int rc = (sc == null) ? shuttle_c_subscribe(topic, caps, type_tag, sid)
+                                  : shuttle_c_subscribe_with_cleanup(topic, type_tag, sid);
   if (rc != 0) begin
     shuttle_registry::remove(sid);
     trace_sub().error($sformatf("subscribe failed (topic='%s'): %s", topic, shuttle_c_last_error()));
@@ -198,11 +199,13 @@ function automatic shuttle_subscription shuttle_subscribe_nb(string topic, shutt
   return shuttle_register(topic, null, cb, type_tag, SHUTTLE_CAP_NONBLOCKING);
 endfunction
 
-// revocable blocking entry: ≙ C++ subscribe_revocable(topic, fn, on_revoke)
-// A nonblocking callback runs on the publisher's stack inside publish_now and
-// has no delivery process to cancel, so it has no revocable variant.
-function automatic shuttle_subscription shuttle_subscribe_revocable(
-    string topic, shuttle_revocable_sink cb, string type_tag = "");
+// blocking entry with a cleanup hook: ≙ C++ subscribe_with_cleanup(topic, fn,
+// on_cleanup). Every target is revocable; this overload only registers where the
+// cleanup runs. A nonblocking callback never suspends, so cancellation cannot
+// land in it and a hook would run against a callback that keeps running — no
+// nonblocking variant exists.
+function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
+    string topic, shuttle_cleanup_sink cb, string type_tag = "");
   return shuttle_register(topic, cb, null, type_tag, SHUTTLE_CAP_BLOCKING, cb);
 endfunction
 

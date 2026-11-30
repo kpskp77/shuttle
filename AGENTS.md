@@ -57,15 +57,15 @@ no locks, no atomics, no threads anywhere in the broker.
   (`Broker::active_pubs`, erased in `pub_complete`), never future publishes, retained values,
   topic sequences or topic lifetimes; the snapshot is copied before revoking. Both bulk forms return
   the count they newly moved into revoking (0 on a repeat call) and never wait.
-- The cleanup hook is a property of the registration (`subscribe_revocable` /
-  `shuttle_subscribe_revocable`), blocking entries only, invoked only for targets `active` at
+- The cleanup hook is a property of the registration (`subscribe_with_cleanup` /
+  `shuttle_subscribe_with_cleanup`), blocking entries only, invoked only for targets `active` at
   revocation time, synchronously in the revoking process and before the cancel; it receives the
   frame payload, must not block, must be idempotent, and its failure is a `Failure` on the frame
   without stopping the revocation.
 - SV revocation is cooperative: the sink polls the hook's flag at its own waits and declares
   `shuttle_delivery_revoked()` (`→ note_revoked_delivery()` → `take_revoked_delivery()` in
   `deliver`); a callback that never declares it runs to completion and counts `delivered`.
-  `shuttle_revocable_sink` is a separate interface class — `shuttle_sink` gains no `revoke`.
+  `shuttle_cleanup_sink` is a separate interface class — `shuttle_sink` gains no `cleanup`.
 - `publish_now`'s synchronous segment is not revocable; the handle forwards revocation to
   `PubState::deferred_pub` and merges its counts back on completion. `Requester::call()` is never
   cancelled implicitly: the caller composes `publication().revoke()` with `call.cancel()`.

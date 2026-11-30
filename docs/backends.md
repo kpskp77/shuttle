@@ -142,7 +142,7 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_pub_revoking` | function | `(int pub_id) → int` | Nonzero when a revocation was accepted for this publication (latched, independent of the outcome counters). |
 | `shuttle_c_revoke_topic` | function | `(string pattern) → int` | Revokes every in-flight publication whose concrete `topic_name` matches the NATS pattern; returns how many this call moved into revoking (0 for a second call). |
 | `shuttle_c_revoke_all` | function | `() → int` | Same for every in-flight publication. |
-| `shuttle_c_subscribe_revocable` | function | `(string topic, string type_tag, int sv_sid) → int` | Registers an external blocking subscriber whose sink also implements `shuttle_revocable_sink`; the blocking capability is implied (a nonblocking callback never suspends, so no cancellation can land in it and a revocation never observes it in flight). Returns 0 on success. |
+| `shuttle_c_subscribe_with_cleanup` | function | `(string topic, string type_tag, int sv_sid) → int` | Registers an external blocking subscriber whose sink also implements `shuttle_cleanup_sink`; the blocking capability is implied (a nonblocking callback never suspends, so no cancellation can land in it and a revocation never observes it in flight). Returns 0 on success. |
 | `shuttle_c_pub_error` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
 | `shuttle_c_sub_retired` | function | `(int sv_sid)` | Called back by the SV registry when a dispatch finds its target already unsubscribed; lets C++ record that delivery as retired instead of delivered. |
 | `shuttle_c_delivery_revoked` | function | `()` | Called back by the SV side when a callback stopped itself because its frame was revoked; lets C++ record that delivery as revoked instead of delivered. One-shot, consumed by the dispatch that is returning. |
@@ -161,7 +161,7 @@ Exports — provided by `shuttle_pkg.sv`, called back by the C++ broker
 | --- | --- | --- | --- |
 | `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint time_fs, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry` to the subscriber's `shuttle_sink::invoke`. |
 | `shuttle_sv_dispatch_nb` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, lands in `shuttle_sink_nb::invoke_nb`. |
-| `shuttle_sv_revoke` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_revocable_sink::revoke` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
+| `shuttle_sv_revoke` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
 logs and SV `$display` can align on `(topic_name, topic_seq)` directly.
@@ -283,13 +283,15 @@ integers:
   records the delivery as retired (a real terminal state) instead of a phantom
   delivered. An id that was never registered still logs an `error` line on
   `shuttle.sub`, preserving visibility of genuine defects.
-- Revocable registrations are a third, independent array: `shuttle_revocable_sink
-  extends shuttle_sink`, and `shuttle_subscribe_revocable` registers the object in
-  `sinks_` *and* `sinks_rev_`. Keeping it out of `shuttle_sink` is deliberate —
-  a cleanup hook is a property of the registration, not of every subscriber, and
-  adding a `revoke` method to `shuttle_sink` would force every existing sink to
-  implement a body it never needs. `shuttle_sv_revoke` routes by id to
-  `dispatch_revoke`, which is silent for an id whose subscriber already left
+- Registrations with a cleanup hook are a third, independent array:
+  `shuttle_cleanup_sink extends shuttle_sink`, and `shuttle_subscribe_with_cleanup`
+  registers the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
+  `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
+  not of every subscriber, and adding a `cleanup` method to `shuttle_sink` would
+  force every existing sink to implement a body it never needs. Being revocable is
+  not what the array marks; every target is revocable, and the array says where
+  the cleanup of a revoked frame runs. `shuttle_sv_revoke` routes by id to
+  `dispatch_cleanup`, which is silent for an id whose subscriber already left
   (nothing can be running) and an `error` for an id that was never registered
   that way (a broker/registry mismatch).
 - Revocation cannot be pushed into an SV process the way it is into a C++

@@ -115,7 +115,8 @@ public:
   std::shared_ptr<Subscriber> register_sub(std::string pattern, SubKind kind, Capability cap,
                                            std::string filter_tag, const TypeOps* ops,
                                            ErasedCallback cb, ByteCallback cb_bytes, int handle,
-                                           ErasedCallback on_revoke = {}, bool revocable = false);
+                                           ErasedCallback on_cleanup = {},
+                                           bool has_cleanup = false);
   void remove_sub(const std::shared_ptr<Subscriber>& sub);
 };
 

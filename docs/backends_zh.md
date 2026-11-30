@@ -114,7 +114,7 @@ Import——由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`shuttle_pkg.
 | `shuttle_c_pub_revoking` | function | `(int pub_id) → int` | 这次发布是否接受过撤销（锁存，与结果计数无关）。 |
 | `shuttle_c_revoke_topic` | function | `(string pattern) → int` | 撤销所有在途发布中 `topic_name` 具体名匹配该 NATS 模式的帧；返回本次新推进到撤销中的帧数（第二次调用返回 0）。 |
 | `shuttle_c_revoke_all` | function | `() → int` | 对每一帧在途发布做同一件事。 |
-| `shuttle_c_subscribe_revocable` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_revocable_sink`；能力隐含为 blocking（nonblocking 回调不在阻塞点停住，取消注入不进去，撤销也就看不到正在运行的回调）。成功返回 0。 |
+| `shuttle_c_subscribe_with_cleanup` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力隐含为 blocking（nonblocking 回调不在阻塞点停住，取消注入不进去，撤销也就看不到正在运行的回调）。成功返回 0。 |
 | `shuttle_c_pub_error` | function | `(int pub_id) → string` | 首个失败订阅者的错误信息（空 = 无失败）。 |
 | `shuttle_c_sub_retired` | function | `(int sv_sid)` | SV 注册表在派发时命中已退订目标后回呼；让 C++ 把这次投递记为 retired 而非 delivered。 |
 | `shuttle_c_delivery_revoked` | function | `()` | SV 侧回调因子知道自己的帧被撤销而自己停下后回呼；让 C++ 把这次投递记为 revoked 而非 delivered。只生效一次，由正在返回的那次派发消费。 |
@@ -132,7 +132,7 @@ Export——由 `shuttle_pkg.sv` 提供，C++ broker 回调（原型在 bridge.c
 | --- | --- | --- | --- |
 | `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint time_fs, int unsigned corr_id)` | 投递的 blocking 入口：跑在后台仿真进程里，可消耗仿真时间。经帧拉取协议取载荷，再经 `shuttle_registry` 分发到订阅者的 `shuttle_sink::invoke`。 |
 | `shuttle_sv_dispatch_nb` | function | 同参数 | nonblocking 入口：跑在发布者进程上下文，必须零延迟，落到 `shuttle_sink_nb::invoke_nb`。 |
-| `shuttle_sv_revoke` | function | 同参数 | 被撤销投递的清理钩子：由撤销方进程（永远不是被取消方）的 C++ 调用，落到 `shuttle_revocable_sink::revoke`，携带的正是回调收到的那一帧。是 function 不是 task：钩子不许消耗时间。 |
+| `shuttle_sv_revoke` | function | 同参数 | 被撤销投递的清理钩子：由撤销方进程（永远不是被取消方）的 C++ 调用，落到 `shuttle_cleanup_sink::cleanup`，携带的正是回调收到的那一帧。是 function 不是 task：钩子不许消耗时间。 |
 
 meta 字段作为独立 DPI 实参过界、不打包成字节，所以 C++ 日志与 SV `$display` 可以直接
 按 `(topic_name, topic_seq)` 对齐。
@@ -227,11 +227,12 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
   在 SV 侧静默丢弃——不是错误——但会调 `shuttle_c_sub_retired`，让 C++ 把这次投递记
   为 retired（真实终态）而非幻影 delivered。从未登记过的 id 仍然在 `shuttle.sub` 上写一行
   `error`，真正的缺陷不会因此隐身。
-- 可撤销登记是第三个独立数组：`shuttle_revocable_sink extends shuttle_sink`，
-  `shuttle_subscribe_revocable` 把对象同时放进 `sinks_` 与 `sinks_rev_`。不把它并进
+- 带清理钩子的登记是第三个独立数组：`shuttle_cleanup_sink extends shuttle_sink`，
+  `shuttle_subscribe_with_cleanup` 把对象同时放进 `sinks_` 与 `sinks_cleanup_`。不把它并进
   `shuttle_sink` 是刻意的——清理钩子是注册的属性，不是每个订阅者的属性，往 `shuttle_sink`
-  上加一个 `revoke` 会逼所有既有 sink 实现一个它们永远用不上的空方法。
-  `shuttle_sv_revoke` 按 id 路由到 `dispatch_revoke`：订阅者已经离开的 id 静默（没有东西在
+  上加一个 `cleanup` 会逼所有既有 sink 实现一个它们永远用不上的空方法。这个数组标记的不是
+  "可撤销"——每个目标都可撤销——而是这帧被撤销时清理跑在哪里。
+  `shuttle_sv_revoke` 按 id 路由到 `dispatch_cleanup`：订阅者已经离开的 id 静默（没有东西在
   跑），从未按那种方式登记的 id 写 `error`（broker 与注册表不一致）。
 - 撤销不能像对 C++ 协程那样推进 SV 进程：C++ broker 正停在 export 调用里，没有续体可以恢复，
   也没有阻塞点可以注入 `CancelledError`。所以 SV 的契约是协作式的，两半都摆在 API 上：钩子

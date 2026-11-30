@@ -168,10 +168,10 @@ int pub_id(const Publication& p);
 // External subscription registration: handle = SV registry id, recorded by the
 // broker as-is and passed back at dispatch time.
 // Returns 0 on success, non-zero on failure (type-binding conflict, etc.).
-// `revocable` marks the registration as carrying an SV-side cleanup hook
-// (`shuttle_revocable_sink::revoke`), reached through backend::revoke.
+// `has_cleanup` marks the registration as carrying an SV-side cleanup hook
+// (`shuttle_cleanup_sink::cleanup`), reached through backend::revoke.
 int ext_sub(std::string topic_pattern, int caps, std::string type_tag, int handle,
-            bool revocable = false);
+            bool has_cleanup = false);
 void ext_unsub(int handle);
 
 // Revocation surface: accept the revocation of one frame (1 = accepted,

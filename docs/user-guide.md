@@ -285,7 +285,7 @@ cancelled at its next weave blocking point, and the frame still completes normal
 `wait()` / `done()`.
 
 ```cpp
-auto s = shuttle::subscribe_revocable<UartTx>("uart0.tx",
+auto s = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) {
       try {
         // ... may reach a weave blocking point ...
@@ -451,7 +451,7 @@ Revocation on the SV side is cooperative — the broker cannot unwind an SV proc
 the callback *why* to stop and the callback decides *when*, at its own waits:
 
 ```systemverilog
-class Mon implements shuttle_revocable_sink;           // blocking entry + cleanup hook
+class Mon implements shuttle_cleanup_sink;             // blocking entry + cleanup hook
   bit cancelled = 0;
   virtual task invoke(input byte payload[], input shuttle_meta meta);
     UartTx tx = UartTx::unpack(payload);
@@ -462,12 +462,12 @@ class Mon implements shuttle_revocable_sink;           // blocking entry + clean
     end
     // ...
   endtask
-  virtual function void revoke(input byte payload[], input shuttle_meta meta);
+  virtual function void cleanup(input byte payload[], input shuttle_meta meta);
     cancelled = 1;                                    // must not consume time, must be idempotent
   endfunction
 endclass
 
-shuttle_subscription sub = shuttle_subscribe_revocable("uart0.tx", mon, UartTx::type_tag);
+shuttle_subscription sub = shuttle_subscribe_with_cleanup("uart0.tx", mon, UartTx::type_tag);
 h2.revoke();  h2.revoked();  h2.revoke_requested();
 shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
 ```
