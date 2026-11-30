@@ -58,10 +58,12 @@ no locks, no atomics, no threads anywhere in the broker.
   topic sequences or topic lifetimes; the snapshot is copied before revoking. Both bulk forms return
   the count they newly moved into revoking (0 on a repeat call) and never wait.
 - The cleanup hook is a property of the registration (`subscribe_with_cleanup` /
-  `shuttle_subscribe_with_cleanup`), blocking entries only, invoked only for targets `active` at
+  `shuttle_subscribe_with_cleanup`; `serve_with_cleanup` is the same hook on a responder), blocking
+  entries only, invoked only for targets `active` at
   revocation time, synchronously in the revoking process and before the cancel; it receives the
   frame payload, must not block, must be idempotent, and its failure is a `Failure` on the frame
-  without stopping the revocation.
+  without stopping the revocation. SV `shuttle_serve` gains no twin: its responder is a function, so
+  its delivery never suspends.
 - SV revocation is cooperative: the sink polls the hook's flag at its own waits and declares
   `shuttle_delivery_revoked()` (`→ note_revoked_delivery()` → `take_revoked_delivery()` in
   `deliver`); a callback that never declares it runs to completion and counts `delivered`.

@@ -299,5 +299,45 @@ void shuttle_tests_requester() {
               "and for the wildcard observer covering the topic");
   });
 
+  // case13: serve_with_cleanup — the hook belongs to the responder's registration, runs in the
+  // revoking process with the unpacked request, and the suspended handler is cancelled instead of
+  // answering (the request target settles revoked, not delivered, and no failure is recorded)
+  run_case(__func__, "case13", [] {
+    weave::Event entered;
+    weave::Event gate;
+    std::size_t hook_count = 0;
+    std::uint32_t hook_op = 0;
+    std::uint64_t hook_seq = 0;
+
+    auto server = shuttle::serve_with_cleanup<RqReq, RqResp>(
+        "rq.clean.req", "rq.clean.resp",
+        [&entered, &gate](const RqReq& req, const shuttle::Meta&) {
+          entered.set();
+          gate.wait();  // never opened: the revocation must cancel this wait
+          return RqResp{req.op * 2};
+        },
+        [&hook_count, &hook_op, &hook_seq](const RqReq& req, const shuttle::Meta& meta) {
+          ++hook_count;
+          hook_op = req.op;
+          hook_seq = meta.topic_seq;
+        });
+
+    shuttle::Requester<RqReq, RqResp> client("rq.clean.req", "rq.clean.resp");
+    auto call = client.send_serial(RqReq{5});
+    entered.wait();  // the handler is now suspended inside gate.wait()
+    auto pub = call.publication();
+    expect(!pub.done(), "the request frame is still running");
+    expect(pub.revoke(), "revocation accepted while the responder is suspended");
+    expect_eq(static_cast<long long>(hook_count), 1, "the hook ran for the active target");
+    expect_eq(static_cast<long long>(hook_op), 5, "the hook saw the unpacked request");
+    expect(hook_seq != 0, "the hook saw the frame metadata");
+    pub.wait();
+    expect_eq(static_cast<long long>(pub.revoked()), 1, "the target settled revoked");
+    expect(pub.failures().empty(), "a cancelled handler is not a failure");
+    expect(call.wait_all(200_us).empty(), "the cancelled responder published no reply");
+    expect(!pub.revoke(), "a second revoke is refused");
+    (void)server;
+  });
+
   report(__func__);
 }

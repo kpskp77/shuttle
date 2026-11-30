@@ -273,6 +273,15 @@ run against a callback that keeps running, which is worse than no hook at all. T
 therefore fixed by the registering call, and one registration = one entry still holds: a registration
 with a hook is a blocking one.
 
+The responder side carries the same registration: `serve_with_cleanup<Req, Resp>(req_pattern,
+resp_topic, handler, on_cleanup)` reuses `serve`'s body and goes through
+`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. SV
+`shuttle_serve` deliberately has no twin: its responder is a *function*, so a serve delivery reaches
+no weave blocking point at all, and a hook could only ever fire when the responder revokes its own
+frame from inside `respond`. A responder that must be interruptible is written out by hand — a
+`shuttle_cleanup_sink` registered through `shuttle_subscribe_with_cleanup`, answering later with
+`shuttle_publisher::reply`.
+
 SV cannot be cancelled from the outside at all: the export task is the C++ caller's frame, and C++ does
 not regain control until it returns. So the SV half of the contract is cooperative — the hook sets a
 flag, the callback polls it at its own waits, and then *declares* it stopped through

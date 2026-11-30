@@ -231,6 +231,13 @@ nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可�
 可能对着一个还在继续跑的回调执行，比没有钩子更糟。因此能力由登记那次调用定死，一个注册 =
 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
+响应方一侧是同一个注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler,
+on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通
+可调用对象，可以阻塞。SV 的 `shuttle_serve` 故意没有对应版本：它的 responder 是 *function*，
+一次 serve 投递根本到不了 weave 阻塞点，钩子只可能在 responder 自己于 `respond` 里撤销自己那
+一帧时被调到。需要可中断的响应方就手写组合——用 `shuttle_cleanup_sink` 加
+`shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答。
+
 SV 侧从外面根本取消不了：export task 就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制
 权。所以 SV 那一半的契约是协作式的——钩子置标志，回调在自己的等待点轮询它，然后通过
 `shuttle_delivery_revoked()` *声明*自己停了。这个声明是 `Broker::deliver` 把该目标结算成

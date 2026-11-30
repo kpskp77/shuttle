@@ -398,7 +398,9 @@ private:
 // Responder sugar: subscribe to the request topic and publish the handler's
 // return value on the response topic, with the correlation id echoed from the
 // request. The handler may throw: that is recorded as the request frame's
-// delivery Failure.
+// delivery Failure. `serve_with_cleanup` is the same registration plus the
+// cleanup hook subscribe_with_cleanup takes; `shuttle_serve` on the SV side has
+// no such twin (its responder is a function, so its delivery never suspends).
 //
 // The entry is chosen exactly like subscribe(): a plain handler registers the
 // blocking entry (a responder usually consumes simulation time), nb(handler) the
@@ -455,6 +457,25 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
   auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::move(handler.fn));
   auto sub = subscribe<TReq>(std::move(req_pattern), nb(std::move(body)), std::move(opts));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (nonblocking entry)",
+                                   sub.topic(), resp_name);
+  return sub;
+}
+
+// serve() with a cleanup hook: the responder body and the reply plumbing are the same, the
+// registration is the one subscribe_with_cleanup makes. `on_cleanup` receives the request the
+// handler got and runs in the revoking process, before the handler is cancelled at its next weave
+// blocking point — a handler that has not blocked yet settles `delivered`, not `revoked`. No
+// nb(handler) twin: a nonblocking entry has no suspension point to cancel at (see
+// `docs/architecture.md`, "Revoking a frame").
+template <typename TReq, typename TResp, typename F, typename R>
+Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic, F&& handler,
+                                R&& on_cleanup, SubOptions opts = {}) {
+  detail::check_topics(req_pattern, resp_topic);
+  const std::string resp_name = resp_topic;  // diagnostics after the move
+  auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::forward<F>(handler));
+  auto sub = subscribe_with_cleanup<TReq>(std::move(req_pattern), std::move(body),
+                                          std::forward<R>(on_cleanup), std::move(opts));
+  detail::trace_requester()->debug("responder registered on '{}' -> '{}' (blocking entry, cleanup)",
                                    sub.topic(), resp_name);
   return sub;
 }

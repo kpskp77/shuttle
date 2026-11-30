@@ -106,6 +106,12 @@ endclass
 // shuttle_publisher::reply, which echoes the request's corr_id into the
 // response frame. Failures are reported through valid()/last_error() — never
 // silently, never by an error-level line from here.
+// No ::with_cleanup factory, unlike shuttle_ref_subscription: respond is a
+// function, so a serve delivery never suspends and has no weave blocking point
+// to cancel at — a hook could only ever fire if respond revoked its own frame.
+// A responder that must be interruptible is the manual composition instead (a
+// shuttle_cleanup_sink subscribed with shuttle_subscribe_with_cleanup, answering
+// later through shuttle_publisher::reply).
 class shuttle_serve #(type TReq, type TResp);
   local shuttle_subscription sub_;
   local string               error_;
