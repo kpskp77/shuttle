@@ -489,7 +489,7 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
 // handler got and runs in the revoking process, before the handler is cancelled at its next weave
 // blocking point — the target settles `revoked` whatever the handler then does, including returning
 // normally. No nb(handler) twin: a nonblocking entry has no suspension point to cancel at (see
-// `docs/architecture.md`, "Revoking a frame").
+// `docs/architecture.md`, "Revocation is a decision taken while the frame is in flight").
 template <typename TReq, typename TResp, typename F, typename R>
 Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic, F&& handler,
                                 R&& on_cleanup, SubOptions opts = {}) {

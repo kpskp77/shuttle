@@ -96,7 +96,7 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 | `delivered` | 回调跑到结束 |
 | `failed` | 回调抛异常 / 帧无法还原成消息 / 投递被取消 / 触发条件失败 |
 | `retired` | 快照之后、回调之前退了订 |
-| `revoked` | 帧在途时被撤销：没启动，或为撤销而停下 |
+| `revoked` | 撤销被接受时目标还在途：没启动，或正在回调里没跑完 |
 | `skipped` | 发布者策略决定不投递（仅 `NowPolicy::skip`） |
 | `deferred` | 被 `publish_now` 移交后台串行链（`NowPolicy::defer`） |
 
@@ -105,6 +105,55 @@ subscriber_count()`，`done() ≡ finished() == subscriber_count()`；且
 `subscriber_count() + skipped()` 等于本帧的完整目标集。一个订阅者失败不影响其他订阅者；
 `result()` 等待全部结束，再抛出第一个失败。`wait()` 返回只说明计数器到位了——先看过
 `failures()`（C++）或 `first_error()`（SV）再下结论。
+
+### 撤销一帧的语义
+
+`unsubscribe()` 说“这个订阅者走了”，`revoke()` 说“这一帧不该到”。两者互不相干：撤销的对象是
+`Publication`，退订的对象是 `Subscriber`；已退订的订阅者即使被撤销抓到，记的仍是 `retired`，
+不是 `revoked`。
+
+撤销不阻塞、可重复调用；帧已经结束或已在撤销中时返回 false。它对每个目标做什么，取决于调用落
+下时目标在哪里：
+
+| 目标当时 | 发生什么 | 记作 |
+|---|---|---|
+| 排队中，还没启动 | 永不调用；链尾照常释放 | `revoked` |
+| 停在 weave 阻塞点 | 在那里被打断：`CancelledError`（C++）、`SHUTTLE_WAIT_CANCELLED`（SV） | `revoked` |
+| 在等 `weave::shield` 代理 | 在代理处展开；被保护的段落继续跑完 | `revoked` |
+| 在 weave 看不见的区域里（普通 SV `#delay`、外部或第三方阻塞调用），或已走过最后一个阻塞点 | 跑完这一段；之后的 weave 等待照样抛取消 | `revoked` |
+| 已经结束 | 不动 | `delivered` |
+
+**撤销优先于完成。** 中间三行是同一条规则：撤销被接受时目标还在回调里，那么无论回调之后做什
+么——正常返回、吞掉 `CancelledError`、还是从清理钩子的效果里读出“正在清场”而提前收工——都记
+`revoked`。提前收工正是清理钩子要支持的配合方式，所以它算被撤销的投递，不算完成的投递。
+`delivered` 因此只表示“在撤销被接受之前就结束了”，两种语言都没有让回调声明相反结果的 API。
+
+撤销是**尽力而为，不是回滚**。它落地时，回调可能已经弹掉队列槽、写过 scoreboard、驱动过 SV
+信号。`revoked` 说的是这一帧被收回，不是副作用被撤销；撤销之后的重试仍须在你的设计里保持幂等。
+
+撤销够不到的地方：
+
+- **被 shield 保护的段落。** `weave::shield(inner)` 返回代理，取消停在代理处，`inner` 继续跑——
+  这是 weave 支持的“这一段不可打断”写法。等代理的回调在这里被打断，段落自己跑完。
+- **weave 不驱动的区域。** 另一个 DPI export、SV 的 `#delay` 或 `@`、第三方或 HLS 调用：取消
+  挂在那里，等回调走到下一个 weave 等待点才落下。
+- **回调在等的工作。** `Task::await` 不会把取消传给被等的任务，子任务继续跑；要在回调自己的帧
+  里用 `TaskGroup` 或已取消的 `gather` 主动级联。
+- **拒绝取消的回调。** 捕获 `CancelledError` 后返回是合法的，读到钩子效果后提前收工也是。回调
+  继续跑，目标照样记 `revoked`。
+
+清理钩子是这件事里配合的那一半。它属于注册（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`、
+`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次，而且只有 blocking 入口能带——
+nonblocking 回调根本不会停在阻塞点上等取消。撤销方进程在取消**之前**同步执行它，参数是帧的
+payload 和 `Meta`，只对撤销那一刻处于 active 的目标触发；所以它不得阻塞、必须幂等，并且必须
+容忍自己的回调仍在跑。它跑在取消之前，可能已经收掉帧的残留，而被 shield 的段落还在用——两者都
+要的设计把它们分开（钩子管 shield 外面，段落管里面），或者让钩子的释放是提示性的。应答方带同一
+个钩子（C++ 的 `serve_with_cleanup`、SV 的 `shuttle_serve::with_cleanup`），被撤销的请求永不应答：
+撤销之后才算出的回执会被应答适配器丢掉。
+
+`revoke_topic(pattern)` / `revoke_all()` 作用于调用那一刻在途的帧，够不到之后的发布和 retained
+值；返回本次新推进到撤销中的帧数（重复调用为 0），都不等待。`revoke_requested()` 是锁存的“这
+一帧被接受过撤销”，`revoked()` 数被撤销抓到的目标。
 
 ### 帧的标识与 Meta
 
@@ -241,10 +290,6 @@ for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 
 ### 撤销一帧
 
-`unsubscribe()` 收回的是一个订阅者；`revoke()` 收回的是一帧还在途的发布。它不阻塞、可重
-复调用：还没启动的目标永远不会被调用，正在跑的回调在下一个 weave 阻塞点被取消，帧照常走完
-`wait()` / `done()`。
-
 ```cpp
 auto s = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) {
@@ -264,9 +309,8 @@ shuttle::revoke_topic("uart0.*");       // 所有主题匹配的在途帧
 shuttle::revoke_all();                  // 所有在途帧
 ```
 
-清理钩子是注册的属性（仅 blocking 入口、只跑一次），由撤销方进程在自己这边同步执行，跑在
-取消**之前**，只对被调用的那一刻正在回调里的目标触发。`revoke_topic()` / `revoke_all()`
-返回本次新推进到撤销中的帧数（重复调用返回 0），并且不等它们结束。
+哪些目标会被打断、够不到的目标怎么办、计数器怎么记，两种语言是同一套，写在前面 *撤销一帧的
+语义* 一节里；本节只给 C++ 的写法。
 
 ### 触发器
 
@@ -408,9 +452,9 @@ shuttle_trigger::after_edge(new("clk")); // weave 边沿，按名字
 
 撤销经由框架自己掌握的等待点打进 SV 回调：对一个还在途的发布调 `wait_done()` 会立刻返回
 `SHUTTLE_WAIT_CANCELLED`，同一回调里之后的每个 `wait_done()` / `wait()` 都继续带着这次取消。
-卡在普通 `#delay` 或 SV event 的 `@` 上的回调中断不了，撤销只能等它返回。两种情况都不用声明
-任何东西：目标一律记 `revoked`，`shuttle_serve` 的 adapter 会丢掉撤销之后才算出来的回执，被
-撤销的请求永远不会被回答。
+卡在普通 `#delay` 或 SV event 的 `@` 上的回调中断不了，撤销只能等它返回，目标照样记 `revoked`
+（`shuttle_serve` 的适配器会丢掉撤销之后才算出来的回执，被撤销的请求永远不会被回答；结算规则见
+前面 *撤销一帧的语义*）。
 
 ```systemverilog
 class Mon implements shuttle_cleanup_sink;             // blocking 入口 + 清理钩子

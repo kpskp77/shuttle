@@ -195,7 +195,8 @@ endfunction
 // blocking entry with a cleanup hook: ≙ C++ subscribe_with_cleanup(topic, fn,
 // on_cleanup). Every target is revocable; this overload only registers where the
 // cleanup runs, and only a blocking entry can carry a hook (why: see
-// docs/architecture.md, "Revoking a frame") — there is no nonblocking variant.
+// docs/architecture.md, "Revocation is a decision taken while the frame is in
+// flight") — there is no nonblocking variant.
 function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
     string topic, shuttle_cleanup_sink cb, string type_tag = "");
   return shuttle_register(topic, cb, null, type_tag, SHUTTLE_CAP_BLOCKING, cb);

@@ -118,7 +118,7 @@ both languages:
 | `delivered` | callback ran to completion |
 | `failed` | callback threw / frame could not be materialized / delivery cancelled / trigger failed |
 | `retired` | unsubscribed after the snapshot, before the callback |
-| `revoked` | the frame was revoked in flight: never started, or stopped for the revocation |
+| `revoked` | the revocation was accepted while this target was still in flight: it never started, or it was active and unfinished |
 | `skipped` | publisher's policy chose not to deliver (`NowPolicy::skip` only) |
 | `deferred` | handed to the background serial chain by `publish_now` (`NowPolicy::defer`) |
 
@@ -128,6 +128,66 @@ and `subscriber_count() + skipped()` equals the frame's full target set.
 One subscriber's failure never stops the others; `result()` waits and rethrows
 the first failure. A `wait()` that returns is a statement about counter
 values — read `failures()` (C++) or `first_error()` (SV) before trusting it.
+
+### Revoking a frame in flight
+
+`unsubscribe()` says "this subscriber leaves"; `revoke()` says "this frame should not arrive". They
+are orthogonal: a revocation targets a `Publication`, an unsubscription targets a `Subscriber`, and a
+revoked frame still counts an unsubscribed subscriber's target as `retired`, not `revoked`.
+
+Revocation is nonblocking and idempotent: it returns false once the frame is done or already revoking.
+What it does to a target depends on where that target is when the call lands:
+
+| Target was | What happens | Counted |
+|---|---|---|
+| queued, not started | never called; the chain tail is released anyway | `revoked` |
+| suspended at a weave blocking point | interrupted there: `CancelledError` (C++), `SHUTTLE_WAIT_CANCELLED` (SV) | `revoked` |
+| awaiting a `weave::shield` proxy | unwinds at the proxy; the shielded span runs on | `revoked` |
+| in a region weave cannot see (a plain SV `#delay`, a foreign or third-party blocking call), or past its last blocking point | runs to the end of that region; a later weave wait still throws | `revoked` |
+| already finished | untouched | `delivered` |
+
+**Revocation outranks completion.** The middle three rows are one rule: a target that was inside its
+callback when the revocation was accepted is counted `revoked` whatever that callback then does —
+return normally, swallow the `CancelledError`, or read the cleanup hook's effects as "we are being
+torn down" and exit early. That early exit is the cooperative shape the hook exists to support, so it
+is a revoked delivery, not a completed one. `delivered` therefore means "finished *before* the
+revocation was accepted", and no API in either language lets a callback claim the opposite.
+
+Revocation is **best effort, not a rollback**. By the time it lands, the callback may already have
+popped a queue slot, written a scoreboard entry or driven an SV signal. `revoked` says the frame was
+withdrawn; it does not say its side effects were undone, so a retry after a revocation still has to
+be idempotent in your design.
+
+What revocation cannot reach:
+
+- **A shielded span.** `weave::shield(inner)` returns a proxy, and cancelling it stops at the proxy
+  while `inner` keeps running — weave's supported way to keep a span atomic. The callback awaiting the
+  proxy is interrupted there; the span finishes underneath.
+- **A region weave does not drive.** Another DPI export, an SV `#delay` or `@`, a third-party or HLS
+  call: the cancel stays armed and lands at the callback's next weave wait.
+- **Work the callback awaits.** `Task::await` never propagates a cancellation to the task being
+  awaited, so the child keeps running; cascade deliberately with a `TaskGroup` or a cancelled
+  `gather` inside the callback's own frame.
+- **A callback that refuses.** Catching `CancelledError` and returning is legal, and so is stopping
+  early after reading the hook's effects. The callback runs on; the target is still `revoked`.
+
+The cleanup hook is the cooperative half of this. It belongs to the registration
+(`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), so it is
+statically known and one-shot, and only a blocking entry can carry one — a nonblocking callback never
+sits at a blocking point for cancellation to reach. The revoking process runs it synchronously
+*before* the cancel, with the frame payload and `Meta`, and only for targets that are active at
+revocation time. It must therefore not block, must be idempotent, and must tolerate its callback
+still running. It runs before the cancel, so it may already have released the frame's residue while a
+shielded span is still using it — keep the two disjoint (the hook owns what is outside the span, the
+span owns what is inside) or make the release advisory. A responder carries the same hook
+(`serve_with_cleanup` in C++, `shuttle_serve::
+with_cleanup` in SV), and a revoked request is never answered: an answer computed after the
+revocation is dropped by the responder adapters.
+
+`revoke_topic(pattern)` / `revoke_all()` act on the frames that are in flight when the call is made —
+never on future publishes or retained values — return how many frames this call moved into revoking
+(0 on a repeat call), and do not wait. `revoke_requested()` is the latched "a revocation was accepted
+for this frame" flag; `revoked()` counts the targets it caught.
 
 ### Frame identity and Meta
 
@@ -279,11 +339,6 @@ for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 
 ### Revoking a frame
 
-`unsubscribe()` retracts a subscriber; `revoke()` retracts a frame that is still in flight. It is
-nonblocking and idempotent: targets that have not started are never called, a running callback is
-cancelled at its next weave blocking point, and the frame still completes normally for
-`wait()` / `done()`.
-
 ```cpp
 auto s = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) {
@@ -303,10 +358,9 @@ shuttle::revoke_topic("uart0.*");       // every in-flight frame on a matching t
 shuttle::revoke_all();                  // every in-flight frame
 ```
 
-The cleanup hook is a property of the registration (blocking entries only, one-shot) and runs
-synchronously in the revoking process *before* the cancellation, for the targets that were inside a
-callback at that moment. `revoke_topic()` / `revoke_all()` return how many frames this call moved
-into revoking (0 on a repeat call) and do not wait for them.
+The rules — which targets get interrupted, what happens to the ones that do not, and what the
+counters then mean — are the same in both languages and are stated in *Revoking a frame in flight*
+above. This section is the C++ spelling of the same verbs.
 
 ### Triggers
 
@@ -452,9 +506,9 @@ Revocation reaches an SV callback through the waits the framework owns: a `wait_
 publication that is still in flight returns `SHUTTLE_WAIT_CANCELLED` immediately, and every later
 `wait_done()` / `wait()` in the same callback throws the cancellation further. A callback parked in
 a plain `#delay` or an `@` on an SV event cannot be interrupted — the revocation waits for it to
-return. Either way you declare nothing: the target is counted `revoked`, and the `shuttle_serve`
-adapters drop an answer that was computed after the revocation, so a revoked request is never
-answered.
+return, and the target is still counted `revoked` (the `shuttle_serve` adapters drop an answer
+computed after the revocation, so a revoked request is never answered; the settlement rules are in
+*Revoking a frame in flight* above).
 
 ```systemverilog
 class Mon implements shuttle_cleanup_sink;             // blocking entry + cleanup hook

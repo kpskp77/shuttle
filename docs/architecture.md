@@ -237,15 +237,15 @@ two are not the same number:
   and how it ended (`TargetSlot::end`); an active serial target is left to its own `CancelledError`,
   and everything after it is settled `revoked` because it will never start.
 
-Three arrival windows decide what revocation means, and the code must not conflate them:
-
-| Window | State | What revoke does |
-|---|---|---|
-| queued / pending | task created, body not running, or the frame is behind the serial chain | settle the target `revoked` at once; it never runs; the chain tail is released normally |
-| running, at a weave blocking point | C++ callback suspended in (or reaching) a weave wait | run the cleanup hook synchronously, then cancel the unit's task (weave injects `CancelledError` at that point); the target settles when the unit exits |
-| running, outside weave | callback inside a region weave cannot see: a foreign blocking call (an SV `#delay`, a third-party blocking call) or its tail after the last blocking point | the hook runs and the slot records that this target was active, so the target settles `revoked` when the callback returns, in both languages: the revocation was accepted first, and a callback that returns normally afterwards is exiting cooperatively, not completing the delivery |
-| running, behind a shield | callback awaiting a `weave::shield` proxy | the callback unwinds at the proxy await and settles `revoked`; the shielded task is never cancelled and runs to completion |
-| done | every target terminal | refuse (`revoke()` returns false); counters unchanged |
+Which windows exist, what a revocation can and cannot interrupt, and what the counters mean afterwards
+are the user-facing contract, stated in the [user guide](user-guide.md), "Revoking a frame in flight".
+What matters here is the mechanism that makes it true: `Broker::revoke_pub` settles a target that has
+not started at once, cancels the delivery unit's task for one suspended at a weave blocking point, and
+records on every slot that was active at that moment (`TargetSlot::revoke_seen`) that the revocation
+came first — whether or not the registration carries a hook. `Broker::deliver` reads that slot fact
+when the callback returns, which is why a target inside a shield, a foreign region or a nonblocking
+entry settles `revoked` without weave ever interrupting it: the settlement records which terminal
+state was established first, it is not a report of what happened to the code.
 
 Why the cleanup hook exists at all: `Task::cancel` is cooperative, so it stops a callback only at a
 blocking point and cannot undo what the callback already touched (a queue slot popped, a scoreboard
@@ -302,61 +302,24 @@ rest of the SV callback is interrupted at its next C++-side wait. A callback par
 cannot see — a plain `#delay`, an `@` on an SV event — is not interruptible, and the revocation waits
 for its return.
 
-The terminal state is therefore not declared by anyone. `Broker::revoke_pub` records, on every slot
-that was active at that moment (hook or no hook), that the revocation was accepted while that target
-was inside its callback (`TargetSlot::revoke_seen`), and `Broker::deliver` reads that fact when the
-callback returns: the
-target settles `revoked`, in both windows, the interruptible one and the one where the callback could
-not be stopped. The frame's revocation flag is still *published* for the duration of the dispatch
+The frame's revocation flag is still *published* for the duration of the dispatch
 (`backend::FrameScope`, reading the frame's own `revoke_requested`), and the responder adapters ask it
 (`shuttle_c_frame_revoked`) before publishing an answer, which is why a revoked request is never
-answered: an answer computed after the revocation reaches nobody. It is not a terminal-state channel,
-so neither backend may invent a terminal state of its own, and the `retired` channel stays the only
-one the backend reports (an in-flight unsubscribe is a fact only the SV registry has).
+answered: an answer computed after the revocation reaches nobody. That publication is not a
+terminal-state channel, so no backend may invent a terminal state of its own; the `retired` channel
+stays the only one a backend reports (an in-flight unsubscribe is a fact only the SV registry has).
 
-### What a cancellation cannot reach
+### Revocation only lands where weave can see it
 
-`Task::cancel` is cooperative and only one coroutine runs at a time, so the one thing revocation can
-interrupt is a callback that is at, or reaches, a weave blocking point. Every other shape runs on, and
-that has to stay visible to the user instead of being papered over: it is how their code is designed,
-not a defect of the broker.
-
-- **A shielded task.** `weave::shield(inner)` returns a proxy, and cancelling the proxy (or an
-  enclosing `gather` / `wait_for` cascade) stops at the proxy while `inner` keeps running. This is
-  weave's supported way to keep a span atomic: there is no deferred-cancel mode, so a transaction
-  that must outlive its canceller is put in its own task and wrapped in `shield()`. Revocation
-  honours that boundary — a callback awaiting the proxy is interrupted there and its target settles
-  `revoked`, while the span finishes underneath. Cancelling *through* a shield is never an option.
-- **A foreign suspension.** A body blocked in something weave does not drive — another DPI export, an
-  SV `#delay` / `@` reached through an import, a third-party or HLS call — is not at a weave
-  blocking point. The cancel stays armed and lands at the callback's next weave wait after the region
-  returns. If the callback returns without reaching one, nothing inside it was interrupted, and the
-  target still settles `revoked`: the revocation was accepted while it was active, and that is the
-  fact `deliver` reads — not whether the callback cooperated.
-- **A body past its last blocking point** is the same case without the foreign part: the tail of a
-  blocking callback, and every nonblocking entry, cannot be interrupted at all, so a target there
-  settles `revoked` for the same reason — the revocation was accepted before it finished.
-- **A task the callback awaits.** `Task::await` never propagates a cancellation to the task being
-  awaited, so cancelling the delivery unit does not cancel work the callback spawned: the callback
-  unwinds at the await and the child keeps running. Cascading to children is `TaskGroup` or a
-  cancelled `gather` *inside* the callback's own frame.
-- **A callback that refuses.** Catching `CancelledError` and returning is asyncio-legal, and so is
-  reading the cleanup hook's effects as "we are being torn down" and returning early: the callback
-  runs on, and the target still settles `revoked`, because the revocation was accepted while it was
-  active. SV code cannot catch the cancellation at all, and reaches the same outcome by the same
-  rule — the sink is never asked, and nothing in either language's API lets a callback claim a
-  delivery the frame had already revoked.
-
-So `delivered` means "the callback ran to completion before the revocation was accepted" and
-`revoked` means "the frame was revoked while this target was active, or before it started" — neither
-means "the code stopped the instant `revoke()` returned". The
-hook runs *before* the cancel, so it may already have released the frame's residue while a shielded
-span or a foreign region is still using it; a design that needs both keeps them disjoint (the hook
-owns what is outside the span, the span owns what is inside, or the hook's release is advisory and
-idempotent). What the broker does guarantee is that the outcome stays countable and honest: the hook
-runs once per target active at revocation time, and a target the revocation reached before it finished
-is never reported as `delivered` (cases 29, 30 and 31 pin the shield, the refusal and the
-per-target shape).
+`Task::cancel` is cooperative and only one coroutine runs at a time, so the one thing a revocation can
+interrupt is a callback at, or reaching, a weave blocking point; every other shape runs on to the end
+of the region it is in. That follows from weave's model rather than from a broker limitation, and the
+broker states it instead of papering over it — the shapes, the shield boundary that keeps a span
+atomic, and the settlement each one gets are listed in the [user guide](user-guide.md). What the
+broker does guarantee is that the outcome stays countable and honest: the hook runs once per target
+active at revocation time, and a target the revocation reached before it finished is never reported as
+`delivered` (cases
+29, 30 and 31 pin the shield, the refusal and the per-target shape).
 
 Scope of a revocation call is a snapshot, never a policy:
 

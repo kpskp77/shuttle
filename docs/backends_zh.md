@@ -114,7 +114,7 @@ Import——由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`shuttle_pkg.
 | `shuttle_c_pub_revoking` | function | `(int pub_id) → int` | 这次发布是否接受过撤销（锁存，与结果计数无关）。 |
 | `shuttle_c_revoke_topic` | function | `(string pattern) → int` | 撤销所有在途发布中 `topic_name` 具体名匹配该 NATS 模式的帧；返回本次新推进到撤销中的帧数（第二次调用返回 0）。 |
 | `shuttle_c_revoke_all` | function | `() → int` | 对每一帧在途发布做同一件事。 |
-| `shuttle_c_subscribe_with_cleanup` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力隐含为 blocking（只有 blocking 入口能带钩子，理由见 `docs/architecture.md` 的"撤销一帧"）。成功返回 0。 |
+| `shuttle_c_subscribe_with_cleanup` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力隐含为 blocking（只有 blocking 入口能带钩子，理由见 `docs/architecture.md` 的"撤销是帧在途时做的决定，不是一条新的投递路径"）。成功返回 0。 |
 | `shuttle_c_pub_error` | function | `(int pub_id) → string` | 首个失败订阅者的错误信息（空 = 无失败）。 |
 | `shuttle_c_sub_retired` | function | `(int sv_sid)` | SV 注册表在派发时命中已退订目标后回呼；让 C++ 把这次投递记为 retired 而非 delivered。 |
 | `shuttle_c_frame_revoked` | function | `() → int` | 正在投递给 SV 的这一帧是否已被撤销（0 = 否，不在任何投递里调用也是 0）。responder adapter 在 handler 返回后读它，据此不发布一个已经无人等待的回执。它不是结算通道：目标的终态来自 `Broker::revoke_pub` 接受撤销时记下的槽位。 |

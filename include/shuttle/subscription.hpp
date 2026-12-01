@@ -153,14 +153,15 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // entries) and must be idempotent (a frame may be revoked twice, or revoked
 // after the callback finished). It may also run while the callback keeps
 // running: a shielded span and a region weave cannot see are never interrupted
-// (see `docs/architecture.md`, "What a cancellation cannot reach"). It runs in
+// (see `docs/user-guide.md`, "Revoking a frame in flight"). It runs in
 // the *revoking* process: it must not block and must not throw (a throw is
 // recorded as a Failure and the target settles as failed).
 //
 // The capability is blocking, and only a blocking registration can carry this
 // hook; why that follows from cancellation (and not from the registration
-// surface) is in `docs/architecture.md`, "Revoking a frame". One registration =
-// one entry still holds: this overload is just subscribe<T> with a hook.
+// surface) is in `docs/architecture.md`, "Revocation is a decision taken while the
+// frame is in flight". One registration = one entry still holds: this overload is
+// just subscribe<T> with a hook.
 template <typename T, typename F, typename R>
 Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
                                     SubOptions opts = {}) {
