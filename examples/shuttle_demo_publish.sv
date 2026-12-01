@@ -17,8 +17,9 @@ module shuttle_demo_publish;
   //                              invoked synchronously on the publisher's stack by `publish_now`, and also by `serial`/`concurrent`.
   // To have both entries, register twice (isomorphic to C++ subscribe(fn) + subscribe(nb(fn))).
   class Monitor implements shuttle_sink, shuttle_sink_nb;
-    UartTx last;
-    int    nb_count = 0;
+    UartTx  last;
+    longint last_time_fs = -1;
+    int     nb_count = 0;
 
     // Blocking callback: runs in a broker background simulation process; consuming simulation time is allowed
     virtual task invoke(input byte payload[], input shuttle_meta meta);
@@ -30,6 +31,7 @@ module shuttle_demo_publish;
     // Nonblocking callback: `publish_now` executes it synchronously inside the publisher's process; a function is compiler-enforced zero-delay
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       last = UartTx::unpack(payload);
+      last_time_fs = meta.time_fs;
       nb_count++;
     endfunction
   endclass
@@ -60,6 +62,9 @@ module shuttle_demo_publish;
     end
     if (mon.last.addr !== 32'h10)
       $error("publish_now did not deliver synchronously");
+    // publish_now never suspends, so time_fs equals the publish instant (1ns = 1_000_000 fs)
+    if (mon.last_time_fs != longint'($time) * 1_000_000)
+      $error("time_fs must equal the publish instant (got %0d)", mon.last_time_fs);
 
     // ── `publish_serial`: background single-process, in-order callbacks; returns the handle immediately ─────────────────────────
     tx.addr = 32'h11; tx.data = 32'h5A;

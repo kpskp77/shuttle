@@ -133,6 +133,24 @@ void shuttle_demo_mailbox() {
   if (rejected_pub.failures().size() != 1)
     throw std::logic_error("shuttle_demo_mailbox: reject must surface as one delivery Failure");
 
+  // ── reject via publish_now: the overflow exception is rethrown to the caller ──
+  // publish_now delivers on the publisher's stack, so the mailbox's overflow — thrown by its
+  // nonblocking entry — propagates back to the publishing process as the concrete type, instead
+  // of being recorded as a delivery Failure (which is what the background flavors do).
+  auto strict_now = shuttle::mailbox<Sample>(
+      "mb.reject.now", shuttle::SubOptions{1, shuttle::OverflowPolicy::reject});
+  shuttle::Publisher<Sample> strict_now_pub("mb.reject.now");
+  strict_now_pub.publish_now(Sample{0, 1}, shuttle::NowPolicy::skip);  // fills the only slot
+  bool caught_overflow = false;
+  try {
+    strict_now_pub.publish_now(Sample{0, 2}, shuttle::NowPolicy::skip);
+  } catch (const shuttle::MailboxOverflowError& e) {
+    caught_overflow = true;
+    std::printf("[reject-now] overflow rethrown to the caller: %s\n", e.what());
+  }
+  if (!caught_overflow || strict_now.size() != 1)
+    throw std::logic_error("shuttle_demo_mailbox: publish_now must rethrow MailboxOverflowError");
+
   // ── OverflowPolicy::block cannot be honoured ───────────────────────────
   // The callback may run inside publish_now; blocking the deliverer there would
   // deadlock the publisher. Rejected at construction, not at delivery time.
@@ -158,6 +176,7 @@ void shuttle_demo_mailbox() {
   // ── close(): queued frames stay readable, then MailboxClosed ───────────
   pub.publish_now(Sample{0, 11}, shuttle::NowPolicy::skip);
   box.close();
+  if (!box.closed()) throw std::logic_error("shuttle_demo_mailbox: closed() must report the close");
   auto after_close = box.try_recv();  // still readable: close() stops new frames only
   std::string closed_text;
   try {

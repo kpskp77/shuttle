@@ -22,29 +22,33 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 
 | File | Language | API surface exercised |
 |---|---|---|
-| `shuttle_demo_publish.cpp` | C++ | publisher + typed subscribe (blocking and `nb`), all three publish flavors, retained topics, wildcard patterns, `subscribe_bytes`, introspection, multi-publisher |
+| `shuttle_demo_publish.cpp` | C++ | publisher + typed subscribe (blocking and `nb`), all three publish flavors, retained topics, wildcard patterns, `subscribe_bytes`, introspection (`topic_info`/`topics`), `capability()`, `Meta::time_fs`, publication counters (`finished`/`skipped`/`deferred`), multi-publisher |
 | `shuttle_demo_nested.cpp` | C++ | nested message types (a reflected struct holding two of another reflected struct) |
 | `shuttle_demo_inherit.cpp` | C++ | inherited message types (`SHUTTLE_REFLECT_DERIVED`, each level delegating its base subobject) |
 | `shuttle_demo_namespace.cpp` | C++ | a message type declared inside a namespace, reflected through a global unqualified alias so its `type_tag` matches the SV class |
 | `shuttle_demo_ref.cpp` | C++ | the encoded form of a reference (`struct RefId { uint32_t object; }`) and nothing else: a forwarding peer that announces itself retained, forwards a frame untouched and waits (bounded) for the SV half to report the round trip |
-| `shuttle_demo_mailbox.cpp` | C++ | mailbox as subscriber, `recv(timeout)` drain, bounded queues (`drop_oldest`/`drop_newest`/`reject`), `OverflowPolicy::block` rejected at construction, copies sharing one queue, `close()`, request/response without a correlation id |
-| `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` with `corr_id` demultiplexing, concurrent in-flight calls, observer vs responder (`wait_for(n)`), responder timeout, a throwing responder surfacing as a `Failure` |
-| `shuttle_demo_trigger.cpp` | C++ | `Trigger`: `after(Event)` / `after(duration)` / `after(Task)` / `after_all`, handle completion orthogonal to trigger firing |
-| `shuttle_demo_edge.cpp` | C++ | failure and timeout edges: `publish_now` against a blocking entry (`CapabilityError`), the `wait(timeout)` verdict |
+| `shuttle_demo_mailbox.cpp` | C++ | mailbox as subscriber, `recv(timeout)` drain, bounded queues (`drop_oldest`/`drop_newest`/`reject`), `OverflowPolicy::block` rejected at construction, `MailboxOverflowError` rethrown by `publish_now`, copies sharing one queue, `close()`/`closed()`, request/response without a correlation id |
+| `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` with `corr_id` demultiplexing, all three send flavors (`send_now`/`send_serial`/`send_concurrent`), `recv()`/`wait_for(n)`/`wait_all`, `next_corr_id`/`inflight`/`stale_responses`, `Call::revoke()`/`cancel()`, `serve_with_cleanup`, a throwing responder surfacing as a `Failure` |
+| `shuttle_demo_trigger.cpp` | C++ | `Trigger`: `after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any`, handle completion orthogonal to trigger firing |
+| `shuttle_demo_revoke.cpp` | C++ | revocation: `Publication::revoke()` with `subscribe_with_cleanup`, `revoke_requested()`/`revoked()`/`retired()`, batch `revoke_topic(pattern)` / `revoke_all()` |
+| `shuttle_demo_edge.cpp` | C++ | failure and timeout edges: `publish_now` against a blocking entry (`CapabilityError`), the `wait(timeout)` verdict, `TopicPatternError` for wildcard misuse |
 | `shuttle_demo_msgs.hpp` | C++ | the message types shared by the subject files (the mirror of `shuttle_demo_msgs.sv`) |
 | `shuttle_demo.cpp` | C++ (top) | the ordered call of the subject files and the only `WEAVE_TEST` of the C++ half |
+| `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`: `after_delay` / `after_pub` / `after_edge` (weave_edge), snapshot-at-publish semantics |
+| `shuttle_demo_revoke.sv` | SV | revocation: `shuttle_publication::revoke()` with `shuttle_subscribe_with_cleanup`/`shuttle_cleanup_sink`, `revoke_requested()`/`revoked()`/`first_error()`, batch `shuttle_revoke_topic` / `shuttle_revoke_all` |
 | `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`, both entries on one class, `publish_now`/`publish_serial`/`publish_concurrent`, mailbox (pure SV), multi-publisher, nested message types, inherited message classes (`` `shuttle_base ``), a namespaced message class, object references (`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` over one object, echoed through the C++ interposer, resolved back to the same handle), a request/response pair carrying a reference through `shuttle_ref_codec` (`shuttle_requester`/`shuttle_serve` unchanged), a pure-SV requester with `shuttle_requester`/`shuttle_call` against a nonblocking responder (`shuttle_publisher::reply`), unsubscribe; also launches the C++ demos via `weave_run` |
 
 The C++ side mirrors that shape: `shuttle_demo_msgs.hpp` (the message types), one subject file per
 demonstration (`shuttle_demo_publish.cpp`, `_nested.cpp`, `_inherit.cpp`, `_namespace.cpp`,
-`_ref.cpp`, `_mailbox.cpp`, `_requester.cpp`, `_trigger.cpp`, `_edge.cpp`), and `shuttle_demo.cpp`
-as the only `WEAVE_TEST`, calling the subject functions in order.
+`_ref.cpp`, `_mailbox.cpp`, `_requester.cpp`, `_trigger.cpp`, `_revoke.cpp`, `_edge.cpp`), and
+`shuttle_demo.cpp` as the only `WEAVE_TEST`, calling the subject functions in order.
 
 The SV side is one file per subject: `shuttle_demo_msgs.sv` (the message classes), then
 `shuttle_demo_publish.sv`, `shuttle_demo_nested.sv`, `shuttle_demo_inherit.sv`,
 `shuttle_demo_namespace.sv`, `shuttle_demo_ref.sv`, `shuttle_demo_mailbox.sv`,
-`shuttle_demo_requester.sv`. Each module holds the classes it demonstrates and runs standalone;
-`shuttle_demo.sv` holds only the instantiation, the call order and the C++ launch.
+`shuttle_demo_requester.sv`, `shuttle_demo_trigger.sv`, `shuttle_demo_revoke.sv`. Each module holds
+the classes it demonstrates and runs standalone; `shuttle_demo.sv` holds only the instantiation, the
+call order and the C++ launch.
 
 ## Expected output (svdpi backend)
 
@@ -106,13 +110,41 @@ non-responders also subscribe: `wait_for(<responder count>)`.
 
 ```
 [alarm] code=1
-[alarm] code=3
 [alarm] code=2
+[alarm] code=3
 [alarm] code=4
+[alarm] code=5
+[alarm] code=6
+[alarm] code=7
 ```
 
-Order is not fixed — `code=2` starts only after the event fires and `code=3` after the worker task
-finishes — but exactly four callbacks must run and all four `result()` calls must return.
+Order is not fixed — `code=2` starts only after the event fires, `code=3` after the worker task
+finishes, `code=5` after the pulse fires, `code=6` after the named cross-language edge fires, and
+`code=7` after the first of two raced events — but exactly seven callbacks must run and all seven
+`result()` calls must return.
+
+### Revocation (`shuttle_demo_revoke.cpp` + `shuttle_demo_revoke.sv`)
+
+```
+[revoke] one frame: hook ran, target settled revoked, no failure
+[revoke] batch: revoke_topic swept 2, revoke_all swept the last 1
+[revoke] retired: a target unsubscribed after the snapshot settles retired
+```
+
+The two halves each print the first two lines (the C++ half also prints the `retired` case, which
+has no SV mirror). `revoke_topic("rev.batch.*")` returns exactly 2 — both frames under the prefix —
+and 0 on the repeat; `revoke_all()` returns 1 for the frame left. A revoked target settles
+`revoked` (counted in `finished()`) and leaves no `Failure`.
+
+### SV trigger (`shuttle_demo_trigger.sv`)
+
+```
+[trigger] after_pub: second frame followed the first to completion
+[trigger] after_edge: callback started when the edge fired
+```
+
+`after_delay` holds a frame for 100ns before its callback starts; `after_pub` chains the second
+frame to the first's terminal state; `after_edge` starts the callback when the `weave_edge` fires.
 
 ## Working agreement
 

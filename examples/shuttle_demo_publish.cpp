@@ -6,6 +6,7 @@
 // order by examples/shuttle_demo.cpp. Independent of the other subjects; see
 // examples/shuttle_demo_msgs.hpp for the message types.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <shuttle/shuttle.hpp>
@@ -104,6 +105,46 @@ void shuttle_demo_publish() {
   other_pub.publish_now(UartTx{0x15, 0x55}, shuttle::NowPolicy::skip);
   if (last.addr != 0x15)
     throw std::logic_error("shuttle_demo_publish: multi-publisher did not deliver");
+
+  // ── Meta::time_fs, capability(), the publication counters, and the topic list ──
+  // Isolated on a fresh topic so the counts stay deterministic.
+  {
+    std::int64_t seen_time = 0;
+    auto blk = shuttle::subscribe<UartTx>("meta.probe", [](const UartTx&, const shuttle::Meta&) {});
+    auto nb_sub = shuttle::subscribe<UartTx>(
+        "meta.probe",
+        shuttle::nb([&](const UartTx&, const shuttle::Meta& m) { seen_time = m.time_fs; }));
+    if (blk.capability() != shuttle::Capability::blocking ||
+        nb_sub.capability() != shuttle::Capability::nonblocking)
+      throw std::logic_error("shuttle_demo_publish: capability() must report the registered entry");
+
+    shuttle::Publisher<UartTx> mpub("meta.probe");
+    const auto t0 = weave::now().count();
+    mpub.publish_now(UartTx{0x30, 0x03}, shuttle::NowPolicy::skip);
+    // publish_now never suspends, so time_fs equals the instant the frame was recorded.
+    if (seen_time != t0)
+      throw std::logic_error("shuttle_demo_publish: time_fs must equal the publish instant");
+
+    // finished() counts every terminal target; defer hands the blocking entry to the background
+    // chain, skip counts it in skipped() instead of delivering it.
+    auto hd = mpub.publish_now(UartTx{0x31, 0x13}, shuttle::NowPolicy::defer);
+    if (hd.deferred() != 1)
+      throw std::logic_error("shuttle_demo_publish: defer must hand exactly one blocking target");
+    hd.wait();
+    if (hd.finished() != 2 || hd.skipped() != 0)
+      throw std::logic_error("shuttle_demo_publish: finished() must cover both targets");
+
+    auto hs = mpub.publish_now(UartTx{0x32, 0x23}, shuttle::NowPolicy::skip);
+    hs.wait();
+    if (hs.skipped() != 1 || hs.finished() != 1)
+      throw std::logic_error("shuttle_demo_publish: skip must count the blocking target");
+
+    // The read-only topic list includes every topic with a declared type binding.
+    auto names = shuttle::broker::topics();
+    if (std::find(names.begin(), names.end(), "meta.probe") == names.end())
+      throw std::logic_error("shuttle_demo_publish: topics() must list the new topic");
+    std::printf("[broker] topics() lists %zu topic(s)\n", names.size());
+  }
 
   // ── Unsubscribe: handles have shared semantics — the last destruction
   // unsubscribes automatically; explicit unsubscribe() also works.

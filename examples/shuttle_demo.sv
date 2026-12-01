@@ -25,6 +25,8 @@ module shuttle_demo;
   shuttle_demo_ref       m_ref();
   shuttle_demo_mailbox   m_mailbox();
   shuttle_demo_requester m_requester();
+  shuttle_demo_trigger   m_trigger();
+  shuttle_demo_revoke    m_revoke();
 
   initial begin : demo
     m_publish.run();      // both entries, publish_now / serial / concurrent, retained, multi-publisher
@@ -35,6 +37,8 @@ module shuttle_demo;
                           // and carried inside a request/response through shuttle_ref_codec
     m_mailbox.run();      // pure-SV mailbox, bounded queue, close()
     m_requester.run();    // request/response with a correlation id
+    m_trigger.run();      // after_delay / after_pub / after_edge deferred triggers
+    m_revoke.run();       // revoke() + cleanup hook, revoke_topic / revoke_all
     // Unsubscribing last keeps the monitor registered while the C++ demos share "uart0.tx", which is
     // what the subscriber count in shuttle_demo_publish's introspection expects.
     m_publish.unsubscribe();

@@ -21,27 +21,31 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 
 | 文件 | 语言 | 覆盖的 API 面 |
 |---|---|---|
-| `shuttle_demo_publish.cpp` | C++ | publisher + typed 订阅（blocking 与 `nb`）、三种发布方式、retained topic、通配符模式、`subscribe_bytes`、introspection、多 publisher |
+| `shuttle_demo_publish.cpp` | C++ | publisher + typed 订阅（blocking 与 `nb`）、三种发布方式、retained topic、通配符模式、`subscribe_bytes`、introspection（`topic_info`/`topics`）、`capability()`、`Meta::time_fs`、发布计数（`finished`/`skipped`/`deferred`）、多 publisher |
 | `shuttle_demo_nested.cpp` | C++ | 嵌套消息类型（一个反射结构体内含两个同类型反射结构体） |
 | `shuttle_demo_inherit.cpp` | C++ | 继承消息类型（`SHUTTLE_REFLECT_DERIVED`，每层把基类子对象委派给基类 codec） |
 | `shuttle_demo_namespace.cpp` | C++ | 声明在命名空间里的消息类型：经全局非限定别名反射，`type_tag` 与 SV 类对得上 |
 | `shuttle_demo_ref.cpp` | C++ | 只看到引用的线路形态（`struct RefId { uint32_t object; }`）：一个转发方，用 retained 帧报到、原样转发帧，并（有界地）等 SV 侧回报往返完成 |
-| `shuttle_demo_mailbox.cpp` | C++ | 邮箱即订阅者、`recv(timeout)` 排空、有界队列（`drop_oldest`/`drop_newest`/`reject`）、构造时拒绝 `OverflowPolicy::block`、拷贝共享同一队列、`close()`、无关联号的请求/应答 |
-| `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` 与 `corr_id` 去复用、并发在途调用、旁观者与响应者之分（`wait_for(n)`）、响应方超时、抛异常的响应者落为 `Failure` |
-| `shuttle_demo_trigger.cpp` | C++ | `Trigger`：`after(Event)` / `after(duration)` / `after(Task)` / `after_all`，句柄完成与触发解耦 |
-| `shuttle_demo_edge.cpp` | C++ | 失败与超时边界：`publish_now` 碰到 blocking 入口（`CapabilityError`）、`wait(timeout)` 的判定值 |
+| `shuttle_demo_mailbox.cpp` | C++ | 邮箱即订阅者、`recv(timeout)` 排空、有界队列（`drop_oldest`/`drop_newest`/`reject`）、构造时拒绝 `OverflowPolicy::block`、`publish_now` 把 `MailboxOverflowError` 抛回调用者、拷贝共享同一队列、`close()`/`closed()`、无关联号的请求/应答 |
+| `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` 与 `corr_id` 去复用、三种发送方式（`send_now`/`send_serial`/`send_concurrent`）、`recv()`/`wait_for(n)`/`wait_all`、`next_corr_id`/`inflight`/`stale_responses`、`Call::revoke()`/`cancel()`、`serve_with_cleanup`、抛异常的响应者落为 `Failure` |
+| `shuttle_demo_trigger.cpp` | C++ | `Trigger`：`after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any`，句柄完成与触发解耦 |
+| `shuttle_demo_revoke.cpp` | C++ | 撤销：`Publication::revoke()` 配 `subscribe_with_cleanup`、`revoke_requested()`/`revoked()`/`retired()`、批量 `revoke_topic(pattern)` / `revoke_all()` |
+| `shuttle_demo_edge.cpp` | C++ | 失败与超时边界：`publish_now` 碰到 blocking 入口（`CapabilityError`）、`wait(timeout)` 的判定值、通配符误用的 `TopicPatternError` |
 | `shuttle_demo_msgs.hpp` | C++ | 各对象文件共用的线路层消息类型（`shuttle_demo_msgs.sv` 的镜像） |
 | `shuttle_demo.cpp` | C++（顶层） | 按顺序调用各对象文件，C++ 侧唯一的 `WEAVE_TEST` |
+| `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`：`after_delay` / `after_pub` / `after_edge`（weave_edge）、发布时刻快照语义 |
+| `shuttle_demo_revoke.sv` | SV | 撤销：`shuttle_publication::revoke()` 配 `shuttle_subscribe_with_cleanup`/`shuttle_cleanup_sink`、`revoke_requested()`/`revoked()`/`first_error()`、批量 `shuttle_revoke_topic` / `shuttle_revoke_all` |
 | `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`、一个类挂两个入口、`publish_now`/`publish_serial`/`publish_concurrent`、邮箱（纯 SV）、多 publisher、嵌套消息类型、继承消息类（`` `shuttle_base ``）、命名空间消息类、对象引用（`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` 共用一个对象，经 C++ 转发方回环后解回同一个句柄）、经 `shuttle_ref_codec` 在请求/应答里携带引用（`shuttle_requester`/`shuttle_serve` 原样使用）、纯 SV 请求者（`shuttle_requester`/`shuttle_call` 对接 nonblocking 响应者的 `shuttle_publisher::reply`）、退订；并经 `weave_run` 启动 C++ 演示 |
 
 C++ 侧与之一一对应：`shuttle_demo_msgs.hpp`（线路层类型）、每个演示一个对象文件
 （`shuttle_demo_publish.cpp`、`_nested.cpp`、`_inherit.cpp`、`_namespace.cpp`、`_ref.cpp`、
-`_mailbox.cpp`、`_requester.cpp`、`_trigger.cpp`、`_edge.cpp`），`shuttle_demo.cpp` 作为 C++ 侧唯一的
-`WEAVE_TEST` 按顺序调用它们。
+`_mailbox.cpp`、`_requester.cpp`、`_trigger.cpp`、`_revoke.cpp`、`_edge.cpp`），`shuttle_demo.cpp` 作为
+C++ 侧唯一的 `WEAVE_TEST` 按顺序调用它们。
 SV 侧一个对象一个文件：`shuttle_demo_msgs.sv`（线路层消息类），之后是 `shuttle_demo_publish.sv`、
 `shuttle_demo_nested.sv`、`shuttle_demo_inherit.sv`、`shuttle_demo_namespace.sv`、
-`shuttle_demo_ref.sv`、`shuttle_demo_mailbox.sv`、`shuttle_demo_requester.sv`。每个模块自带它所演示的类，
-可单独运行；`shuttle_demo.sv` 只负责实例化、调用顺序与启动 C++ 演示。
+`shuttle_demo_ref.sv`、`shuttle_demo_mailbox.sv`、`shuttle_demo_requester.sv`、
+`shuttle_demo_trigger.sv`、`shuttle_demo_revoke.sv`。每个模块自带它所演示的类，可单独运行；
+`shuttle_demo.sv` 只负责实例化、调用顺序与启动 C++ 演示。
 
 ## 预期输出（svdpi 后端）
 
@@ -101,13 +105,39 @@ SV 与 C++ 回调的交错是调度出来的、不固定——每块内的 `[mon
 
 ```
 [alarm] code=1
-[alarm] code=3
 [alarm] code=2
+[alarm] code=3
 [alarm] code=4
+[alarm] code=5
+[alarm] code=6
+[alarm] code=7
 ```
 
-顺序不固定——`code=2` 要等事件 set、`code=3` 要等 worker 任务结束——但必须恰好跑四
-个回调，且四个 `result()` 都返回。
+顺序不固定——`code=2` 要等事件 set、`code=3` 要等 worker 任务结束、`code=5` 要等脉冲
+fire、`code=6` 要等命名跨界边沿 fire、`code=7` 要等两个赛跑事件里先到的那一个——但
+必须恰好跑七个回调，且七个 `result()` 都返回。
+
+### 撤销（`shuttle_demo_revoke.cpp` + `shuttle_demo_revoke.sv`）
+
+```
+[revoke] one frame: hook ran, target settled revoked, no failure
+[revoke] batch: revoke_topic swept 2, revoke_all swept the last 1
+[revoke] retired: a target unsubscribed after the snapshot settles retired
+```
+
+两半各打印前两行（`retired` 只有 C++ 侧有，无 SV 镜像）。`revoke_topic("rev.batch.*")`
+恰好返回 2——前缀下两帧——重复调用返回 0；`revoke_all()` 对剩下的一帧返回 1。被撤销
+的目标落为 `revoked`（计入 `finished()`），不留 `Failure`。
+
+### SV 触发（`shuttle_demo_trigger.sv`）
+
+```
+[trigger] after_pub: second frame followed the first to completion
+[trigger] after_edge: callback started when the edge fired
+```
+
+`after_delay` 让帧在回调开始前空等 100ns；`after_pub` 把第二帧拴在第一帧的终态之后；
+`after_edge` 在 `weave_edge` fire 时启动回调。
 
 ## 工作约定
 

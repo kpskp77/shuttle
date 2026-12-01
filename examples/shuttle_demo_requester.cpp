@@ -202,4 +202,95 @@ void shuttle_demo_requester() {
     throw std::logic_error(
         "shuttle_demo_requester: a throwing responder must surface as a failure");
   (void)broken;
+
+  // ── The other two publish flavors: send_now and send_concurrent ───────
+  // send_now maps onto publish_now: with a nonblocking responder the reply is
+  // already queued when it returns (single recv() reads it); send_concurrent
+  // maps onto publish_concurrent, one delivery unit per responder, so a request
+  // that fans out to several responders gets its replies interleaved.
+  auto nb_resp = shuttle::serve<RegReq, RegResp>(
+      "reg.nb.req", "reg.nb.resp", shuttle::nb([](const RegReq& req, const shuttle::Meta&) {
+        RegResp r;
+        r.status = 0;
+        r.value = req.addr + 0x9000;
+        return r;
+      }));
+  shuttle::Requester<RegReq, RegResp> nb_client("reg.nb.req", "reg.nb.resp");
+  auto now_call = nb_client.send_now(RegReq{0x40});
+  auto now_first = now_call.recv();  // nonblocking responder answered on this stack
+  if (!now_first || now_first->value != 0x9040)
+    throw std::logic_error("shuttle_demo_requester: send_now must queue the reply inline");
+  std::printf("[driver] send_now: corr_id=%u reply value=0x%05x queued inline\n",
+              now_call.corr_id(), now_first->value);
+
+  // send_concurrent: the same two register blocks, one unit per target.
+  auto conc_call = driver.client().send_concurrent(RegReq{0x0042});
+  auto conc_resps = conc_call.wait_all(1_ms);
+  if (conc_resps.size() != 2)
+    throw std::logic_error("shuttle_demo_requester: send_concurrent must reach both responders");
+  std::printf("[driver] send_concurrent: %zu reply/replies\n", conc_resps.size());
+
+  // ── next_corr_id / inflight / stale_responses ──────────────────────────
+  // next_corr_id() previews the id the next send will draw (the counter is
+  // shared across every Requester, C++ and SV alike); inflight() counts calls
+  // whose handle is still alive; stale_responses() counts replies whose call
+  // was cancelled or dropped before they arrived.
+  const auto id_before = nb_client.next_corr_id();
+  auto probe = nb_client.send_serial(RegReq{0x1});
+  if (probe.corr_id() != id_before || nb_client.inflight() == 0)
+    throw std::logic_error("shuttle_demo_requester: corr_id / inflight accounting is wrong");
+  probe.cancel();  // drop the handle: the reply (if it arrives later) becomes stale
+  auto stale_probe = nb_client.send_serial(RegReq{0x2});
+  stale_probe.wait_all(1_ms);
+  if (nb_client.stale_responses() == 0)
+    throw std::logic_error("shuttle_demo_requester: a reply to a cancelled call must be stale");
+  std::printf("[driver] next_corr_id=%u, then inflight=%zu; cancelled call frees its slot\n",
+              id_before, nb_client.inflight());
+
+  // ── Call::revoke() and Call::cancel() ─────────────────────────────────
+  // A responder that never answers (it blocks forever): revoke() stops the
+  // frame and the call in one verb — the target settles revoked, no reply.
+  auto stuck = shuttle::serve<RegReq, RegResp>("reg.stuck.req", "reg.stuck.resp",
+                                               [](const RegReq&, const shuttle::Meta&) -> RegResp {
+                                                 weave::sleep(10_ms);  // way past the revoke below
+                                                 return RegResp{};
+                                               });
+  shuttle::Requester<RegReq, RegResp> stuck_client("reg.stuck.req", "reg.stuck.resp");
+  auto stuck_call = stuck_client.send_serial(RegReq{0x5});
+  weave::sleep(1_ms);  // let the responder enter its sleep
+  if (!stuck_call.revoke())
+    throw std::logic_error("shuttle_demo_requester: revoke() must accept an in-flight call");
+  if (!stuck_call.cancelled())
+    throw std::logic_error("shuttle_demo_requester: revoke() must also cancel the call");
+  stuck_call.publication().wait();  // the cancelled delivery unit settles before revoke() returns
+  auto stuck_replies = stuck_call.wait_all(1_ms);
+  if (!stuck_replies.empty())
+    throw std::logic_error("shuttle_demo_requester: a revoked request must not answer");
+  if (stuck_call.publication().revoked() != 1)
+    throw std::logic_error("shuttle_demo_requester: the stuck target must settle revoked");
+  std::printf("[driver] Call::revoke() cancelled the call and revoked the frame\n");
+
+  // ── serve_with_cleanup: a responder that must release resources ───────
+  // The cleanup hook runs synchronously in the revoking process, before the
+  // handler is cancelled at its next blocking point — the request/response twin
+  // of subscribe_with_cleanup.
+  int handler_entered = 0, cleaned = 0;
+  auto clean_svc = shuttle::serve_with_cleanup<RegReq, RegResp>(
+      "reg.clean.req", "reg.clean.resp",
+      [&](const RegReq&, const shuttle::Meta&) -> RegResp {
+        ++handler_entered;
+        weave::sleep(10_ms);
+        return RegResp{};
+      },
+      [&](const RegReq&, const shuttle::Meta&) { ++cleaned; });
+  shuttle::Requester<RegReq, RegResp> clean_client("reg.clean.req", "reg.clean.resp");
+  auto clean_call = clean_client.send_serial(RegReq{0x6});
+  while (handler_entered == 0) weave::sleep(1_us);
+  if (!clean_call.revoke())
+    throw std::logic_error("shuttle_demo_requester: the cleanup responder must be revocable");
+  if (cleaned != 1)
+    throw std::logic_error("shuttle_demo_requester: serve_with_cleanup must run the hook");
+  std::printf("[driver] serve_with_cleanup: hook ran once, handler was cancelled\n");
+  (void)stuck;
+  (void)clean_svc;
 }

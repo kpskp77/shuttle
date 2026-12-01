@@ -24,6 +24,7 @@ void shuttle_demo_ref();
 void shuttle_demo_mailbox();
 void shuttle_demo_requester();
 void shuttle_demo_trigger();
+void shuttle_demo_revoke();
 void shuttle_demo_edge();
 
 WEAVE_TEST(shuttle_demo) {
@@ -35,5 +36,6 @@ WEAVE_TEST(shuttle_demo) {
   shuttle_demo_mailbox();
   shuttle_demo_requester();
   shuttle_demo_trigger();
+  shuttle_demo_revoke();
   shuttle_demo_edge();
 }

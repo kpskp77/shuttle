@@ -44,4 +44,33 @@ void shuttle_demo_edge() {
       throw std::logic_error("shuttle_demo_edge: not completed after the timeout wait");
     std::printf("[edge] CapabilityError and wait-timeout behavior match the contract\n");
   }
+
+  // ── Topic/pattern validation: wildcards belong to subscription patterns only ──
+  // Publishing (or declaring a type / retained) on a name carrying a wildcard is a
+  // TopicPatternError; so is a subscription pattern that places `>` anywhere but the last
+  // segment or embeds a wildcard inside a plain segment.
+  {
+    bool name_threw = false;
+    try {
+      shuttle::Publisher<UartTx> bad("uart1.wild.*");
+      (void)bad;
+    } catch (const shuttle::TopicPatternError& e) {
+      name_threw = true;
+      std::printf("[edge] wildcard in a topic name rejected: %s\n", e.what());
+    }
+    if (!name_threw)
+      throw std::logic_error("shuttle_demo_edge: wildcard topic name must throw TopicPatternError");
+
+    bool pattern_threw = false;
+    try {
+      auto bad_sub =
+          shuttle::subscribe<UartTx>("uart1.>.x", [](const UartTx&, const shuttle::Meta&) {});
+      (void)bad_sub;
+    } catch (const shuttle::TopicPatternError& e) {
+      pattern_threw = true;
+      std::printf("[edge] misplaced > rejected: %s\n", e.what());
+    }
+    if (!pattern_threw)
+      throw std::logic_error("shuttle_demo_edge: misplaced wildcard must throw TopicPatternError");
+  }
 }

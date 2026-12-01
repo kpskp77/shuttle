@@ -4,6 +4,8 @@
 // the moment of the call (snapshot semantics); a Trigger only decides *when*
 // the background callback process of `serial`/`concurrent` *starts*:
 //   after(weave::Event&)    — start when the event is set
+//   after(weave::Pulse&)    — start when the pulse fires (edge-only, lost if it fires first)
+//   after(weave::sv::Edge&) — start when the named cross-language edge fires
 //   after(weave::duration)  — start after a simulation delay
 //   after(weave::Task&)     — start once the given task reaches a terminal state
 //   (failure/cancellation included) after_all / after_any   — combine multiple triggers
@@ -58,10 +60,35 @@ void shuttle_demo_trigger() {
   a.set();
   b.set();
 
+  // ── Pulse trigger: the edge-only sibling of Event — a fire() that lands before the
+  //    waiter is armed is lost, so this models an SV `-> ev` exactly (see weave/event.hpp). ──
+  weave::Pulse pulse;
+  auto hp = pub.publish_serial(Alarm{5}, shuttle::after(pulse));
+  pulse.fire();         // no waiter armed yet (publish_serial has not yielded) -> lost
+  weave::sleep(10_us);  // the delivery process now registers its wait
+  pulse.fire();         // this edge releases the frame
+
+  // ── Named cross-language edge: bound by name to a weave_edge on the SV side; both languages
+  //    fire and wait on the same edge. An edge is not a latch either — arm first, then fire. ──
+  weave::sv::Edge edge("soc.alarm.edge");
+  auto he = pub.publish_serial(Alarm{6}, shuttle::after(edge));
+  weave::sleep(10_us);  // let the delivery process register its wait
+  edge.fire();
+
+  // ── after_any: the first sub-trigger to settle releases the frame. The racing tasks are
+  //    spawned at the call site, so this must run in a weave task context (not an nb callback). ──
+  weave::Event first, second;
+  auto ha = pub.publish_serial(Alarm{7},
+                               shuttle::after_any({shuttle::after(first), shuttle::after(second)}));
+  second.set();  // only one of the two needs to fire
+
   // Unified wrap-up: result() = wait + rethrow the first failure; failures() gives all details.
   h1.result();
   h2.result();
   h3.result();
   h4.result();
-  if (received != 4) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
+  hp.result();
+  he.result();
+  ha.result();
+  if (received != 7) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
 }
