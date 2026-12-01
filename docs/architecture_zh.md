@@ -232,19 +232,12 @@ nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可�
 响应方一侧是同一个注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler,
 on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通
 可调用对象，可以阻塞。SV 侧同一个注册写作 `shuttle_serve::with_cleanup`，它的 handler 实现
-`shuttle_cleanup_responder`（blocking 形态再加一个 `cleanup(TReq, meta)`——参数已解码，与 C++ 的
+`shuttle_cleanup_responder`（`task` 形态再加一个 `cleanup(TReq, meta)`——参数已解码，与 C++ 的
 `const Req&` 一致，因为持有这个接口的 adapter 本身带类型参数）：`serve` 自己持有订阅，钩子必须
 穿过工厂交给它替用户建立的那次注册，而工厂是唯一能把它命名出来的地方。异步应答的服务——等一段
 延迟之后、从另一个进程里——仍然手写组合：用 `shuttle_cleanup_sink` 加
 `shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答，因为没有任何
 adapter 能替它决定“什么时候算答完”。两条路都是正经支持，谁也不比谁更像变通。
-
-两侧的应答都是回调的*返回值*，注册形态由它决定，而不是反过来。C++ 写成 `TResp fn(req, meta)`，
-交给类型去区分。SV 的入口不能重载，所以形态由两个 interface class 承载：`shuttle_responder` 是
-带 `output TResp resp` 的 `task`（SV 里表达“这个函数有返回值”的方式，也是唯一能先挂起再应答的
-形态），`shuttle_responder_nb` 是普通的 `function TResp respond_nb`，在请求方的栈上应答。
-`shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking` 选定 adapter，所以一次注册仍然只是
-一个入口。
 
 export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制权。
 撤销还是进得去，因为 SV 代码真正睡下去的等待点是框架自己的：`shuttle_c_wait_pub` 挂在一个 weave
@@ -406,6 +399,16 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 `Call` 表——靠 `Meta::corr_id` 区分：非零表示一条关联回执（从请求回显而来），`0` 表示手工发
 布的帧。名字本身仍然是公开的（`resp_topic()`、跨语言硬编码字符串都合法），手工往回执 topic
 发布也合法；手工发布的帧按发布者自己的策略正常落到那里的 blocking 入口上。
+
+### 应答方的答案就是返回值
+
+`serve` 自己持有订阅，所以注册形态由 handler 返回什么决定，而不是反过来：两侧的答案都是 handler
+的返回值。C++ 写成 `TResp fn(req, meta)`，交给类型去区分。SV 的入口不能重载，形态由两个 interface
+class 承载：`shuttle_responder` 是带 `output TResp resp` 的 `task`（SV 里表达“这个函数有返回值”
+的方式，也是唯一能先挂起再应答的形态），`shuttle_responder_nb` 是普通的
+`function TResp respond_nb`，在请求方的栈上应答。`shuttle_serve::blocking` / `::with_cleanup` /
+`::nonblocking` 选定 adapter，所以一次注册仍然只是一个入口：`::with_cleanup` 是 blocking 形态加
+上清理钩子，不是第三种应答形态。
 
 ### 关联号住在帧头，不住在载荷里
 

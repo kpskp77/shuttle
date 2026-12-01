@@ -277,21 +277,13 @@ The responder side carries the same registration: `serve_with_cleanup<Req, Resp>
 resp_topic, handler, on_cleanup)` reuses `serve`'s body and goes through
 `subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. SV spells the
 same registration `shuttle_serve::with_cleanup`, whose handler implements `shuttle_cleanup_responder`
-(the blocking shape plus a `cleanup(TReq, meta)` method — decoded, like C++'s `const Req&`, because
+(the `task` shape plus a `cleanup(TReq, meta)` method — decoded, like C++'s `const Req&`, because
 the adapter that owns the interface is parameterized): `serve` owns its subscription, so the hook has to be
 passed *through* the factory for the registration it makes, and the factory is the only place that
 can name it. A service that answers asynchronously — after a delay, from another process — is still
 written out by hand as a `shuttle_cleanup_sink` registered through `shuttle_subscribe_with_cleanup`,
 answering later with `shuttle_publisher::reply`, because no adapter can decide *when* such a service
 is done. Both forms are supported and neither is a workaround.
-
-A responder's answer is the handler's *return value* on both sides, which fixes the registration
-shape rather than the other way round. C++ spells it `TResp fn(req, meta)` and lets the type decide.
-SV has no overloading on an entry, so the shape is carried by two interface classes: `shuttle_responder`
-is a `task` with an `output TResp resp` (the SV way to say "this function returns a value", and the only
-shape that may suspend before answering), `shuttle_responder_nb` is a plain `function TResp respond_nb`
-that answers on the requester's stack. `shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking`
-pick the adapter, which is why one registration still means one entry.
 
 An export task cannot be unwound from C++ either: it is the C++ caller's frame, and C++ does not
 regain control until it returns. The revocation still reaches SV, because the waits SV code actually
@@ -483,6 +475,18 @@ distinguishes them — nonzero means a correlated reply (echoed from the request
 hand-published frame. The topic name itself stays public (`resp_topic()`, hardcoded
 cross-language strings are legal), and publishing to the topic by hand is legal; hand-published
 frames reach blocking entries there per the publisher's own policy.
+
+### A responder's answer is the handler's return value
+
+`serve` owns its subscription, so its registration shape follows from what the handler returns, not
+the other way round: the answer is the handler's *return value* on both sides. C++ spells it
+`TResp fn(req, meta)` and lets the type decide. SV has no overloading on an entry, so the shape is
+carried by two interface classes: `shuttle_responder` is a `task` with an `output TResp resp` (the SV
+way to say "this function returns a value", and the only shape that may suspend before answering),
+`shuttle_responder_nb` is a plain `function TResp respond_nb` that answers on the requester's stack.
+`shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking` pick the adapter, which is why one
+registration still means one entry: `::with_cleanup` is the blocking shape with the cleanup hook
+added, not a third answer shape.
 
 ### The correlation id lives in the frame header, not the payload
 
