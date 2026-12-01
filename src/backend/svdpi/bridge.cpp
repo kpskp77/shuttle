@@ -97,7 +97,7 @@ bool take_retired_delivery() {
   return hit;
 }
 
-FrameScope::FrameScope(const bool* revoked) : revoked_(revoked), prev_(g_frame_revoked) {
+FrameScope::FrameScope(const bool* revoked) : prev_(g_frame_revoked) {
   g_frame_revoked = revoked;
 }
 

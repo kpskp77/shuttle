@@ -112,18 +112,23 @@ enum class TargetEnd : std::uint8_t { none, delivered, retired, failed, revoked 
 struct TargetSlot {
   TargetEnd end = TargetEnd::none;
   bool active = false;
+  // The revocation was accepted while this target was `active`: the target
+  // settles revoked whatever its callback then does, so this fact outlives the
+  // revoking call and is read by `deliver` when the callback returns. Set by
+  // Broker::revoke_pub for every slot that was active at that moment.
+  bool revoke_seen = false;
   // The cleanup hook threw: the target still settles, but as failed (and the
   // exception is one Failure of the frame), because a half-released callback
   // is a failure, not a clean revocation.
   bool cleanup_failed = false;
 };
 
-// Successful terminal state of a single delivery; failures are reported via
-// exceptions and accounted uniformly by the delivery unit.
-// Outcome of one delivery. `revoked` is reported by the external channel: the
-// SV sink observed the revocation through its cleanup hook and returned
-// without finishing the callback (a cancelled SV process cannot be unwound from
-// C++, so the sink is the one that says it stopped).
+// Outcome of one delivery; failures are reported via exceptions and accounted
+// uniformly by the delivery unit. `revoked` means the frame was revoked while
+// this target was inside its callback: revocation outranks completion, so a
+// callback that returns normally afterwards (ran past a region weave cannot
+// interrupt, observed the cleanup hook and stopped early, or swallowed the
+// CancelledError) still settles revoked. Neither language can declare it.
 enum class Delivery { delivered, retired, revoked };
 
 // One link of an ordered delivery chain: the delivery task whose reaching a

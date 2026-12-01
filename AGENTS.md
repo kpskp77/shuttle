@@ -67,18 +67,18 @@ no locks, no atomics, no threads anywhere in the broker.
   using the manual `shuttle_cleanup_sink` composition, and neither form is preferred.
 - Nothing on the SV side declares a terminal state. A revocation reaches an SV callback as a
   cancelled wait (`shuttle_c_wait_pub` → `SHUTTLE_WAIT_CANCELLED`, then the cancellation is
-  re-raised on the calling task) and the broker publishes the frame's `revoke_requested` for the
-  duration of the dispatch (`backend::FrameScope` → `frame_revoked()`), so `deliver` settles the
-  target `revoked` itself; the responder adapters read the same fact to skip the reply. A callback
-  weave cannot reach (a plain SV `#delay`) is still counted `revoked`, and its answer is still
-  dropped. No `shuttle_delivery_revoked`, no `note_/take_revoked_delivery`, no user-called DPI
-  entry for a terminal state. `shuttle_cleanup_sink` is a separate interface class — `shuttle_sink`
-  gains no `cleanup`.
+  re-raised on the calling task); the broker settles the target `revoked` from the slot the
+  revocation marked (`TargetSlot::revoke_seen`), and publishes the frame's `revoke_requested` for
+  the duration of the dispatch (`backend::FrameScope` → `frame_revoked()`) only so the responder
+  adapters can skip the reply. A callback weave cannot reach (a plain SV `#delay`) is still counted
+  `revoked`, and its answer is still dropped. No `shuttle_delivery_revoked`, no
+  `note_/take_revoked_delivery`, no user-called DPI entry for a terminal state.
+  `shuttle_cleanup_sink` is a separate interface class — `shuttle_sink` gains no `cleanup`.
 - Revocation interrupts a delivery unit only at a weave blocking point: never cancel through
   `weave::shield` (the shielded task runs to completion), a callback inside a region weave cannot
-  see (a foreign blocking call, the tail after its last blocking point) runs on and settles
-  `delivered` unless it is interrupted later, and the cleanup hook runs before any cancel — so a
-  hook must tolerate its callback still running.
+  see (a foreign blocking call, the tail after its last blocking point) runs on and still settles
+  `revoked` because the revocation was accepted while it was active, and the cleanup hook runs
+  before any cancel — so a hook must tolerate its callback still running.
 - `publish_now`'s synchronous segment is not revocable; the handle forwards revocation to
   `PubState::deferred_pub` and merges its counts back on completion. `Requester::call()` is never
   cancelled implicitly: `Call::revoke()` / `shuttle_call::revoke()` is the explicit verb and does

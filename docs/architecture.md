@@ -233,9 +233,9 @@ two are not the same number:
 - `serial`, and `now(defer)`'s background half (its blocking targets are handed to a serial frame of
   their own): **one** task for the whole frame, and canceling it is canceling the frame, not the
   current target. So `PubState::slots` records, per target, whether it is currently inside a callback
-  (`TargetSlot::active`) and how it ended (`TargetSlot::end`); an active serial target is left to
-  its own `CancelledError`, and everything after it is settled `revoked` because it will never
-  start.
+  (`TargetSlot::active`), whether the revocation was accepted while it was (`TargetSlot::revoke_seen`),
+  and how it ended (`TargetSlot::end`); an active serial target is left to its own `CancelledError`,
+  and everything after it is settled `revoked` because it will never start.
 
 Three arrival windows decide what revocation means, and the code must not conflate them:
 
@@ -243,7 +243,7 @@ Three arrival windows decide what revocation means, and the code must not confla
 |---|---|---|
 | queued / pending | task created, body not running, or the frame is behind the serial chain | settle the target `revoked` at once; it never runs; the chain tail is released normally |
 | running, at a weave blocking point | C++ callback suspended in (or reaching) a weave wait | run the cleanup hook synchronously, then cancel the unit's task (weave injects `CancelledError` at that point); the target settles when the unit exits |
-| running, outside weave | callback inside a region weave cannot see: a foreign blocking call (an SV `#delay`, a third-party blocking call) or its tail after the last blocking point | the hook runs, the cancel stays armed; if the callback returns without reaching a weave wait, nothing inside it was interrupted — the target settles `delivered`, except for an external (SV) target, which the broker settles `revoked` from the frame it dispatched |
+| running, outside weave | callback inside a region weave cannot see: a foreign blocking call (an SV `#delay`, a third-party blocking call) or its tail after the last blocking point | the hook runs and the slot records that this target was active, so the target settles `revoked` when the callback returns, in both languages: the revocation was accepted first, and a callback that returns normally afterwards is exiting cooperatively, not completing the delivery |
 | running, behind a shield | callback awaiting a `weave::shield` proxy | the callback unwinds at the proxy await and settles `revoked`; the shielded task is never cancelled and runs to completion |
 | done | every target terminal | refuse (`revoke()` returns false); counters unchanged |
 
@@ -302,15 +302,17 @@ rest of the SV callback is interrupted at its next C++-side wait. A callback par
 cannot see — a plain `#delay`, an `@` on an SV event — is not interruptible, and the revocation waits
 for its return.
 
-The terminal state is therefore not declared by anyone. The frame's revocation flag is *published* by
-`Broker::deliver` for the duration of the dispatch (`backend::FrameScope`, reading the frame's own
-`revoke_requested`), so after the export returns the broker settles the target `revoked` from its own
-data — in both windows, the interruptible one and the one where the callback could not be stopped. The
-same flag is what the responder adapters ask (`shuttle_c_frame_revoked`) before publishing an answer,
-which is why a revoked request is never answered: an answer computed after the revocation reaches
-nobody. It is not a terminal-state channel, so neither backend may invent a terminal state of its
-own, and the `retired` channel stays the only one the backend reports (an in-flight unsubscribe is a
-fact only the SV registry has).
+The terminal state is therefore not declared by anyone. `Broker::revoke_pub` records, on every slot
+that was active at that moment (hook or no hook), that the revocation was accepted while that target
+was inside its callback (`TargetSlot::revoke_seen`), and `Broker::deliver` reads that fact when the
+callback returns: the
+target settles `revoked`, in both windows, the interruptible one and the one where the callback could
+not be stopped. The frame's revocation flag is still *published* for the duration of the dispatch
+(`backend::FrameScope`, reading the frame's own `revoke_requested`), and the responder adapters ask it
+(`shuttle_c_frame_revoked`) before publishing an answer, which is why a revoked request is never
+answered: an answer computed after the revocation reaches nobody. It is not a terminal-state channel,
+so neither backend may invent a terminal state of its own, and the `retired` channel stays the only
+one the backend reports (an in-flight unsubscribe is a fact only the SV registry has).
 
 ### What a cancellation cannot reach
 
@@ -328,30 +330,33 @@ not a defect of the broker.
 - **A foreign suspension.** A body blocked in something weave does not drive — another DPI export, an
   SV `#delay` / `@` reached through an import, a third-party or HLS call — is not at a weave
   blocking point. The cancel stays armed and lands at the callback's next weave wait after the region
-  returns. If the callback returns without reaching one, nothing inside it was interrupted: the task
-  itself still ends CANCELLED, and the target settles by what `deliver` saw, i.e. `delivered` — except
-  for an external target, where the frame's revocation is the fact `deliver` reads (an SV callback has
-  no way to observe the cancellation at all).
+  returns. If the callback returns without reaching one, nothing inside it was interrupted, and the
+  target still settles `revoked`: the revocation was accepted while it was active, and that is the
+  fact `deliver` reads — not whether the callback cooperated.
 - **A body past its last blocking point** is the same case without the foreign part: the tail of a
-  blocking callback, and every nonblocking entry, cannot be interrupted at all.
+  blocking callback, and every nonblocking entry, cannot be interrupted at all, so a target there
+  settles `revoked` for the same reason — the revocation was accepted before it finished.
 - **A task the callback awaits.** `Task::await` never propagates a cancellation to the task being
   awaited, so cancelling the delivery unit does not cancel work the callback spawned: the callback
   unwinds at the await and the child keeps running. Cascading to children is `TaskGroup` or a
   cancelled `gather` *inside* the callback's own frame.
-- **A callback that refuses.** Catching `CancelledError` and returning is asyncio-legal; a callback
-  that swallows it runs on and settles `delivered`. SV code cannot catch it at all, so an SV delivery
-  that was interrupted and then continued is still settled `revoked` by the broker — the sink is never
-  asked, and nothing in the SV API lets it claim otherwise.
+- **A callback that refuses.** Catching `CancelledError` and returning is asyncio-legal, and so is
+  reading the cleanup hook's effects as "we are being torn down" and returning early: the callback
+  runs on, and the target still settles `revoked`, because the revocation was accepted while it was
+  active. SV code cannot catch the cancellation at all, and reaches the same outcome by the same
+  rule — the sink is never asked, and nothing in either language's API lets a callback claim a
+  delivery the frame had already revoked.
 
-So `delivered` means "the callback ran to completion" and `revoked` means "its frame was revoked while
-it was active, or it was interrupted where the language could be interrupted" — neither means "the
-code stopped the instant `revoke()` returned". The
+So `delivered` means "the callback ran to completion before the revocation was accepted" and
+`revoked` means "the frame was revoked while this target was active, or before it started" — neither
+means "the code stopped the instant `revoke()` returned". The
 hook runs *before* the cancel, so it may already have released the frame's residue while a shielded
 span or a foreign region is still using it; a design that needs both keeps them disjoint (the hook
 owns what is outside the span, the span owns what is inside, or the hook's release is advisory and
 idempotent). What the broker does guarantee is that the outcome stays countable and honest: the hook
-runs once per target active at revocation time, and a C++ callback that was never interrupted is never
-reported as `revoked` (cases 29 and 30 pin the shield and the refusal shape).
+runs once per target active at revocation time, and a target the revocation reached before it finished
+is never reported as `delivered` (cases 29, 30 and 31 pin the shield, the refusal and the
+per-target shape).
 
 Scope of a revocation call is a snapshot, never a policy:
 
@@ -370,10 +375,13 @@ complete frames, and iterating the live map would make that a self-inflicted inv
 
 Two special cases fall out of the model rather than getting a rule of their own:
 
-- `publish_now`'s synchronous segment cannot be revoked — the call is still inside the publisher's
-  stack frame, and nobody else can run while it does. Its deferred half is a full background
-  publication, so the handle's revocation is forwarded to it (`PubState::deferred_pub`) and its counts
-  merge back on completion, which is what makes `revoked()` on a `publish_now` handle add up.
+- `publish_now`'s synchronous segment cannot be revoked from outside — the call is still inside the
+  publisher's stack frame, and nobody else can run while it does. A callback inside it can revoke the
+  frame it is part of, and then the rule is the ordinary one: that target was active at revocation
+  time and settles `revoked`, and the targets after it never run. Its deferred half is a full
+  background publication, so the handle's revocation is forwarded to it (`PubState::deferred_pub`) and
+  its counts merge back on completion, which is what makes `revoked()` on a `publish_now` handle add
+  up.
 - `Requester::call()` is a publication plus a response subscription; revocation does not silently
   cancel the call, and `Call::revoke()` is the one verb that does both halves
   (`publication().revoke()` + `cancel()`) and answers with what the frame said. Writing the two out
@@ -419,10 +427,10 @@ The five terminal states:
 
 | State | Meaning | Counted at |
 |---|---|---|
-| delivered | callback ran to completion (SV: export returned) | `Topic::delivered`, `Subscriber::received` |
+| delivered | callback ran to completion before the revocation was accepted (SV: export returned) | `Topic::delivered`, `Subscriber::received` |
 | retired | never entered the callback, nobody at fault: unsubscribed after snapshot, before callback | `Publication::retired()`, `Topic::retired`, `Subscriber::retired` |
 | failed | delivery did not complete cleanly: callback threw, frame failed to materialize, cancelled, unit-level failure | `Topic::failed`, `Subscriber::failed`, `failures()` |
-| revoked | revocation accepted while the frame was in flight: never entered the callback, or was cancelled (C++) / stopped itself and declared it (SV) | `Publication::revoked()`, `Topic::revoked`, `Subscriber::revoked` |
+| revoked | revocation accepted while the target had not finished: it never entered the callback, or it was active at that moment and settles revoked whatever its callback then did | `Publication::revoked()`, `Topic::revoked`, `Subscriber::revoked` |
 | deferred | not yet started at return time (only `now`'s defer segment); later falls into one of the four above | `Publication::deferred()` (a marker) |
 | skipped | never entered the callback, nobody at fault: removed from the frame-level target set by policy (only `now` + `skip`) | `Publication::skipped()`, `Topic::skipped`, `Subscriber::skipped` |
 

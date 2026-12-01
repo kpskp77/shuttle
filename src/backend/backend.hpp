@@ -72,10 +72,11 @@ bool take_retired_delivery();
 // itself. It is not an exception the sink could catch (`CancelledError` unwinds
 // C++, never an SV process) and the framework's own wait may not even be able to
 // interrupt it, so the fact is published instead of inferred: Broker::deliver
-// installs the frame's flag for the duration of the backend dispatch, asks it
-// afterwards to settle the target `revoked` rather than `delivered`, and an SV
+// installs the frame's flag for the duration of the backend dispatch, and an SV
 // adapter asks it before publishing an answer — a revoked request is never
-// answered. No declaration by the sink exists (AGENTS.md).
+// answered. The target's terminal state does not come from here: the broker
+// recorded it in the frame's own slot, so no declaration by the sink exists
+// (AGENTS.md).
 class FrameScope {
 public:
   explicit FrameScope(const bool* revoked);  // nullptr = no frame in flight
@@ -83,10 +84,7 @@ public:
   FrameScope(const FrameScope&) = delete;
   FrameScope& operator=(const FrameScope&) = delete;
 
-  [[nodiscard]] bool revoked() const { return revoked_ && *revoked_; }
-
 private:
-  const bool* revoked_;
   const bool* prev_;
 };
 

@@ -66,13 +66,13 @@ public:
   // owning topic is passed in: every caller already holds it, so the retired
   // path does not need a second map lookup. `pub`/`idx` name the target slot the
   // frame is being delivered for (default: no slot — a pass with no publication,
-  // as the retained catch-up straight-path is); the external branch reads it to
-  // tell a revocation that outlived the callback, which the broker decides.
-  // `pub` is the frame the target belongs to (null for the retained catch-up path,
-  // which has no frame and no revocation): it publishes the frame's revocation flag
-  // to the backend for the duration of the dispatch.
+  // as the retained catch-up straight-path is). `pub` is the frame the target
+  // belongs to (null for the retained catch-up path, which has no frame and no
+  // revocation): it publishes the frame's revocation flag to the backend for the
+  // duration of the dispatch, and `idx` lets the return path read
+  // `TargetSlot::revoke_seen` — the one fact that outranks a normal return.
   Delivery deliver(const std::shared_ptr<Subscriber>& sub, const Envelope& env, Topic& topic,
-                   const std::shared_ptr<PubState>& pub = nullptr);
+                   const std::shared_ptr<PubState>& pub = nullptr, std::size_t idx = 0);
   void record_failure(const std::shared_ptr<PubState>& pub,
                       const std::optional<Publication::Failure>& failure);
   void pub_complete(const std::shared_ptr<PubState>& pub);

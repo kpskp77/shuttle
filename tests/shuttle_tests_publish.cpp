@@ -871,8 +871,10 @@ void shuttle_tests_publish() {
     expect_eq(span_done, 1, "the shielded span ran to completion on its own");
   });
 
-  // case30: a callback that swallows CancelledError and returns counts delivered — cancellation
-  // is cooperative, so `revoked` is reserved for a callback that was actually interrupted
+  // case30: a callback that swallows CancelledError and returns still counts revoked —
+  // revocation outranks completion: the cleanup hook already ran, so the callback may have read
+  // its effects as "we are being torn down" and returned early. The broker settles the target from
+  // the slot it marked at revocation time, never from how (or whether) the callback stopped.
   run_case(__func__, "case30", [] {
     shuttle::Publisher<PubMsg> pub("pub.rev.refuse");
     weave::Event gate;
@@ -895,11 +897,55 @@ void shuttle_tests_publish() {
     h.wait();
     expect_eq(cancelled, 1, "the cancellation was delivered at the blocking point");
     expect_eq(completed, 1, "the callback refused it and ran to completion");
-    expect_eq(static_cast<long long>(sub.received()), 1,
-              "a callback that returns normally counts delivered");
-    expect_eq(static_cast<long long>(h.revoked()), 0,
-              "nothing was interrupted, so nothing is revoked");
+    expect_eq(static_cast<long long>(sub.received()), 0,
+              "a target revoked while active is not a delivered one");
+    expect_eq(static_cast<long long>(h.revoked()), 1,
+              "revocation outranks the callback's normal return");
+    expect_eq(static_cast<long long>(sub.revoked()), 1,
+              "the subscriber counts the revoked delivery, not a received one");
     expect(h.failures().empty(), "refusing a cancellation is not a failure");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "the frame reached a terminal state");
+  });
+
+  // case31: the revocation settles the target it caught, not the first slot of the frame — an
+  // earlier target that finished before the revocation stays delivered while the one that was
+  // active is revoked, even though it swallowed the cancellation and returned normally.
+  run_case(__func__, "case31", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.slot");
+    weave::Event gate;
+    bool entered = false;
+    int first_done = 0;
+    int second_done = 0;
+    auto first = shuttle::subscribe<PubMsg>(
+        "pub.rev.slot", [&](const PubMsg&, const shuttle::Meta&) { ++first_done; });
+    auto second =
+        shuttle::subscribe<PubMsg>("pub.rev.slot", [&](const PubMsg&, const shuttle::Meta&) {
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            // swallow it: the target still settles revoked, and only that target
+          }
+          ++second_done;
+        });
+    auto h = pub.publish_serial(PubMsg{9});
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "the frame is revoked while its second target runs");
+    h.wait();
+    expect_eq(first_done, 1, "the target that finished before the revocation ran");
+    expect_eq(second_done, 1, "the caught target ran on after swallowing the cancellation");
+    expect_eq(static_cast<long long>(first.received()), 1,
+              "the target that finished before the revocation is counted received");
+    expect_eq(static_cast<long long>(second.received()), 0,
+              "the target the revocation caught is not counted received");
+    expect_eq(static_cast<long long>(h.revoked()), 1,
+              "only the target the revocation caught is revoked");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "both targets reached a terminal state");
+    expect_eq(static_cast<long long>(second.revoked()), 1,
+              "the revoked count lands on the caught subscriber, not on the frame's first slot");
+    expect(h.failures().empty(), "swallowing the cancellation is not a failure");
   });
 
   report(__func__);

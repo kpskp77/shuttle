@@ -190,7 +190,7 @@ void Broker::now_preflight(std::string_view topic, std::string_view tag, NowPoli
 // ── Single-target delivery and failure objects ───────────────────────────
 
 Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope& env, Topic& topic,
-                         const std::shared_ptr<PubState>& pub) {
+                         const std::shared_ptr<PubState>& pub, std::size_t idx) {
   const bool use_nb = sub->cap == Capability::nonblocking;
   // The snapshot holds a shared_ptr, so the object may stay alive after
   // unsubscribing; `removed` must be checked before the kind branch.
@@ -218,7 +218,9 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       // The frame's revocation flag stays reachable for the whole dispatch: an SV
       // callback can be suspended when the revocation arrives, and unlike C++ code
       // it can observe nothing about it — not as an exception it could catch and,
-      // in a plain SV delay, not even as a cancelled wait.
+      // in a plain SV delay, not even as a cancelled wait. Publishing it is what
+      // lets the responder adapters withhold an answer; the terminal state below
+      // does not depend on it.
       const backend::FrameScope frame_scope(pub ? &pub->revoke_requested : nullptr);
       if (use_nb)
         backend::dispatch_nb(sub->handle, env.meta.topic_name, env.meta.type_tag,
@@ -227,17 +229,6 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       else
         backend::dispatch(sub->handle, env.meta.topic_name, env.meta.type_tag, env.meta.topic_seq,
                           env.meta.time_fs, env.meta.corr_id, envelope_bytes(env));
-      // The frame was revoked while this target was active, and the SV side said
-      // nothing about it (it cannot: the answer it may have produced is dropped by
-      // its adapter, the wait it was suspended on was cancelled or simply ran on).
-      // The target is therefore revoked, and the broker decides it from its own
-      // state alone. Only the blocking entry qualifies: `publish_now`'s synchronous
-      // segment is not revocable, so a target there settles by what it did.
-      if (!use_nb && frame_scope.revoked()) {
-        trace_sub()->trace("deliver: {} revoked during delivery, topic '{}' seq={}", describe(sub),
-                           env.meta.topic_name, env.meta.topic_seq);
-        return Delivery::revoked;
-      }
       // The SV registry has already dropped this sink: this in-flight
       // delivery is retired, not delivered.
       if (backend::take_retired_delivery()) {
@@ -249,6 +240,19 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       }
       break;
     }
+  }
+  // Revocation outranks completion. A target that was inside its callback when
+  // the revocation was accepted is revoked whatever that callback then did:
+  // returned normally from a region weave cannot interrupt, observed the
+  // cleanup hook and stopped early, or swallowed the CancelledError. The hook
+  // has already run, so a callback is free to read its effects as "we are being
+  // torn down" and return — that is the cooperative exit, not a delivery that
+  // happened to finish. Only the broker knows the fact (the slot it recorded
+  // when it ran the hook), so neither language declares a terminal state.
+  if (pub && pub->slots[idx].revoke_seen) {
+    trace_sub()->trace("deliver: {} revoked while active, topic '{}' seq={}", describe(sub),
+                       env.meta.topic_name, env.meta.topic_seq);
+    return Delivery::revoked;
   }
   ++sub->received;
   return Delivery::delivered;

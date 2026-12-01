@@ -28,9 +28,8 @@
 
 namespace shuttle::detail {
 
-// Delivery outcome → terminal target state, in one place: `revoked` comes from
-// the external channel (the SV sink reported it stopped) and must not be
-// flattened into `delivered`.
+// Delivery outcome → terminal target state, in one place: `revoked` is a
+// terminal state of its own and must not be flattened into `delivered`.
 TargetEnd end_of(Delivery result) {
   switch (result) {
     case Delivery::delivered:
@@ -158,8 +157,11 @@ bool Broker::settle_target(const std::shared_ptr<PubState>& pub, std::size_t idx
 //   running (the callback is on the stack of a delivery task)
 //     -> the registration's cleanup hook runs synchronously (payload + meta,
 //        the same pair the callback received) and then the unit is cancelled:
-//        weave injects CancelledError at the callback's next blocking point, and
-//        the unit's own catch settles the target (revoked, or failed when the
+//        weave injects CancelledError at the callback's next blocking point. The
+//        slot records that it was active here (`revoke_seen`), so the target
+//        settles revoked whatever its callback then does — a normal return is
+//        not a completed delivery once the revocation was accepted; the unit's
+//        own catch settles the interrupted shape (revoked, or failed when the
 //        hook threw).
 //   settled
 //     -> untouched: a settled target never changes state again.
@@ -178,8 +180,12 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
   //    Hooks run in the revoking process, so they must not block.
   const std::shared_ptr<const Envelope> env = pub->env;
   for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
-    const TargetSlot& slot = pub->slots[idx];
+    TargetSlot& slot = pub->slots[idx];
     if (slot.end != TargetEnd::none || !slot.active) continue;
+    // Active now = the revocation was accepted while this target was inside its
+    // callback. Recorded here, read by `deliver` when the callback returns, so
+    // the settlement does not depend on how (or whether) the callback stopped.
+    slot.revoke_seen = true;
     const auto& sub = pub->target_subs[idx];
     try {
       if (sub->on_cleanup && env) {
@@ -414,7 +420,7 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
             pub->slots[idx].active = true;
             Delivery result = Delivery::delivered;
             try {
-              result = deliver(sub, *env, t, pub);
+              result = deliver(sub, *env, t, pub, idx);
             } catch (const weave::CancelledError&) {
               leave_target(pub, idx);
               throw;  // settled by the backfill below, as revoked or failed
@@ -527,7 +533,7 @@ std::shared_ptr<PubState> Broker::start_concurrent(
             if (idx >= pub->slots.size() || pub->slots[idx].end != TargetEnd::none) return;
             pub->slots[idx].active = true;
             trace_dispatch()->trace("pub {}: concurrent unit starts for sub #{}", pub->id, sub->id);
-            const Delivery result = deliver(sub, *env, t, pub);
+            const Delivery result = deliver(sub, *env, t, pub, idx);
             leave_target(pub, idx);
             settle_target(pub, idx, end_of(result));
           } catch (const weave::CancelledError&) {
@@ -638,7 +644,7 @@ std::shared_ptr<PubState> dispatch_now(Broker& b, std::shared_ptr<const Envelope
     const auto& sub = pub->target_subs[idx];
     pub->slots[idx].active = true;
     try {
-      const Delivery result = b.deliver(sub, *env, t, pub);
+      const Delivery result = b.deliver(sub, *env, t, pub, idx);
       leave_target(pub, idx);
       b.settle_target(pub, idx, end_of(result));
     } catch (const weave::CancelledError&) {

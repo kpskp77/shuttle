@@ -62,7 +62,7 @@ class shuttle_publication;
   function int retired();
     return valid() ? shuttle_c_pub_stat(pub_id_, 4) : 0;
   endfunction
-  // Subscribers the publisher revoked before they started (counted in finished)
+  // Subscribers the publisher revoked before they finished (counted in finished)
   function int revoked();
     return valid() ? shuttle_c_pub_stat(pub_id_, 5) : 0;
   endfunction

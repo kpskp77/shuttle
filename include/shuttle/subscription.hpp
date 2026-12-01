@@ -70,9 +70,10 @@ public:
   // does — "I failed to receive" must be observable.
   [[nodiscard]] std::uint64_t dropped() const;
   // Subset of dropped(): frames the publisher revoked before this subscriber
-  // finished them — never started, or cancelled while running. Kept apart from
-  // failed, because "the publisher withdrew the frame" and "the attempt failed"
-  // are different facts.
+  // finished them — never started, or active in the callback when the
+  // revocation was accepted (that target settles revoked whatever the callback
+  // then did). Kept apart from failed, because "the publisher withdrew the
+  // frame" and "the attempt failed" are different facts.
   [[nodiscard]] std::uint64_t revoked() const;
 
 private:

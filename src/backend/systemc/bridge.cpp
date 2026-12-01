@@ -51,7 +51,7 @@ bool take_retired_delivery() {
 }
 
 // Likewise no SV sink can be running here, so no frame is ever asked about.
-FrameScope::FrameScope(const bool* revoked) : revoked_(revoked), prev_(nullptr) {}
+FrameScope::FrameScope(const bool*) : prev_(nullptr) {}
 FrameScope::~FrameScope() = default;
 bool frame_revoked() {
   return false;

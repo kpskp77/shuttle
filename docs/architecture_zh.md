@@ -198,9 +198,9 @@ retired，不记 revoked。
 - `concurrent`：每个订阅者一个 task，一个目标一个单元；
 - `serial`、以及 `now(defer)` 的后台半段（它的 blocking 目标交给一条独立的串行帧）：
   **整个帧就一个** task，取消它等于取消帧，而不是取消"当前这个目标"。所以
-  `PubState::slots` 逐目标记录它此刻是否正在回调里（`TargetSlot::active`）以及它的终态
-  （`TargetSlot::end`）；正在跑的串行目标交给自己收到的 `CancelledError` 了结，它后面的目标
-  因为永远不会启动，直接结算成 `revoked`。
+  `PubState::slots` 逐目标记录它此刻是否正在回调里（`TargetSlot::active`）、撤销是否在它 active
+  时被接受（`TargetSlot::revoke_seen`），以及它的终态（`TargetSlot::end`）；正在跑的串行目标交给
+  自己收到的 `CancelledError` 了结，它后面的目标因为永远不会启动，直接结算成 `revoked`。
 
 帧落在哪个时间窗里，撤销的含义就不同，代码不能把三者混为一谈：
 
@@ -208,7 +208,7 @@ retired，不记 revoked。
 |---|---|---|
 | 排队中 | task 已建、body 未跑，或帧还排在串行链后面 | 立即把该目标结算成 `revoked`；它不会跑；链尾照常释放 |
 | 运行中，停在 weave 阻塞点上 | C++ 回调停在（或即将到达）某个 weave 等待 | 先同步跑清理钩子，再取消该单元的 task（weave 在那个点注入 `CancelledError`）；单元退出时结算该目标 |
-| 运行中，在 weave 之外 | 回调处在 weave 看不见的区域：外部阻塞调用（经 export 进 SV 的等待、第三方阻塞调用），或已经走过最后一个阻塞点 | 钩子照跑，取消保持挂起；回调若没再遇到 weave 等待就返回，则它内部什么也没被打断，目标结算成 `delivered` |
+| 运行中，在 weave 之外 | 回调处在 weave 看不见的区域：外部阻塞调用（经 export 进 SV 的等待、第三方阻塞调用），或已经走过最后一个阻塞点 | 钩子照跑，槽位记下这个目标当时是 active 的；回调返回后目标一律结算成 `revoked`，两种语言一样：撤销先被接受，之后正常返回是在配合退出，不是把这次投递完成 |
 | 运行中，在 shield 后面 | 回调在等 `weave::shield` 的代理任务 | 回调在代理的 await 处退栈，目标结算成 `revoked`；被 shield 的 task 永不被取消，自己跑完 |
 | 已完成 | 所有目标都是终态 | 拒绝（`revoke()` 返回 false），计数不变 |
 
@@ -255,9 +255,11 @@ export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧�
 被中断。卡在 weave 看不见的地方——普通 `#delay`、等一个 SV event——的回调中断不了，撤销只能等它
 返回。
 
-所以终态不由任何人声明，而由 `Broker::deliver` 在整次派发期间*发布*该帧的撤销标志
-（`backend::FrameScope`，读的就是帧自己的 `revoke_requested`），export 返回后 broker 按自己的
-数据把目标结算成 `revoked`——可中断与不可中断两个窗口都一样。responder adapter 在应答前问的是
+所以终态不由任何人声明。`Broker::revoke_pub` 在那一刻 active 的每个槽位上（有没有钩子都一样）记下
+“撤销被接受时这个目标正 active”（`TargetSlot::revoke_seen`），`Broker::deliver` 在回调返回后读这
+个事实：目标结算成
+`revoked`——可中断与不可中断两个窗口都一样。帧的撤销标志仍然在整次派发期间被*发布*
+（`backend::FrameScope`，读的就是帧自己的 `revoke_requested`），responder adapter 在应答前问的是
 同一个事实（`shuttle_c_frame_revoked`），所以被撤销的请求永远不会被回答：撤销之后才算出来的答
 案谁也收不到。它不是终态通道，所以任何后端都不许自造终态；后端唯一上报的仍然是 retired 通道
 （在途退订只有 SV 注册表知道）。
@@ -275,25 +277,26 @@ export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧�
   shield 去取消，从来不是选项。
 - **外部阻塞。** 回调卡在 weave 不驱动的东西里——另一个 DPI export、经 import 进 SV 的
   `#delay` / `@`、第三方或 HLS 调用——它不在任何 weave 阻塞点上。取消保持挂起，等这段区域返回
-  后、回调遇到下一个 weave 等待时才落地。如果回调没再遇到这样的等待就返回，那它内部什么都没被
-  打断：task 本身仍然以 CANCELLED 结束，目标按 `deliver` 看到的事实结算，即 `delivered`——
-  外部（SV）目标除外，`deliver` 在那里读的是帧被撤销这一事实（SV 回调根本没有办法观察到取
-  消）。
+  后、回调遇到下一个 weave 等待时才落地。如果回调没再遇到这样的等待就返回，它内部什么也没被
+  打断，目标仍然结算成 `revoked`：撤销是在它 active 期间被接受的，`deliver` 读的就是这个事实，
+  不是回调配不配合。
 - **走过最后一个阻塞点**是不含“外部”部分的同一件事：blocking 回调的尾段、以及所有 nonblocking
-  入口，根本打断不了。
+  入口，根本打断不了，所以那里的目标出于同一个原因结算成 `revoked`——撤销在它完成之前就被接受
+  了。
 - **回调在 await 的 task。** `Task::await` 从不把取消传播给被等的 task，所以取消投递单元不会
   取消回调自己派出去的活：回调在 await 处退栈，子任务继续跑。要级联到子任务，得用回调自己帧内
   的 `TaskGroup` 或被取消的 `gather`。
-- **拒绝取消的回调。** 捕获 `CancelledError` 后正常返回是 asyncio 合法行为；吞掉它的回调会继续
-  跑，并结算成 `delivered`。SV 代码根本抓不到它，所以被打断后又继续跑的 SV 投递仍由 broker 结算
-  成 `revoked`——sink 不会被问，SV 的 API 也没有任何入口能让它声明别的结果。
+- **拒绝取消的回调。** 捕获 `CancelledError` 后正常返回是 asyncio 合法行为；把清理钩子的效果读成
+  “正在清场”从而提前返回，同样合法：回调继续跑，目标仍然结算成 `revoked`，因为撤销是在它 active
+  期间被接受的。SV 代码根本抓不到取消，也按同一条规则得到同一个结果——sink 不会被问，两种语言的
+  API 都没有任何入口能让回调声明一次帧已经撤销掉的投递。
 
-于是 `delivered` 的意思是“回调跑完了”，`revoked` 的意思是“它 active 期间帧被撤销了，或者它在
-这门语言能被打断的地方被打断了”——两者都不是“`revoke()` 一返回代码就停了”。钩子跑在取消**之前**，所以它可能已经把帧残留
+于是 `delivered` 的意思是“回调在撤销被接受之前跑完了”，`revoked` 的意思是“这个目标 active 期间
+（或还没启动时）帧被撤销了”——两者都不是“`revoke()` 一返回代码就停了”。钩子跑在取消**之前**，所以它可能已经把帧残留
 收掉了，而被 shield 的段或外部区域还在用；两者都要的设计必须把它们分开（钩子管 shield 外面，
 段管 shield 里面，或者钩子的释放是提示性的、幂等的）。broker 保证的是结果始终可数、不撒谎：
-钩子对撤销时 active 的每个目标只跑一次，而没有被真正打断过的 C++ 回调，永远不会被记成
-`revoked`（case 29、30 把 shield 形态和拒绝形态钉住）。
+钩子对撤销时 active 的每个目标只跑一次，而撤销在它完成之前就够到的目标，永远不会被记成
+`delivered`（case 29、30、31 把 shield 形态、拒绝形态和逐目标形态钉住）。
 
 一次撤销的作用域是快照，不是策略：
 
@@ -311,9 +314,11 @@ export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧�
 
 两个特例是模型的推论，不需要各自的规则：
 
-- `publish_now` 的同步段撤不了——调用还在发布方的栈帧里，别人根本没机会跑。它的 defer 半段
-  是一个完整的后台发布，所以句柄上的撤销转发给它（`PubState::deferred_pub`），计数在完成时
-  合并回来，`publish_now` 句柄上的 `revoked()` 才对得上账。
+- `publish_now` 的同步段从外面撤不了——调用还在发布方的栈帧里，别人根本没机会跑。同步段里的
+  回调可以撤销它自己所属的帧，这时适用普通规则：那个目标在撤销时是 active 的，结算成 `revoked`，
+  它后面的目标不会再跑。它的 defer 半段是一个完整的后台发布，所以句柄上的撤销转发给它
+  （`PubState::deferred_pub`），计数在完成时合并回来，`publish_now` 句柄上的 `revoked()` 才对得
+  上账。
 - `Requester::call()` 是一次发布加一个回执订阅；撤销不会悄悄取消这次调用，而
   `Call::revoke()` 是唯一把两侧一起做完的动词（`publication().revoke()` 加 `cancel()`），
   返回值就是帧给出的答复。手写两步仍然可以——句柄本来就暴露这两半——只是“这个请求不要了”
@@ -354,10 +359,10 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 
 | 终态 | 含义 | 计在 |
 |---|---|---|
-| delivered | 回调完整执行（SV：export 返回） | `Topic::delivered`、`Subscriber::received` |
+| delivered | 回调在撤销被接受之前完整执行（SV：export 返回） | `Topic::delivered`、`Subscriber::received` |
 | retired | 没进回调、无人过错：快照后、回调前被退订 | `Publication::retired()`、`Topic::retired`、`Subscriber::retired` |
 | failed | 投递没干净完成：回调抛异常、帧物化失败、被取消、单元级失败 | `Topic::failed`、`Subscriber::failed`、`failures()` |
-| revoked | 帧在途时撤销被接受：没进回调，或被取消（C++）／自己停下并声明（SV） | `Publication::revoked()`、`Topic::revoked`、`Subscriber::revoked` |
+| revoked | 目标还没结束时撤销被接受：它没进回调，或者当时正 active，之后无论回调做了什么，都结算成 revoked | `Publication::revoked()`、`Topic::revoked`、`Subscriber::revoked` |
 | deferred | 返回时还没启动（仅 `now` 的 defer 段）；之后落入上面四者之一 | `Publication::deferred()`（一个标记） |
 | skipped | 没进回调、无人过错：被策略从帧级目标集里拿掉（仅 `now` + `skip`） | `Publication::skipped()`、`Topic::skipped`、`Subscriber::skipped` |
 

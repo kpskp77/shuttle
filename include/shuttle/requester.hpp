@@ -487,8 +487,8 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
 // serve() with a cleanup hook: the responder body and the reply plumbing are the same, the
 // registration is the one subscribe_with_cleanup makes. `on_cleanup` receives the request the
 // handler got and runs in the revoking process, before the handler is cancelled at its next weave
-// blocking point — a handler that has not blocked yet settles `delivered`, not `revoked`. No
-// nb(handler) twin: a nonblocking entry has no suspension point to cancel at (see
+// blocking point — the target settles `revoked` whatever the handler then does, including returning
+// normally. No nb(handler) twin: a nonblocking entry has no suspension point to cancel at (see
 // `docs/architecture.md`, "Revoking a frame").
 template <typename TReq, typename TResp, typename F, typename R>
 Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic, F&& handler,

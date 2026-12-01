@@ -24,16 +24,19 @@
 //   revoke_topic("log.>");  // every active frame on a topic pattern
 //   revoke_all();           // every active frame
 // Revocation is not "the same as not having published": targets that already
-// ran stay delivered, targets that had not started are dropped (revoked), and
-// a target whose callback was running gets its registration's cleanup hook
+// finished stay delivered, targets that had not started are dropped (revoked),
+// and a target whose callback was running gets its registration's cleanup hook
 // (see subscribe_with_cleanup) and is then cancelled at its next weave blocking
-// point. Only a frame that is still in flight can be revoked; the call returns
+// point. That last target settles revoked whatever it does next — a normal
+// return after the revocation is a cooperative exit, not a completed delivery.
+// Only a frame that is still in flight can be revoked; the call returns
 // false once the frame is done or already revoked, so revocation is idempotent
 // per frame and `revoke()` reports whether *this* call changed anything.
 
 // ── Accounting semantics: every target subscriber has exactly six
 //    possible outcomes, identical across all three flavors ──────────────
-//   delivered  callback ran to completion (SV side = the export returned)
+//   delivered  callback ran to completion before the revocation was accepted
+//              (SV side = the export returned)
 //   retired    unsubscribed after the snapshot but before the callback: the
 //              target reached a terminal state, the content never entered the
 //              callback, and nobody was at fault; counted in retired() and in
@@ -48,9 +51,12 @@
 //              section of publish_now, taken over by the background serial
 //              chain)
 //   revoked    the publisher revoked the frame before this target finished: it
-//              either never started or its callback was cancelled at a blocking
-//              point. A decision of the publisher, not an error, so it produces
-//              no Failure; it is the revoked component of dropped()
+//              either never started, or it was inside its callback at that
+//              moment and settles revoked whatever it did next (returned
+//              normally, was cancelled at a blocking point, or ran on through a
+//              region weave cannot interrupt). A decision of the publisher, not
+//              an error, so it produces no Failure; it is the revoked component
+//              of dropped()
 //   skipped    the publisher's policy chose not to deliver at all (only
 //              NowPolicy::skip of publish_now): removed from the frame's
 //              target set by policy, not in subscriber_count()
@@ -146,7 +152,7 @@ public:
   // be invoked": unsubscribe takes effect immediately, in both languages.
   // This is a terminal count, not an error detail; it does not enter failures()
   [[nodiscard]] std::size_t retired() const;
-  // Targets the publisher revoked before they started (counted in finished and
+  // Targets the publisher revoked before they finished (counted in finished and
   // in the revoked component of dropped). This is a terminal count.
   [[nodiscard]] std::size_t revoked() const;
 
@@ -155,10 +161,11 @@ public:
   // their cleanup hook and are cancelled. Returns false when the frame is
   // already done or already revoked (nothing changed). Never throws for a
   // revoked frame; a cleanup hook that throws is recorded as a Failure and the
-  // target settles as failed. Cancellation is cooperative: a callback inside a
-  // `weave::shield`ed task or a region weave cannot see is not interrupted and
-  // settles as delivered (see `docs/architecture.md`, "What a cancellation
-  // cannot reach").
+  // target settles as failed. Cancellation is cooperative, but the outcome is
+  // not: a callback inside a `weave::shield`ed task or a region weave cannot see
+  // is not interrupted, and still settles revoked because the revocation was
+  // accepted while it was active (see `docs/architecture.md`, "What a
+  // cancellation cannot reach").
   bool revoke();
   // Whether revocation was ever accepted for this frame (it stays true after
   // the frame completes, so "was this frame revoked?" is answerable late).
