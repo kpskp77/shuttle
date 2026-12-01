@@ -142,11 +142,10 @@ What it does to a target depends on where that target is when the call lands:
 |---|---|---|
 | queued, not started | never called; the chain tail is released anyway | `revoked` |
 | suspended at a weave blocking point | interrupted there: `CancelledError` (C++), `SHUTTLE_WAIT_CANCELLED` (SV) | `revoked` |
-| awaiting a `weave::shield` proxy | unwinds at the proxy; the shielded span runs on | `revoked` |
 | in a region weave cannot see (a plain SV `#delay`, a foreign or third-party blocking call), or past its last blocking point | runs to the end of that region; a later weave wait still throws | `revoked` |
 | already finished | untouched | `delivered` |
 
-**Revocation outranks completion.** The middle three rows are one rule: a target that was inside its
+**Revocation outranks completion.** The two middle rows are one rule: a target that was inside its
 callback when the revocation was accepted is counted `revoked` whatever that callback then does —
 return normally, swallow the `CancelledError`, or read the cleanup hook's effects as "we are being
 torn down" and exit early. That early exit is the cooperative shape the hook exists to support, so it
