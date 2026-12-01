@@ -370,6 +370,10 @@ weave task context instead.
 - `small` and `edge` are reserved words (Verilog-AMS keywords) and cannot be
   identifiers; `shuttle_trigger` names its field `edge_name` accordingly, and
   error locations often point at the adjacent token.
+- An inline `new(...)` in an argument list does not parse — `f(new("x"))` fails
+  with `Error-[SE] Syntax error ... token is '('`; allocate first
+  (`weave_edge e = new("clk");`) and pass the handle. The trigger examples
+  therefore always use a named local, never `after_edge(new("clk"))`.
 - The `svdpi.h` of this vintage has no `svCreateArray`, which is what forced
   the reverse-pull payload protocol; VCS also rejects unpacked arrays as
   function return types (hence `output byte b[]`) and local functions inside

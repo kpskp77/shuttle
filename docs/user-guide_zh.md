@@ -444,7 +444,8 @@ h2.first_error();                 // "" = 无失败（SV 没有异常）
 
 shuttle_trigger::after_delay(fs);        // 仿真延迟
 shuttle_trigger::after_pub(h);           // 另一个 Publication 完成
-shuttle_trigger::after_edge(new("clk")); // weave 边沿，按名字
+weave_edge clk_edge = new("clk");        // weave 边沿，按名字（VCS 2018.09 不接受行内 new()）
+shuttle_trigger::after_edge(clk_edge);
 ```
 
 ### 撤销一帧

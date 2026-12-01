@@ -133,7 +133,7 @@ class shuttle_trigger;
   static function shuttle_trigger after_edge(weave_edge e);
     shuttle_trigger t = new();
     if (e == null || e.id < 0)
-      trace_trigger().error("after_edge needs a live weave_edge (pass `new(\"name\")`)");
+      trace_trigger().error("after_edge needs a weave_edge (declare one with new(\"name\") first)");
     t.kind = SHUTTLE_TRIG_EDGE;
     t.edge_name = (e == null) ? "" : e.name;
     return t;

@@ -496,7 +496,8 @@ h2.first_error();                 // "" = no failure (SV has no exceptions)
 
 shuttle_trigger::after_delay(fs);        // simulation delay
 shuttle_trigger::after_pub(h);           // another publication completes
-shuttle_trigger::after_edge(new("clk")); // weave edge, by name
+weave_edge clk_edge = new("clk");        // weave edge, by name (VCS 2018.09: no inline new())
+shuttle_trigger::after_edge(clk_edge);
 ```
 
 ### Revoking a frame

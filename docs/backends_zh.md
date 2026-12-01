@@ -287,6 +287,10 @@ weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
 
 - `small` 与 `edge` 是保留字（Verilog-AMS 关键字），不能作标识符；`shuttle_trigger` 因
   此把字段命名为 `edge_name`，报错位置常指向相邻 token。
+- 参数表里直接写 `new(...)` 解析不了——`f(new("x"))` 报
+  `Error-[SE] Syntax error ... token is '('`；先分配再传句柄
+  （`weave_edge e = new("clk");`）。触发示例因此都用具名局部量，不写
+  `after_edge(new("clk"))`。
 - 这个年份的 `svdpi.h` 没有 `svCreateArray`——正是它逼出了反向拉取载荷协议；VCS 还拒
   绝把非合并数组当函数返回类型（故有 `output byte b[]`），也不允许 package 里的
   local function（故 `shuttle_register` 是带内部标记名字的包函数）。
