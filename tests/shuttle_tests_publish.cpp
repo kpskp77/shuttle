@@ -948,5 +948,48 @@ void shuttle_tests_publish() {
     expect(h.failures().empty(), "swallowing the cancellation is not a failure");
   });
 
+  // case32: revoke_all reaches every in-flight frame across topics — a second call returns 0, and
+  // frames that are not in flight are unaffected
+  run_case(__func__, "case32", [] {
+    shuttle::Publisher<PubMsg> pub_a("pub.rev.all.alpha");
+    shuttle::Publisher<PubMsg> pub_b("pub.rev.all.beta");
+    weave::Event gate;
+    int entered = 0;
+    auto blocker = [&](const PubMsg&, const shuttle::Meta&) {
+      ++entered;
+      gate.wait();
+    };
+    auto sa = shuttle::subscribe<PubMsg>("pub.rev.all.alpha", blocker);
+    auto sb = shuttle::subscribe<PubMsg>("pub.rev.all.beta", blocker);
+    auto ha = pub_a.publish_serial(PubMsg{1});
+    auto hb = pub_b.publish_serial(PubMsg{2});
+    while (entered < 2) weave::sleep(1_us);
+    expect_eq(static_cast<long long>(shuttle::revoke_all()), 2,
+              "revoke_all revokes every in-flight frame");
+    expect_eq(static_cast<long long>(shuttle::revoke_all()), 0,
+              "an already revoked set revokes nothing new");
+    ha.wait();
+    hb.wait();
+    expect(ha.done() && hb.done(), "both revoked frames are terminal");
+    expect_eq(static_cast<long long>(ha.revoked()), 1, "alpha counts its target revoked");
+    expect_eq(static_cast<long long>(hb.revoked()), 1, "beta counts its target revoked");
+  });
+
+  // case33: Meta::time_fs carries the simulation time at publish (weave::now()), visible to a
+  // nonblocking entry on the publisher's own stack
+  run_case(__func__, "case33", [] {
+    shuttle::Publisher<PubMsg> pub("pub.time.fs");
+    std::int64_t seen = -1;
+    auto sub = shuttle::subscribe<PubMsg>(
+        "pub.time.fs",
+        shuttle::nb([&](const PubMsg&, const shuttle::Meta& meta) { seen = meta.time_fs; }));
+    weave::sleep(10_us);
+    auto h = pub.publish_now(PubMsg{1});
+    expect(h.done(), "the synchronous frame completed");
+    expect_eq(static_cast<long long>(seen), static_cast<long long>(weave::now().count()),
+              "meta.time_fs is the simulation time at publish");
+    expect(seen > 0, "the frame was stamped with a positive time");
+  });
+
   report(__func__);
 }

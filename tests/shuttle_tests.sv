@@ -54,6 +54,7 @@ module shuttle_tests;
       m_xlang.case_xlang_namespace();
       m_ref.case_ref_xlang();
       m_requester.case_rq_sv_requester();
+      m_xlang.case_xlang_raw();
     join_none
     m_publish.case_now_sync();
     m_publish.case_now_blocking();
@@ -74,18 +75,24 @@ module shuttle_tests;
     m_publish.case_revoke_done();
     m_publish.case_revoke_active();
     m_publish.case_revoke_topic();
+    m_publish.case_revoke_all();
     m_publish.case_revoke_now_defer();
+    m_publish.case_reply();
+    m_publish.case_time_fs();
     m_trigger.case_event();
     m_trigger.case_edge_trigger();
+    m_trigger.case_after_pub();
     m_mailbox.case_mailbox();
     m_ref.run_cases();
     // SV-side request/response stays in this process: both ends are SV, so it needs no barrier.
     m_requester.case_sv_requester();
+    m_requester.case_sv_send_concurrent();
+    m_requester.case_sv_wait_for();
     m_requester.case_sv_responder_revoked();
     m_requester.case_sv_call_revoke();
     // fork...join_none only starts the group; the counter (one increment per task end) is the
     // join, because `wait fork` would also collect weave's C++-spawned delivery processes.
-    wait (g_xlang_done == 8);
+    wait (g_xlang_done == 9);
     g_sv_done = 1;
     $display("[sv] %0d passed, %0d failed", g_pass, g_fail);
   end

@@ -366,4 +366,78 @@ module shuttle_tests_publish;
     check(h.finished() == 1, "rev_now.finished");
   endtask
 
+  // ── revoke_all reaches every in-flight frame across topics ─────────────────────
+  task automatic case_revoke_all();
+    automatic Rec                 ra = new();
+    automatic Rec                 rb = new();
+    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.rev.all.a", ra, "XMsg");
+    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.rev.all.b", rb, "XMsg");
+    automatic shuttle_publisher #(XMsg) pa = new("sv.t.rev.all.a");
+    automatic shuttle_publisher #(XMsg) pb = new("sv.t.rev.all.b");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      ha, hb;
+    automatic int                 n;
+    m.addr = 1;
+    ha = pa.publish_serial(m);
+    hb = pb.publish_serial(m);
+    n = shuttle_revoke_all();
+    check(n == 2, "rev_all.both");
+    check(shuttle_revoke_all() == 0, "rev_all.already_revoked");
+    ha.wait_done();
+    hb.wait_done();
+    check(ha.revoked() == 1 && hb.revoked() == 1, "rev_all.counted");
+    check(ra.blk_count == 0 && rb.blk_count == 0, "rev_all.callbacks_never_ran");
+  endtask
+
+  // ── reply(): the responder shorthand — a frame that inherits the request's corr_id ───
+  class CorrRec implements shuttle_sink_nb;
+    int          count     = 0;
+    int unsigned last_corr = 0;
+    XMsg         last;
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      XMsg m = XMsg::unpack(payload);
+      count++;
+      last      = m;
+      last_corr = meta.corr_id;
+    endfunction
+  endclass
+
+  task automatic case_reply();
+    automatic CorrRec               rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.reply", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.reply");
+    automatic XMsg                m   = new();
+    automatic shuttle_meta        req = new("sv.t.reply", "XMsg", 1, 0, 42);
+    automatic shuttle_publication      h;
+    m.addr = 32'h1;
+    h = pub.reply(m, req);
+    check(h != null, "reply.handle");
+    check(h.done() != 0, "reply.done_on_return");
+    check(rec.count == 1, "reply.delivered_inline");
+    check(rec.last_corr == 42, "reply.corr_id_inherited");
+  endtask
+
+  // ── Meta::time_fs: the frame carries the simulation time at publish (femtoseconds) ───
+  class TimeRec implements shuttle_sink_nb;
+    int     count        = 0;
+    longint last_time_fs = -1;
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      count++;
+      last_time_fs = meta.time_fs;
+    endfunction
+  endclass
+
+  task automatic case_time_fs();
+    automatic TimeRec               rec = new();
+    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.timefs", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.timefs");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      h;
+    #(10ns);
+    m.addr = 1;
+    h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
+    check(rec.count == 1, "time_fs.delivered");
+    check(rec.last_time_fs == longint'($time) * 1_000_000, "time_fs.matches_sim_time");
+  endtask
+
 endmodule

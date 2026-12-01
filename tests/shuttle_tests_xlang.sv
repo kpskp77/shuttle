@@ -295,4 +295,52 @@ module shuttle_tests_xlang;
     g_xlang_done++;
   endtask
 
+  // ── Raw frame reaching a typed subscriber (mirror case11 of tests/shuttle_tests_xlang.cpp) ──
+  // The SV side publishes on "xlang.raw.tx" before any C++ typed subscriber exists, so the broker
+  // binds the topic as a raw byte stream (raw_ops). The C++ side then registers a *wildcard* typed
+  // subscriber (no topic_declare, so the binding stays raw), and the second publish makes that raw
+  // frame hit a typed target it cannot materialize — a PublishError counted as a subscriber
+  // failure. The SV side observes it through shuttle_c_wait_pub (SHUTTLE_WAIT_FAILED), never
+  // through wait_done() (which would $error on a failed frame). ──
+  class RawRec implements shuttle_sink;
+    int     count = 0;
+    XRawMsg last;
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XRawMsg m = XRawMsg::unpack(payload);
+      count++;
+      last = m;
+    endtask
+  endclass
+
+  task automatic case_xlang_raw();
+    automatic RawRec               rec  = new();
+    automatic shuttle_subscription           sub  = shuttle_subscribe("xlang.raw.tx", rec, "XRawMsg");
+    automatic shuttle_publisher #(XRawMsg) pub  = new("xlang.raw.tx");
+    automatic XRawMsg              m    = new();
+    automatic shuttle_publication        first, second;
+    automatic int                  st   = -1;
+
+    check(sub.id() != 0, "raw.subscribed");
+
+    // (1) first publish: no C++ typed sub exists yet, so the broker binds raw_ops; the external
+    //     sink receives the frame normally
+    m.v   = 32'h1;
+    first = pub.publish_serial(m);
+    first.wait_done();
+    check(first.first_error() == "", "raw.first_no_failure");
+    check(rec.count == 1, "raw.first_delivered");
+    xlang_barrier("case11_bind");
+
+    // (2) rendezvous: the C++ side has now registered its wildcard typed subscriber
+    xlang_barrier("case11_pub");
+
+    // (3) second publish: the raw frame also hits the C++ typed subscriber → PublishError
+    m.v    = 32'h2;
+    second = pub.publish_serial(m);
+    shuttle_c_wait_pub(second.id(), 0, st);
+    check(st == SHUTTLE_WAIT_FAILED, "raw.second_failed");
+    check(second.first_error() != "", "raw.second_has_error");
+    g_xlang_done++;
+  endtask
+
 endmodule

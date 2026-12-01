@@ -404,4 +404,50 @@ module shuttle_tests_requester;
     g_xlang_done++;
   endtask
 
+  // ── send_concurrent: the SV twin of Call via publish_concurrent ───────────────────
+  task automatic case_sv_send_concurrent();
+    automatic SvRqDouble                           hdl = new();
+    automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
+        "sv.rq.conc.req", "sv.rq.conc.resp", hdl);
+    automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.conc.req", "sv.rq.conc.resp");
+    automatic XRqReq                               req = new();
+    automatic XRqResp                              all[$];
+    automatic shuttle_call #(XRqResp)              call;
+
+    check(rq.valid() && svc.valid(), "svrq.conc_valid");
+    req.op = 21;
+    call   = rq.send_concurrent(req);
+    check(call != null, "svrq.conc_call");
+    if (call != null) begin
+      call.wait_all(all, 1_000_000);
+      check(all.size() == 1, "svrq.conc_reply_count");
+      if (all.size() == 1) check(all[0].data == 42, "svrq.conc_reply_value");
+    end
+  endtask
+
+  // ── wait_for(n): collect up to n replies, the whole wait bounded by one deadline ───
+  task automatic case_sv_wait_for();
+    automatic SvRqDouble                           hdl = new();
+    automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
+        "sv.rq.wf.req", "sv.rq.wf.resp", hdl);
+    automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.wf.req", "sv.rq.wf.resp");
+    automatic XRqReq                               req = new();
+    automatic XRqResp                              out1[$];
+    automatic XRqResp                              out2[$];
+    automatic shuttle_call #(XRqResp)              call;
+
+    req.op = 21;
+    call   = rq.send_serial(req);
+    check(call != null, "svrq.wf_call");
+    if (call != null) begin
+      // one reply is all the single responder produces: wait_for(1) returns it
+      call.wait_for(1, out1, 1_000_000);
+      check(out1.size() == 1, "svrq.wf_first");
+      if (out1.size() == 1) check(out1[0].data == 42, "svrq.wf_first_value");
+      // asking for a second reply times out (the deadline bounds the whole wait) without hanging
+      call.wait_for(1, out2, 1_000_000);
+      check(out2.size() == 0, "svrq.wf_second_timeout");
+    end
+  endtask
+
 endmodule

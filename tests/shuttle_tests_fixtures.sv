@@ -36,6 +36,16 @@ package shuttle_tests_fixtures;
     `shuttle_reflect_end
   endclass
 
+  // ── Single-field payload for the raw_ops → typed-subscriber case (mirror XRawMsg in
+  //    tests/shuttle_tests_xlang.cpp case11): the SV side publishes it before any C++ typed
+  //    subscriber exists, so the broker binds the topic as a raw byte stream ─────────
+  class XRawMsg;
+    int unsigned v;
+    `shuttle_reflect_begin(XRawMsg)
+      `shuttle_field(v, shuttle_u32)
+    `shuttle_reflect_end
+  endclass
+
   // ── Cross-language request/response payloads (mirror XRqReq/XRqResp in tests/shuttle_tests_xlang.cpp) ──
   // One uint32 field each; type_tag must equal the C++ struct name so that type-matched
   // delivery works across languages. The correlation id is NOT part of the payload: it travels in

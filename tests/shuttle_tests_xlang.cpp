@@ -90,6 +90,15 @@ struct XMsg {
 };
 SHUTTLE_REFLECT(XMsg, addr, data)
 
+// Message type for case11: a single-field payload whose C++ subscriber is only ever registered as
+// a *wildcard* (so it never declares the topic). Used to prove that a frame the broker could not
+// materialize as a C++ object (raw_ops) and that reaches a typed subscriber is a PublishError, not
+// a silent drop. Mirror: class XRawMsg in tests/shuttle_tests_fixtures.sv.
+struct XRawMsg {
+  std::uint32_t v = 0;
+};
+SHUTTLE_REFLECT(XRawMsg, v)
+
 // Nested message types for case7: a track is two points plus an id. SHUTTLE_REFLECT recurses
 // per field (Codec<XTrack> delegates to Codec<XPoint> for the point fields), so the byte layout
 // is fields in declaration order with the nested structs expanded inline — no length prefix. The
@@ -223,6 +232,9 @@ struct XlangState {
   weave::Event ns_ready_ev;
   std::vector<XNsMsg> ns_got;
   std::vector<std::string> ns_tags;
+
+  // case11 state: a wildcard typed subscriber that reaches a raw_ops frame
+  shuttle::Subscription raw_sub;
 };
 
 }  // namespace
@@ -569,6 +581,32 @@ void shuttle_tests_xlang() {
               "the blocking observer never saw the SV requester's reply");
     expect_eq(static_cast<long long>(blocking.dropped()), 1,
               "the skipped reply is counted in its dropped()");
+  });
+
+  // case11: a raw frame (the SV side published on "xlang.raw.tx" before any C++ typed subscriber
+  // existed, so the broker bound the topic as a raw byte stream) that reaches a typed subscriber is
+  // a PublishError — not a silent drop and not a garbage delivery. The wildcard typed subscriber
+  // never declares the topic (only literal subscriptions do), so the binding stays raw_ops even
+  // though the subscriber's type matches the frame's tag.
+  run_case(__func__, "case11", [st] {
+    // Rendezvous after the SV side published its first frame (no C++ typed sub yet).
+    xlang_barrier("case11_bind");
+
+    auto hits = std::make_shared<std::size_t>(0);
+    st->raw_sub = shuttle::subscribe<XRawMsg>(
+        "xlang.raw.>", shuttle::nb([hits](const XRawMsg&, const shuttle::Meta&) { ++*hits; }));
+
+    // Rendezvous: the SV side now publishes its second frame, which hits this typed subscriber.
+    xlang_barrier("case11_pub");
+
+    for (int i = 0; i < 2000 && st->raw_sub.dropped() == 0; ++i) weave::sleep(100_us);
+    expect_eq(static_cast<long long>(*hits), 0,
+              "the typed callback never ran (the frame was never materialized)");
+    expect_eq(static_cast<long long>(st->raw_sub.dropped()), 1,
+              "the raw frame hitting a typed subscriber is a delivery failure");
+    auto info = shuttle::broker::topic_info("xlang.raw.tx");
+    expect(info.has_value(), "the topic is registered");
+    expect_eq(static_cast<long long>(info->failed), 1, "the failure is counted at the topic level");
   });
 
   report(__func__);

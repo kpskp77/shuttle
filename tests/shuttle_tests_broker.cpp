@@ -401,5 +401,18 @@ void shuttle_tests_broker() {
     expect(ok.valid(), "legal wildcard patterns still register");
   });
 
+  // case15: Subscription::capability() reports the entry the registration decided — blocking for
+  // subscribe(fn), nonblocking for subscribe(nb(fn))
+  run_case(__func__, "case15", [] {
+    auto blocking =
+        shuttle::subscribe<BkrTx>("bkr.cap.blk", [](const BkrTx&, const shuttle::Meta&) {});
+    auto nonblocking = shuttle::subscribe<BkrTx>(
+        "bkr.cap.nb", shuttle::nb([](const BkrTx&, const shuttle::Meta&) {}));
+    expect(blocking.capability() == shuttle::Capability::blocking,
+           "subscribe(fn) reports the blocking entry");
+    expect(nonblocking.capability() == shuttle::Capability::nonblocking,
+           "subscribe(nb(fn)) reports the nonblocking entry");
+  });
+
   report(__func__);
 }

@@ -263,5 +263,32 @@ void shuttle_tests_mailbox() {
            "a plain publish leaves corr_id 0 (only Requester/serve allocate one)");
   });
 
+  // case14: a bounded mailbox with OverflowPolicy::reject throws MailboxOverflowError from the
+  // delivery callback — visible by type to a publish_now caller (the exception rethrows to the
+  // publisher's stack), and the rejected frame is never queued
+  run_case(__func__, "case14", [] {
+    shuttle::SubOptions opts;
+    opts.max_pending = 1;
+    opts.overflow = shuttle::OverflowPolicy::reject;
+    auto box = shuttle::mailbox<MbxResp>("mbx.rejectnow", opts);
+    shuttle::Publisher<MbxResp> pub("mbx.rejectnow");
+
+    pub.publish_now(MbxResp{1});  // fills the single slot
+    expect_eq(static_cast<long long>(box.size()), 1, "the first frame fills the queue");
+
+    bool threw = false;
+    try {
+      pub.publish_now(MbxResp{2});  // the callback throws, and publish_now rethrows it
+    } catch (const shuttle::MailboxOverflowError&) {
+      threw = true;
+    }
+    expect(threw, "a full bounded mailbox rejects by type");
+    expect_eq(static_cast<long long>(box.size()), 1, "the rejected frame is not queued");
+    expect_eq(static_cast<long long>(box.overflowed()), 0,
+              "reject is not a queue-level drop (the two accounting channels stay separate)");
+    auto item = box.try_recv();
+    expect(item.has_value() && item->value.data == 1, "the surviving frame is intact");
+  });
+
   report(__func__);
 }
