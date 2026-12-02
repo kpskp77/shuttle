@@ -94,7 +94,9 @@ Trigger after_all(std::vector<Trigger> trigs);
 // Note: `after_any` with >= 2 elements spawns a racing task per sub-trigger
 // and starts waiting right at **construction** (a single element is returned
 // as-is), so it must be called in a weave task / simulation-process context —
-// never inside a nonblocking callback.
+// never inside a nonblocking callback. When one sub-trigger settles, the
+// remaining waits are cancelled, so a condition that never holds does not
+// keep waiting in the background for the rest of the run.
 Trigger after_any(std::vector<Trigger> trigs);
 inline Trigger after_all(std::initializer_list<Trigger> trigs) {
   return after_all(std::vector<Trigger>(trigs));
