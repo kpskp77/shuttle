@@ -264,6 +264,43 @@ module shuttle_tests_publish;
     check(rec.blk_count == 2, "rev_queued.chain_continues");
   endtask
 
+  // ── Revocation of a frame suspended in its trigger wait: the wait is interrupted, the target is
+  //    settled revoked at once, the callback never runs (not even when the delay elapses), and the
+  //    pending trigger never held the topic chain ─────────────────────────────────────────
+  task automatic case_revoke_trigger_pending();
+    automatic Rec                 rec = new();
+    automatic shuttle_subscription sub = shuttle_subscribe("sv.t.rev.trig", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.trig");
+    automatic XMsg m = new();
+    automatic shuttle_publication h, plain;
+    m.addr = 32'h55;
+    h = pub.publish_serial(m, shuttle_trigger::after_delay(100_000_000));  // due at 100 ns
+    #(1ns);  // the delivery process has run and is suspended in the trigger wait
+    check(h.done() == 0, "rev_trig.pending");
+    check(h.subscriber_count() == 1, "rev_trig.counted_as_target");
+    // A trigger-free frame overtakes it: the pending trigger never took the chain tail.
+    m.addr = 32'h66;
+    plain = pub.publish_serial(m);
+    plain.wait_done();
+    check(rec.blk_count == 1, "rev_trig.chain_not_held");
+    check(h.revoke() != 0, "rev_trig.accepted");
+    check(h.revoke_requested() != 0, "rev_trig.flag");
+    check(h.done() != 0, "rev_trig.terminal_at_once");
+    check(h.revoked() == 1, "rev_trig.counted_revoked");
+    check(h.finished() == 1, "rev_trig.finished");
+    check(h.first_error() == "", "rev_trig.no_failure");
+    check(h.revoke() == 0, "rev_trig.idempotent");
+    h.wait_done();
+    check(rec.blk_count == 1, "rev_trig.callback_never_ran");
+    // Time passes the trigger deadline: the cancelled delivery must not resurface.
+    #(200ns);
+    check(rec.blk_count == 1, "rev_trig.callback_never_ran_late");
+    m.addr = 32'h77;
+    plain = pub.publish_serial(m);
+    plain.wait_done();
+    check(rec.blk_count == 2, "rev_trig.chain_continues");
+  endtask
+
   // ── Revocation of a finished frame is a no-op ─────────────────────────────────────────
   task automatic case_revoke_done();
     automatic Rec                 rec = new();

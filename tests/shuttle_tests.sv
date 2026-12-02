@@ -72,6 +72,7 @@ module shuttle_tests;
     m_broker.case_bad_topic();
     m_publish.case_snapshot();
     m_publish.case_revoke_queued();
+    m_publish.case_revoke_trigger_pending();
     m_publish.case_revoke_done();
     m_publish.case_revoke_active();
     m_publish.case_revoke_topic();

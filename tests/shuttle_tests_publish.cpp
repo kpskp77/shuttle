@@ -991,5 +991,40 @@ void shuttle_tests_publish() {
     expect(seen > 0, "the frame was stamped with a positive time");
   });
 
+  // case34: revoking a frame that is suspended in its trigger wait — the wait is interrupted, the
+  // target is settled revoked at once (never delivered), and the pending trigger never held the
+  // topic chain, so a trigger-free frame overtakes it and later frames still run
+  run_case(__func__, "case34", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.trigger");
+    weave::Event never;  // deliberately never set
+    std::vector<std::uint32_t> seen;
+    auto sub = shuttle::subscribe<PubMsg>(
+        "pub.rev.trigger", [&](const PubMsg& m, const shuttle::Meta&) { seen.push_back(m.v); });
+    auto pending = pub.publish_serial(PubMsg{1}, shuttle::after(never));
+    weave::sleep(0_us);  // hand over scheduling: the delivery unit runs and blocks in trig.wait()
+    expect(!pending.done(), "an un-fired trigger keeps the frame pending");
+    expect(sub.received() == 0, "the callback has not run while the trigger is pending");
+    auto plain = pub.publish_serial(PubMsg{2});
+    plain.wait();
+    expect(seen.size() == 1 && seen[0] == 2,
+           "a trigger-pending frame does not hold the topic chain");
+    expect(pending.revoke(), "a frame suspended in its trigger wait can be revoked");
+    expect(pending.done(), "revocation is terminal immediately, not at trigger time");
+    expect(pending.wait(100_us), "waiting on a revoked frame returns at once");
+    expect(pending.revoke_requested(), "the revocation is latched");
+    expect_eq(static_cast<long long>(pending.revoked()), 1, "the target is counted revoked");
+    expect_eq(static_cast<long long>(pending.finished()),
+              static_cast<long long>(pending.subscriber_count()),
+              "every target reached a terminal state");
+    expect(pending.failures().empty(), "an interrupted trigger wait is not a failure");
+    expect_eq(static_cast<long long>(sub.revoked()), 1,
+              "the subscriber counts the revoked delivery");
+    expect(seen.size() == 1, "the callback never ran for the revoked frame");
+    auto later = pub.publish_serial(PubMsg{3});
+    later.wait();
+    expect(seen.size() == 2 && seen[0] == 2 && seen[1] == 3,
+           "the chain is still usable after the revocation");
+  });
+
   report(__func__);
 }
