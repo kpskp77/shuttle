@@ -594,6 +594,21 @@ graph, and "no current task while suspended" — the last one is what makes the 
 above sound). Edge semantics are edge, not latch: a `fire()` before the wait registers is lost (use
 `after(weave::Event&)` for latching). VCS 2018.09 reserves `edge`, so the SV field is `edge_name`.
 
+The SV-side *producer* of that edge is a class, for one reason: `@(posedge vif.clk)` is procedural
+code and `always` exists only in module/interface scope, so a package or an agent cannot own one.
+`shuttle_edge_watch` owns everything a class *can* own — the `weave_edge` handle, `start()`
+(fork + `join_none`, idempotent, called by the generated constructor so `new` returns a running
+watcher), `fire()`, and a lifetime that outlives the process that started it — and leaves the edge
+expression in a `pure virtual task watch()`. The watcher fires on *every* edge and carries no
+count: how many fires a frame waits for is a property of the frame, so it is `after_watch(w, n)`
+and the counting is a loop of `Edge::wait()` in the waiter — one watcher serves frames with
+different counts, and a revocation cancels the frame mid-count. A package-level function
+cannot replace it: SV has no structural polymorphism over interface members, so `vif.<signal>` must
+be written statically somewhere, and the only scope that knows both the interface type and the
+signal is the user's own class (or the `shuttle_edge_watch_class` macro, which writes that class at
+package or file scope; `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` write the
+single-edge forms, so polarity is the macro name and never a parameter the `@` cannot take).
+
 ### Inheritance is delegated level by level, never flattened at the leaves
 
 `SHUTTLE_REFLECT_DERIVED(Derived, Base, own_fields...)` registers `Derived` by encoding the base

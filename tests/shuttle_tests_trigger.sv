@@ -15,6 +15,9 @@ module shuttle_tests_trigger;
   import shuttle_tests_fixtures::*;
   import shuttle_tests_runner::*;
 
+  // Driven by case_edge_watch: the signal the watcher sees through its virtual interface.
+  shuttle_tests_edge_if edge_if();
+
   // ── Deferred trigger: no delivery before the condition holds, and the Publication stays incomplete ───────────────
   task automatic case_trigger();
     automatic Rec                 rec = new();
@@ -156,6 +159,107 @@ module shuttle_tests_trigger;
     first.wait_done();
     second.wait_done();
     check(first.done() && second.done(), "after_pub.both_done");
+  endtask
+
+  // ── shuttle_edge_watch: the edge expression as class code ──────────────────────────
+  // A package or an agent cannot hold an `always`, so the watcher is a class: the user writes the
+  // edge expression and `fire()`, the framework owns the weave_edge, the start and the lifetime.
+  // This is the posedge-only watcher `shuttle_posedge_watch_class` generated in the fixtures
+  // package; case_edge_watch_polarity covers the both-edge and negedge forms.
+  task automatic case_edge_watch();
+    automatic TestPosClkWatch             w   = new(edge_if);  // running on return
+    automatic Rec                         rec = new();
+    automatic shuttle_subscription             sub = shuttle_subscribe("sv.t.watch", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch");
+    automatic XMsg                        m   = new();
+    automatic shuttle_publication            h;
+    check(w.handle() != null, "edge_watch.handle");
+    check(w.started(), "edge_watch.started_by_constructor");  // no start() call was needed
+    w.start();
+    w.start();  // idempotent: neither call adds a second watcher
+    check(w.started(), "edge_watch.still_started");
+    m.addr = 32'hC1;
+    h = pub.publish_serial(m, shuttle_trigger::after_watch(w));
+    #(10ns);
+    check(rec.blk_count == 0, "edge_watch.not_before_edge");
+    check(!h.done(), "edge_watch.pending_before_edge");
+    edge_if.clk = 1;  // posedge → fire
+    h.wait_done();
+    check(rec.blk_count == 1, "edge_watch.delivered_on_posedge");
+    check(rec.last.addr == 32'hC1, "edge_watch.payload");
+    check(h.first_error() == "", "edge_watch.no_failure");
+
+    m.addr = 32'hC2;
+    h = pub.publish_serial(m, shuttle_trigger::after_watch(w));
+    #(10ns);
+    edge_if.clk = 0;  // negedge while armed: the watcher ignores it
+    #(10ns);
+    check(rec.blk_count == 1, "edge_watch.negedge_ignored");
+    edge_if.clk = 1;  // posedge → fire
+    h.wait_done();
+    check(rec.blk_count == 2, "edge_watch.second_posedge");
+    check(rec.last.addr == 32'hC2, "edge_watch.second_payload");
+    sub.unsubscribe();
+  endtask
+
+  // ── Polarity and count: one macro per edge expression, the count on the trigger ────
+  // `shuttle_edge_watch_class` fires on both edges, the posedge/negedge macros on one; the
+  // watcher never counts. `after_watch(w, n)` is where a frame says how many fires it waits for,
+  // so the same watcher serves a one-edge frame and a two-edge frame.
+  task automatic case_edge_watch_polarity();
+    automatic TestAnyClkWatch              any_w = new(edge_if);
+    automatic TestNegClkWatch              neg_w = new(edge_if);
+    automatic TestPosClkWatch               two_w;
+    automatic Rec                         rec = new();
+    automatic shuttle_subscription            sub = shuttle_subscribe("sv.t.watch.pol", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch.pol");
+    automatic XMsg                            m = new();
+    automatic shuttle_publication               h;
+
+    edge_if.clk = 0;
+    #(1ns);
+    any_w.start();  // both edges
+    neg_w.start();  // falling edge only
+
+    m.addr = 32'hE1;
+    h = pub.publish_serial(m, shuttle_trigger::after_watch(any_w));
+    #(10ns);
+    edge_if.clk = 1;  // posedge is enough for the both-edge watcher
+    h.wait_done();
+    check(rec.blk_count == 1 && rec.last.addr == 32'hE1, "edge_pol.both_on_posedge");
+
+    m.addr = 32'hE2;
+    h = pub.publish_serial(m, shuttle_trigger::after_watch(any_w));
+    #(10ns);
+    edge_if.clk = 0;  // and so is a negedge
+    h.wait_done();
+    check(rec.blk_count == 2 && rec.last.addr == 32'hE2, "edge_pol.both_on_negedge");
+
+    m.addr = 32'hE3;
+    h = pub.publish_serial(m, shuttle_trigger::after_watch(neg_w));
+    #(10ns);
+    edge_if.clk = 1;  // a posedge is not this watcher's edge
+    #(10ns);
+    check(rec.blk_count == 2, "edge_pol.neg_ignores_posedge");
+    edge_if.clk = 0;
+    h.wait_done();
+    check(rec.blk_count == 3 && rec.last.addr == 32'hE3, "edge_pol.neg_on_negedge");
+
+    // Own edge name (case_edge_watch's watcher is still firing on "test.clk_pos"); the frame below
+    // is what asks for two fires.
+    two_w = new(edge_if, "test.clk_two");
+    m.addr = 32'hE4;
+    h = pub.publish_serial(m, shuttle_trigger::after_watch(two_w, 2));
+    #(10ns);
+    edge_if.clk = 1;  // posedge 1 of 2: swallowed
+    #(10ns);
+    check(rec.blk_count == 3, "edge_pol.count_swallows_first");
+    edge_if.clk = 0;
+    #(10ns);
+    edge_if.clk = 1;  // posedge 2 of 2 → fire
+    h.wait_done();
+    check(rec.blk_count == 4 && rec.last.addr == 32'hE4, "edge_pol.count_fires");
+    sub.unsubscribe();
   endtask
 
 endmodule

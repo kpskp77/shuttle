@@ -18,7 +18,7 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 localparam int SHUTTLE_TRIG_NONE  = 0;  // start immediately
 localparam int SHUTTLE_TRIG_DELAY = 1;  // trig_arg = simulation delay (femtoseconds)
 localparam int SHUTTLE_TRIG_PUB   = 2;  // trig_arg = the pub_id of another Publication
-localparam int SHUTTLE_TRIG_EDGE  = 3;  // trig_name = name of a weave_edge (edge semantics)
+localparam int SHUTTLE_TRIG_EDGE  = 3;  // trig_name = name of a weave_edge, trig_arg = fires to wait (0 = 1)
 // status output of shuttle_c_wait_pub
 localparam int SHUTTLE_WAIT_OK      = 0;  // all completed (not necessarily failure-free)
 localparam int SHUTTLE_WAIT_TIMEOUT = 1;

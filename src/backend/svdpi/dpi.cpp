@@ -99,10 +99,17 @@ shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* tr
       // side and this side end up holding the same id without shuttle owning a
       // registry. Waiting through Edge::wait() (not a raw weave_sv_wait) keeps the
       // cancellation injection and the wait graph that weave's dispatch installs.
+      // `trig_arg` is the number of fires this frame waits for (0 = the one-fire default):
+      // the count belongs to the frame, so it is a loop here rather than anything the SV
+      // watcher carries. Each iteration re-registers, so the count is spread over that many
+      // separate fires (two fires in one timestep are one wakeup, see weave's edge semantics).
       if (trig_name == nullptr || *trig_name == '\0')
         throw std::invalid_argument("shuttle: TRIG_EDGE requires an edge name");
       auto edge = std::make_shared<weave::sv::Edge>(trig_name);
-      return detail::TriggerAccess::from_fn([edge]() { edge->wait(); });
+      const int fires = trig_arg > 0 ? static_cast<int>(trig_arg) : 1;
+      return detail::TriggerAccess::from_fn([edge, fires]() {
+        for (int i = 0; i < fires; ++i) edge->wait();
+      });
     }
     default:
       throw std::invalid_argument("shuttle: unknown trig_kind " + std::to_string(trig_kind));

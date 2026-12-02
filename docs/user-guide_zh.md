@@ -446,7 +446,35 @@ shuttle_trigger::after_delay(fs);        // 仿真延迟
 shuttle_trigger::after_pub(h);           // 另一个 Publication 完成
 weave_edge clk_edge = new("clk");        // weave 边沿，按名字（VCS 2018.09 不接受行内 new()）
 shuttle_trigger::after_edge(clk_edge);
+shuttle_trigger::after_watch(w);         // 类的形式：任意 shuttle_edge_watch
 ```
+
+接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。`shuttle_edge_watch` 接管其余
+部分：子类只写一次边沿表达式，`start()` 把它跑起来，`after_watch` 把这个 watcher 变成触发器。
+
+```systemverilog
+`shuttle_edge_watch_class(uart_clk_watch, uart_if, clk, "uart.clk")        // 双沿
+`shuttle_posedge_watch_class(uart_pos_watch, uart_if, clk, "uart.clk_pos")  // 包或文件作用域
+`shuttle_negedge_watch_class(uart_neg_watch, uart_if, clk, "uart.clk_neg")
+uart_pos_watch w  = new(vif);                       // vif：类持有的 `virtual uart_if`
+uart_pos_watch w2 = new(vif2, "uart1.clk_pos");     // 第二个实例：用自己的边沿名
+pub.publish_serial(tx, shuttle_trigger::after_watch(w));     // 等一个上升沿
+pub.publish_serial(tx, shuttle_trigger::after_watch(w, 3));  // 等三个
+```
+
+极性写在宏名里，不是运行时参数。个数属于帧、不属于 watcher：watcher 每个边沿都触发，
+`after_watch(w, n)` 说明这一帧等几次触发（默认 `n = 1`，`n < 1` 按 1 处理）。所以同一个
+watcher 能服务等待个数不同的帧，撤销也能在记数中途取消这一帧。
+
+watcher 自己启动：生成的构造函数先给 `vif` 赋值，最后调 `start()`，所以 `new` 返回时它已经在
+跑，没有单独的启动步骤——位置正是它替代的那个 `always` 所在的地方。这一步不能放进基类构造函
+数：构造函数里发起的虚调用按基类解析，那时 `watch()` 还是纯虚、子类的 `vif` 也还没赋值。
+`start()` 仍公开且幂等，晚启动的子类可以用。
+
+不用宏时，同一个类是四行：`extends shuttle_edge_watch`、一个 `virtual uart_if vif` 成员、构
+造函数里写 `super.new("uart.clk"); vif = v; start();`，以及
+`virtual task watch(); forever begin @(posedge vif.clk); fire(); end endtask`。
+基类不点任何具体接口的名字，所以包里给不出的只有那条边沿表达式本身。
 
 ### 撤销一帧
 

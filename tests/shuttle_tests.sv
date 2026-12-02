@@ -81,6 +81,8 @@ module shuttle_tests;
     m_publish.case_time_fs();
     m_trigger.case_event();
     m_trigger.case_edge_trigger();
+    m_trigger.case_edge_watch();
+    m_trigger.case_edge_watch_polarity();
     m_trigger.case_after_pub();
     m_mailbox.case_mailbox();
     m_ref.run_cases();

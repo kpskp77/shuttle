@@ -497,6 +497,18 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 了（要闩锁用 `after(weave::Event&)`）。VCS 2018.09 保留 `edge`，所以 SV 侧字段名是
 `edge_name`。
 
+SV 侧这个边沿的**产生者**做成类，理由只有一条：`@(posedge vif.clk)` 是过程代码，而 `always`
+只在 module/interface 作用域存在，包或 agent 都持有不了。`shuttle_edge_watch` 接管类能接管的
+全部——`weave_edge` 句柄、`start()`（fork + `join_none`，幂等，由生成的构造函数调用，所以
+`new` 返回的已是运行中的 watcher）、`fire()`，以及比启动它的进程活得更久的生命周期——只把
+边沿表达式留在一个 `pure virtual task watch()` 里。watcher 每个边沿都触发，自己不记数：一帧
+等几个边沿是帧的属性，所以写在 `after_watch(w, n)` 上，记数是等待方里的一圈 `Edge::wait()`
+——同一个 watcher 服务等待个数不同的帧，撤销也就能在记数中途取消这一帧。包级函数替代不了
+它：SV 对接口成员没有结构化多态，`vif.<signal>` 总得在某个地方静态写出来，而同时知道接口类型
+和信号的那个作用域，只能是用户自己的类（或者是 `shuttle_edge_watch_class` 宏，它在包或文件
+作用域写出这个类；`shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 写出单沿的
+形式，于是极性落在宏名上，而不是一个 `@` 收不了的参数）。
+
 ### 继承逐层委托，不在叶子上摊平
 
 `SHUTTLE_REFLECT_DERIVED(Derived, Base, 自有字段...)` 注册 `Derived` 时，把基类子对象整个交给

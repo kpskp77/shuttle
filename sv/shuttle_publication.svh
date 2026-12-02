@@ -2,8 +2,11 @@
 `define SHUTTLE_PUBLICATION_SVH
 
 // ── Publication completion handle (corresponds to shuttle::Publication) ──
-// SV has no exceptions: subscriber failures surface via first_error(), and
-// the user decides how to handle them.
+// SV has no exceptions: subscriber failures surface via first_error(), and the user decides how to
+// handle them.
+//
+// The deferred trigger is a separate class in a separate file (shuttle_trigger.svh, the twin of
+// include/shuttle/trigger.hpp), included after this one because after_pub takes this handle.
 class shuttle_publication;
   local int pub_id_;
   function new(int pub_id);
@@ -98,46 +101,5 @@ endfunction
 function automatic int shuttle_revoke_all();
   return shuttle_c_revoke_all();
 endfunction
-
-// ── Deferred trigger (corresponds to shuttle::Trigger) ─────────────────
-// Snapshot semantics match C++: the subscriber set and the message copy are
-// locked in at the moment of the publish call; the trigger only decides when
-// the background callback process starts.
-class shuttle_trigger;
-  int     kind = SHUTTLE_TRIG_NONE;
-  longint arg  = 0;
-  // NB: not named `edge` — VCS 2018.09 rejects it as a reserved word (as with `small`).
-  string  edge_name = "";
-  static function shuttle_trigger none();
-    shuttle_trigger t = new();
-    return t;
-  endfunction
-  // Simulation delay (femtoseconds)
-  static function shuttle_trigger after_delay(longint fs);
-    shuttle_trigger t = new();
-    t.kind = SHUTTLE_TRIG_DELAY;
-    t.arg  = fs;
-    return t;
-  endfunction
-  // Another publication completes (success or failure both count as done)
-  static function shuttle_trigger after_pub(shuttle_publication h);
-    shuttle_trigger t = new();
-    t.kind = SHUTTLE_TRIG_PUB;
-    t.arg  = h.id();
-    return t;
-  endfunction
-  // A weave edge (clock/reset/any handshake) fires. Only the *name* crosses the boundary: C++
-  // resolves it in weave's edge table, so the edge stays one object for both languages.
-  // Edge semantics, not a latch: a fire() that happens before the frame's delivery process has
-  // registered its wait is lost, and the frame stays pending until the next fire().
-  static function shuttle_trigger after_edge(weave_edge e);
-    shuttle_trigger t = new();
-    if (e == null || e.id < 0)
-      trace_trigger().error("after_edge needs a weave_edge (declare one with new(\"name\") first)");
-    t.kind = SHUTTLE_TRIG_EDGE;
-    t.edge_name = (e == null) ? "" : e.name;
-    return t;
-  endfunction
-endclass
 
 `endif  // SHUTTLE_PUBLICATION_SVH

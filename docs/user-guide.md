@@ -498,7 +498,40 @@ shuttle_trigger::after_delay(fs);        // simulation delay
 shuttle_trigger::after_pub(h);           // another publication completes
 weave_edge clk_edge = new("clk");        // weave edge, by name (VCS 2018.09: no inline new())
 shuttle_trigger::after_edge(clk_edge);
+shuttle_trigger::after_watch(w);         // the class form: any shuttle_edge_watch
 ```
+
+An interface signal's edge is written where the signal lives, and a class or a package has no
+`always`. `shuttle_edge_watch` carries the rest of the recipe: the subclass writes the edge
+expression once, `start()` runs it, `after_watch` turns the watcher into a trigger.
+
+```systemverilog
+`shuttle_edge_watch_class(uart_clk_watch, uart_if, clk, "uart.clk")        // both edges
+`shuttle_posedge_watch_class(uart_pos_watch, uart_if, clk, "uart.clk_pos")  // package or file scope
+`shuttle_negedge_watch_class(uart_neg_watch, uart_if, clk, "uart.clk_neg")
+uart_pos_watch w  = new(vif);                      // vif: the `virtual uart_if` the class holds
+uart_pos_watch w2 = new(vif2, "uart1.clk_pos");    // second instance: its own edge name
+pub.publish_serial(tx, shuttle_trigger::after_watch(w));     // one posedge
+pub.publish_serial(tx, shuttle_trigger::after_watch(w, 3));  // three of them
+```
+
+Polarity is the macro name, not a runtime parameter. The count is the frame's, not the watcher's:
+the watcher fires on every edge, and `after_watch(w, n)` says how many fires this frame waits for
+(`n = 1` is the default, `n < 1` is clamped to 1). One watcher therefore serves frames that wait
+differently, and a revocation cancels the frame in the middle of counting.
+
+The watcher starts itself: the generated constructor assigns `vif` and calls `start()` last, so
+`new` returns a running watcher and there is no separate start step — the same place the `always`
+block it replaces would have been. It cannot be started from the base constructor: a virtual call
+made there resolves against the base class, where `watch()` is still pure virtual and the
+subclass's `vif` is not assigned yet. `start()` stays public and idempotent for subclasses that
+start late.
+
+Without the macro the same class is four lines: `extends shuttle_edge_watch`, a
+`virtual uart_if vif` member, a constructor that does `super.new("uart.clk"); vif = v; start();`,
+and `virtual task watch(); forever begin @(posedge vif.clk); fire(); end endtask`.
+The class names nothing interface-specific, so the edge expression is the only part a package
+cannot provide.
 
 ### Revoking a frame
 
