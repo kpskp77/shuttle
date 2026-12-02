@@ -609,6 +609,45 @@ signal is the user's own class (or the `shuttle_edge_watch_class` macro, which w
 package or file scope; `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` write the
 single-edge forms, so polarity is the macro name and never a parameter the `@` cannot take).
 
+### An SV-side condition is waited on demand, never pre-armed
+
+Some conditions have no C++ twin: a handshake, a state machine, a `posedge` gated on a signal. The
+obvious encodings all fail for a stated reason. A watcher (`shuttle_edge_watch`) is armed for the
+whole run and costs one DPI crossing per edge whether anyone is waiting or not, and counting `n`
+edges means `n` crossings plus a shared edge that several frames contend for. Passing a generic CV
+function pointer would carry the same cost onto every `after_edge` publish. Letting the C++
+trigger lambda block in an exported SV task — the shape every built-in kind deliberately avoids —
+only matters if the *wait* can be entered lazily.
+
+So the condition is an object in SV (`SHUTTLE_TRIG_SV`), and its wait is entered **on demand, in
+the frame's own delivery process**: `build_trigger` builds a lambda that calls
+`shuttle_sv_trigger_wait(id)`, and the export runs `shuttle_trigger::wait_release()` there. That is
+sound because weave already gives every weave task its own SV process (`weave_sv_spawn` forks into
+`weave_task_main`; every suspension goes through `weave_sv_wait`), so a C++→SV export task parks
+exactly this delivery unit while siblings keep running. The cost is one crossing per waiting frame
+and nothing at all when nobody waits.
+
+Composition is a `fork` of the user's `wait_ready()` beside the release latch, and the loser is
+killed by block name rather than `disable fork`: a fork inside an SV process owns whatever weave
+forked from it too (the timer service starts from the first process that arms a deadline), so
+`disable fork` would kill the scheduler's own helpers.
+
+`fire()` is kept strictly separate from `Publication::revoke()`. `fire()` means *the condition
+holds*: the frame is delivered, later publishes with the same object skip the wait (sticky), and
+nothing about revocation changes. Revocation means *do not deliver, settle it*: it settles the
+target immediately and leaves the shared trigger armed for its siblings. One verb cannot stand for
+both — merging them would either deliver revoked frames or silently cancel every sibling of a
+cancelled frame.
+
+What this buys, and what it costs: no pre-armed process, no missed pre-armed edge (the condition is
+evaluated when the frame arrives, so a latch-free edge is not the model here), shareable by
+handle, one wait per frame. In exchange, a native `@` in an override is a wait weave cannot see:
+a revocation still settles the target at once and the frame is still never delivered (`dispatch`
+re-checks the terminal state when the wait returns), but that delivery unit's SV process stays
+parked until the condition holds or `fire()` lands. This is the revocation boundary the SV surface
+already has with a bare `#delay`, and it is why the built-in kinds keep their weave-visible waits
+(`weave::sleep`, `pub_wait`, `Edge::wait()`) instead of moving onto this path.
+
 ### Inheritance is delegated level by level, never flattened at the leaves
 
 `SHUTTLE_REFLECT_DERIVED(Derived, Base, own_fields...)` registers `Derived` by encoding the base

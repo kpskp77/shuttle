@@ -533,6 +533,51 @@ and `virtual task watch(); forever begin @(posedge vif.clk); fire(); end endtask
 The class names nothing interface-specific, so the edge expression is the only part a package
 cannot provide.
 
+### Trigger conditions written in SV
+
+A condition the framework does not model — a handshake, a state machine, several signals at once —
+is a `shuttle_trigger` subclass: override `wait_ready()`, write the wait the design needs, publish
+with `after_custom(t)`.
+
+```systemverilog
+class UartReadyTrigger extends shuttle_trigger;
+  virtual uart_if vif;
+  function new(virtual uart_if v);
+    vif = v;
+  endfunction
+  virtual task wait_ready();               // runs on demand, in the frame's delivery process
+    @(posedge vif.clk iff vif.ready);
+  endtask
+endclass
+
+UartReadyTrigger     t = new(vif);
+shuttle_trigger      g = shuttle_trigger::after_custom(t);
+shuttle_publication  h = pub.publish_serial(tx, g);  // snapshot now, deliver after the condition
+if (abort) t.fire();                                // manual early release: deliver now
+t.fired();  t.kind == SHUTTLE_TRIG_SV;
+```
+
+Nothing runs while no frame waits, so a condition on the design costs one DPI crossing per frame
+and nothing in between — no watcher is armed. Sharing is the object's: every frame published with
+the same trigger enters its own `wait_ready()`, and one `fire()` releases them all (sticky, so a
+frame created afterwards does not wait either). `shuttle_trigger::manual()` is the base case — the
+only condition is `fire()`:
+
+```systemverilog
+shuttle_trigger gate = shuttle_trigger::manual();
+shuttle_publication h1 = pub.publish_serial(a, gate);
+shuttle_publication h2 = pub.publish_serial(b, gate);   // both deferred, one condition
+gate.fire();                                            // both delivered
+```
+
+`fire()` means *the condition holds*, so released frames are delivered normally and later frames
+skip the wait; `h.revoke()` is the other verb — it settles a target without delivering and leaves
+the trigger untouched for the frames that share it. A wait overridden with a raw `@` is invisible
+to weave: a revoked frame is still settled at once and still never delivered, but that callback's
+process stays parked until the condition holds or `fire()` lands (the same boundary a bare
+`#delay` inside a callback already has). `drop()` drops the object's registry entry when a long
+run is done with it; a frame published afterwards fails instead of waiting.
+
 ### Revoking a frame
 
 Revocation reaches an SV callback through the waits the framework owns: a `wait_done()` on a

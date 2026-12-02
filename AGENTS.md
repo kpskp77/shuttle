@@ -99,6 +99,12 @@ no locks, no atomics, no threads anywhere in the broker.
 - `SHUTTLE_TRIG_EDGE` passes an edge name, never an event id; waits go through `Edge::wait()` /
   `Pulse::wait()`, never raw `weave_sv_wait`. No `shuttle_event` / `shuttle_c_event_*` /
   `SHUTTLE_TRIG_EVENT` resurrection.
+- An SV-side trigger (`SHUTTLE_TRIG_SV`, `after_custom` / `manual`) keeps its condition in SV: only
+  the registry id crosses in `trig_arg`, the wait is entered on demand through the export
+  `shuttle_sv_trigger_wait` in the frame's own delivery process, and `fire()` (deliver) stays
+  distinct from `Publication::revoke()` (settle without delivering). Built-in kinds keep their
+  weave-visible waits (`weave::sleep`, `pub_wait`, `Edge::wait()`); an override's native `@` is
+  never required to be cancellable.
 - `Mailbox` / `Requester` stay header-only with zero broker state; the mailbox entry is
   nonblocking, bounded mailboxes reject `OverflowPolicy::block` at construction, and overflow
   accounting uses `overflowed()` vs `Subscription::dropped()` as the two existing channels. The SV

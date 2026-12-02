@@ -163,6 +163,7 @@ Exports — provided by `shuttle_pkg.sv`, called back by the C++ broker
 | `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint time_fs, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry` to the subscriber's `shuttle_sink::invoke`. |
 | `shuttle_sv_dispatch_nb` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, lands in `shuttle_sink_nb::invoke_nb`. |
 | `shuttle_sv_revoke` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
+| `shuttle_sv_trigger_wait` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
 logs and SV `$display` can align on `(topic_name, topic_seq)` directly.
@@ -177,7 +178,7 @@ so the two sides cannot drift.
 | --- | --- |
 | Subscription entries (`caps` of `shuttle_c_subscribe`) | `SHUTTLE_CAP_BLOCKING = 1`, `SHUTTLE_CAP_NONBLOCKING = 2` — a registration is exactly one of them; any other value is rejected. |
 | `publish_now` policy (`now_policy`) | `SHUTTLE_NOW_REJECT = 0`, `SHUTTLE_NOW_SKIP = 1`, `SHUTTLE_NOW_DEFER = 2` (default: anything else falls back to defer). |
-| Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_PUB = 2` (`trig_arg` = another `pub_id`), `SHUTTLE_TRIG_EDGE = 3` (`trig_name` = a `weave_edge` name; empty for every other kind, `trig_arg` = how many fires to wait for, 0 meaning one). |
+| Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_PUB = 2` (`trig_arg` = another `pub_id`), `SHUTTLE_TRIG_EDGE = 3` (`trig_name` = a `weave_edge` name; empty for every other kind, `trig_arg` = how many fires to wait for, 0 meaning one), `SHUTTLE_TRIG_SV = 4` (`trig_arg` = the SV-side trigger id from `shuttle_trigger::after_custom`; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
 | Wait status (`status` of `shuttle_c_wait_pub`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error), `SHUTTLE_WAIT_CANCELLED = 3` (the frame was revoked and the wait was cancelled; not a failure). |
 | Mailbox overflow | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`, `SHUTTLE_OVERFLOW_DROP_NEWEST = 1` (no `block`/`reject` on the SV side). |
 | Publication lifecycle (`pub_state`) | 0 = running, 1 = done, 2 = done with failures; −1 = unknown `pub_id` (`kUnknownPub`). |
@@ -364,6 +365,50 @@ intermediate "completed but SV process not yet signalled" state. The separate
 facade entry `pub_wait` (used internally by the `SHUTTLE_TRIG_PUB` trigger, not
 exposed as a DPI import) answers through `done_ev` / `wait_pub_timed` inside a
 weave task context instead.
+
+### An SV-side trigger condition
+
+`SHUTTLE_TRIG_SV` is the one kind whose condition is code the user writes in SV: `after_custom(t)`
+puts `t`'s registry id in `trig_arg`, and `build_trigger` turns it into a lambda that calls
+`wait_sv_trigger(id)` — a `SvScopeGuard` plus the export `shuttle_sv_trigger_wait`, nothing else.
+So the trigger object, the release latch and `fire()` all stay in SV; only an integer crosses.
+
+The wait runs in the frame's **own delivery process**, not in the publisher's: weave starts one
+SV process per weave task (`weave_sv_spawn`, a `fork`/`join_none` into `weave_task_main`), and
+every suspension of a task happens inside that process through `weave_sv_wait`. A C++→SV export
+task call therefore parks exactly this delivery unit with its C++ stack frozen, while the other
+targets of the same publication, the publishing process and the scheduler keep running. Entering
+the wait lazily this way is what makes a design condition cheap: no watcher, no registration, no
+per-edge DPI — one crossing per frame that actually waits.
+
+`wait_release()` runs the condition (`virtual task wait_ready()`, the override point: `@(posedge
+vif.clk)`, `@(vif.valid)`, a handshake loop) beside the release latch and drops whichever branch is
+still waiting when the other finishes. The branches are disabled **by name**, not with `disable
+fork`: a fork in an SV process can own unrelated leftovers — weave forks its timer service from the
+first process that arms a deadline — and `disable fork` would take those down too.
+
+Consequences that hold for every SV-side condition:
+
+- **Lazy, not pre-armed.** Nothing observes the design until a frame waits, so a condition that is
+already true is not missed the way an edge fire is (the `after_edge` latch-free semantics do not
+apply here): the first evaluation happens when the frame gets there.
+- **Sharing is the object's.** The condition belongs to the trigger object, so two frames publishing
+with one trigger each enter their own `wait_ready()`, and one `fire()` releases both. This is not
+"one wait, many waiters" — every delivery unit waits for itself.
+- **`fire()` is not `revoke()`.** `fire()` means *the condition holds*: released frames are delivered
+normally and later frames created with the same object pass without waiting (sticky). Revocation is
+the other verb: it settles a target without delivering, and it does not fire the trigger, so
+sibling frames stay pending.
+- **Cancellation boundary.** A native `@(...)` inside `wait_ready()` is a wait weave cannot see:
+`Task::cancel` cannot unwind it. A revoked frame still settles `revoked` immediately and is still
+never delivered (`dispatch` re-checks the target's terminal state when `wait_trigger` returns), but
+that unit's SV process stays parked until the condition holds or `fire()` lands. This is the same
+edge the SV callback already has with a bare `#delay`, and it is why built-in kinds keep their
+weave-visible waits (`delay` → `weave::sleep`, `pub` → `pub_wait`, `edge` → `Edge::wait()`)
+instead of moving onto this path.
+- **Ids are monotonic and never reused.** A released id can never address a newer trigger: `from_id`
+returns null and the frame fails with a `<trigger>` failure instead of waiting on the wrong
+condition.
 
 ### VCS 2018.09 constraints
 

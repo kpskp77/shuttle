@@ -476,6 +476,47 @@ watcher 自己启动：生成的构造函数先给 `vif` 赋值，最后调 `sta
 `virtual task watch(); forever begin @(posedge vif.clk); fire(); end endtask`。
 基类不点任何具体接口的名字，所以包里给不出的只有那条边沿表达式本身。
 
+### 写在 SV 里的触发条件
+
+框架没有建模的条件——一次握手、一台状态机、几个信号的组合——就是一个 `shuttle_trigger` 子类：
+重载 `wait_ready()`，写出设计需要的那种等待，再用 `after_custom(t)` 发布。
+
+```systemverilog
+class UartReadyTrigger extends shuttle_trigger;
+  virtual uart_if vif;
+  function new(virtual uart_if v);
+    vif = v;
+  endfunction
+  virtual task wait_ready();               // 按需求值，跑在该帧自己的投递进程里
+    @(posedge vif.clk iff vif.ready);
+  endtask
+endclass
+
+UartReadyTrigger     t = new(vif);
+shuttle_trigger      g = shuttle_trigger::after_custom(t);
+shuttle_publication  h = pub.publish_serial(tx, g);  // 此刻快照，条件成立后投递
+if (abort) t.fire();                                // 手动提前放行：立刻投递
+t.fired();  t.kind == SHUTTLE_TRIG_SV;
+```
+
+没有帧在等待时什么都不跑，所以一条设计上的条件只付每帧一次 DPI 过界费，中间不付任何东西——
+不会预先武装一个 watcher。共享属于对象：用同一个触发器发布的多帧各自进入自己的 `wait_ready()`，
+一次 `fire()` 全部放行（粘滞，所以之后新建的帧也不再等待）。`shuttle_trigger::manual()` 是基
+本形式——唯一的条件就是 `fire()`：
+
+```systemverilog
+shuttle_trigger gate = shuttle_trigger::manual();
+shuttle_publication h1 = pub.publish_serial(a, gate);
+shuttle_publication h2 = pub.publish_serial(b, gate);   // 两帧都延后，共用一个条件
+gate.fire();                                            // 两帧都投递
+```
+
+`fire()` 的含义是*条件成立*，所以被放行的帧正常投递、之后新建的帧直接跳过等待；`h.revoke()`
+是另一个动词——它让目标结算但不投递，且不碰共享同一触发器的其他帧。用裸 `@` 重载出来的等待
+weave 看不见：被撤销的帧仍然立刻结算、仍然永不投递，但那个回调进程会一直停到条件成立或
+`fire()` 为止（与回调里裸 `#delay` 已有的边界相同）。长时间跑完后用 `drop()` 丢掉对象的
+注册表条目；之后再拿它发布会失败，而不是去等。
+
 ### 撤销一帧
 
 撤销经由框架自己掌握的等待点打进 SV 回调：对一个还在途的发布调 `wait_done()` 会立刻返回

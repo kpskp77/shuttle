@@ -15,10 +15,13 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 // An external edge is the one case that needs a name instead of a number: `trig_name` carries it
 // (empty for every other kind). The name is the whole binding — C++ asks weave's own edge table
 // for it, so no id ever crosses the DPI boundary.
+// SHUTTLE_TRIG_SV goes the other way: the condition lives in SV (a subclass's wait_ready() or the
+// manual fire()), so the object stays there and only its registry id travels in `trig_arg`.
 localparam int SHUTTLE_TRIG_NONE  = 0;  // start immediately
 localparam int SHUTTLE_TRIG_DELAY = 1;  // trig_arg = simulation delay (femtoseconds)
 localparam int SHUTTLE_TRIG_PUB   = 2;  // trig_arg = the pub_id of another Publication
 localparam int SHUTTLE_TRIG_EDGE  = 3;  // trig_name = name of a weave_edge, trig_arg = fires to wait (0 = 1)
+localparam int SHUTTLE_TRIG_SV    = 4;  // trig_arg = id of an SV-side trigger (shuttle_trigger::after_custom)
 // status output of shuttle_c_wait_pub
 localparam int SHUTTLE_WAIT_OK      = 0;  // all completed (not necessarily failure-free)
 localparam int SHUTTLE_WAIT_TIMEOUT = 1;

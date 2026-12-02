@@ -67,10 +67,14 @@ import "DPI-C" context function void shuttle_c_frame_payload(output byte payload
 
 // ── DPI: exports (provided by this package, called back by the C++ broker) ──
 // Same precedent as weave: exports live inside the package (verified on
-// VCS); if a target simulator rejects in-package exports, move these two
+// VCS); if a target simulator rejects in-package exports, move these
 // entries into a module — the protocol is unchanged.
 export "DPI-C" task shuttle_sv_dispatch;
 export "DPI-C" function shuttle_sv_dispatch_nb;
 export "DPI-C" function shuttle_sv_revoke;
+// The SV-side end of a SHUTTLE_TRIG_SV trigger: C++ enters this inside the frame's own delivery
+// task and blocks until the trigger's condition holds or fire() releases it. Status 1 = the trigger
+// id is gone (released after the frame was created).
+export "DPI-C" task shuttle_sv_trigger_wait;
 
 `endif  // SHUTTLE_DPI_SVH

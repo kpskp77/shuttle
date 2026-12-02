@@ -133,6 +133,7 @@ Export——由 `shuttle_pkg.sv` 提供，C++ broker 回调（原型在 bridge.c
 | `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint time_fs, int unsigned corr_id)` | 投递的 blocking 入口：跑在后台仿真进程里，可消耗仿真时间。经帧拉取协议取载荷，再经 `shuttle_registry` 分发到订阅者的 `shuttle_sink::invoke`。 |
 | `shuttle_sv_dispatch_nb` | function | 同参数 | nonblocking 入口：跑在发布者进程上下文，必须零延迟，落到 `shuttle_sink_nb::invoke_nb`。 |
 | `shuttle_sv_revoke` | function | 同参数 | 被撤销投递的清理钩子：由撤销方进程（永远不是被取消方）的 C++ 调用，落到 `shuttle_cleanup_sink::cleanup`，携带的正是回调收到的那一帧。是 function 不是 task：钩子不许消耗时间。 |
+| `shuttle_sv_trigger_wait` | task | `(int trig_id, output int status)` | 等一个 SV 侧触发条件（`SHUTTLE_TRIG_SV`）：C++ 从该帧的投递 task 调用，export 在 SV 注册表里查 id 并在该进程里跑 `shuttle_trigger::wait_release()`。`status` = 1 表示帧创建之后这个 id 被释放了（该帧记一次 `<trigger>` 失败），所以这个入口是带输出参数的 task，而不是异常通道。 |
 
 meta 字段作为独立 DPI 实参过界、不打包成字节，所以 C++ 日志与 SV `$display` 可以直接
 按 `(topic_name, topic_seq)` 对齐。
@@ -146,7 +147,7 @@ meta 字段作为独立 DPI 实参过界、不打包成字节，所以 C++ 日�
 | --- | --- |
 | 订阅入口（`shuttle_c_subscribe` 的 `caps`） | `SHUTTLE_CAP_BLOCKING = 1`、`SHUTTLE_CAP_NONBLOCKING = 2`——一次注册恰好是其一；其余值拒绝。 |
 | `publish_now` 策略（`now_policy`） | `SHUTTLE_NOW_REJECT = 0`、`SHUTTLE_NOW_SKIP = 1`、`SHUTTLE_NOW_DEFER = 2`（默认：其余值回落到 defer）。 |
-| 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_PUB = 2`（`trig_arg` = 另一个 `pub_id`）、`SHUTTLE_TRIG_EDGE = 3`（`trig_name` = `weave_edge` 名，其余种类为空串；`trig_arg` = 等待几次触发，0 表示一次）。 |
+| 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_PUB = 2`（`trig_arg` = 另一个 `pub_id`）、`SHUTTLE_TRIG_EDGE = 3`（`trig_name` = `weave_edge` 名，其余种类为空串；`trig_arg` = 等待几次触发，0 表示一次）、`SHUTTLE_TRIG_SV = 4`（`trig_arg` = `shuttle_trigger::after_custom` 分配的 SV 侧触发 id，`trig_name` 为空——条件本身就是 SV 里的对象，等待也在 SV 里跑，见《SV 侧触发条件》）。 |
 | 等待状态（`shuttle_c_wait_pub` 的 `status`） | `SHUTTLE_WAIT_OK = 0`、`SHUTTLE_WAIT_TIMEOUT = 1`、`SHUTTLE_WAIT_FAILED = 2`（订阅者失败或内部错误）、`SHUTTLE_WAIT_CANCELLED = 3`（该帧被撤销、等待被取消，不是失败）。 |
 | 邮箱溢出 | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`、`SHUTTLE_OVERFLOW_DROP_NEWEST = 1`（SV 侧没有 `block`/`reject`）。 |
 | 发布生命期（`pub_state`） | 0 = running、1 = done、2 = done with failures；−1 = 未知 `pub_id`（`kUnknownPub`）。 |
@@ -282,6 +283,41 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
 的等待方永远看不到"已完成但 SV 进程尚未收到信号"的中间态。门面里另一条
 `pub_wait`（内部供 `SHUTTLE_TRIG_PUB` 触发器使用，不作为 DPI import 暴露）改为在
 weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
+
+### SV 侧触发条件
+
+`SHUTTLE_TRIG_SV` 是唯一一种“条件由用户在 SV 里写”的种类：`after_custom(t)` 把 `t` 的注册表
+id 写进 `trig_arg`，`build_trigger` 把它变成调用 `wait_sv_trigger(id)` 的 lambda——一个
+`SvScopeGuard` 加 export `shuttle_sv_trigger_wait`，仅此而已。触发对象、释放闩锁、`fire()`
+全都在 SV 里，过界的只有一个整数。
+
+等待跑在该帧**自己的投递进程**里，不在发布者进程：weave 为每个 weave task 起一个 SV 进程
+（`weave_sv_spawn`，`fork`/`join_none` 进 `weave_task_main`），task 的每次挂起都在该进程里经
+`weave_sv_wait` 完成。所以一次 C++→SV 的 export task 调用只停放这个投递单元（C++ 栈随之
+冻结），同一帧的其他目标、发布进程和调度器照常运行。按需进入等待正是设计条件的代价来源：
+没有 watcher、没有注册、没有逐沿 DPI，一帧只付一次过界费。
+
+`wait_release()` 让条件（`virtual task wait_ready()`，重载点：`@(posedge vif.clk)`、
+`@(vif.valid)`、握手循环）与释放闩锁并行跑，谁先结束就停掉仍在等待的另一支。停支是**按名字**
+`disable`，不是 `disable fork`：SV 进程里的 fork 可能挂着无关的遗留分支——weave 的定时服务就是
+从第一个挂 deadline 的进程里 fork 出来的——`disable fork` 会把它一并杀掉。
+
+每条 SV 侧条件都成立的性质：
+
+- **按需求值，不预先武装。** 没有帧在等待时不去看设计，所以“条件已成立”不会被漏掉（`after_edge`
+那种边沿不闩锁的语义不适用于这里）：第一次求值就发生在帧到达时。
+- **共享属于对象。** 条件属于触发对象，两帧用同一个对象发布就各自进入自己的 `wait_ready()`，
+一次 `fire()` 把两帧都放行。这不是“一次等待、多个等待者”——每个投递单元为自己等待。
+- **`fire()` 不是 `revoke()`。** `fire()` 的含义是*条件成立*：被放行的帧正常投递，之后用同一对象
+创建的帧不再等待（粘滞）。撤销是另一个动词：它让目标结算但不投递，也不 fire 触发器，兄弟帧
+继续挂着。
+- **取消边界。** `wait_ready()` 里的原生 `@(...)` 是 weave 看不见的等待，`Task::cancel` 展不开它。
+被撤销的帧仍然立刻结算 `revoked`、仍然永不投递（`wait_trigger` 返回后 `dispatch` 会复查目标的
+终态），但该单元的 SV 进程会一直停到条件成立或 `fire()`。这与 SV 回调里裸 `#delay` 的边界是同
+一条，也是内置种类保留 weave 可见等待（`delay` → `weave::sleep`、`pub` → `pub_wait`、`edge` →
+`Edge::wait()`）而不迁到这条路径上的原因。
+- **id 单调且永不复用。** 被释放的 id 永远指不到更新的触发器：`from_id` 返回 null，该帧记一次
+`<trigger>` 失败，而不是去等一个错误的条件。
 
 ### VCS 2018.09 约束
 

@@ -111,6 +111,16 @@ shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* tr
         for (int i = 0; i < fires; ++i) edge->wait();
       });
     }
+    case TrigKind::sv: {  // wait for a condition that lives on the SV side (SHUTTLE_TRIG_SV). The
+      // trigger object and its state stay in SV: only the registry id crosses, and the wait itself
+      // runs in this frame's delivery process through the exported `shuttle_sv_trigger_wait` — so a
+      // condition on the design costs nothing until a frame actually waits for it. The SV side
+      // reports a released id as status 1, which surfaces here as a `<trigger>` failure on the
+      // frame.
+      const int trig_id = static_cast<int>(trig_arg);
+      return detail::TriggerAccess::from_fn(
+          [trig_id]() { detail::backend::wait_sv_trigger(trig_id); });
+    }
     default:
       throw std::invalid_argument("shuttle: unknown trig_kind " + std::to_string(trig_kind));
   }

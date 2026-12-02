@@ -10,6 +10,7 @@
 #include <svdpi.h>
 
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,9 @@ void shuttle_sv_dispatch_nb(int sv_sid, const char* topic_name, const char* type
                             long long topic_seq, long long time_fs, unsigned int corr_id);
 void shuttle_sv_revoke(int sv_sid, const char* topic_name, const char* type_tag,
                        long long topic_seq, long long time_fs, unsigned int corr_id);
+// Blocks the calling SV process (the frame's delivery task) until an SV-side trigger condition
+// holds or is fired; status 1 = the trigger id was released, i.e. the SV trigger object is gone.
+void shuttle_sv_trigger_wait(int trig_id, int* status);
 }
 
 namespace shuttle::detail {
@@ -85,6 +89,17 @@ void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
   const std::string tag{type_tag};
   shuttle_sv_revoke(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
                     static_cast<long long>(time_fs), corr_id);
+}
+
+void wait_sv_trigger(int trig_id) {
+  // Blocks this SV process with the C++ stack frozen inside the export — weave's own suspension
+  // model, so the other delivery tasks of the same publication keep running.
+  SvScopeGuard scope;
+  int status = 0;
+  shuttle_sv_trigger_wait(trig_id, &status);
+  if (status != 0)
+    throw std::invalid_argument("shuttle: unknown SV trigger id " + std::to_string(trig_id) +
+                                " (released after the frame was created)");
 }
 
 void note_retired_delivery() {

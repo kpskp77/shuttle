@@ -100,6 +100,13 @@ private:
 int frame_len();
 const std::byte* frame_data();
 
+// Wait for an SV-side trigger condition (SHUTTLE_TRIG_SV) to hold: enters the package export
+// `shuttle_sv_trigger_wait`, which runs the trigger object's wait_ready() in this delivery process
+// and returns when the condition holds or the trigger is fired. Called from the trigger lambda in
+// the frame's delivery task, so the suspension is this task's own (every other task keeps running).
+// A released id is an error on the frame (`<trigger>`), not a silent pass.
+void wait_sv_trigger(int trig_id);
+
 }  // namespace backend
 
 // ── Protocol codes ───────────────────────────────────────────────────────
@@ -111,7 +118,10 @@ const std::byte* frame_data();
 // protocol table pins their numeric values.
 
 // Trigger kinds (SHUTTLE_TRIG_*): how a background frame waits for its release.
-enum class TrigKind : int { none = 0, delay = 1, completion = 2, edge = 3 };
+// `sv` is the one kind whose condition lives in SV: the wait is entered in the frame's own delivery
+// process through the exported `shuttle_sv_trigger_wait`, and `trig_arg` carries the SV-side
+// registry id instead of a delay/count/name.
+enum class TrigKind : int { none = 0, delay = 1, completion = 2, edge = 3, sv = 4 };
 
 // State of a publication (pub_state); "no such id" is kUnknownPub, not a state.
 enum class PubLifecycle : int { running = 0, done = 1, done_with_failures = 2 };

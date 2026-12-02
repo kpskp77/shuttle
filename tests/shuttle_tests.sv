@@ -85,6 +85,9 @@ module shuttle_tests;
     m_trigger.case_edge_watch();
     m_trigger.case_edge_watch_polarity();
     m_trigger.case_after_pub();
+    m_trigger.case_custom_trigger();
+    m_trigger.case_custom_trigger_shared();
+    m_trigger.case_custom_trigger_condition();
     m_mailbox.case_mailbox();
     m_ref.run_cases();
     // SV-side request/response stays in this process: both ends are SV, so it needs no barrier.

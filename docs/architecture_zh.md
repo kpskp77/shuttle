@@ -509,6 +509,37 @@ SV 侧这个边沿的**产生者**做成类，理由只有一条：`@(posedge vi
 作用域写出这个类；`shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 写出单沿的
 形式，于是极性落在宏名上，而不是一个 `@` 收不了的参数）。
 
+### SV 侧条件按需求值，不预先武装
+
+有些条件在 C++ 侧没有对偶物：一次握手、一台状态机、`posedge` 还带一个门控信号。常见的几种编码
+方式都因同一个理由不成立。watcher（`shuttle_edge_watch`）从一开始就跑，无论有没有人在等，每个
+边沿都付一次 DPI 过界费；等 `n` 个边沿就是 `n` 次过界，还要让多帧争同一条边沿。传一个通用的
+CV 函数指针，则会把这份代价摊到每一次 `after_edge` 发布上。而让 C++ 触发 lambda 阻塞在导出的
+SV task 里——正是内置种类刻意避开的形式——只有把“等待”改成按需进入才有意义。
+
+所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：
+`build_trigger` 生成调用 `shuttle_sv_trigger_wait(id)` 的 lambda，export 在那个进程里跑
+`shuttle_trigger::wait_release()`。这么做成立，是因为 weave 本来就给每个 weave task 一个自己的
+SV 进程（`weave_sv_spawn` fork 进 `weave_task_main`；每次挂起都走 `weave_sv_wait`），所以一次
+C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代价是每个在等的帧一次过界，没人在等时
+不付任何东西。
+
+组合方式是把用户的 `wait_ready()` 与释放闩锁 `fork` 在一起，输的那支按块名 `disable`，而不是
+`disable fork`：SV 进程里的 fork 同时持有 weave 从它 fork 出去的东西（定时服务就从第一个挂
+`deadline` 的进程里起），`disable fork` 会把调度器自己的帮手一并杀掉。
+
+`fire()` 与 `Publication::revoke()` 严格分开。`fire()` 的含义是*条件成立*：帧正常投递，之后用
+同一对象发布的帧直接跳过等待（粘滞），与撤销无关。撤销的含义是*不投递、直接结算*：它立刻结算
+目标，并且不动共享该触发器的兄弟帧。一个动词兼不了两件事——合并要么把被撤销的帧投出去，要么
+默默取消被取消帧的每个兄弟。
+
+换来的是：没有预先起好的进程；不会漏掉一个“已经发生”的边沿（条件在帧到达时才求值，所以这里
+的模型不是不闩锁的边沿）；句柄可共享；每帧各自等一次。付出的是：重载里的原生 `@` 是 weave 看
+不见的等待，撤销仍然立刻结算目标、该帧仍然永不投递（等待返回后 `dispatch` 会复查终态），但那个
+投递单元的 SV 进程会一直停到条件成立或 `fire()` 为止。这正是 SV 面裸 `#delay` 已经有的撤销边界，
+也是内置种类保留 weave 可见等待（`weave::sleep`、`pub_wait`、`Edge::wait()`）而不迁到这条路径上
+的原因。
+
 ### 继承逐层委托，不在叶子上摊平
 
 `SHUTTLE_REFLECT_DERIVED(Derived, Base, 自有字段...)` 注册 `Derived` 时，把基类子对象整个交给

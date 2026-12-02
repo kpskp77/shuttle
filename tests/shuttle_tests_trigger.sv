@@ -18,6 +18,20 @@ module shuttle_tests_trigger;
   // Driven by case_edge_watch: the signal the watcher sees through its virtual interface.
   shuttle_tests_edge_if edge_if();
 
+  // ── SHUTTLE_TRIG_SV, user side: a condition that lives in the testbench ───────────────────────
+  // wait_ready() is the override point. The base class waits for fire(); this one waits for a clock
+  // edge and knows nothing about fire() — publish with after_custom(c) delivers on the next posedge,
+  // and fire() still ends a wait the edge has not ended yet.
+  class TestClkTrigger extends shuttle_trigger;
+    virtual shuttle_tests_edge_if vif;
+    function new(virtual shuttle_tests_edge_if v);
+      vif = v;
+    endfunction
+    virtual task wait_ready();
+      @(posedge vif.clk);
+    endtask
+  endclass
+
   // ── Deferred trigger: no delivery before the condition holds, and the Publication stays incomplete ───────────────
   task automatic case_trigger();
     automatic Rec                 rec = new();
@@ -259,6 +273,125 @@ module shuttle_tests_trigger;
     edge_if.clk = 1;  // posedge 2 of 2 → fire
     h.wait_done();
     check(rec.blk_count == 4 && rec.last.addr == 32'hE4, "edge_pol.count_fires");
+    sub.unsubscribe();
+  endtask
+
+  // ── SHUTTLE_TRIG_SV: the condition lives in SV and runs only when a frame waits ─────────────
+  // manual() is the base condition: nothing but fire() releases the wait, and nothing runs until a
+  // frame is actually waiting (no background process, unlike a watcher). The wait is entered in the
+  // frame's own delivery process, so the publish returns at once and the payload still travels the
+  // serial chain only once the condition holds.
+  task automatic case_custom_trigger();
+    automatic Rec                      rec = new();
+    automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svtrig", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.svtrig");
+    automatic XMsg                     m   = new();
+    automatic shuttle_trigger          t   = shuttle_trigger::manual();
+    automatic shuttle_publication      h;
+
+    check(t.kind == SHUTTLE_TRIG_SV, "sv_trigger.kind");
+    check(!t.fired(), "sv_trigger.not_fired_initially");
+    m.addr = 32'h51;
+    h      = pub.publish_serial(m, shuttle_trigger::after_custom(t));
+    #(10ns);
+    check(rec.blk_count == 0, "sv_trigger.not_before_fire");
+    check(!h.done(), "sv_trigger.pending_before_fire");
+    check(h.subscriber_count() == 1 && h.finished() == 0, "sv_trigger.snapshot_taken_at_publish");
+    t.fire();
+    h.wait_done();
+    check(rec.blk_count == 1 && rec.last.addr == 32'h51, "sv_trigger.delivered_on_fire");
+    check(t.fired(), "sv_trigger.fired_flag");
+    check(h.first_error() == "", "sv_trigger.no_failure");
+
+    // Idempotent, and sticky for frames created afterwards: they never wait.
+    t.fire();
+    m.addr = 32'h52;
+    h      = pub.publish_serial(m, shuttle_trigger::after_custom(t));
+    h.wait_done();
+    check(rec.blk_count == 2 && rec.last.addr == 32'h52, "sv_trigger.sticky_for_later_frames");
+
+    // A released id is data, not a hang: the frame is settled with a `<trigger>` failure and the
+    // callback never runs. No suspension since the publish, so the delivery task cannot have looked
+    // the id up yet. (Polled, not wait_done(): the handle's wait logs a failure at error level.)
+    begin : drop_id
+      automatic shuttle_trigger          dead = shuttle_trigger::manual();
+      automatic shuttle_publication      hd;
+      m.addr = 32'h53;
+      hd     = pub.publish_serial(m, shuttle_trigger::after_custom(dead));
+      dead.drop();
+      for (int i = 0; i < 1000 && !hd.done(); i++) #(1ns);
+      check(hd.done() && hd.finished() == 1, "sv_trigger.dropped_id_settles_the_frame");
+      check(hd.first_error() != "", "sv_trigger.dropped_id_is_a_failure");
+      check(rec.blk_count == 2, "sv_trigger.dropped_id_not_delivered");
+    end
+    sub.unsubscribe();
+  endtask
+
+  // One trigger, two frames: the condition belongs to the object, not to the frame — one fire
+  // releases both. Revocation is a different state: it settles one frame without releasing the
+  // other, and the shared trigger is left waiting.
+  task automatic case_custom_trigger_shared();
+    automatic Rec                      rec = new();
+    automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svshare", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.svshare");
+    automatic XMsg                     a   = new();
+    automatic XMsg                     b   = new();
+    automatic shuttle_trigger          t   = shuttle_trigger::manual();
+    automatic shuttle_publication      h1, h2;
+    a.addr = 1;
+    b.addr = 2;
+    h1     = pub.publish_serial(a, shuttle_trigger::after_custom(t));
+    h2     = pub.publish_serial(b, shuttle_trigger::after_custom(t));
+    #(10ns);
+    check(rec.blk_count == 0 && !h1.done() && !h2.done(), "sv_share.both_waiting");
+
+    check(h2.revoke(), "sv_share.revoke_accepted");
+    check(h2.done(), "sv_share.revoked_is_done");
+    check(!h1.done(), "sv_share.revoke_does_not_fire");
+    #(10ns);
+    check(rec.blk_count == 0, "sv_share.revoked_not_delivered");
+    check(h2.revoked() == 1 && h2.first_error() == "", "sv_share.revoked_is_not_a_failure");
+
+    t.fire();
+    h1.wait_done();
+    check(rec.blk_count == 1 && rec.last.addr == 1, "sv_share.survivor_delivered");
+    check(h1.finished() == 1, "sv_share.survivor_finished");
+    sub.unsubscribe();
+  endtask
+
+  // A design condition, evaluated on demand: publish with after_custom(c) and the frame delivers on
+  // the next posedge — no watcher is armed, and nothing runs before the frame waits. fire() ends a
+  // wait the edge has not ended (an early release), and the abandoned native @ leaves no waiter.
+  task automatic case_custom_trigger_condition();
+    automatic TestClkTrigger           c   = new(edge_if);
+    automatic Rec                      rec = new();
+    automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svcond", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.svcond");
+    automatic XMsg                     m   = new();
+    automatic shuttle_publication      h;
+    edge_if.clk = 0;
+    #(1ns);
+    m.addr = 32'h61;
+    h      = pub.publish_serial(m, shuttle_trigger::after_custom(c));
+    #(10ns);
+    check(rec.blk_count == 0, "sv_cond.not_before_posedge");
+    edge_if.clk = 1;  // posedge → the overridden wait_ready() returns
+    h.wait_done();
+    check(rec.blk_count == 1 && rec.last.addr == 32'h61, "sv_cond.delivered_on_posedge");
+    check(!c.fired(), "sv_cond.condition_is_not_a_fire");  // released by the design, not by fire
+
+    edge_if.clk = 0;
+    #(1ns);
+    m.addr = 32'h62;
+    h      = pub.publish_serial(m, shuttle_trigger::after_custom(c));
+    #(10ns);
+    check(!h.done() && rec.blk_count == 1, "sv_cond.waiting_on_design_again");
+    c.fire();  // early release of a condition the design has not reached
+    h.wait_done();
+    check(rec.blk_count == 2 && rec.last.addr == 32'h62, "sv_cond.fired_early");
+    edge_if.clk = 1;  // the abandoned @ would have returned here: it must not deliver again
+    #(10ns);
+    check(rec.blk_count == 2, "sv_cond.fired_wait_was_abandoned");
     sub.unsubscribe();
   endtask
 
