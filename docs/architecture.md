@@ -596,33 +596,35 @@ above sound). Edge semantics are edge, not latch: a `fire()` before the wait reg
 
 The SV-side *producer* of that edge is a class, for one reason: `@(posedge vif.clk)` is procedural
 code and `always` exists only in module/interface scope, so a package or an agent cannot own one.
-`shuttle_edge_watch` owns everything a class *can* own — the `weave_edge` handle, `start()`
-(fork + `join_none`, idempotent, called by the generated constructor so `new` returns a running
-watcher), `fire()`, and a lifetime that outlives the process that started it — and leaves the edge
-expression in a `pure virtual task watch()`. The watcher fires on *every* edge and carries no
-count: how many fires a frame waits for is a property of the frame, so it is `after_watch(w, n)`,
-and the count is kept in SV — the trigger counts the watcher's own event in `wait_edges(n)`. That
-makes `after_watch` an SV-side condition (next chapter) rather than the C++ edge path: nothing is
-armed while no frame waits, nothing crosses the boundary, and `fire()` can abandon the wait. The
-price is that path's revocation boundary — the frame is settled at once and never delivered, but
-the parked wait ends only when the edge arrives. `after_edge(weave_edge)` is the C++ side of the
-same watcher (`w.handle()`), and it keeps `Edge::wait()`, so a revocation cancels it mid-count. A
-package-level function cannot replace it: SV has no structural polymorphism over interface
-members, so `vif.<signal>` must be written statically somewhere, and the only scope that knows both
-the interface type and the signal is the user's own class (or the `shuttle_edge_watch_class` macro,
-which writes that class at package or file scope; `shuttle_posedge_watch_class` /
-`shuttle_negedge_watch_class` write the single-edge forms, so polarity is the macro name and never
-a parameter the `@` cannot take).
+The class that carries the expression is therefore a `shuttle_trigger` subclass —
+`shuttle_edge_watch`, whose only addition is "the wait is an interface expression", left in a `pure
+virtual task wait_ready()`. It is not a producer at all: there is no checker process and no
+`start()`, because the wait is entered on demand by the frame that needs it, inside that frame's
+delivery process (`after_custom`, next chapter). Polarity is the macro name (`shuttle_edge_watch_class`
+/ `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, which write that class at package or
+file scope); a count is a `repeat (n) @(...)` in the override, so it belongs to the object rather
+than the frame — two counts are two objects and cost nothing while nobody waits. A package-level
+function cannot replace it: SV has no structural polymorphism over interface members, so
+`vif.<signal>` must be written statically somewhere, and the only scope that knows both the
+interface type and the signal is the user's own class (or the macro that writes it).
+
+The consequence is that path's revocation boundary: the frame is settled at once and never
+delivered, but the parked wait ends only when the edge arrives (a native `@` is invisible to
+weave). `after_edge(weave_edge)` is the C++ side of the same signal and keeps `Edge::wait()`, so a
+revocation cancels it where it stands — that is the reason the built-in edge kind stays on the C++
+path, and the reason the two forms are not one.
 
 ### An SV-side condition is waited on demand, never pre-armed
 
 Some conditions have no C++ twin: a handshake, a state machine, a `posedge` gated on a signal. The
-obvious encodings all fail for a stated reason. A watcher (`shuttle_edge_watch`) is armed for the
-whole run and costs one DPI crossing per edge whether anyone is waiting or not, and counting `n`
-edges means `n` crossings plus a shared edge that several frames contend for. Passing a generic CV
+obvious encodings all fail for a stated reason. An `always`-driven producer would be armed for the
+whole run and cost one DPI crossing per edge whether anyone is waiting or not, and counting `n`
+edges would mean `n` crossings plus a shared edge several frames contend for. Passing a generic CV
 function pointer would carry the same cost onto every `after_edge` publish. Letting the C++
 trigger lambda block in an exported SV task — the shape every built-in kind deliberately avoids —
-only matters if the *wait* can be entered lazily.
+only matters if the *wait* can be entered lazily. An interface signal's edge is the common case of
+this, and `shuttle_edge_watch` is its built-in form (previous chapter): one subclass, one static
+`vif.<signal>` expression, no producer.
 
 So the condition is an object in SV (`SHUTTLE_TRIG_SV`), and its wait is entered **on demand, in
 the frame's own delivery process**: `build_trigger` builds a lambda that calls

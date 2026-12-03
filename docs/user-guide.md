@@ -511,54 +511,55 @@ shuttle_trigger::after_delay(fs);        // simulation delay
 shuttle_trigger::after_pub(h);           // another publication completes
 weave_edge clk_edge = new("clk");        // weave edge, by name (VCS 2018.09: no inline new())
 shuttle_trigger::after_edge(clk_edge);
-shuttle_trigger::after_watch(w);         // the class form: any shuttle_edge_watch
 ```
 
 An interface signal's edge is written where the signal lives, and a class or a package has no
-`always`. `shuttle_edge_watch` carries the rest of the recipe: the subclass writes the edge
-expression once, `start()` runs it, `after_watch` turns the watcher into a trigger.
+`always`. So the edge expression is class code — and the class carrying it *is* a trigger:
 
 ```systemverilog
-`shuttle_edge_watch_class(uart_clk_watch, uart_if, clk, "uart.clk")        // both edges
-`shuttle_posedge_watch_class(uart_pos_watch, uart_if, clk, "uart.clk_pos")  // package or file scope
-`shuttle_negedge_watch_class(uart_neg_watch, uart_if, clk, "uart.clk_neg")
-uart_pos_watch w  = new(vif);                      // vif: the `virtual uart_if` the class holds
-uart_pos_watch w2 = new(vif2, "uart1.clk_pos");    // second instance: its own edge name
-pub.publish_serial(tx, shuttle_trigger::after_watch(w));     // one posedge
-pub.publish_serial(tx, shuttle_trigger::after_watch(w, 3));  // three of them
+`shuttle_edge_watch_class(uart_clk_trigger, uart_if, clk)              // both edges
+`shuttle_posedge_watch_class(uart_pos_trigger, uart_if, clk)          // package or file scope
+`shuttle_negedge_watch_class(uart_neg_trigger, uart_if, clk)
+
+uart_pos_trigger w  = new(vif);     // vif: the `virtual uart_if` the class holds
+uart_pos_trigger w2 = new(vif2);    // second interface instance: its own object
+pub.publish_serial(tx, w);          // hand it over as it is — w is the trigger
 ```
 
-Polarity is the macro name, not a runtime parameter. The count is the frame's, not the watcher's:
-the watcher fires on every edge, and `after_watch(w, n)` says how many fires this frame waits for
-(`n = 1` is the default, `n < 1` is clamped to 1). One watcher therefore serves frames that wait
-differently.
+Polarity is the macro name, not a runtime parameter, and nothing runs between frames: the edge is
+waited for on demand, inside the delivery process of the frame that needs it. No checker process,
+no per-edge DPI crossing, nothing armed while nobody waits. A count belongs to the wait, so it
+belongs to the override — and to the object:
 
-`after_watch` is an SV-side condition, not the C++ edge path: the frame waits on the watcher's own
-event, on demand, inside its delivery process — nothing is armed while no frame waits, and `fire()`
-releases a frame the edge has not released yet. `after_edge(w.handle())` is the C++ path for the
-same watcher and waits on the `weave_edge` through `Edge::wait()`. The difference shows on
-revocation: an `after_edge` frame is cancelled mid-count, whereas an `after_watch` frame is settled
-at once and never delivered but its parked wait ends only at the next edge (the boundary described
-under *Trigger conditions written in SV*).
+```systemverilog
+class UartTwoEdgeTrigger extends shuttle_edge_watch;
+  virtual uart_if vif;
+  function new(virtual uart_if v);
+    super.new();                    // registers the object as an SV-side condition
+    vif = v;
+  endfunction
+  virtual task wait_ready();
+    repeat (2) @(posedge vif.clk);  // two edges of this interface, waited in the frame
+  endtask
+endclass
+```
 
-The watcher starts itself: the generated constructor assigns `vif` and calls `start()` last, so
-`new` returns a running watcher and there is no separate start step — the same place the `always`
-block it replaces would have been. It cannot be started from the base constructor: a virtual call
-made there resolves against the base class, where `watch()` is still pure virtual and the
-subclass's `vif` is not assigned yet. `start()` stays public and idempotent for subclasses that
-start late.
+The macro and the hand-written class are the same shape: `shuttle_edge_watch` is a
+`shuttle_trigger` whose only addition is "the wait is an interface expression", which SV can only
+express in a subclass. There is no `start()` and no `watch()` loop to run — nothing to arm, nothing
+to keep running. `fire()` still releases a frame the edge has not released yet, sticky afterwards
+(*Trigger conditions written in SV* below).
 
-Without the macro the same class is four lines: `extends shuttle_edge_watch`, a
-`virtual uart_if vif` member, a constructor that does `super.new("uart.clk"); vif = v; start();`,
-and `virtual task watch(); forever begin @(posedge vif.clk); fire(); end endtask`.
-The class names nothing interface-specific, so the edge expression is the only part a package
-cannot provide.
+One difference from a plain `weave_edge`: a native `@` is a wait weave cannot see, so a revoked
+frame is settled at once and never delivered, but that unit's process stays parked until the edge
+or a `fire()` arrives. When the same signal is also published as a `weave_edge`, `after_edge(e)`
+keeps `Edge::wait()` and with it a wait that a revocation cancels where it stands.
 
 ### Trigger conditions written in SV
 
 A condition the framework does not model — a handshake, a state machine, several signals at once —
 is a `shuttle_trigger` subclass: override `wait_ready()`, write the wait the design needs, publish
-with `after_custom(t)`.
+with the object (`after_custom(t)` when the subclass does not register itself).
 
 ```systemverilog
 class UartReadyTrigger extends shuttle_trigger;
@@ -571,17 +572,19 @@ class UartReadyTrigger extends shuttle_trigger;
   endtask
 endclass
 
-UartReadyTrigger     t = new(vif);
-shuttle_trigger      g = shuttle_trigger::after_custom(t);
+UartReadyTrigger     t = new(vif);                   // a plain trigger: kind is still NONE
+shuttle_trigger      g = shuttle_trigger::after_custom(t);   // binds the id, returns t
 shuttle_publication  h = pub.publish_serial(tx, g);  // snapshot now, deliver after the condition
 if (abort) t.fire();                                // manual early release: deliver now
 t.fired();  t.kind == SHUTTLE_TRIG_SV;
 ```
 
 Nothing runs while no frame waits, so a condition on the design costs one DPI crossing per frame
-and nothing in between — no watcher is armed. Sharing is the object's: every frame published with
-the same trigger enters its own `wait_ready()`, and one `fire()` releases them all (sticky, so a
-frame created afterwards does not wait either). `shuttle_trigger::manual()` is the base case — the
+and nothing in between — no process is armed. A `shuttle_edge_watch` is this class with the
+interface plumbing already written (`super.new()` registers it, so it needs no `after_custom`);
+`manual()` registers itself too. Sharing is the object's: every frame published with the same
+trigger enters its own `wait_ready()`, and one `fire()` releases them all (sticky, so a frame
+created afterwards does not wait either). `shuttle_trigger::manual()` is the base case — the
 only condition is `fire()`:
 
 ```systemverilog

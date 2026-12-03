@@ -497,29 +497,31 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 了（要闩锁用 `after(weave::Event&)`）。VCS 2018.09 保留 `edge`，所以 SV 侧字段名是
 `edge_name`。
 
-SV 侧这个边沿的**产生者**做成类，理由只有一条：`@(posedge vif.clk)` 是过程代码，而 `always`
-只在 module/interface 作用域存在，包或 agent 都持有不了。`shuttle_edge_watch` 接管类能接管的
-全部——`weave_edge` 句柄、`start()`（fork + `join_none`，幂等，由生成的构造函数调用，所以
-`new` 返回的已是运行中的 watcher）、`fire()`，以及比启动它的进程活得更久的生命周期——只把
-边沿表达式留在一个 `pure virtual task watch()` 里。watcher 每个边沿都触发，自己不记数：一帧
-等几个边沿是帧的属性，所以写在 `after_watch(w, n)` 上，而记数留在 SV 里——由触发器在
-`wait_edges(n)` 里数 watcher 自己的事件。这就让 `after_watch` 归到 SV 侧条件（下一章），而不是
-C++ 的边沿路径：没有帧在等时什么都不武装，什么都不用过界，`fire()` 也能放弃这次等待。代价是
-那条路径的撤销边界：帧当刻结算、永不投递，但停住的等待要等边沿到来才结束。
-`after_edge(weave_edge)` 是同一个 watcher 的 C++ 侧（`w.handle()`），它保留 `Edge::wait()`，
-所以撤销能在记数中途取消它。包级函数替代不了
-它：SV 对接口成员没有结构化多态，`vif.<signal>` 总得在某个地方静态写出来，而同时知道接口类型
-和信号的那个作用域，只能是用户自己的类（或者是 `shuttle_edge_watch_class` 宏，它在包或文件
-作用域写出这个类；`shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 写出单沿的
-形式，于是极性落在宏名上，而不是一个 `@` 收不了的参数）。
+SV 侧这条边沿做成类，理由只有一条：`@(posedge vif.clk)` 是过程代码，而 `always` 只在
+module/interface 作用域存在，包或 agent 都持有不了。所以承载这条表达式的类就是一个
+`shuttle_trigger` 子类——`shuttle_edge_watch`，它只多出"等待是一个接口表达式"这一条，留在
+`pure virtual task wait_ready()` 里。它不是产生者：没有检查进程，也没有 `start()`，因为等待由
+需要它的那个帧按需进入、就进在那个帧自己的投递进程里（`after_custom`，下一章）。极性落在宏名上
+（`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`，
+它们把那个类写在包或文件作用域）；个数是重载里的 `repeat (n) @(...)`，因此属于对象而不是帧——
+两个个数就是两个对象，没人等时都不花钱。包级函数替代不了它：SV 对接口成员没有结构化多态，
+`vif.<signal>` 总得在某个地方静态写出来，而同时知道接口类型和信号的那个作用域，只能是用户自己
+的类（或写出这个类的宏）。
+
+代价是那条路径的撤销边界：帧当刻结算、永不投递，但停住的等待要等边沿到来才结束（原生 `@` 是
+weave 看不见的等待）。`after_edge(weave_edge)` 是同一条信号在 C++ 侧的写法，它保留
+`Edge::wait()`，所以撤销能就地取消它——这正是内置边沿种类留在 C++ 路径、两种形式不合并成一种
+的原因。
 
 ### SV 侧条件按需求值，不预先武装
 
 有些条件在 C++ 侧没有对偶物：一次握手、一台状态机、`posedge` 还带一个门控信号。常见的几种编码
-方式都因同一个理由不成立。watcher（`shuttle_edge_watch`）从一开始就跑，无论有没有人在等，每个
+方式都因同一个理由不成立。用 `always` 驱动的产生者会从一开始就跑，无论有没有人在等，每个
 边沿都付一次 DPI 过界费；等 `n` 个边沿就是 `n` 次过界，还要让多帧争同一条边沿。传一个通用的
 CV 函数指针，则会把这份代价摊到每一次 `after_edge` 发布上。而让 C++ 触发 lambda 阻塞在导出的
-SV task 里——正是内置种类刻意避开的形式——只有把“等待”改成按需进入才有意义。
+SV task 里——正是内置种类刻意避开的形式——只有把“等待”改成按需进入才有意义。接口信号的边沿
+是这类条件中最常见的一种，`shuttle_edge_watch` 就是它的内置形式（上一章）：一个子类、一条静态
+写出的 `vif.<signal>`，没有产生者。
 
 所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：
 `build_trigger` 生成调用 `shuttle_sv_trigger_wait(id)` 的 lambda，export 在那个进程里跑

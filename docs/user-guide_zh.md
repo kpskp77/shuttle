@@ -457,46 +457,52 @@ shuttle_trigger::after_delay(fs);        // 仿真延迟
 shuttle_trigger::after_pub(h);           // 另一个 Publication 完成
 weave_edge clk_edge = new("clk");        // weave 边沿，按名字（VCS 2018.09 不接受行内 new()）
 shuttle_trigger::after_edge(clk_edge);
-shuttle_trigger::after_watch(w);         // 类的形式：任意 shuttle_edge_watch
 ```
 
-接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。`shuttle_edge_watch` 接管其余
-部分：子类只写一次边沿表达式，`start()` 把它跑起来，`after_watch` 把这个 watcher 变成触发器。
+接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。所以那条边沿表达式是类的代码，
+而承载它的类**就是**触发器：
 
 ```systemverilog
-`shuttle_edge_watch_class(uart_clk_watch, uart_if, clk, "uart.clk")        // 双沿
-`shuttle_posedge_watch_class(uart_pos_watch, uart_if, clk, "uart.clk_pos")  // 包或文件作用域
-`shuttle_negedge_watch_class(uart_neg_watch, uart_if, clk, "uart.clk_neg")
-uart_pos_watch w  = new(vif);                       // vif：类持有的 `virtual uart_if`
-uart_pos_watch w2 = new(vif2, "uart1.clk_pos");     // 第二个实例：用自己的边沿名
-pub.publish_serial(tx, shuttle_trigger::after_watch(w));     // 等一个上升沿
-pub.publish_serial(tx, shuttle_trigger::after_watch(w, 3));  // 等三个
+`shuttle_edge_watch_class(uart_clk_trigger, uart_if, clk)              // 双沿
+`shuttle_posedge_watch_class(uart_pos_trigger, uart_if, clk)          // 包或文件作用域
+`shuttle_negedge_watch_class(uart_neg_trigger, uart_if, clk)
+
+uart_pos_trigger w  = new(vif);     // vif：类持有的 `virtual uart_if`
+uart_pos_trigger w2 = new(vif2);    // 第二个接口实例：自己的对象
+pub.publish_serial(tx, w);          // 直接交出去——w 就是触发器
 ```
 
-极性写在宏名里，不是运行时参数。个数属于帧、不属于 watcher：watcher 每个边沿都触发，
-`after_watch(w, n)` 说明这一帧等几次触发（默认 `n = 1`，`n < 1` 按 1 处理）。所以同一个
-watcher 能服务等待个数不同的帧。
+极性写在宏名里，不是运行时参数；帧与帧之间什么都不跑：边沿由需要它的那个帧在自己的投递进程里
+按需求值。没有检查进程，没有逐边沿的 DPI 穿越，没人等的时候什么都不武装。个数属于那次等待，因此
+属于重载，也属于对象：
 
-`after_watch` 是 SV 侧条件，不走 C++ 的边沿路径：帧等的是 watcher 自己的事件，按需求值，跑在它
-自己的投递进程里——没有帧在等时什么都不武装，`fire()` 也能放行一个边沿还没放行的帧。
-`after_edge(w.handle())` 是同一个 watcher 的 C++ 路径，经 `Edge::wait()` 等那条 `weave_edge`。
-两者的差别在撤销时看得见：`after_edge` 的帧在记数中途被取消；`after_watch` 的帧当刻结算、永不
-投递，但那次停止的等待要等下一个边沿才结束（即下文《写在 SV 里的触发条件》里说的边界）。
+```systemverilog
+class UartTwoEdgeTrigger extends shuttle_edge_watch;
+  virtual uart_if vif;
+  function new(virtual uart_if v);
+    super.new();                    // 把对象注册成 SV 侧条件
+    vif = v;
+  endfunction
+  virtual task wait_ready();
+    repeat (2) @(posedge vif.clk);  // 这个接口的两个沿，在帧里等
+  endtask
+endclass
+```
 
-watcher 自己启动：生成的构造函数先给 `vif` 赋值，最后调 `start()`，所以 `new` 返回时它已经在
-跑，没有单独的启动步骤——位置正是它替代的那个 `always` 所在的地方。这一步不能放进基类构造函
-数：构造函数里发起的虚调用按基类解析，那时 `watch()` 还是纯虚、子类的 `vif` 也还没赋值。
-`start()` 仍公开且幂等，晚启动的子类可以用。
+宏和手写的类是同一个形状：`shuttle_edge_watch` 就是一个 `shuttle_trigger`，只多出"等待是一个接口
+表达式"这一条，而这一点 SV 只能写在子类里。没有 `start()`，也没有要跑起来的 `watch()` 循环——
+没有东西需要武装，也没有东西在后台常驻。边沿还没放行的帧，`fire()` 仍能放行，之后保持粘滞
+（见下文《写在 SV 里的触发条件》）。
 
-不用宏时，同一个类是四行：`extends shuttle_edge_watch`、一个 `virtual uart_if vif` 成员、构
-造函数里写 `super.new("uart.clk"); vif = v; start();`，以及
-`virtual task watch(); forever begin @(posedge vif.clk); fire(); end endtask`。
-基类不点任何具体接口的名字，所以包里给不出的只有那条边沿表达式本身。
+与普通 `weave_edge` 有一处不同：原生 `@` 是 weave 看不见的等待，所以被撤销的帧当刻结算、永不
+投递，但那个单元停在边沿（或一次 `fire()`）上直到它到来。若同一条信号也以 `weave_edge` 发布，
+`after_edge(e)` 用的是 `Edge::wait()`，撤销能把那次等待就地取消。
 
 ### 写在 SV 里的触发条件
 
 框架没有建模的条件——一次握手、一台状态机、几个信号的组合——就是一个 `shuttle_trigger` 子类：
-重载 `wait_ready()`，写出设计需要的那种等待，再用 `after_custom(t)` 发布。
+重载 `wait_ready()`，写出设计需要的那种等待，再用这个对象发布（子类不自己注册时用
+`after_custom(t)`）。
 
 ```systemverilog
 class UartReadyTrigger extends shuttle_trigger;
@@ -509,15 +515,16 @@ class UartReadyTrigger extends shuttle_trigger;
   endtask
 endclass
 
-UartReadyTrigger     t = new(vif);
-shuttle_trigger      g = shuttle_trigger::after_custom(t);
+UartReadyTrigger     t = new(vif);                   // 普通触发器：kind 还是 NONE
+shuttle_trigger      g = shuttle_trigger::after_custom(t);   // 绑定 id，返回 t 本身
 shuttle_publication  h = pub.publish_serial(tx, g);  // 此刻快照，条件成立后投递
 if (abort) t.fire();                                // 手动提前放行：立刻投递
 t.fired();  t.kind == SHUTTLE_TRIG_SV;
 ```
 
 没有帧在等待时什么都不跑，所以一条设计上的条件只付每帧一次 DPI 过界费，中间不付任何东西——
-不会预先武装一个 watcher。共享属于对象：用同一个触发器发布的多帧各自进入自己的 `wait_ready()`，
+不会预先武装一个进程。`shuttle_edge_watch` 就是这个类，接口那部分的管道已经写好（`super.new()`
+自己注册，不需要 `after_custom`）；`manual()` 也自己注册。共享属于对象：用同一个触发器发布的多帧各自进入自己的 `wait_ready()`，
 一次 `fire()` 全部放行（粘滞，所以之后新建的帧也不再等待）。`shuttle_trigger::manual()` 是基
 本形式——唯一的条件就是 `fire()`：
 

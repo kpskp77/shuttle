@@ -33,10 +33,12 @@ module shuttle_tests_trigger;
   endclass
 
   // Owes two clock edges, so two frames published at different times finish at different edges —
-  // that is what exposes a kill that leaks between activations of wait_release().
-  class TwoEdgeTrigger extends shuttle_trigger;
+  // that is what exposes a kill that leaks between activations of wait_release(). The counting is
+  // the override's, not a parameter, and inheriting shuttle_edge_watch registers the object.
+  class TwoEdgeTrigger extends shuttle_edge_watch;
     virtual shuttle_tests_edge_if vif;
     function new(virtual shuttle_tests_edge_if v);
+      super.new();
       vif = v;
     endfunction
     virtual task wait_ready();
@@ -188,54 +190,50 @@ module shuttle_tests_trigger;
   endtask
 
   // ── shuttle_edge_watch: the edge expression as class code ──────────────────────────
-  // A package or an agent cannot hold an `always`, so the watcher is a class: the user writes the
-  // edge expression and `fire()`, the framework owns the weave_edge, the start and the lifetime.
-  // This is the posedge-only watcher `shuttle_posedge_watch_class` generated in the fixtures
-  // package; case_edge_watch_polarity covers the both-edge and negedge forms.
+  // The watcher *is* a trigger (`shuttle_edge_watch extends shuttle_trigger`): it is published with
+  // directly, and the edge is waited on demand inside the frame's delivery process — no checker
+  // process runs between frames. This is the posedge-only class `shuttle_posedge_watch_class`
+  // generated in the fixtures package; case_edge_watch_polarity covers the other two macros.
   task automatic case_edge_watch();
-    automatic TestPosClkWatch             w   = new(edge_if);  // running on return
+    automatic TestPosClkWatch             w   = new(edge_if);
     automatic Rec                         rec = new();
     automatic shuttle_subscription             sub = shuttle_subscribe("sv.t.watch", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch");
     automatic XMsg                        m   = new();
     automatic shuttle_publication            h;
-    check(w.handle() != null, "edge_watch.handle");
-    check(w.started(), "edge_watch.started_by_constructor");  // no start() call was needed
-    w.start();
-    w.start();  // idempotent: neither call adds a second watcher
-    check(w.started(), "edge_watch.still_started");
+    check(w.kind == SHUTTLE_TRIG_SV, "edge_watch.is_a_trigger");
     m.addr = 32'hC1;
-    h = pub.publish_serial(m, shuttle_trigger::after_watch(w));
+    h = pub.publish_serial(m, shuttle_trigger::after_custom(w));  // no-op: w is registered already
+    check(h.subscriber_count() == 1 && !h.done(), "edge_watch.snapshot_and_deferred");
     #(10ns);
     check(rec.blk_count == 0, "edge_watch.not_before_edge");
     check(!h.done(), "edge_watch.pending_before_edge");
-    edge_if.clk = 1;  // posedge → fire
+    edge_if.clk = 1;  // posedge -> the frame's own wait returns
     h.wait_done();
     check(rec.blk_count == 1, "edge_watch.delivered_on_posedge");
     check(rec.last.addr == 32'hC1, "edge_watch.payload");
     check(h.first_error() == "", "edge_watch.no_failure");
 
     m.addr = 32'hC2;
-    h = pub.publish_serial(m, shuttle_trigger::after_watch(w));
+    h = pub.publish_serial(m, w);  // handed to publish as it is
     #(10ns);
-    edge_if.clk = 0;  // negedge while armed: the watcher ignores it
+    edge_if.clk = 0;  // negedge while waiting: this class does not wait for it
     #(10ns);
     check(rec.blk_count == 1, "edge_watch.negedge_ignored");
-    edge_if.clk = 1;  // posedge → fire
+    edge_if.clk = 1;  // posedge -> released
     h.wait_done();
     check(rec.blk_count == 2, "edge_watch.second_posedge");
     check(rec.last.addr == 32'hC2, "edge_watch.second_payload");
     sub.unsubscribe();
   endtask
 
-  // ── Polarity and count: one macro per edge expression, the count on the trigger ────
-  // `shuttle_edge_watch_class` fires on both edges, the posedge/negedge macros on one; the
-  // watcher never counts. `after_watch(w, n)` is where a frame says how many fires it waits for,
-  // so the same watcher serves a one-edge frame and a two-edge frame.
+  // ── Polarity: one macro per edge expression, and the count belongs to the override ──
+  // `shuttle_edge_watch_class` waits for any change of the signal, the posedge/negedge macros for
+  // one direction. Two counted edges is a `repeat (2)` inside a subclass (TwoEdgeTrigger), not a
+  // parameter — and two counts are two trigger objects.
   task automatic case_edge_watch_polarity();
-    automatic TestAnyClkWatch              any_w = new(edge_if);
-    automatic TestNegClkWatch              neg_w = new(edge_if);
-    automatic TestPosClkWatch               two_w;
+    automatic TestAnyClkWatch             any_w = new(edge_if);
+    automatic TestNegClkWatch             neg_w = new(edge_if);
     automatic Rec                         rec = new();
     automatic shuttle_subscription            sub = shuttle_subscribe("sv.t.watch.pol", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch.pol");
@@ -244,85 +242,90 @@ module shuttle_tests_trigger;
 
     edge_if.clk = 0;
     #(1ns);
-    any_w.start();  // both edges
-    neg_w.start();  // falling edge only
 
     m.addr = 32'hE1;
-    h = pub.publish_serial(m, shuttle_trigger::after_watch(any_w));
+    h = pub.publish_serial(m, any_w);
     #(10ns);
-    edge_if.clk = 1;  // posedge is enough for the both-edge watcher
+    edge_if.clk = 1;  // posedge is enough for the both-edge waiter
     h.wait_done();
     check(rec.blk_count == 1 && rec.last.addr == 32'hE1, "edge_pol.both_on_posedge");
 
     m.addr = 32'hE2;
-    h = pub.publish_serial(m, shuttle_trigger::after_watch(any_w));
+    h = pub.publish_serial(m, any_w);
     #(10ns);
     edge_if.clk = 0;  // and so is a negedge
     h.wait_done();
     check(rec.blk_count == 2 && rec.last.addr == 32'hE2, "edge_pol.both_on_negedge");
 
     m.addr = 32'hE3;
-    h = pub.publish_serial(m, shuttle_trigger::after_watch(neg_w));
+    h = pub.publish_serial(m, neg_w);
     #(10ns);
-    edge_if.clk = 1;  // a posedge is not this watcher's edge
+    edge_if.clk = 1;  // a posedge is not this trigger's edge
     #(10ns);
     check(rec.blk_count == 2, "edge_pol.neg_ignores_posedge");
     edge_if.clk = 0;
     h.wait_done();
     check(rec.blk_count == 3 && rec.last.addr == 32'hE3, "edge_pol.neg_on_negedge");
 
-    // Own edge name (case_edge_watch's watcher is still firing on "test.clk_pos"); the frame below
-    // is what asks for two fires.
-    two_w = new(edge_if, "test.clk_two");
-    m.addr = 32'hE4;
-    h = pub.publish_serial(m, shuttle_trigger::after_watch(two_w, 2));
-    #(10ns);
-    edge_if.clk = 1;  // posedge 1 of 2: swallowed
-    #(10ns);
-    check(rec.blk_count == 3, "edge_pol.count_swallows_first");
-    edge_if.clk = 0;
-    #(10ns);
-    edge_if.clk = 1;  // posedge 2 of 2 → fire
-    h.wait_done();
-    check(rec.blk_count == 4 && rec.last.addr == 32'hE4, "edge_pol.count_fires");
+    // Counted wait: `repeat (2) @(posedge vif.clk)` in the override (TwoEdgeTrigger).
+    begin
+      automatic TwoEdgeTrigger two = new(edge_if);
+      m.addr = 32'hE4;
+      h = pub.publish_serial(m, two);
+      #(10ns);
+      edge_if.clk = 1;  // posedge 1 of 2: swallowed
+      #(10ns);
+      check(rec.blk_count == 3, "edge_pol.count_swallows_first");
+      edge_if.clk = 0;
+      #(10ns);
+      edge_if.clk = 1;  // posedge 2 of 2 -> released
+      h.wait_done();
+      check(rec.blk_count == 4 && rec.last.addr == 32'hE4, "edge_pol.count_fires");
+    end
     sub.unsubscribe();
   endtask
 
-  // ── after_watch is an SV-side condition: the wait is the watcher's own event, entered on demand
-  //    in the frame's process. So its trigger has the SV-side verbs — fire() releases a frame the
-  //    edge has not released (sticky afterwards), and a revoked frame is settled at once and never
-  //    delivered, while the parked wait ends at the next edge without a failure. ──────────────
+  // ── The watcher's SV-side verbs: fire() releases a frame the edge has not released (sticky
+  //    afterwards), and a revoked frame settles at once and is never delivered while the parked
+  //    wait ends at the next edge without a failure. ──────────────
   task automatic case_edge_watch_release();
-    automatic TestPosClkWatch             w   = new(edge_if, "test.clk_rel");
+    automatic TestPosClkWatch             w   = new(edge_if);
     automatic Rec                         rec = new();
     automatic shuttle_subscription            sub = shuttle_subscribe("sv.t.watch.rel", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch.rel");
     automatic XMsg                        m   = new();
     automatic shuttle_publication             h;
-    automatic shuttle_trigger                 t   = shuttle_trigger::after_watch(w);
     edge_if.clk = 0;
     #(1ns);
 
     m.addr = 32'hD1;
-    h      = pub.publish_serial(m, t);
+    h      = pub.publish_serial(m, w);
     #(10ns);
     check(!h.done() && rec.blk_count == 0, "watch_rel.waiting_on_edge");
-    t.fire();
+    w.fire();
     h.wait_done();
     check(rec.blk_count == 1 && rec.last.addr == 32'hD1, "watch_rel.fired_early");
-    check(t.fired(), "watch_rel.sticky_after_fire");
+    check(w.fired(), "watch_rel.sticky_after_fire");
 
-    t = shuttle_trigger::after_watch(w);
     m.addr = 32'hD2;
-    h      = pub.publish_serial(m, t);
+    h      = pub.publish_serial(m, w);  // sticky: no wait at all
+    h.wait_done();
+    check(rec.blk_count == 2 && rec.last.addr == 32'hD2, "watch_rel.sticky_second_frame");
+
+    w = new(edge_if);  // a fresh watcher: a fresh, unfired condition
+    edge_if.clk = 0;
+    #(1ns);
+    m.addr = 32'hD3;
+    h      = pub.publish_serial(m, w);
     #(10ns);
     check(h.revoke(), "watch_rel.revoke_accepted");
     check(h.done() && h.revoked() == 1 && h.finished() == 1, "watch_rel.revoked_is_done");
     #(10ns);
-    check(rec.blk_count == 1, "watch_rel.revoked_not_delivered");
+    check(rec.blk_count == 2, "watch_rel.revoked_not_delivered");
     edge_if.clk = 1;  // the abandoned wait returns here
     #(10ns);
-    check(rec.blk_count == 1 && h.first_error() == "", "watch_rel.revoked_wait_is_clean");
+    check(rec.blk_count == 2 && h.first_error() == "", "watch_rel.revoked_wait_is_clean");
+    check(!w.fired(), "watch_rel.edge_is_not_a_fire");
     sub.unsubscribe();
   endtask
 
