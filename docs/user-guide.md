@@ -247,6 +247,15 @@ waiting — it joins at trigger time, so a delayed `publish_serial` never blocks
 later frames (delivery order for such frames is join order, not publish
 order).
 
+A `Gate` (gate.hpp) adds the manual release: `shuttle::Gate gate(shuttle::after(10_us))`
+publishes with `gate.trigger()`, and `gate.fire()` starts those frames at once — condition or
+not. The latch is sticky (a later frame on the same gate starts immediately), broadcast (one
+`fire()` releases every pending frame of that gate) and idempotent, and a released frame is an
+ordinary delivery: only `Publication::revoke()` settles a frame without delivering it. It holds
+no broker state — just a `weave::Event` raced with the condition — and, like `after_any`, it is
+constructed in a weave task context. The condition keeps running after its frames are revoked:
+a revocation settles the frames, it does not retire a condition that never settles.
+
 ## Terminology
 
 | Term | Definition |
@@ -371,6 +380,10 @@ shuttle::after(10_us);              // simulation delay
 shuttle::after(task);               // a weave task reaches a terminal state
 shuttle::after_all({t1, t2});
 shuttle::after_any({t1, t2});       // must be constructed in a task context
+
+shuttle::Gate gate(shuttle::after(10_us));   // "the trigger, or my fire()"
+auto h = pub.publish_serial(msg, gate.trigger());
+gate.fire();                                 // release now; false on a repeat
 ```
 
 ### Mailbox

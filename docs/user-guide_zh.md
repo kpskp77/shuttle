@@ -201,6 +201,13 @@ trigger 只决定*何时*，不决定*发给谁*、*发什么*。等待期间的
 才入链，所以延迟的 `publish_serial` 不会堵住同 topic 后到的帧（这类帧的投递顺序是入链
 顺序，不是发布顺序）。
 
+`Gate`（gate.hpp）加上手动放行：`shuttle::Gate gate(shuttle::after(10_us))` 生成的 trigger 用于
+发布，`gate.fire()` 让这些帧立刻启动，无论条件是否成立。闩锁是粘滞的（同一个 gate 上的后
+到帧立即启动）、广播的（一次 `fire()` 放行该 gate 上所有待发帧）、幂等的；被放行的帧是正常
+投递——只有 `Publication::revoke()` 才会结算一帧而不投递。它不持有 broker 状态，只是把一个
+`weave::Event` 与条件放进同一个竞争；和 `after_any` 一样在 weave 任务上下文里构造。帧被撤销
+后条件本身仍在运行：撤销结算的是帧，不是永不满再的条件。
+
 ## 术语表
 
 | 术语 | 定义 |
@@ -321,6 +328,10 @@ shuttle::after(10_us);              // 仿真延迟
 shuttle::after(task);               // 某个 weave 任务到达终态
 shuttle::after_all({t1, t2});
 shuttle::after_any({t1, t2});       // 必须在任务上下文里构造
+
+shuttle::Gate gate(shuttle::after(10_us));   // "条件，或我手动 fire()"
+auto h = pub.publish_serial(msg, gate.trigger());
+gate.fire();                                 // 立即放行；重复调用返回 false
 ```
 
 ### Mailbox

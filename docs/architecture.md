@@ -648,6 +648,32 @@ parked until the condition holds or `fire()` lands. This is the revocation bound
 already has with a bare `#delay`, and it is why the built-in kinds keep their weave-visible waits
 (`weave::sleep`, `pub_wait`, `Edge::wait()`) instead of moving onto this path.
 
+### A manual release races the condition, it does not cancel it
+
+The C++ answer to the same question — "start these frames now, condition or not" — is a `Gate`:
+one `weave::Event` latch and `after_any({cond, after(latch)})`, with `fire()` = set the latch.
+Sticky, broadcast and idempotent are then properties of the latch rather than rules the code
+restates, the delivery unit still suspends on an `Event` (so a revocation interrupts it in one hop
+and nothing is swallowed), and the whole thing is a header of twenty lines with no broker state,
+no backend change and no new DPI entry.
+
+The two alternatives fail for separate reasons. Baking `fire()` into `Trigger` would put every
+condition behind a construction-time racer chain, which changes what `after(d)` does (one shared
+sleep instead of a sleep per waiting unit), and it would have to turn `after(Pulse&)` /
+`after(sv::Edge&)` into latches — their "an edge that happens before the wait is lost" contract is
+pinned by tests on both sides. Making `fire()` cancel the condition task is not just a cost
+question: a cancellation is the *revocation* signal inside a delivery unit, so `wait()` would have
+to swallow either the fire or the frame's own cancellation, and the two are the same
+`weave::CancelledError` with no public discriminator. weave's rule is that cancellation is never
+swallowed — a task that swallows it finishes DONE and breaks `TaskGroup` / `wait_for` judgement —
+and `Task::await()` awaits a child's done event with the *waiter's* abort leg only, so cancelling a
+wrapper leaves the racers of an `after_all` / `after_any` operand running.
+
+The cost is stated rather than hidden: the condition lives as long as the `Gate`, not as long as
+the frames, so revoking every frame of a gate does not retire a condition that never settles. That
+is the lifetime a bare `after(10_ms)` frame already has once its frame is revoked, now shared by
+every publisher holding the gate.
+
 ### Inheritance is delegated level by level, never flattened at the leaves
 
 `SHUTTLE_REFLECT_DERIVED(Derived, Base, own_fields...)` registers `Derived` by encoding the base
@@ -872,6 +898,7 @@ shuttle/types.hpp        Capability / SubKind / NowPolicy / OverflowPolicy / err
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, time_fs, corr_id}
 shuttle/codec.hpp        Writer / Reader (big-endian) + SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
+shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)
 shuttle/publisher.hpp    Publisher<T> (pub_* ABI visible here; pulls detail/abi.hpp)
 shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription (pulls detail/abi.hpp)
 shuttle/publication.hpp  Publication (handle over shared Impl)

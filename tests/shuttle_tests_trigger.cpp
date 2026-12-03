@@ -1,5 +1,5 @@
-// Trigger semantics self-checks: deferred triggers (duration / weave::Event / Task / all / any) and
-// waiting semantics.
+// Trigger semantics self-checks: deferred triggers (duration / weave::Event / Task / all / any),
+// the manual release (Gate: "the trigger, or my fire()") and waiting semantics.
 //
 // Semantic essentials of a Trigger:
 //   · the snapshot (subscriber set + message copy) completes at publish time; the trigger only
@@ -337,6 +337,114 @@ void shuttle_tests_trigger() {
     expect_eq(static_cast<long long>(seen), 7, "the duration leg still holds the frame back");
     expect(both.wait(200_us), "both legs satisfied by now");
     expect_eq(static_cast<long long>(seen), 9, "composed trigger delivers");
+  });
+
+  // case14: Gate — fire() releases a frame whose condition has not been reached; the release is
+  // sticky (a later frame starts at once) and idempotent (a second fire() is a no-op)
+  run_case(__func__, "case14", [] {
+    shuttle::Publisher<TrigMsg> pub("trig.gate.fire");
+    std::uint32_t seen = 0;
+    auto s = shuttle::subscribe<TrigMsg>(
+        "trig.gate.fire", [&](const TrigMsg& m, const shuttle::Meta&) { seen = m.v; });
+
+    shuttle::Gate gate(shuttle::after(10_ms));
+    expect(!gate.immediate(), "a gated trigger is not immediate");
+    expect(!gate.fired(), "a fresh gate has not been fired");
+
+    auto h = pub.publish_serial(TrigMsg{1}, gate.trigger());
+    weave::sleep(20_us);
+    expect_eq(static_cast<long long>(seen), 0, "the condition still holds the frame back");
+    expect(!h.done(), "the frame is pending before the fire");
+
+    expect(gate.fire(), "the first fire() sets the latch");
+    expect(h.wait(200_us), "the fire releases the frame without the condition");
+    expect_eq(static_cast<long long>(seen), 1, "a released frame is delivered normally");
+    expect(gate.fired(), "the gate reports the release");
+    expect(!gate.fire(), "fire() is idempotent");
+
+    auto h2 = pub.publish_serial(TrigMsg{2}, gate.trigger());
+    expect(h2.wait(200_us), "a later frame on a fired gate starts at once");
+    expect_eq(static_cast<long long>(seen), 2, "the later frame delivers its own payload");
+
+    shuttle::Gate instant;
+    expect(instant.immediate(), "a default gate is immediate (no latch, nothing to wait for)");
+    expect(!instant.fire(), "an immediate gate has nothing to fire");
+    s.unsubscribe();
+  });
+
+  // case15: Gate — the condition may win: the frame is delivered by the trigger, and a fire() after
+  // the fact only sets a latch nothing is waiting on
+  run_case(__func__, "case15", [] {
+    shuttle::Publisher<TrigMsg> pub("trig.gate.cond");
+    std::uint32_t seen = 0;
+    auto s = shuttle::subscribe<TrigMsg>(
+        "trig.gate.cond", [&](const TrigMsg& m, const shuttle::Meta&) { seen = m.v; });
+
+    shuttle::Gate gate(shuttle::after(2_us));
+    auto h = pub.publish_serial(TrigMsg{5}, gate.trigger());
+    expect(h.wait(500_us), "the condition releases the frame on its own");
+    expect_eq(static_cast<long long>(seen), 5, "delivered by the trigger, not by fire()");
+    expect(!gate.fired(), "no fire() happened");
+
+    gate.fire();  // late: nothing is pending any more
+    expect(gate.fired(), "a late fire() still reports the latch");
+    auto h2 = pub.publish_serial(TrigMsg{6}, gate.trigger());
+    expect(h2.wait(200_us), "a later frame is released at once");
+    expect_eq(static_cast<long long>(seen), 6, "the later frame delivers");
+    s.unsubscribe();
+  });
+
+  // case16: Gate — revoking the frame is not a fire: the frame settles revoked and is never
+  // delivered, and firing afterwards cannot reopen a settled frame
+  run_case(__func__, "case16", [] {
+    shuttle::Publisher<TrigMsg> pub("trig.gate.revoke");
+    std::uint32_t seen = 0;
+    auto s = shuttle::subscribe<TrigMsg>(
+        "trig.gate.revoke", [&](const TrigMsg& m, const shuttle::Meta&) { seen = m.v; });
+
+    shuttle::Gate gate(shuttle::after(10_ms));
+    auto h = pub.publish_serial(TrigMsg{7}, gate.trigger());
+    weave::sleep(20_us);
+    expect(h.revoke(), "a pending gated frame is revocable");
+    expect(h.wait(200_us), "revocation settles the frame at once");
+    expect_eq(static_cast<long long>(h.revoked()), 1, "the target is counted revoked");
+    expect_eq(static_cast<long long>(seen), 0, "a revoked frame is never delivered");
+    expect(!gate.fired(), "revocation is not a fire");
+
+    expect(gate.fire(), "the gate can still be fired afterwards");
+    expect_eq(static_cast<long long>(seen), 0, "the settled frame stays undelivered");
+    expect_eq(static_cast<long long>(h.revoked()), 1, "and stays revoked");
+
+    auto h2 = pub.publish_serial(TrigMsg{8}, gate.trigger());
+    expect(h2.wait(200_us), "the gate still releases later frames");
+    expect_eq(static_cast<long long>(seen), 8, "the later frame delivers");
+    s.unsubscribe();
+  });
+
+  // case17: Gate under publish_concurrent — the release is broadcast (one fire releases every
+  // target), and a Gate is a handle over shared state (copies share the latch)
+  run_case(__func__, "case17", [] {
+    shuttle::Publisher<TrigMsg> pub("trig.gate.par");
+    std::size_t a = 0, b = 0;
+    auto sa = shuttle::subscribe<TrigMsg>("trig.gate.par",
+                                          [&](const TrigMsg&, const shuttle::Meta&) { ++a; });
+    auto sb = shuttle::subscribe<TrigMsg>("trig.gate.par",
+                                          [&](const TrigMsg&, const shuttle::Meta&) { ++b; });
+
+    shuttle::Gate gate(shuttle::after(10_ms));
+    shuttle::Gate copy = gate;  // copies share the latch
+    auto h = pub.publish_concurrent(TrigMsg{9}, copy.trigger());
+    expect_eq(static_cast<long long>(h.subscriber_count()), 2,
+              "both subscribers are in the snapshot");
+    expect(!h.wait(50_us), "neither target starts before the fire");
+
+    expect(gate.fire(), "the original handle fires the shared latch");
+    expect(h.wait(200_us), "both targets are released");
+    expect(copy.fired(), "the copy observes the release");
+    expect_eq(static_cast<long long>(a), 1, "subscriber A released");
+    expect_eq(static_cast<long long>(b), 1, "subscriber B released");
+    sa.unsubscribe();
+    sb.unsubscribe();
   });
 
   report(__func__);

@@ -9,6 +9,8 @@
 //   after(weave::duration)  — start after a simulation delay
 //   after(weave::Task&)     — start once the given task reaches a terminal state
 //   (failure/cancellation included) after_all / after_any   — combine multiple triggers
+//   shuttle::Gate           — "the trigger, or my fire()": a manual release raced with a trigger
+//                             (a latch, so a fire() that lands early is not lost)
 // Waiting for completion (wait/result) is orthogonal to triggers: the handle
 // becomes done only after all callbacks finish.
 //
@@ -82,6 +84,15 @@ void shuttle_demo_trigger() {
                                shuttle::after_any({shuttle::after(first), shuttle::after(second)}));
   second.set();  // only one of the two needs to fire
 
+  // ── Gate: a manual release racing the condition. The release half is a weave::Event latch, so
+  //    unlike the Pulse above a fire() that lands before the waiter is armed is not lost — and it
+  //    stays fired, so a later frame on the same gate starts without waiting at all. ─────────────
+  shuttle::Gate gate(shuttle::after(1_ms));
+  auto hg = pub.publish_serial(Alarm{8}, gate.trigger());
+  if (hg.done()) throw std::logic_error("shuttle_demo_trigger: the gate must hold the frame back");
+  gate.fire();  // the condition (1ms) has not been reached: the release starts the frame
+  auto hg2 = pub.publish_serial(Alarm{9}, gate.trigger());  // sticky: starts at once
+
   // Unified wrap-up: result() = wait + rethrow the first failure; failures() gives all details.
   h1.result();
   h2.result();
@@ -90,5 +101,7 @@ void shuttle_demo_trigger() {
   hp.result();
   he.result();
   ha.result();
-  if (received != 7) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
+  hg.result();
+  hg2.result();
+  if (received != 9) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
 }

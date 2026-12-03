@@ -540,6 +540,27 @@ C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代�
 也是内置种类保留 weave 可见等待（`weave::sleep`、`pub_wait`、`Edge::wait()`）而不迁到这条路径上
 的原因。
 
+### 手动放行是竞争里的一个操作数，不是一次取消
+
+同一个问题在 C++ 侧的答案——“不管条件成不成立，现在就让这些帧启动”——是 `Gate`：一个
+`weave::Event` 闩锁加 `after_any({cond, after(latch)})`，`fire()` 就是 set 闩锁。于是粘滞、广播、
+幂等都是闩锁自身的性质，而不是代码重新声明的一串规则；投递单元仍然挂在 `Event` 上（一次撤销
+一跳就被打断，什么都不吞），整个东西二十行头文件，不持有 broker 状态、不改 backend、不加 DPI。
+
+另外两条路各有各的不成立之处。把 `fire()` 做进 `Trigger`，等于让每个条件背后都多一层构造期的
+竞争链，这会改变 `after(d)` 的行为（从每个等待单元一个 sleep 变成共用一个 sleep），还得把
+`after(Pulse&)` / `after(sv::Edge&)` 改成闩锁——它们“等待注册之前发生的边沿会丢失”的契约由两侧
+测试钉住。让 `fire()` 去 cancel 那个条件 task 则不只是代价问题：取消在投递单元内部是*撤销*
+的信号，所以 `wait()` 必须吞掉“fire”或“本帧被撤销”两者之一，而它们是同一个
+`weave::CancelledError`，公开 API 无法区分。weave 的规矩是取消不得被吞（吞掉的 task 会以 DONE
+终结，破坏 `TaskGroup` / `wait_for` 的判定），而且 `Task::await()` 只拿*等待者*自己的 abort
+腿挂子任务的完成事件，所以取消一个包装 task 不会连带取消 `after_all` / `after_any` 操作数里的
+那些 racer。
+
+代价要写出来而不是藏起来：条件的寿命是 `Gate` 的寿命，不是帧的寿命，所以把这个 gate 上的帧全部
+撤销，也不会收回一个永不满再的条件。这本来就是单个 `after(10_ms)` 帧被撤销后它的 sleep 的寿命，
+只不过现在由持有这个 gate 的每个发布者共享。
+
 ### 继承逐层委托，不在叶子上摊平
 
 `SHUTTLE_REFLECT_DERIVED(Derived, Base, 自有字段...)` 注册 `Derived` 时，把基类子对象整个交给
@@ -732,6 +753,7 @@ shuttle/types.hpp        Capability / SubKind / NowPolicy / OverflowPolicy / err
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, time_fs, corr_id}
 shuttle/codec.hpp        Writer / Reader（大端）+ SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any 工厂
+shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-only）
 shuttle/publisher.hpp    Publisher<T>（此处可见 pub_* ABI；拉入 detail/abi.hpp）
 shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription（拉入 detail/abi.hpp）
 shuttle/publication.hpp  Publication（shared Impl 之上的句柄）

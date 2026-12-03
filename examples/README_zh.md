@@ -28,7 +28,7 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 | `shuttle_demo_ref.cpp` | C++ | 只看到引用的线路形态（`struct RefId { uint32_t object; }`）：一个转发方，用 retained 帧报到、原样转发帧，并（有界地）等 SV 侧回报往返完成 |
 | `shuttle_demo_mailbox.cpp` | C++ | 邮箱即订阅者、`recv(timeout)` 排空、有界队列（`drop_oldest`/`drop_newest`/`reject`）、构造时拒绝 `OverflowPolicy::block`、`publish_now` 把 `MailboxOverflowError` 抛回调用者、拷贝共享同一队列、`close()`/`closed()`、无关联号的请求/应答 |
 | `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` 与 `corr_id` 去复用、三种发送方式（`send_now`/`send_serial`/`send_concurrent`）、`recv()`/`wait_for(n)`/`wait_all`、`next_corr_id`/`inflight`/`stale_responses`、`Call::revoke()`/`cancel()`、`serve_with_cleanup`、抛异常的响应者落为 `Failure` |
-| `shuttle_demo_trigger.cpp` | C++ | `Trigger`：`after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any`，句柄完成与触发解耦 |
+| `shuttle_demo_trigger.cpp` | C++ | `Trigger`：`after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any` / `Gate`（手动 `fire()`），句柄完成与触发解耦 |
 | `shuttle_demo_revoke.cpp` | C++ | 撤销：`Publication::revoke()` 配 `subscribe_with_cleanup`、`revoke_requested()`/`revoked()`/`retired()`、批量 `revoke_topic(pattern)` / `revoke_all()` |
 | `shuttle_demo_edge.cpp` | C++ | 失败与超时边界：`publish_now` 碰到 blocking 入口（`CapabilityError`）、`wait(timeout)` 的判定值、通配符误用的 `TopicPatternError` |
 | `shuttle_demo_msgs.hpp` | C++ | 各对象文件共用的线路层消息类型（`shuttle_demo_msgs.sv` 的镜像） |
@@ -111,11 +111,15 @@ SV 与 C++ 回调的交错是调度出来的、不固定——每块内的 `[mon
 [alarm] code=5
 [alarm] code=6
 [alarm] code=7
+[alarm] code=8
+[alarm] code=9
 ```
 
 顺序不固定——`code=2` 要等事件 set、`code=3` 要等 worker 任务结束、`code=5` 要等脉冲
 fire、`code=6` 要等命名跨界边沿 fire、`code=7` 要等两个赛跑事件里先到的那一个——但
-必须恰好跑七个回调，且七个 `result()` 都返回。
+必须恰好跑九个回调，且九个 `result()` 都返回。`code=8` 与 `code=9` 是 `Gate`：`code=8`
+在 1ms 条件远未到达时就由 `fire()` 启动，`code=9` 在这次 fire 之后发布、立刻启动——
+放行是闩锁，不是边沿。
 
 ### 撤销（`shuttle_demo_revoke.cpp` + `shuttle_demo_revoke.sv`）
 

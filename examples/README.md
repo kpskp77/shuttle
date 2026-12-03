@@ -29,7 +29,7 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 | `shuttle_demo_ref.cpp` | C++ | the encoded form of a reference (`struct RefId { uint32_t object; }`) and nothing else: a forwarding peer that announces itself retained, forwards a frame untouched and waits (bounded) for the SV half to report the round trip |
 | `shuttle_demo_mailbox.cpp` | C++ | mailbox as subscriber, `recv(timeout)` drain, bounded queues (`drop_oldest`/`drop_newest`/`reject`), `OverflowPolicy::block` rejected at construction, `MailboxOverflowError` rethrown by `publish_now`, copies sharing one queue, `close()`/`closed()`, request/response without a correlation id |
 | `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` with `corr_id` demultiplexing, all three send flavors (`send_now`/`send_serial`/`send_concurrent`), `recv()`/`wait_for(n)`/`wait_all`, `next_corr_id`/`inflight`/`stale_responses`, `Call::revoke()`/`cancel()`, `serve_with_cleanup`, a throwing responder surfacing as a `Failure` |
-| `shuttle_demo_trigger.cpp` | C++ | `Trigger`: `after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any`, handle completion orthogonal to trigger firing |
+| `shuttle_demo_trigger.cpp` | C++ | `Trigger`: `after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any` / `Gate` (manual `fire()`), handle completion orthogonal to trigger firing |
 | `shuttle_demo_revoke.cpp` | C++ | revocation: `Publication::revoke()` with `subscribe_with_cleanup`, `revoke_requested()`/`revoked()`/`retired()`, batch `revoke_topic(pattern)` / `revoke_all()` |
 | `shuttle_demo_edge.cpp` | C++ | failure and timeout edges: `publish_now` against a blocking entry (`CapabilityError`), the `wait(timeout)` verdict, `TopicPatternError` for wildcard misuse |
 | `shuttle_demo_msgs.hpp` | C++ | the message types shared by the subject files (the mirror of `shuttle_demo_msgs.sv`) |
@@ -116,12 +116,16 @@ non-responders also subscribe: `wait_for(<responder count>)`.
 [alarm] code=5
 [alarm] code=6
 [alarm] code=7
+[alarm] code=8
+[alarm] code=9
 ```
 
 Order is not fixed — `code=2` starts only after the event fires, `code=3` after the worker task
 finishes, `code=5` after the pulse fires, `code=6` after the named cross-language edge fires, and
-`code=7` after the first of two raced events — but exactly seven callbacks must run and all seven
-`result()` calls must return.
+`code=7` after the first of two raced events — but exactly nine callbacks must run and all nine
+`result()` calls must return. `code=8` and `code=9` are the `Gate`: `code=8` starts on `fire()`
+long before its 1ms condition, and `code=9`, published after that fire, starts at once — the
+release is a latch, not an edge.
 
 ### Revocation (`shuttle_demo_revoke.cpp` + `shuttle_demo_revoke.sv`)
 

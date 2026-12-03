@@ -31,6 +31,7 @@
 #include <shuttle/broker.hpp>
 #include <shuttle/codec.hpp>
 #include <shuttle/exception.hpp>
+#include <shuttle/gate.hpp>
 #include <shuttle/mailbox.hpp>
 #include <shuttle/meta.hpp>
 #include <shuttle/publication.hpp>
