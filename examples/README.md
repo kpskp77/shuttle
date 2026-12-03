@@ -31,7 +31,6 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 | `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` with `corr_id` demultiplexing, all three send flavors (`send_now`/`send_serial`/`send_concurrent`), `recv()`/`wait_for(n)`/`wait_all`, `next_corr_id`/`inflight`/`stale_responses`, `Call::revoke()`/`cancel()`, `serve_with_cleanup`, a throwing responder surfacing as a `Failure` |
 | `shuttle_demo_trigger.cpp` | C++ | `Trigger`: `after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any` / `Gate` (manual `fire()`), handle completion orthogonal to trigger firing |
 | `shuttle_demo_revoke.cpp` | C++ | revocation: `Publication::revoke()` with `subscribe_with_cleanup`, `revoke_requested()`/`revoked()`/`retired()`, batch `revoke_topic(pattern)` / `revoke_all()` |
-| `shuttle_demo_edge.cpp` | C++ | failure and timeout edges: `publish_now` against a blocking entry (`CapabilityError`), the `wait(timeout)` verdict, `TopicPatternError` for wildcard misuse |
 | `shuttle_demo_msgs.hpp` | C++ | the message types shared by the subject files (the mirror of `shuttle_demo_msgs.sv`) |
 | `shuttle_demo.cpp` | C++ (top) | the ordered call of the subject files and the only `WEAVE_TEST` of the C++ half |
 | `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`: `after_delay` / `after_pub` / `after_edge` (weave_edge), a `shuttle_posedge_watch_class` watcher (`after(n)` → a trigger waiting n posedges), snapshot-at-publish semantics |
@@ -40,7 +39,7 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 
 The C++ side mirrors that shape: `shuttle_demo_msgs.hpp` (the message types), one subject file per
 demonstration (`shuttle_demo_publish.cpp`, `_nested.cpp`, `_inherit.cpp`, `_namespace.cpp`,
-`_ref.cpp`, `_mailbox.cpp`, `_requester.cpp`, `_trigger.cpp`, `_revoke.cpp`, `_edge.cpp`), and
+`_ref.cpp`, `_mailbox.cpp`, `_requester.cpp`, `_trigger.cpp`, `_revoke.cpp`), and
 `shuttle_demo.cpp` as the only `WEAVE_TEST`, calling the subject functions in order.
 
 The SV side is one file per subject: `shuttle_demo_msgs.sv` (the message classes), then

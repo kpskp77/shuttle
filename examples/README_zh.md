@@ -30,7 +30,6 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 | `shuttle_demo_requester.cpp` | C++ | `Requester`/`serve` 与 `corr_id` 去复用、三种发送方式（`send_now`/`send_serial`/`send_concurrent`）、`recv()`/`wait_for(n)`/`wait_all`、`next_corr_id`/`inflight`/`stale_responses`、`Call::revoke()`/`cancel()`、`serve_with_cleanup`、抛异常的响应者落为 `Failure` |
 | `shuttle_demo_trigger.cpp` | C++ | `Trigger`：`after(Event)` / `after(Pulse)` / `after(sv::Edge)` / `after(duration)` / `after(Task)` / `after_all` / `after_any` / `Gate`（手动 `fire()`），句柄完成与触发解耦 |
 | `shuttle_demo_revoke.cpp` | C++ | 撤销：`Publication::revoke()` 配 `subscribe_with_cleanup`、`revoke_requested()`/`revoked()`/`retired()`、批量 `revoke_topic(pattern)` / `revoke_all()` |
-| `shuttle_demo_edge.cpp` | C++ | 失败与超时边界：`publish_now` 碰到 blocking 入口（`CapabilityError`）、`wait(timeout)` 的判定值、通配符误用的 `TopicPatternError` |
 | `shuttle_demo_msgs.hpp` | C++ | 各对象文件共用的线路层消息类型（`shuttle_demo_msgs.sv` 的镜像） |
 | `shuttle_demo.cpp` | C++（顶层） | 按顺序调用各对象文件，C++ 侧唯一的 `WEAVE_TEST` |
 | `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`：`after_delay` / `after_pub` / `after_edge`（weave_edge）、`shuttle_posedge_watch_class` 生成的 watcher（`after(n)` 产出等 n 个上升沿的触发器）、发布时刻快照语义 |
@@ -39,7 +38,7 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 
 C++ 侧与之一一对应：`shuttle_demo_msgs.hpp`（线路层类型）、每个演示一个对象文件
 （`shuttle_demo_publish.cpp`、`_nested.cpp`、`_inherit.cpp`、`_namespace.cpp`、`_ref.cpp`、
-`_mailbox.cpp`、`_requester.cpp`、`_trigger.cpp`、`_revoke.cpp`、`_edge.cpp`），`shuttle_demo.cpp` 作为
+`_mailbox.cpp`、`_requester.cpp`、`_trigger.cpp`、`_revoke.cpp`），`shuttle_demo.cpp` 作为
 C++ 侧唯一的 `WEAVE_TEST` 按顺序调用它们。
 SV 侧一个对象一个文件：`shuttle_demo_msgs.sv`（线路层消息类），之后是 `shuttle_demo_publish.sv`、
 `shuttle_demo_nested.sv`、`shuttle_demo_inherit.sv`、`shuttle_demo_namespace.sv`、
