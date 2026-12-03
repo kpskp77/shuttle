@@ -343,4 +343,57 @@ module shuttle_tests_xlang;
     g_xlang_done++;
   endtask
 
+  // ── Concurrent revocations: the probe answers per delivery task (mirror case12 in
+  // tests/shuttle_tests_xlang.cpp) ─────────────────────────────────────────────────────────────
+  // Two blocking sinks suspend inside their callback at the same time; the C++ side revokes the
+  // frame of the *first* registered one while both are suspended. Sink A (10ns) resumes while sink
+  // B (50ns) is still suspended, so a process-wide current-frame pointer would hand A the flag of
+  // B — and A would answer a frame that had already been revoked.
+  class RevSink implements shuttle_sink;
+    int                       count        = 0;
+    int                       answers      = 0;
+    int                       revoked_seen = 0;
+    int                       delay_ns     = 10;
+    shuttle_publisher #(XMsg) answer;
+
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XMsg m = XMsg::unpack(payload);
+      count++;
+      #(delay_ns * 1ns);
+      if (shuttle_c_frame_revoked() != 0) begin
+        revoked_seen++;
+        return;
+      end
+      if (answer != null) begin
+        answers++;
+        void'(answer.publish_serial(m));
+      end
+    endtask
+  endclass
+
+  task automatic case_xlang_revoke();
+    automatic RevSink              sink_a = new();
+    automatic RevSink              sink_b = new();
+    automatic shuttle_subscription sub_a, sub_b;
+
+    sink_a.delay_ns = 10;
+    sink_b.delay_ns = 50;
+    sink_a.answer   = new("xlang.rev.answer");
+    sink_b.answer   = new("xlang.rev.answer");
+    sub_a           = shuttle_subscribe("xlang.rev.a", sink_a, "XMsg");
+    sub_b           = shuttle_subscribe("xlang.rev.b", sink_b, "XMsg");
+    check(sub_a.id() != 0 && sub_b.id() != 0, "xlang.revoke.subs_registered");
+
+    xlang_barrier("case12");
+
+    // bounded wait: both deliveries start at once, the revoked one resumes at 10ns, the live one at 50ns
+    for (int i = 0; i < 20000 && (sink_a.count == 0 || sink_b.answers == 0); i++) #(10us);
+
+    check(sink_a.count == 1, "xlang.revoke.revoked_sink_ran");
+    check(sink_a.revoked_seen == 1, "xlang.revoke.revoked_sink_saw_its_own_flag");
+    check(sink_a.answers == 0, "xlang.revoke.revoked_frame_not_answered");
+    check(sink_b.answers == 1, "xlang.revoke.live_frame_answered");
+    g_xlang_done++;
+  endtask
+
 endmodule

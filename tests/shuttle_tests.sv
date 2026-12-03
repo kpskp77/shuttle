@@ -55,6 +55,7 @@ module shuttle_tests;
       m_ref.case_ref_xlang();
       m_requester.case_rq_sv_requester();
       m_xlang.case_xlang_raw();
+      m_xlang.case_xlang_revoke();
     join_none
     m_publish.case_now_sync();
     m_publish.case_now_blocking();
@@ -100,7 +101,7 @@ module shuttle_tests;
     m_requester.case_sv_call_revoke();
     // fork...join_none only starts the group; the counter (one increment per task end) is the
     // join, because `wait fork` would also collect weave's C++-spawned delivery processes.
-    wait (g_xlang_done == 9);
+    wait (g_xlang_done == 10);
     g_sv_done = 1;
     $display("[sv] %0d passed, %0d failed", g_pass, g_fail);
   end

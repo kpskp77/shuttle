@@ -78,10 +78,20 @@ private:
 // export; SV copies it in one go inside the export body via
 // `shuttle_c_frame_len` (how much to allocate) + `shuttle_c_frame_payload` (an
 // SV-owned open array the C++ side writes with one memcpy). The array lives on
-// the SV side because VCS 2018.09's svdpi.h has no svCreateArray. A plain
-// global is visible enough because "only one process executes the C++-side
-// bookkeeping at any moment" (AGENTS.md invariant 1) — the simulation is not
-// multithreaded, so no thread_local is needed.
+// the SV side because VCS 2018.09's svdpi.h has no svCreateArray.
+//
+// One slot is enough for a reason narrower than "the simulation is not
+// multithreaded": the only readers are `shuttle_c_frame_len` /
+// `shuttle_c_frame_payload`, called by `shuttle_frame_bytes` at the top of the
+// `shuttle_sv_dispatch[_nb]` / `shuttle_sv_revoke` body, and this save/restore
+// is LIFO-correct across it because nothing blocks between the FrameContext
+// construction and that pull. Two delivery tasks may still interleave their
+// frames: task A pulls, suspends inside its sink, task B installs and pulls,
+// then A resumes and its destructor restores B's predecessor — a pointer that
+// is stale by then, but never dereferenced again. Do not add a frame read after
+// a blocking point (that read would see the other task's bytes); state that must
+// survive a suspension — a revocation flag, for instance — is keyed per task
+// instead of kept in a slot like this one.
 inline const std::vector<std::byte>* g_frame = nullptr;
 
 class FrameContext {

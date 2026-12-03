@@ -404,7 +404,7 @@ broker 层，记在 architecture.md，不在此处。
 | `dispatch_nb(...)` | `publish_now` 的投递，在发布者进程上下文调用；完全不许阻塞。 |
 | `revoke(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | 给在途投递跑清理钩子（外部订阅者的撤销）。在撤销方进程调用，永不在被取消方；不许阻塞、不许消耗时间。 |
 | `note_retired_delivery()` / `take_retired_delivery()` | 在途退订的反馈通道：后端在派发命中已退订目标时置标志；broker 在调用结束后收取，把该投递记为 retired。 |
-| `FrameScope(const bool* revoked)` / `frame_revoked()` | 撤销这个事实由 broker 发布，不由后端上报：`Broker::deliver` 在 `dispatch` / `dispatch_nb` 周围对着该帧的 `revoke_requested` 构造一个 `FrameScope`，后端只负责把当前那个通过 `frame_revoked()` 露出。作用域值可以嵌套，所以从回调里触发的投递返回后会恢复外层。一个读者：SV responder adapter（扣下回执）。它从不结算目标——结算来自 broker 自己的槽位，这才让能被打断和打不断的回调得到同一个结果。 |
+| `FrameScope(const bool* revoked)` / `frame_revoked()` | 撤销这个事实由 broker 发布，不由后端上报：`Broker::deliver` 在 `dispatch` / `dispatch_nb` 周围对着该帧的 `revoke_requested` 构造一个 `FrameScope`，后端通过 `frame_revoked()` 露出的就是它。作用域按投递任务（`weave::current_task()`）分槽，不是进程级的一个格子：同时挂起多个阻塞入口时，它们恢复的顺序既非后进先出也非先进先出，各任务读到的必须是自己那一帧的标志。同一任务内的作用域仍然嵌套，从回调里触发的投递返回后恢复外层。一个读者：SV responder adapter（扣下回执）。它从不结算目标——结算来自 broker 自己的槽位，这才让能被打断和打不断的回调得到同一个结果。 |
 
 加后端时 broker 和头文件都不动——除非新后端根本无法提供投递，那说明契约本身就
 定错了。时间刻意不在契约里：仿真时间归 weave 所有，broker 直接读 `weave::now()`。

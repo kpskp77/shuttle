@@ -77,6 +77,11 @@ bool take_retired_delivery();
 // answered. The target's terminal state does not come from here: the broker
 // recorded it in the frame's own slot, so no declaration by the sink exists
 // (AGENTS.md).
+//
+// The flag belongs to one delivery task, not to the process: deliveries
+// suspended at the same time each keep their own entry (a backend keys it by
+// `weave::current_task()`), so a callback resumed out of order still reads its
+// own frame.
 class FrameScope {
 public:
   explicit FrameScope(const bool* revoked);  // nullptr = no frame in flight
@@ -86,10 +91,11 @@ public:
 
 private:
   const bool* prev_;
+  int owner_ = -1;  // id of the task whose entry this scope owns
 };
 
 // Whether the frame of the delivery now in flight is revoked (false outside a
-// dispatch, i.e. when no FrameScope is active).
+// dispatch, i.e. when the calling task has no active FrameScope).
 bool frame_revoked();
 
 }  // namespace backend

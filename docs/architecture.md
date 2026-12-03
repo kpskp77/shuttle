@@ -297,7 +297,10 @@ for its return.
 The frame's revocation flag is still *published* for the duration of the dispatch
 (`backend::FrameScope`, reading the frame's own `revoke_requested`), and the responder adapters ask it
 (`shuttle_c_frame_revoked`) before publishing an answer, which is why a revoked request is never
-answered: an answer computed after the revocation reaches nobody. That publication is not a
+answered: an answer computed after the revocation reaches nobody. The publication is per delivery
+task, not per process: a blocking entry suspends inside the export, several such deliveries can be
+suspended at once, and their resume order is the scheduler's rather than LIFO — a single slot would
+hand one callback the flag of another frame. That publication is not a
 terminal-state channel, so no backend may invent a terminal state of its own; the `retired` channel
 stays the only one a backend reports (an in-flight unsubscribe is a fact only the SV registry has).
 

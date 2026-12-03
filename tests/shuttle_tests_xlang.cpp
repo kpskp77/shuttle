@@ -31,6 +31,10 @@
 //   (shuttle_c_take_corr_id), serve() echoes it back, and the reply (published with
 //   NowPolicy::skip) never reaches the blocking C++ observer on the response topic — the skip
 //   shows up in its dropped().
+//  10. case12 covers two blocking SV sinks suspended in their callbacks at the same time, with the
+//   frame of the *earlier* one revoked: the revocation probe has to answer per delivery task, not
+//   per process. With one current-frame pointer the first sink to resume read the second frame's
+//   flag and answered a request that had already been revoked.
 //
 // After both sides finish their assertions, run_cpp_tests in tests/shuttle_tests.sv renders the
 // verdict.
@@ -172,6 +176,12 @@ constexpr const char* kNsFromSvTopic = "xlang.ns.sv2cpp";        // SV → C++, 
 constexpr const char* kRqSvReadyTopic = "xlang.rqsv.ready";      // C++ → SV ready (retained)
 constexpr const char* kRqSvReqTopic = "xlang.rqsv.req";          // SV requester → C++ responder
 constexpr const char* kRqSvRespTopic = "xlang.rqsv.resp";        // C++ responder → SV requester
+// Concurrent revocations (case12): two blocking SV sinks, one answer topic. The sinks differ only
+// in how long they suspend, so the earlier frame's callback resumes first, while the later one's
+// delivery is still suspended.
+constexpr const char* kRevTopicA = "xlang.rev.a";            // revoked frame's topic (10ns sink)
+constexpr const char* kRevTopicB = "xlang.rev.b";            // live frame's topic (50ns sink)
+constexpr const char* kRevAnswerTopic = "xlang.rev.answer";  // what an unrevoked sink answers on
 
 // Per-case rendezvous with the SV side (the mirror task is xlang_barrier in tests/
 // shuttle_tests_runner.sv): publish a retained marker on "xlang.hs.cpp.<name>", then wait
@@ -235,6 +245,10 @@ struct XlangState {
 
   // case11 state: a wildcard typed subscriber that reaches a raw_ops frame
   shuttle::Subscription raw_sub;
+
+  // case12 state: answers published by the sinks of the two concurrently suspended frames
+  shuttle::Subscription rev_answers;
+  std::size_t rev_answer_hits = 0;
 };
 
 }  // namespace
@@ -607,6 +621,43 @@ void shuttle_tests_xlang() {
     auto info = shuttle::broker::topic_info("xlang.raw.tx");
     expect(info.has_value(), "the topic is registered");
     expect_eq(static_cast<long long>(info->failed), 1, "the failure is counted at the topic level");
+  });
+
+  // case12: two blocking SV sinks are suspended at the same time and the frame of the *earlier*
+  // entry is revoked. The revocation flag is per delivery task, not per process: with one
+  // current-frame pointer the callback that resumed first read the other frame's flag (both resume
+  // orders are legal — here the earlier frame resumes first because it suspends for 10ns while the
+  // later one suspends for 50ns), so the revoked frame's sink answered and the live one might not.
+  run_case(__func__, "case12", [st] {
+    xlang_barrier("case12");
+    st->rev_answers = shuttle::subscribe_bytes(
+        kRevAnswerTopic, shuttle::nb([st](const std::vector<std::byte>&, const shuttle::Meta&) {
+          ++st->rev_answer_hits;
+        }));
+
+    shuttle::Publisher<XMsg> pub_a(kRevTopicA);
+    shuttle::Publisher<XMsg> pub_b(kRevTopicB);
+    auto ha = pub_a.publish_serial(XMsg{0xA0, 0x01});
+    auto hb = pub_b.publish_serial(XMsg{0xB0, 0x02});
+    expect_eq(static_cast<long long>(ha.subscriber_count()), 1, "sink A is the only target");
+    expect_eq(static_cast<long long>(hb.subscriber_count()), 1, "sink B is the only target");
+
+    // Both deliveries start at the next blocking point and suspend inside their SV delay; this
+    // task wakes 1ns later, while both are still suspended.
+    weave::sleep(1_ns);
+    expect(ha.revoke(), "the first frame is still in flight and moves into revoking");
+    expect(!hb.revoke_requested(), "the second frame is not touched");
+
+    ha.wait();
+    hb.wait();
+
+    expect_eq(static_cast<long long>(ha.revoked()), 1, "the revoked target settles revoked");
+    expect(ha.done(), "the revoked frame still completes");
+    expect_eq(static_cast<long long>(hb.revoked()), 0, "the live frame is not revoked");
+    expect_eq(static_cast<long long>(hb.finished()), 1, "the live frame's target finished");
+    expect(hb.failures().empty(), "the live frame's sink did not fail");
+    expect_eq(static_cast<long long>(st->rev_answer_hits), 1,
+              "only the live frame's sink answers: the revoked callback must read its own flag");
   });
 
   report(__func__);
