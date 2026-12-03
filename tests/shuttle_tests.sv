@@ -88,6 +88,7 @@ module shuttle_tests;
     m_trigger.case_custom_trigger();
     m_trigger.case_custom_trigger_shared();
     m_trigger.case_custom_trigger_condition();
+    m_trigger.case_custom_trigger_concurrent();
     m_mailbox.case_mailbox();
     m_ref.run_cases();
     // SV-side request/response stays in this process: both ends are SV, so it needs no barrier.

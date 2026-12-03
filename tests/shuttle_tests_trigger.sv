@@ -32,6 +32,18 @@ module shuttle_tests_trigger;
     endtask
   endclass
 
+  // Owes two clock edges, so two frames published at different times finish at different edges —
+  // that is what exposes a kill that leaks between activations of wait_release().
+  class TwoEdgeTrigger extends shuttle_trigger;
+    virtual shuttle_tests_edge_if vif;
+    function new(virtual shuttle_tests_edge_if v);
+      vif = v;
+    endfunction
+    virtual task wait_ready();
+      repeat (2) @(posedge vif.clk);
+    endtask
+  endclass
+
   // ── Deferred trigger: no delivery before the condition holds, and the Publication stays incomplete ───────────────
   task automatic case_trigger();
     automatic Rec                 rec = new();
@@ -356,6 +368,45 @@ module shuttle_tests_trigger;
     h1.wait_done();
     check(rec.blk_count == 1 && rec.last.addr == 1, "sv_share.survivor_delivered");
     check(h1.finished() == 1, "sv_share.survivor_finished");
+    sub.unsubscribe();
+  endtask
+
+  // Two frames on one SV-side condition, armed at different times: the kill that ends one frame's
+  // wait must stay inside that invocation. A frame armed later still owes its own edges; a kill by
+  // named block would reach into the sibling activation and deliver it early.
+  task automatic case_custom_trigger_concurrent();
+    automatic TwoEdgeTrigger           c   = new(edge_if);
+    automatic Rec                      rec = new();
+    automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svconc", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.svconc");
+    automatic XMsg                     a   = new();
+    automatic XMsg                     b   = new();
+    automatic shuttle_publication      h1, h2;
+    edge_if.clk = 0;
+    #(1ns);
+    a.addr = 32'h71;
+    h1     = pub.publish_serial(a, shuttle_trigger::after_custom(c));  // owes edges 1 and 2
+    #(1ns);
+    edge_if.clk = 1;  // edge 1: h1 is half way
+    #(1ns);
+    b.addr = 32'h72;
+    h2     = pub.publish_serial(b, shuttle_trigger::after_custom(c));  // owes edges 2 and 3
+    #(1ns);
+    check(rec.blk_count == 0 && !h1.done() && !h2.done(), "sv_conc.both_waiting");
+
+    edge_if.clk = 0;
+    #(1ns);
+    edge_if.clk = 1;  // edge 2: h1 releases; h2 still owes one edge
+    h1.wait_done();
+    check(rec.blk_count == 1 && rec.last.addr == 32'h71, "sv_conc.first_delivered");
+    #(10ns);
+    check(!h2.done() && rec.blk_count == 1, "sv_conc.sibling_still_waiting");
+
+    edge_if.clk = 0;
+    #(1ns);
+    edge_if.clk = 1;  // edge 3: h2's own second edge
+    h2.wait_done();
+    check(rec.blk_count == 2 && rec.last.addr == 32'h72, "sv_conc.sibling_delivered");
     sub.unsubscribe();
   endtask
 

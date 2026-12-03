@@ -298,9 +298,12 @@ id 写进 `trig_arg`，`build_trigger` 把它变成调用 `wait_sv_trigger(id)` 
 没有 watcher、没有注册、没有逐沿 DPI，一帧只付一次过界费。
 
 `wait_release()` 让条件（`virtual task wait_ready()`，重载点：`@(posedge vif.clk)`、
-`@(vif.valid)`、握手循环）与释放闩锁并行跑，谁先结束就停掉仍在等待的另一支。停支是**按名字**
-`disable`，不是 `disable fork`：SV 进程里的 fork 可能挂着无关的遗留分支——weave 的定时服务就是
-从第一个挂 deadline 的进程里 fork 出来的——`disable fork` 会把它一并杀掉。
+`@(vif.valid)`、握手循环）与释放闩锁并行跑，谁先结束就停掉仍在等待的另一支。停支发生在该次调用
+自己私有的子进程里，写法是 `disable fork`。按块名 `disable` 是错的：命名块是该方法所有并发激活
+**共享**的那一条语句，所以一帧的等待里 `disable <名字>` 会连同一对象上其他每一帧的两支一起
+结束——那些帧会在自己的条件成立之前就被放行。从本次调用自己的 fork 里杀，作用域才是局部的，
+同时也不会误伤该进程的其它子进程（weave 的定时服务就是从第一个挂 deadline 的进程里 fork 出来
+的）。
 
 每条 SV 侧条件都成立的性质：
 

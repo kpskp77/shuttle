@@ -383,9 +383,12 @@ per-edge DPI — one crossing per frame that actually waits.
 
 `wait_release()` runs the condition (`virtual task wait_ready()`, the override point: `@(posedge
 vif.clk)`, `@(vif.valid)`, a handshake loop) beside the release latch and drops whichever branch is
-still waiting when the other finishes. The branches are disabled **by name**, not with `disable
-fork`: a fork in an SV process can own unrelated leftovers — weave forks its timer service from the
-first process that arms a deadline — and `disable fork` would take those down too.
+still waiting when the other finishes. The kill happens in a private child process and is spelled
+`disable fork`. Naming the two branches is wrong: a named block is one statement shared by every
+activation of the method, so `disable <name>` in one frame's wait ends the arms of every other
+frame waiting on the same object — that frame is then released before its condition holds. Killing
+from the invocation's own fork keeps the scope local, and it also stays clear of the process's
+other children: weave forks its timer service from the first process that arms a deadline.
 
 Consequences that hold for every SV-side condition:
 

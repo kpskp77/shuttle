@@ -628,9 +628,11 @@ exactly this delivery unit while siblings keep running. The cost is one crossing
 and nothing at all when nobody waits.
 
 Composition is a `fork` of the user's `wait_ready()` beside the release latch, and the loser is
-killed by block name rather than `disable fork`: a fork inside an SV process owns whatever weave
-forked from it too (the timer service starts from the first process that arms a deadline), so
-`disable fork` would kill the scheduler's own helpers.
+killed by `disable fork` from a private child process of that invocation. Naming the branches would
+not work: a named block is one statement shared by every activation of the method, so one frame's
+kill would end the arms of every other frame waiting on the same object and release them early. A
+fork of its own keeps the kill local, and it also keeps it off the process's other children — the
+timer service starts from the first process that arms a deadline.
 
 `fire()` is kept strictly separate from `Publication::revoke()`. `fire()` means *the condition
 holds*: the frame is delivered, later publishes with the same object skip the wait (sticky), and

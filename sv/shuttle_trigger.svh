@@ -101,21 +101,23 @@ class shuttle_trigger;
   // whichever is still waiting when the other one finishes. Public only because the export is a
   // package-level task; a consumer never calls this.
   //
-  // The kill targets the two branches by name rather than `disable fork`: a fork in this process may
-  // own unrelated leftovers (weave starts its timer service from the first process that arms a
-  // deadline), and `disable fork` would take them down too.
+  // The kill runs in a private child process and is spelled `disable fork`, never `disable <name>`:
+  // a named block is one statement shared by every activation of this method, so naming it ends the
+  // arms of *every* frame waiting on this object, and those frames would be released before their
+  // condition holds. A fork of its own keeps the kill local to this invocation's two arms, and it
+  // also keeps `disable fork` away from this process's other children — the timer service weave
+  // forks from the first process that arms a deadline, for one.
   task wait_release();
     if (fired_) return;
     fork
-      begin : shuttle_trigger_cond
-        wait_ready();
+      begin
+        fork
+          wait_ready();
+          wait_fire();
+        join_any
+        disable fork;
       end
-      begin : shuttle_trigger_release
-        wait_fire();
-      end
-    join_any
-    disable shuttle_trigger_cond;
-    disable shuttle_trigger_release;
+    join
   endtask
 
   // Release every frame waiting on this object, and every frame that publishes with it later
