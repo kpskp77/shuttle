@@ -475,7 +475,13 @@ pub.publish_serial(tx, shuttle_trigger::after_watch(w, 3));  // 等三个
 
 极性写在宏名里，不是运行时参数。个数属于帧、不属于 watcher：watcher 每个边沿都触发，
 `after_watch(w, n)` 说明这一帧等几次触发（默认 `n = 1`，`n < 1` 按 1 处理）。所以同一个
-watcher 能服务等待个数不同的帧，撤销也能在记数中途取消这一帧。
+watcher 能服务等待个数不同的帧。
+
+`after_watch` 是 SV 侧条件，不走 C++ 的边沿路径：帧等的是 watcher 自己的事件，按需求值，跑在它
+自己的投递进程里——没有帧在等时什么都不武装，`fire()` 也能放行一个边沿还没放行的帧。
+`after_edge(w.handle())` 是同一个 watcher 的 C++ 路径，经 `Edge::wait()` 等那条 `weave_edge`。
+两者的差别在撤销时看得见：`after_edge` 的帧在记数中途被取消；`after_watch` 的帧当刻结算、永不
+投递，但那次停止的等待要等下一个边沿才结束（即下文《写在 SV 里的触发条件》里说的边界）。
 
 watcher 自己启动：生成的构造函数先给 `vif` 赋值，最后调 `start()`，所以 `new` 返回时它已经在
 跑，没有单独的启动步骤——位置正是它替代的那个 `always` 所在的地方。这一步不能放进基类构造函

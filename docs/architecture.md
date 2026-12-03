@@ -600,14 +600,19 @@ code and `always` exists only in module/interface scope, so a package or an agen
 (fork + `join_none`, idempotent, called by the generated constructor so `new` returns a running
 watcher), `fire()`, and a lifetime that outlives the process that started it — and leaves the edge
 expression in a `pure virtual task watch()`. The watcher fires on *every* edge and carries no
-count: how many fires a frame waits for is a property of the frame, so it is `after_watch(w, n)`
-and the counting is a loop of `Edge::wait()` in the waiter — one watcher serves frames with
-different counts, and a revocation cancels the frame mid-count. A package-level function
-cannot replace it: SV has no structural polymorphism over interface members, so `vif.<signal>` must
-be written statically somewhere, and the only scope that knows both the interface type and the
-signal is the user's own class (or the `shuttle_edge_watch_class` macro, which writes that class at
-package or file scope; `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` write the
-single-edge forms, so polarity is the macro name and never a parameter the `@` cannot take).
+count: how many fires a frame waits for is a property of the frame, so it is `after_watch(w, n)`,
+and the count is kept in SV — the trigger counts the watcher's own event in `wait_edges(n)`. That
+makes `after_watch` an SV-side condition (next chapter) rather than the C++ edge path: nothing is
+armed while no frame waits, nothing crosses the boundary, and `fire()` can abandon the wait. The
+price is that path's revocation boundary — the frame is settled at once and never delivered, but
+the parked wait ends only when the edge arrives. `after_edge(weave_edge)` is the C++ side of the
+same watcher (`w.handle()`), and it keeps `Edge::wait()`, so a revocation cancels it mid-count. A
+package-level function cannot replace it: SV has no structural polymorphism over interface
+members, so `vif.<signal>` must be written statically somewhere, and the only scope that knows both
+the interface type and the signal is the user's own class (or the `shuttle_edge_watch_class` macro,
+which writes that class at package or file scope; `shuttle_posedge_watch_class` /
+`shuttle_negedge_watch_class` write the single-edge forms, so polarity is the macro name and never
+a parameter the `@` cannot take).
 
 ### An SV-side condition is waited on demand, never pre-armed
 

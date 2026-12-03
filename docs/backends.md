@@ -178,7 +178,7 @@ so the two sides cannot drift.
 | --- | --- |
 | Subscription entries (`caps` of `shuttle_c_subscribe`) | `SHUTTLE_CAP_BLOCKING = 1`, `SHUTTLE_CAP_NONBLOCKING = 2` — a registration is exactly one of them; any other value is rejected. |
 | `publish_now` policy (`now_policy`) | `SHUTTLE_NOW_REJECT = 0`, `SHUTTLE_NOW_SKIP = 1`, `SHUTTLE_NOW_DEFER = 2` (default: anything else falls back to defer). |
-| Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_PUB = 2` (`trig_arg` = another `pub_id`), `SHUTTLE_TRIG_EDGE = 3` (`trig_name` = a `weave_edge` name; empty for every other kind, `trig_arg` = how many fires to wait for, 0 meaning one), `SHUTTLE_TRIG_SV = 4` (`trig_arg` = the SV-side trigger id from `shuttle_trigger::after_custom`; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
+| Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_PUB = 2` (`trig_arg` = another `pub_id`), `SHUTTLE_TRIG_EDGE = 3` (`trig_name` = a `weave_edge` name, `trig_arg` = how many fires to wait for, 0 meaning one — `after_edge` only), `SHUTTLE_TRIG_SV = 4` (`trig_arg` = the SV-side trigger id from `shuttle_trigger::after_custom` / `after_watch` / `manual`; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
 | Wait status (`status` of `shuttle_c_wait_pub`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error), `SHUTTLE_WAIT_CANCELLED = 3` (the frame was revoked and the wait was cancelled; not a failure). |
 | Mailbox overflow | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`, `SHUTTLE_OVERFLOW_DROP_NEWEST = 1` (no `block`/`reject` on the SV side). |
 | Publication lifecycle (`pub_state`) | 0 = running, 1 = done, 2 = done with failures; −1 = unknown `pub_id` (`kUnknownPub`). |
@@ -372,6 +372,15 @@ weave task context instead.
 puts `t`'s registry id in `trig_arg`, and `build_trigger` turns it into a lambda that calls
 `wait_sv_trigger(id)` — a `SvScopeGuard` plus the export `shuttle_sv_trigger_wait`, nothing else.
 So the trigger object, the release latch and `fire()` all stay in SV; only an integer crosses.
+
+`after_watch(w, n)` is built on the same kind: the watcher gets an SV event that `fire()` triggers
+alongside its `weave_edge`, and the trigger's `wait_ready()` counts it —
+`watch_.wait_edges(watch_count_)` — so a counted watcher wait is an SV-side condition too, with no
+edge name and no per-edge DPI. The per-frame count is kept in the trigger object; the watcher
+still carries none. The cost is the cancellation boundary below, and it is real: an `after_watch`
+frame revoked mid-count is settled at once and never delivered, but its wait ends only when the
+edge arrives. `after_edge(w.handle())` is the C++ path and keeps `Edge::wait()`, so it does not
+have that boundary.
 
 The wait runs in the frame's **own delivery process**, not in the publisher's: weave starts one
 SV process per weave task (`weave_sv_spawn`, a `fork`/`join_none` into `weave_task_main`), and

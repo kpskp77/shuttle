@@ -502,8 +502,12 @@ SV 侧这个边沿的**产生者**做成类，理由只有一条：`@(posedge vi
 全部——`weave_edge` 句柄、`start()`（fork + `join_none`，幂等，由生成的构造函数调用，所以
 `new` 返回的已是运行中的 watcher）、`fire()`，以及比启动它的进程活得更久的生命周期——只把
 边沿表达式留在一个 `pure virtual task watch()` 里。watcher 每个边沿都触发，自己不记数：一帧
-等几个边沿是帧的属性，所以写在 `after_watch(w, n)` 上，记数是等待方里的一圈 `Edge::wait()`
-——同一个 watcher 服务等待个数不同的帧，撤销也就能在记数中途取消这一帧。包级函数替代不了
+等几个边沿是帧的属性，所以写在 `after_watch(w, n)` 上，而记数留在 SV 里——由触发器在
+`wait_edges(n)` 里数 watcher 自己的事件。这就让 `after_watch` 归到 SV 侧条件（下一章），而不是
+C++ 的边沿路径：没有帧在等时什么都不武装，什么都不用过界，`fire()` 也能放弃这次等待。代价是
+那条路径的撤销边界：帧当刻结算、永不投递，但停住的等待要等边沿到来才结束。
+`after_edge(weave_edge)` 是同一个 watcher 的 C++ 侧（`w.handle()`），它保留 `Edge::wait()`，
+所以撤销能在记数中途取消它。包级函数替代不了
 它：SV 对接口成员没有结构化多态，`vif.<signal>` 总得在某个地方静态写出来，而同时知道接口类型
 和信号的那个作用域，只能是用户自己的类（或者是 `shuttle_edge_watch_class` 宏，它在包或文件
 作用域写出这个类；`shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 写出单沿的

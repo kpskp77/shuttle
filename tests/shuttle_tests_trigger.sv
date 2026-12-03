@@ -288,6 +288,44 @@ module shuttle_tests_trigger;
     sub.unsubscribe();
   endtask
 
+  // ── after_watch is an SV-side condition: the wait is the watcher's own event, entered on demand
+  //    in the frame's process. So its trigger has the SV-side verbs — fire() releases a frame the
+  //    edge has not released (sticky afterwards), and a revoked frame is settled at once and never
+  //    delivered, while the parked wait ends at the next edge without a failure. ──────────────
+  task automatic case_edge_watch_release();
+    automatic TestPosClkWatch             w   = new(edge_if, "test.clk_rel");
+    automatic Rec                         rec = new();
+    automatic shuttle_subscription            sub = shuttle_subscribe("sv.t.watch.rel", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch.rel");
+    automatic XMsg                        m   = new();
+    automatic shuttle_publication             h;
+    automatic shuttle_trigger                 t   = shuttle_trigger::after_watch(w);
+    edge_if.clk = 0;
+    #(1ns);
+
+    m.addr = 32'hD1;
+    h      = pub.publish_serial(m, t);
+    #(10ns);
+    check(!h.done() && rec.blk_count == 0, "watch_rel.waiting_on_edge");
+    t.fire();
+    h.wait_done();
+    check(rec.blk_count == 1 && rec.last.addr == 32'hD1, "watch_rel.fired_early");
+    check(t.fired(), "watch_rel.sticky_after_fire");
+
+    t = shuttle_trigger::after_watch(w);
+    m.addr = 32'hD2;
+    h      = pub.publish_serial(m, t);
+    #(10ns);
+    check(h.revoke(), "watch_rel.revoke_accepted");
+    check(h.done() && h.revoked() == 1 && h.finished() == 1, "watch_rel.revoked_is_done");
+    #(10ns);
+    check(rec.blk_count == 1, "watch_rel.revoked_not_delivered");
+    edge_if.clk = 1;  // the abandoned wait returns here
+    #(10ns);
+    check(rec.blk_count == 1 && h.first_error() == "", "watch_rel.revoked_wait_is_clean");
+    sub.unsubscribe();
+  endtask
+
   // ── SHUTTLE_TRIG_SV: the condition lives in SV and runs only when a frame waits ─────────────
   // manual() is the base condition: nothing but fire() releases the wait, and nothing runs until a
   // frame is actually waiting (no background process, unlike a watcher). The wait is entered in the

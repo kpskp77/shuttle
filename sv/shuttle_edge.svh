@@ -32,8 +32,13 @@
 // The watcher fires on *every* edge and carries no count: how many fires a frame
 // waits for belongs to the frame, so it is `after_watch(w, n)` — the same
 // watcher serves a frame that waits one edge and a frame that waits three. The
-// counting lives in the waiter (C++ `Edge::wait()` in a loop), which is also
-// where the frame can be revoked or cancelled mid-count.
+// counting lives in the waiter (`after_watch`'s trigger counts on the SV side,
+// in `wait_edges(n)`), which runs inside the frame's own delivery process: one
+// `after_watch` frame does not arm a weave wait at all, so it costs nothing
+// until it runs and nothing crosses the boundary. Weave cannot see that native
+// wait, which is the revocation boundary of every SV-side trigger: revoking the
+// frame settles it at once and it is never delivered, but the process stays
+// parked on the edge until the edge (or a `fire()`) arrives.
 //
 // Start: the generated constructor assigns `vif` and calls `start()` last, so
 // `new` returns a running watcher and no separate start step exists. A
@@ -69,9 +74,12 @@
 virtual class shuttle_edge_watch;
   protected weave_edge e_;
   protected bit        started_ = 0;
+  protected event      fired_ev_;  // one `->` per fire(): the on-demand wait, see wait_edges()
 
-  // name: diagnostic identity and the weave edge name. `after_watch` resolves the
-  // same object on both sides, so callers never spell the name again.
+  // name: diagnostic identity and the weave edge name, i.e. what `after_edge(handle())` uses. An
+  // `after_watch(w, n)` frame never touches the name — it waits on this class's own event — so the
+  // same watcher is usable without the name being unique; keep it unique anyway, because the
+  // `weave_edge` table is shared and `after_edge` resolves through it.
   function new(string name = "edge_watch");
     e_ = new(name);
   endfunction
@@ -91,6 +99,8 @@ virtual class shuttle_edge_watch;
     join_none
   endfunction
 
+  // The weave_edge of this watcher, for `after_edge(handle())` — the C++ path, which waits through
+  // `Edge::wait()` and is therefore cancelled mid-count on revocation. `after_watch` does not use it.
   function weave_edge handle();
     return e_;
   endfunction
@@ -101,8 +111,16 @@ virtual class shuttle_edge_watch;
   endfunction
 
   function void fire();
-    e_.fire();
+    e_.fire();    // the cross-language edge: `after_edge` and the C++ waiters
+    ->fired_ev_;  // this watcher's SV side: `after_watch` waits here, on demand
   endfunction
+
+  // n fires, waited on demand — `after_watch`'s condition. A native @ on purpose: it runs inside
+  // the frame's own delivery process and has to be abandonable by `shuttle_trigger::fire()`, which
+  // a DPI-blocking wait (`weave_edge::wait_edge`) cannot be, and it must not park a C++ import.
+  task wait_edges(int n = 1);
+    repeat (n) @(fired_ev_);
+  endtask
 endclass
 
 // CLASS: the generated watcher class; IF: the interface type; SIG: its signal;

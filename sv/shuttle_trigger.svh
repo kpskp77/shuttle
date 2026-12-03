@@ -8,9 +8,9 @@
 // Two families share this class:
 //   - the built-in kinds (delay / pub / edge): the condition is evaluated on the C++ side and this
 //     object is only the recipe that describes it (kind + arg + edge name);
-//   - an SV-side condition (SHUTTLE_TRIG_SV, see after_custom): the object owns the wait. It is
-//     entered on demand, inside the frame's own delivery process, when the frame is due — a
-//     condition on the design (a clock edge, a handshake) costs nothing while no frame waits for
+//   - an SV-side condition (SHUTTLE_TRIG_SV: `after_custom` and `after_watch`): the object owns the
+//     wait. It is entered on demand, inside the frame's own delivery process, when the frame is due
+//     — a condition on the design (a clock edge, a handshake) costs nothing while no frame waits for
 //     it and costs one DPI crossing per frame. wait_ready() is the override point, fire() the
 //     manual release.
 //
@@ -33,6 +33,10 @@ class shuttle_trigger;
   protected int   sv_id_ = -1;
   protected bit   fired_ = 0;
   protected event fired_ev_;  // the release edge; `fired_` is the sticky half (see wait_ready)
+  // after_watch's condition: the watcher plus this frame's fire count, waited on demand in
+  // wait_ready(). Null for every other kind.
+  protected shuttle_edge_watch watch_;
+  protected int                watch_count_ = 1;
   static shuttle_trigger sv_by_id_[int];
   static int             sv_next_id_ = 0;
 
@@ -58,7 +62,8 @@ class shuttle_trigger;
   // resolves it in weave's edge table, so the edge stays one object for both languages.
   // Edge semantics, not a latch: a fire() that happens before the frame's delivery process has
   // registered its wait is lost, and the frame stays pending until the next fire().
-  // One fire: `arg` stays 0 and C++ clamps it to 1. Use after_watch(w, n) to count.
+  // One fire: `arg` stays 0 and C++ clamps it to 1. To count, wrap a watcher class instead:
+  // after_watch(w, n) counts on the SV side, without an edge name.
   static function shuttle_trigger after_edge(weave_edge e);
     shuttle_trigger t = new();
     if (e == null || e.id < 0)
@@ -67,34 +72,43 @@ class shuttle_trigger;
     t.edge_name = (e == null) ? "" : e.name;
     return t;
   endfunction
-  // The class form (sv/shuttle_edge.svh): a watcher carries its own weave_edge. Not an `after_edge`
+  // The class form (sv/shuttle_edge.svh): a watcher carries the edge expression. Not an `after_edge`
   // overload — VCS 2018.09 rejects overloaded methods inside a class.
   //
-  // n = how many fires this frame waits for (`repeat` on the waiting side: C++ loops
-  // Edge::wait() n times, so the count is per frame and one watcher serves them all). n < 1 is
-  // clamped to 1: a frame that waits for zero edges would never consume a wakeup and never start.
+  // An SV-side condition, not the C++ edge path: the frame waits on the watcher's own event, on
+  // demand, in its delivery process (wait_ready). Nothing is armed while no frame waits, nothing
+  // crosses the boundary, and fire() can abandon the wait. The price is the boundary of every
+  // SV-side condition: a revocation settles the frame at once and it is never delivered, but the
+  // parked wait ends only when the edge (or fire()) arrives.
+  //
+  // n = how many fires this frame waits for — counted here, per frame, so one watcher serves a
+  // one-edge frame and a three-edge frame. n < 1 is clamped to 1: a frame that waits for zero edges
+  // would never consume a wakeup and never start.
   static function shuttle_trigger after_watch(shuttle_edge_watch w, int n = 1);
     shuttle_trigger t = new();
     if (w == null) begin
       trace_trigger().error("after_watch needs a shuttle_edge_watch (pass the watcher, not null)");
       return t;
     end
-    t.kind = SHUTTLE_TRIG_EDGE;
-    t.arg  = (n < 1) ? 1 : n;
-    t.edge_name = w.handle().name;
-    return t;
+    t.watch_       = w;
+    t.watch_count_ = (n < 1) ? 1 : n;
+    return after_custom(t);
   endfunction
 
   // ── SV-side condition: the wait runs in SV, on demand ───────────────────────────────────
   // The condition. Entered in the frame's own delivery process when the frame is due: implement it
   // as the plain wait the design needs (`repeat (3) @(posedge vif.clk);`, `@(vif.valid);`), with no
-  // background watcher and no registration. The base condition is the manual release alone.
+  // background watcher and no registration. The base implementation is after_watch's counted
+  // watcher fires, or — for manual() and a bare subclass — the manual release alone.
   //
   // An override needs no bookkeeping around fire(): wait_release() runs this task and the release
   // latch side by side, so a fire() abandons an overriding wait (a native @ included) as soon as
   // it lands. Overriders that want to react to it may still read fired().
   virtual task wait_ready();
-    wait_fire();
+    if (watch_ != null)
+      watch_.wait_edges(watch_count_);
+    else
+      wait_fire();
   endtask
 
   // Internal, called by the DPI export: run the condition and the manual release together and drop
@@ -155,10 +169,11 @@ class shuttle_trigger;
     return after_custom(t);
   endfunction
 
-  // Publish on an SV-side condition: `t` carries the wait (a subclass overriding wait_ready(), or the
-  // plain manual latch) and fire() releases it. The publish is the same deferred publish as the
-  // built-in kinds: snapshot at the call, delivery starts when the wait ends, one wait per frame, so
-  // every frame publishing with one object shares its condition and is released by the same fire().
+  // Publish on an SV-side condition: `t` carries the wait (a subclass overriding wait_ready(), the
+  // plain manual latch, or after_watch's counted edges) and fire() releases it. The publish is the
+  // same deferred publish as the built-in kinds: snapshot at the call, delivery starts when the wait
+  // ends, one wait per frame, so every frame publishing with one object shares its condition and is
+  // released by the same fire().
   static function shuttle_trigger after_custom(shuttle_trigger t);
     if (t == null) begin
       trace_trigger().error("after_custom needs a shuttle_trigger (pass the trigger, not null)");

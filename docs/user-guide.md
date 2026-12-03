@@ -531,7 +531,15 @@ pub.publish_serial(tx, shuttle_trigger::after_watch(w, 3));  // three of them
 Polarity is the macro name, not a runtime parameter. The count is the frame's, not the watcher's:
 the watcher fires on every edge, and `after_watch(w, n)` says how many fires this frame waits for
 (`n = 1` is the default, `n < 1` is clamped to 1). One watcher therefore serves frames that wait
-differently, and a revocation cancels the frame in the middle of counting.
+differently.
+
+`after_watch` is an SV-side condition, not the C++ edge path: the frame waits on the watcher's own
+event, on demand, inside its delivery process — nothing is armed while no frame waits, and `fire()`
+releases a frame the edge has not released yet. `after_edge(w.handle())` is the C++ path for the
+same watcher and waits on the `weave_edge` through `Edge::wait()`. The difference shows on
+revocation: an `after_edge` frame is cancelled mid-count, whereas an `after_watch` frame is settled
+at once and never delivered but its parked wait ends only at the next edge (the boundary described
+under *Trigger conditions written in SV*).
 
 The watcher starts itself: the generated constructor assigns `vif` and calls `start()` last, so
 `new` returns a running watcher and there is no separate start step — the same place the `always`
