@@ -21,7 +21,7 @@ localparam int SHUTTLE_TRIG_NONE  = 0;  // start immediately
 localparam int SHUTTLE_TRIG_DELAY = 1;  // trig_arg = simulation delay (femtoseconds)
 localparam int SHUTTLE_TRIG_PUB   = 2;  // trig_arg = the pub_id of another Publication
 localparam int SHUTTLE_TRIG_EDGE  = 3;  // trig_name = name of a weave_edge, trig_arg = fires to wait (0 = 1)
-localparam int SHUTTLE_TRIG_SV    = 4;  // trig_arg = id of an SV-side trigger (shuttle_trigger::after_custom)
+localparam int SHUTTLE_TRIG_SV    = 4;  // trig_arg = registry id of the SV-side trigger object
 // status output of shuttle_c_wait_pub
 localparam int SHUTTLE_WAIT_OK      = 0;  // all completed (not necessarily failure-free)
 localparam int SHUTTLE_WAIT_TIMEOUT = 1;

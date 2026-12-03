@@ -7,7 +7,7 @@
 // Run: xmake run shuttle_tests_svdpi_vcs (compiled and executed by tests/run-eda.sh).
 // ============================================================================
 
-// ── Interface used by the shuttle_edge_watch case in shuttle_tests_trigger.sv: a clock the test
+// ── Interface used by the edge-trigger case in shuttle_tests_trigger.sv: a clock the test
 //    drives itself, so the watcher's polarity is observable ─────────────────
 interface shuttle_tests_edge_if;
   logic clk = 0;

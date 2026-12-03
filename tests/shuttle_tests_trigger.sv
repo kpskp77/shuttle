@@ -15,36 +15,8 @@ module shuttle_tests_trigger;
   import shuttle_tests_fixtures::*;
   import shuttle_tests_runner::*;
 
-  // Driven by case_edge_watch: the signal the watcher sees through its virtual interface.
+  // Driven by the edge-condition cases: the signal a generated watcher sees through its vif.
   shuttle_tests_edge_if edge_if();
-
-  // ── SHUTTLE_TRIG_SV, user side: a condition that lives in the testbench ───────────────────────
-  // wait_ready() is the override point. The base class waits for fire(); this one waits for a clock
-  // edge and knows nothing about fire() — publish with after_custom(c) delivers on the next posedge,
-  // and fire() still ends a wait the edge has not ended yet.
-  class TestClkTrigger extends shuttle_trigger;
-    virtual shuttle_tests_edge_if vif;
-    function new(virtual shuttle_tests_edge_if v);
-      vif = v;
-    endfunction
-    virtual task wait_ready();
-      @(posedge vif.clk);
-    endtask
-  endclass
-
-  // Owes two clock edges, so two frames published at different times finish at different edges —
-  // that is what exposes a kill that leaks between activations of wait_release(). The counting is
-  // the override's, not a parameter, and inheriting shuttle_edge_watch registers the object.
-  class TwoEdgeTrigger extends shuttle_edge_watch;
-    virtual shuttle_tests_edge_if vif;
-    function new(virtual shuttle_tests_edge_if v);
-      super.new();
-      vif = v;
-    endfunction
-    virtual task wait_ready();
-      repeat (2) @(posedge vif.clk);
-    endtask
-  endclass
 
   // ── Deferred trigger: no delivery before the condition holds, and the Publication stays incomplete ───────────────
   task automatic case_trigger();
@@ -189,11 +161,12 @@ module shuttle_tests_trigger;
     check(first.done() && second.done(), "after_pub.both_done");
   endtask
 
-  // ── shuttle_edge_watch: the edge expression as class code ──────────────────────────
-  // The watcher *is* a trigger (`shuttle_edge_watch extends shuttle_trigger`): it is published with
-  // directly, and the edge is waited on demand inside the frame's delivery process — no checker
-  // process runs between frames. This is the posedge-only class `shuttle_posedge_watch_class`
-  // generated in the fixtures package; case_edge_watch_polarity covers the other two macros.
+  // ── the edge watch macro: the edge expression as class code ──────────────────────────
+  // The wrapper holds the vif and hands out triggers (`w.after(n)`); each trigger is a
+  // shuttle_trigger, so the edge is waited on demand inside the frame's delivery process — no
+  // checker process runs between frames. This is the posedge-only class
+  // `shuttle_posedge_watch_class` generated in the fixtures package; case_edge_watch_polarity
+  // covers the other two macros and the count.
   task automatic case_edge_watch();
     automatic TestPosClkWatch             w   = new(edge_if);
     automatic Rec                         rec = new();
@@ -201,9 +174,8 @@ module shuttle_tests_trigger;
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch");
     automatic XMsg                        m   = new();
     automatic shuttle_publication            h;
-    check(w.kind == SHUTTLE_TRIG_SV, "edge_watch.is_a_trigger");
     m.addr = 32'hC1;
-    h = pub.publish_serial(m, shuttle_trigger::after_custom(w));  // no-op: w is registered already
+    h = pub.publish_serial(m, w.after());
     check(h.subscriber_count() == 1 && !h.done(), "edge_watch.snapshot_and_deferred");
     #(10ns);
     check(rec.blk_count == 0, "edge_watch.not_before_edge");
@@ -215,7 +187,7 @@ module shuttle_tests_trigger;
     check(h.first_error() == "", "edge_watch.no_failure");
 
     m.addr = 32'hC2;
-    h = pub.publish_serial(m, w);  // handed to publish as it is
+    h = pub.publish_serial(m, w.after());  // a fresh trigger, one edge
     #(10ns);
     edge_if.clk = 0;  // negedge while waiting: this class does not wait for it
     #(10ns);
@@ -227,10 +199,10 @@ module shuttle_tests_trigger;
     sub.unsubscribe();
   endtask
 
-  // ── Polarity: one macro per edge expression, and the count belongs to the override ──
+  // ── Polarity: one macro per edge expression; the count is `after(n)` ───────────────────
   // `shuttle_edge_watch_class` waits for any change of the signal, the posedge/negedge macros for
-  // one direction. Two counted edges is a `repeat (2)` inside a subclass (TwoEdgeTrigger), not a
-  // parameter — and two counts are two trigger objects.
+  // one direction. How many edges a frame waits for is an argument of `after(n)`, so one wrapper
+  // serves one-edge and two-edge frames.
   task automatic case_edge_watch_polarity();
     automatic TestAnyClkWatch             any_w = new(edge_if);
     automatic TestNegClkWatch             neg_w = new(edge_if);
@@ -244,21 +216,21 @@ module shuttle_tests_trigger;
     #(1ns);
 
     m.addr = 32'hE1;
-    h = pub.publish_serial(m, any_w);
+    h = pub.publish_serial(m, any_w.after());
     #(10ns);
     edge_if.clk = 1;  // posedge is enough for the both-edge waiter
     h.wait_done();
     check(rec.blk_count == 1 && rec.last.addr == 32'hE1, "edge_pol.both_on_posedge");
 
     m.addr = 32'hE2;
-    h = pub.publish_serial(m, any_w);
+    h = pub.publish_serial(m, any_w.after());
     #(10ns);
     edge_if.clk = 0;  // and so is a negedge
     h.wait_done();
     check(rec.blk_count == 2 && rec.last.addr == 32'hE2, "edge_pol.both_on_negedge");
 
     m.addr = 32'hE3;
-    h = pub.publish_serial(m, neg_w);
+    h = pub.publish_serial(m, neg_w.after());
     #(10ns);
     edge_if.clk = 1;  // a posedge is not this trigger's edge
     #(10ns);
@@ -267,11 +239,10 @@ module shuttle_tests_trigger;
     h.wait_done();
     check(rec.blk_count == 3 && rec.last.addr == 32'hE3, "edge_pol.neg_on_negedge");
 
-    // Counted wait: `repeat (2) @(posedge vif.clk)` in the override (TwoEdgeTrigger).
+    // Counted wait: the same class, constructed with a count of two.
     begin
-      automatic TwoEdgeTrigger two = new(edge_if);
       m.addr = 32'hE4;
-      h = pub.publish_serial(m, two);
+      h      = pub.publish_serial(m, any_w.after(2));
       #(10ns);
       edge_if.clk = 1;  // posedge 1 of 2: swallowed
       #(10ns);
@@ -295,28 +266,30 @@ module shuttle_tests_trigger;
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.watch.rel");
     automatic XMsg                        m   = new();
     automatic shuttle_publication             h;
+    automatic shuttle_trigger             t;
     edge_if.clk = 0;
     #(1ns);
 
     m.addr = 32'hD1;
-    h      = pub.publish_serial(m, w);
+    t      = w.after();  // the trigger the wrapper hands out
+    h      = pub.publish_serial(m, t);
     #(10ns);
     check(!h.done() && rec.blk_count == 0, "watch_rel.waiting_on_edge");
-    w.fire();
+    t.fire();
     h.wait_done();
     check(rec.blk_count == 1 && rec.last.addr == 32'hD1, "watch_rel.fired_early");
-    check(w.fired(), "watch_rel.sticky_after_fire");
+    check(t.fired(), "watch_rel.sticky_after_fire");
 
     m.addr = 32'hD2;
-    h      = pub.publish_serial(m, w);  // sticky: no wait at all
+    h      = pub.publish_serial(m, t);  // sticky: no wait at all
     h.wait_done();
     check(rec.blk_count == 2 && rec.last.addr == 32'hD2, "watch_rel.sticky_second_frame");
 
-    w = new(edge_if);  // a fresh watcher: a fresh, unfired condition
     edge_if.clk = 0;
     #(1ns);
     m.addr = 32'hD3;
-    h      = pub.publish_serial(m, w);
+    t      = w.after();  // a fresh trigger: a fresh, unfired condition
+    h      = pub.publish_serial(m, t);
     #(10ns);
     check(h.revoke(), "watch_rel.revoke_accepted");
     check(h.done() && h.revoked() == 1 && h.finished() == 1, "watch_rel.revoked_is_done");
@@ -325,12 +298,12 @@ module shuttle_tests_trigger;
     edge_if.clk = 1;  // the abandoned wait returns here
     #(10ns);
     check(rec.blk_count == 2 && h.first_error() == "", "watch_rel.revoked_wait_is_clean");
-    check(!w.fired(), "watch_rel.edge_is_not_a_fire");
+    check(!t.fired(), "watch_rel.edge_is_not_a_fire");
     sub.unsubscribe();
   endtask
 
   // ── SHUTTLE_TRIG_SV: the condition lives in SV and runs only when a frame waits ─────────────
-  // manual() is the base condition: nothing but fire() releases the wait, and nothing runs until a
+  // `new()` is the base condition: nothing but fire() releases the wait, and nothing runs until a
   // frame is actually waiting (no background process, unlike a watcher). The wait is entered in the
   // frame's own delivery process, so the publish returns at once and the payload still travels the
   // serial chain only once the condition holds.
@@ -339,13 +312,13 @@ module shuttle_tests_trigger;
     automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svtrig", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.svtrig");
     automatic XMsg                     m   = new();
-    automatic shuttle_trigger          t   = shuttle_trigger::manual();
+    automatic shuttle_trigger          t   = new();
     automatic shuttle_publication      h;
 
     check(t.kind == SHUTTLE_TRIG_SV, "sv_trigger.kind");
     check(!t.fired(), "sv_trigger.not_fired_initially");
     m.addr = 32'h51;
-    h      = pub.publish_serial(m, shuttle_trigger::after_custom(t));
+    h      = pub.publish_serial(m, t);
     #(10ns);
     check(rec.blk_count == 0, "sv_trigger.not_before_fire");
     check(!h.done(), "sv_trigger.pending_before_fire");
@@ -359,7 +332,7 @@ module shuttle_tests_trigger;
     // Idempotent, and sticky for frames created afterwards: they never wait.
     t.fire();
     m.addr = 32'h52;
-    h      = pub.publish_serial(m, shuttle_trigger::after_custom(t));
+    h      = pub.publish_serial(m, t);
     h.wait_done();
     check(rec.blk_count == 2 && rec.last.addr == 32'h52, "sv_trigger.sticky_for_later_frames");
 
@@ -367,10 +340,10 @@ module shuttle_tests_trigger;
     // callback never runs. No suspension since the publish, so the delivery task cannot have looked
     // the id up yet. (Polled, not wait_done(): the handle's wait logs a failure at error level.)
     begin : drop_id
-      automatic shuttle_trigger          dead = shuttle_trigger::manual();
+      automatic shuttle_trigger          dead = new();
       automatic shuttle_publication      hd;
       m.addr = 32'h53;
-      hd     = pub.publish_serial(m, shuttle_trigger::after_custom(dead));
+      hd     = pub.publish_serial(m, dead);
       dead.drop();
       for (int i = 0; i < 1000 && !hd.done(); i++) #(1ns);
       check(hd.done() && hd.finished() == 1, "sv_trigger.dropped_id_settles_the_frame");
@@ -389,12 +362,12 @@ module shuttle_tests_trigger;
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.svshare");
     automatic XMsg                     a   = new();
     automatic XMsg                     b   = new();
-    automatic shuttle_trigger          t   = shuttle_trigger::manual();
+    automatic shuttle_trigger          t   = new();
     automatic shuttle_publication      h1, h2;
     a.addr = 1;
     b.addr = 2;
-    h1     = pub.publish_serial(a, shuttle_trigger::after_custom(t));
-    h2     = pub.publish_serial(b, shuttle_trigger::after_custom(t));
+    h1     = pub.publish_serial(a, t);
+    h2     = pub.publish_serial(b, t);
     #(10ns);
     check(rec.blk_count == 0 && !h1.done() && !h2.done(), "sv_share.both_waiting");
 
@@ -416,7 +389,8 @@ module shuttle_tests_trigger;
   // wait must stay inside that invocation. A frame armed later still owes its own edges; a kill by
   // named block would reach into the sibling activation and deliver it early.
   task automatic case_custom_trigger_concurrent();
-    automatic TwoEdgeTrigger           c   = new(edge_if);
+    automatic TestPosClkWatch          cw  = new(edge_if);
+    automatic shuttle_trigger          c   = cw.after(2);
     automatic Rec                      rec = new();
     automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svconc", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.svconc");
@@ -426,12 +400,12 @@ module shuttle_tests_trigger;
     edge_if.clk = 0;
     #(1ns);
     a.addr = 32'h71;
-    h1     = pub.publish_serial(a, shuttle_trigger::after_custom(c));  // owes edges 1 and 2
+    h1     = pub.publish_serial(a, c);  // owes edges 1 and 2
     #(1ns);
     edge_if.clk = 1;  // edge 1: h1 is half way
     #(1ns);
     b.addr = 32'h72;
-    h2     = pub.publish_serial(b, shuttle_trigger::after_custom(c));  // owes edges 2 and 3
+    h2     = pub.publish_serial(b, c);  // owes edges 2 and 3
     #(1ns);
     check(rec.blk_count == 0 && !h1.done() && !h2.done(), "sv_conc.both_waiting");
 
@@ -451,11 +425,13 @@ module shuttle_tests_trigger;
     sub.unsubscribe();
   endtask
 
-  // A design condition, evaluated on demand: publish with after_custom(c) and the frame delivers on
-  // the next posedge — no watcher is armed, and nothing runs before the frame waits. fire() ends a
-  // wait the edge has not ended (an early release), and the abandoned native @ leaves no waiter.
+  // A design condition, evaluated on demand: the generated trigger is a plain shuttle_trigger, so
+  // publishing it delivers on the next posedge — no watcher is armed, and nothing runs before the
+  // frame waits. fire() ends a wait the edge has not ended (an early release), and the abandoned
+  // native @ leaves no waiter.
   task automatic case_custom_trigger_condition();
-    automatic TestClkTrigger           c   = new(edge_if);
+    automatic TestPosClkWatch          w   = new(edge_if);
+    automatic shuttle_trigger          c   = w.after();
     automatic Rec                      rec = new();
     automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svcond", rec, "XMsg");
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.svcond");
@@ -464,7 +440,7 @@ module shuttle_tests_trigger;
     edge_if.clk = 0;
     #(1ns);
     m.addr = 32'h61;
-    h      = pub.publish_serial(m, shuttle_trigger::after_custom(c));
+    h      = pub.publish_serial(m, c);
     #(10ns);
     check(rec.blk_count == 0, "sv_cond.not_before_posedge");
     edge_if.clk = 1;  // posedge → the overridden wait_ready() returns
@@ -475,7 +451,7 @@ module shuttle_tests_trigger;
     edge_if.clk = 0;
     #(1ns);
     m.addr = 32'h62;
-    h      = pub.publish_serial(m, shuttle_trigger::after_custom(c));
+    h      = pub.publish_serial(m, c);
     #(10ns);
     check(!h.done() && rec.blk_count == 1, "sv_cond.waiting_on_design_again");
     c.fire();  // early release of a condition the design has not reached

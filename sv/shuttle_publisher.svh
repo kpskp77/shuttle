@@ -21,7 +21,8 @@ function automatic void shuttle_trig_scalars(shuttle_trigger trig, output int ki
   name = "";
   if (trig != null) begin
     kind = trig.kind;
-    arg  = trig.arg;
+    // An SV-side condition carries the registry id; the built-in kinds carry their own argument.
+    arg  = (kind == SHUTTLE_TRIG_SV) ? longint'(trig.publish_id()) : trig.arg;
     name = trig.edge_name;
   end
 endfunction

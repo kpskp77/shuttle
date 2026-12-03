@@ -498,15 +498,18 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 `edge_name`。
 
 SV 侧这条边沿做成类，理由只有一条：`@(posedge vif.clk)` 是过程代码，而 `always` 只在
-module/interface 作用域存在，包或 agent 都持有不了。所以承载这条表达式的类就是一个
-`shuttle_trigger` 子类——`shuttle_edge_watch`，它只多出"等待是一个接口表达式"这一条，留在
-`pure virtual task wait_ready()` 里。它不是产生者：没有检查进程，也没有 `start()`，因为等待由
-需要它的那个帧按需进入、就进在那个帧自己的投递进程里（`after_custom`，下一章）。极性落在宏名上
+module/interface 作用域存在，包或 agent 都持有不了。类承载的只有这条表达式，所以宏写两个类。
+生成的触发器直接继承 `shuttle_trigger`，除次数与注册之外不加任何机制，用
+`repeat (count_) @(posedge vif.clk)` 重载 `wait_ready()`。边沿这一族没有共享基类：基类只能替宏省下
+两行，代价是多一个没人会写的公开类型。生成的接口包装对象（`uart_pos_watch`）只持一次 `virtual uart_if`，它的
+`after(n)` 返回一个这样的触发器——次数既不是类的参数也不是 `shuttle_trigger` 的成员，一个包装
+对象服务所有次数，两次调用就是两个触发器，各有自己的粘滞标志和 `fire()`。极性落在宏名上
 （`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`，
-它们把那个类写在包或文件作用域）；个数是重载里的 `repeat (n) @(...)`，因此属于对象而不是帧——
-两个个数就是两个对象，没人等时都不花钱。包级函数替代不了它：SV 对接口成员没有结构化多态，
-`vif.<signal>` 总得在某个地方静态写出来，而同时知道接口类型和信号的那个作用域，只能是用户自己
-的类（或写出这个类的宏）。
+它们把包装对象和嵌套的触发器类写在包或文件作用域）。把次数做成类的参数（在重载里写 `repeat (n)
+@(...)`），类的数量就会随不同次数的数量增长，什么也换不来。
+
+包级函数替代不了它：SV 对接口成员没有结构化多态，`vif.<signal>` 总得在某个地方静态写出来，而
+同时知道接口类型和信号的那个作用域，只能是用户自己的类（或写出这个类的宏）。
 
 代价是那条路径的撤销边界：帧当刻结算、永不投递，但停住的等待要等边沿到来才结束（原生 `@` 是
 weave 看不见的等待）。`after_edge(weave_edge)` 是同一条信号在 C++ 侧的写法，它保留
@@ -520,8 +523,8 @@ weave 看不见的等待）。`after_edge(weave_edge)` 是同一条信号在 C++
 边沿都付一次 DPI 过界费；等 `n` 个边沿就是 `n` 次过界，还要让多帧争同一条边沿。传一个通用的
 CV 函数指针，则会把这份代价摊到每一次 `after_edge` 发布上。而让 C++ 触发 lambda 阻塞在导出的
 SV task 里——正是内置种类刻意避开的形式——只有把“等待”改成按需进入才有意义。接口信号的边沿
-是这类条件中最常见的一种，`shuttle_edge_watch` 就是它的内置形式（上一章）：一个子类、一条静态
-写出的 `vif.<signal>`，没有产生者。
+是这类条件中最常见的一种，`*_watch_class` 宏就是它的内置形式（上一章）：包装对象的
+`after(n)` 返回的触发器里 `wait_edge()` 只写一条静态的 `vif.<signal>`，没有产生者。
 
 所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：
 `build_trigger` 生成调用 `shuttle_sv_trigger_wait(id)` 的 lambda，export 在那个进程里跑

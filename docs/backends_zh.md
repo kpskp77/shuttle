@@ -67,7 +67,7 @@ svdpi 后端是唯一带外部订阅者通道的构建，由四块关注点严�
 | `src/backend/svdpi/facade.cpp` | 外部门面：`ext_*`（字节帧发布、外部订阅者注册）与 `pub_*`（按 `pub_id` 的查询/等待）。只做 broker 编排；不认识 DPI。 |
 | `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `FrameScope` / `frame_revoked` 加帧拉取通道。 |
 | `src/backend/svdpi/svdpi_internal.hpp` | 目录私有头：`SvScopeGuard`、`FrameContext`、`g_frame`、协议常量、`ext_*`/`pub_*` 声明。 |
-| `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_edge_watch`（`shuttle_trigger` 的子类；加 `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 宏）、`shuttle_mailbox`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
+| `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 宏（各写一个持 vif 的接口包装对象，它的 `after(n)` 返回生成的 `<CLASS>_trigger`——一个带次数的 `shuttle_trigger` 子类）、`shuttle_mailbox`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
 
 声明与定义按"谁调用谁"切开：SV 调进 `dpi.cpp`，后者再调 `facade.cpp` 的
 `shuttle::detail::*` 函数；broker 经 `src/backend/backend.hpp` 的 5 入口契约调用 `bridge.cpp`；
@@ -147,7 +147,7 @@ meta 字段作为独立 DPI 实参过界、不打包成字节，所以 C++ 日�
 | --- | --- |
 | 订阅入口（`shuttle_c_subscribe` 的 `caps`） | `SHUTTLE_CAP_BLOCKING = 1`、`SHUTTLE_CAP_NONBLOCKING = 2`——一次注册恰好是其一；其余值拒绝。 |
 | `publish_now` 策略（`now_policy`） | `SHUTTLE_NOW_REJECT = 0`、`SHUTTLE_NOW_SKIP = 1`、`SHUTTLE_NOW_DEFER = 2`（默认：其余值回落到 defer）。 |
-| 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_PUB = 2`（`trig_arg` = 另一个 `pub_id`）、`SHUTTLE_TRIG_EDGE = 3`（`trig_name` = `weave_edge` 名，`trig_arg` = 等待几次触发，0 表示一次——只有 `after_edge` 用它）、`SHUTTLE_TRIG_SV = 4`（`trig_arg` = `shuttle_trigger::after_custom` / `manual` / `shuttle_edge_watch` 子类分配的 SV 侧触发 id，`trig_name` 为空——条件本身就是 SV 里的对象，等待也在 SV 里跑，见《SV 侧触发条件》）。 |
+| 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_PUB = 2`（`trig_arg` = 另一个 `pub_id`）、`SHUTTLE_TRIG_EDGE = 3`（`trig_name` = `weave_edge` 名，`trig_arg` = 等待几次触发，0 表示一次——只有 `after_edge` 用它）、`SHUTTLE_TRIG_SV = 4`（`trig_arg` = SV 侧触发对象的注册表 id，在它第一次发布时分配，`trig_name` 为空——条件本身就是 SV 里的对象，等待也在 SV 里跑，见《SV 侧触发条件》）。 |
 | 等待状态（`shuttle_c_wait_pub` 的 `status`） | `SHUTTLE_WAIT_OK = 0`、`SHUTTLE_WAIT_TIMEOUT = 1`、`SHUTTLE_WAIT_FAILED = 2`（订阅者失败或内部错误）、`SHUTTLE_WAIT_CANCELLED = 3`（该帧被撤销、等待被取消，不是失败）。 |
 | 邮箱溢出 | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`、`SHUTTLE_OVERFLOW_DROP_NEWEST = 1`（SV 侧没有 `block`/`reject`）。 |
 | 发布生命期（`pub_state`） | 0 = running、1 = done、2 = done with failures；−1 = 未知 `pub_id`（`kUnknownPub`）。 |
@@ -286,49 +286,23 @@ weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
 
 ### SV 侧触发条件
 
-`SHUTTLE_TRIG_SV` 是唯一一种“条件由用户在 SV 里写”的种类：`after_custom(t)` 把 `t` 的注册表
-id 写进 `trig_arg`（`build_trigger` 把它变成调用 `wait_sv_trigger(id)` 的 lambda——一个
+`SHUTTLE_TRIG_SV` 是唯一一种“条件由用户在 SV 里写”的种类：发布路径
+（`shuttle_trig_scalars`）把对象的注册表 id 写进 `trig_arg`（`build_trigger` 把它变成调用
+`wait_sv_trigger(id)` 的 lambda——一个
 `SvScopeGuard` 加 export `shuttle_sv_trigger_wait`，仅此而已），触发对象、释放闩锁、`fire()`
 全都在 SV 里，过界的只有一个整数。
 
-`shuttle_edge_watch` 就是这一种，只把接口那部分的管道写好了：它继承 `shuttle_trigger`，在构造
-函数里给自己注册（`kind = SHUTTLE_TRIG_SV`，`arg = id_of`），把边沿表达式留在
-`pure virtual task wait_ready()` 里——`@(posedge vif.clk)`，要计数就写 `repeat (n) @(...)`，所以
-计数属于对象，`after_custom` 没有 `n`。帧与帧之间什么都不跑：边沿由需要它的那个帧在自己的投递
-进程里等，因此没有产生者进程，也没有逐沿 DPI。代价就是下面的取消边界，而且是真的：被撤销的帧当
-刻结算、永不投递，但那次停住的等待要等边沿（或一次 `fire()`）到来才结束。`after_edge(weave_edge)`
-保留 `Edge::wait()`，因此保留可取消的等待——内置边沿种类留在 C++ 路径上，就是为了这一点。
-
-等待跑在该帧**自己的投递进程**里，不在发布者进程：weave 为每个 weave task 起一个 SV 进程
-（`weave_sv_spawn`，`fork`/`join_none` 进 `weave_task_main`），task 的每次挂起都在该进程里经
-`weave_sv_wait` 完成。所以一次 C++→SV 的 export task 调用只停放这个投递单元（C++ 栈随之
-冻结），同一帧的其他目标、发布进程和调度器照常运行。按需进入等待正是设计条件的代价来源：
-没有 watcher、没有注册、没有逐沿 DPI，一帧只付一次过界费。
-
-`wait_release()` 让条件（`virtual task wait_ready()`，重载点：`@(posedge vif.clk)`、
-`@(vif.valid)`、握手循环）与释放闩锁并行跑，谁先结束就停掉仍在等待的另一支。停支发生在该次调用
-自己私有的子进程里，写法是 `disable fork`。按块名 `disable` 是错的：命名块是该方法所有并发激活
-**共享**的那一条语句，所以一帧的等待里 `disable <名字>` 会连同一对象上其他每一帧的两支一起
-结束——那些帧会在自己的条件成立之前就被放行。从本次调用自己的 fork 里杀，作用域才是局部的，
-同时也不会误伤该进程的其它子进程（weave 的定时服务就是从第一个挂 deadline 的进程里 fork 出来
-的）。
-
-每条 SV 侧条件都成立的性质：
-
-- **按需求值，不预先武装。** 没有帧在等待时不去看设计，所以“条件已成立”不会被漏掉（`after_edge`
-那种边沿不闩锁的语义不适用于这里）：第一次求值就发生在帧到达时。
-- **共享属于对象。** 条件属于触发对象，两帧用同一个对象发布就各自进入自己的 `wait_ready()`，
-一次 `fire()` 把两帧都放行。这不是“一次等待、多个等待者”——每个投递单元为自己等待。
-- **`fire()` 不是 `revoke()`。** `fire()` 的含义是*条件成立*：被放行的帧正常投递，之后用同一对象
-创建的帧不再等待（粘滞）。撤销是另一个动词：它让目标结算但不投递，也不 fire 触发器，兄弟帧
-继续挂着。
-- **取消边界。** `wait_ready()` 里的原生 `@(...)` 是 weave 看不见的等待，`Task::cancel` 展不开它。
-被撤销的帧仍然立刻结算 `revoked`、仍然永不投递（`wait_trigger` 返回后 `dispatch` 会复查目标的
-终态），但该单元的 SV 进程会一直停到条件成立或 `fire()`。这与 SV 回调里裸 `#delay` 的边界是同
-一条，也是内置种类保留 weave 可见等待（`delay` → `weave::sleep`、`pub` → `pub_wait`、`edge` →
-`Edge::wait()`）而不迁到这条路径上的原因。
-- **id 单调且永不复用。** 被释放的 id 永远指不到更新的触发器：`from_id` 返回 null，该帧记一次
-`<trigger>` 失败，而不是去等一个错误的条件。
+接口边沿就是这一种，把边沿当作条件。`*_watch_class` 宏写两个类：一个持 vif、带 `after(n)` 造
+触发器的接口包装对象，和它返回的触发器——一个是 `shuttle_trigger` 子类，在构造函数里注册自己
+（`kind = SHUTTLE_TRIG_SV`，`arg = id_of`）、持有次数，用
+`repeat (count_) @(posedge vif.clk)` 重载 `wait_ready()`。次数是 `after(n)` 的参数，不是类型参数、
+也不落在 `shuttle_trigger` 上：一个包装对象服务所有次数，每次调用都是一个新触发器，有自己的粘滞
+标志和 `fire()`。边沿这一族没有共享基类——它能替每个宏省下的两行（注册、repeat）不值得多出一个
+用户永远不会写的公开类型：生成的类直接写自己的条件。帧与帧之间什么都不跑：
+边沿由需要它的那个帧在自己的投递进程里等，因此没有产生者进程，也没有逐沿 DPI。代价就是下面的
+取消边界，而且是真的：被撤销的帧当刻结算、永不投递，但那次停住的等待要等边沿（或一次 `fire()`）
+到来才结束。`after_edge(weave_edge)` 保留 `Edge::wait()`，因此保留可取消的等待——内置边沿种类留在
+C++ 路径上，就是为了这一点。
 
 ### VCS 2018.09 约束
 
@@ -336,11 +310,15 @@ id 写进 `trig_arg`（`build_trigger` 把它变成调用 `wait_sv_trigger(id)` 
   `shuttle_trigger` 因此把字段命名为 `edge_name`，报错位置常指向相邻 token。`release` 也是保留
   字，所以 SV 侧 `shuttle_trigger` 的生命周期动词叫 `drop()`。
 - 类里的方法不能重载——第二个 `after_edge` 报
-  `Error-[IPD] Identifier previously declared as Function`，所以 watcher 做成触发器子类
-  （早先的 `shuttle_trigger::after_watch` 出于同一原因是一个非重载的独立工厂）。
+  `Error-[IPD] Identifier previously declared as Function`，所以边沿这一族用包装对象上的工厂
+  方法（`w.after(n)`），而不是给静态工厂加重载。
+- 类只有在它的声明被读到之后才是类型：把它写在引用它的方法下面报
+  `Error-[SE] Syntax error ... Token 'X_trigger' not recognized as a type`。所以边沿宏先写
+  `<CLASS>_trigger`、再写包装对象，并且第二个名字用 token 粘贴（`` `` ``，LRM-2001）而不是嵌套
+  类——嵌套类不是每个这个年份的工具都接受。
 - 包里的类引用接口类型的前提是接口先于包编译；满足这一点后 `virtual IF` 成员在包里可用
-  （已验证）。`shuttle_edge_watch` 能在包或 agent 里用、不必退回 module 作用域的 `always`，
-  靠的就是这条。
+  （已验证）。`*_watch_class` 的包装对象能在包或 agent 里用、不必退回 module 作用域的
+  `always`，靠的就是这条。
 - 参数表里直接写 `new(...)` 解析不了——`f(new("x"))` 报
   `Error-[SE] Syntax error ... token is '('`；先分配再传句柄
   （`weave_edge e = new("clk");`）。触发示例因此都用具名局部量，不写

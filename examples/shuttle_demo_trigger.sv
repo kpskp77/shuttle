@@ -12,13 +12,32 @@
 //   · after_edge(e)     — start when a weave edge (clock / reset / handshake) fires. Only the edge
 //                          *name* crosses into C++, and an edge is not a latch: a fire() with no
 //                          armed waiter is lost (exactly like `-> ev`).
+// An interface signal that is not a `weave_edge` needs the edge written as a class: the
+// `*_watch_class` macro below generates the wrapper `alarm_pos_watch` (holds the vif) and, per
+// `after(n)` call, a plain `shuttle_trigger` that waits for n posedges — on demand, in the frame's
+// own delivery process, with nothing armed while no frame waits.
 // ============================================================================
+
+// The design signal. A class has no `always`, so this is where the edge expression lives.
+interface alarm_bus_if;
+  logic clk = 0;
+endinterface
+
+package shuttle_demo_trigger_pkg;
+  import shuttle_pkg::*;
+
+  // One class per edge expression; the polarity is the macro name and the count an argument.
+  `shuttle_posedge_watch_class(AlarmPosWatch, alarm_bus_if, clk)
+endpackage
 
 module shuttle_demo_trigger;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
   import weave_pkg::*;  // weave_edge
   import shuttle_demo_msgs::*;
+  import shuttle_demo_trigger_pkg::*;
+
+  alarm_bus_if bus_if();
 
   class AlarmWatch implements shuttle_sink;
     int     count = 0;
@@ -79,6 +98,29 @@ module shuttle_demo_trigger;
       if (rec.count != 4 || rec.last.data != 40)
         $error("trigger: after_edge delivered the wrong frame");
       $display("[trigger] after_edge: callback started when the edge fired");
+    end
+
+    // ── a condition written in SV: the generated trigger waits for design edges, on demand ─────
+    begin
+      automatic AlarmPosWatch       w    = new(bus_if);
+      automatic shuttle_trigger     cond = w.after(2);   // two posedges, then the callback starts
+      automatic shuttle_publication hh;
+      m.addr = 5; m.data = 50;
+      hh = pub.publish_serial(m, cond);                  // snapshot locked in now
+      #(10ns);
+      if (rec.count != 4 || hh.done() != 0)
+        $error("trigger: the watch trigger must hold the frame before the first posedge");
+      bus_if.clk = 1;  // first posedge: one of the two
+      #(1ns);
+      bus_if.clk = 0;
+      #(1ns);
+      if (rec.count != 4 || hh.done() != 0)
+        $error("trigger: the watch trigger must keep waiting until the count is reached");
+      bus_if.clk = 1;  // second posedge: the condition holds
+      hh.wait_done();
+      if (rec.count != 5 || rec.last.data != 50)
+        $error("trigger: the watch trigger delivered the wrong frame");
+      $display("[trigger] watch: two posedges, then the callback started");
     end
 
     sub.unsubscribe();

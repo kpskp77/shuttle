@@ -87,7 +87,7 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `FrameScope` / `frame_revoked` plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
 | `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
-`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, `shuttle_edge_watch` (a `shuttle_trigger` subclass; + the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros), `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
+`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `<CLASS>_trigger`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -178,7 +178,7 @@ so the two sides cannot drift.
 | --- | --- |
 | Subscription entries (`caps` of `shuttle_c_subscribe`) | `SHUTTLE_CAP_BLOCKING = 1`, `SHUTTLE_CAP_NONBLOCKING = 2` — a registration is exactly one of them; any other value is rejected. |
 | `publish_now` policy (`now_policy`) | `SHUTTLE_NOW_REJECT = 0`, `SHUTTLE_NOW_SKIP = 1`, `SHUTTLE_NOW_DEFER = 2` (default: anything else falls back to defer). |
-| Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_PUB = 2` (`trig_arg` = another `pub_id`), `SHUTTLE_TRIG_EDGE = 3` (`trig_name` = a `weave_edge` name, `trig_arg` = how many fires to wait for, 0 meaning one — `after_edge` only), `SHUTTLE_TRIG_SV = 4` (`trig_arg` = the SV-side trigger id from `shuttle_trigger::after_custom` / `manual` / a `shuttle_edge_watch` subclass; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
+| Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_PUB = 2` (`trig_arg` = another `pub_id`), `SHUTTLE_TRIG_EDGE = 3` (`trig_name` = a `weave_edge` name, `trig_arg` = how many fires to wait for, 0 meaning one — `after_edge` only), `SHUTTLE_TRIG_SV = 4` (`trig_arg` = the registry id of the SV-side trigger object, allocated at its first publish; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
 | Wait status (`status` of `shuttle_c_wait_pub`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error), `SHUTTLE_WAIT_CANCELLED = 3` (the frame was revoked and the wait was cancelled; not a failure). |
 | Mailbox overflow | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`, `SHUTTLE_OVERFLOW_DROP_NEWEST = 1` (no `block`/`reject` on the SV side). |
 | Publication lifecycle (`pub_state`) | 0 = running, 1 = done, 2 = done with failures; −1 = unknown `pub_id` (`kUnknownPub`). |
@@ -368,61 +368,22 @@ weave task context instead.
 
 ### An SV-side trigger condition
 
-`SHUTTLE_TRIG_SV` is the one kind whose condition is code the user writes in SV: `after_custom(t)`
-puts `t`'s registry id in `trig_arg`, and `build_trigger` turns it into a lambda that calls
+`SHUTTLE_TRIG_SV` is the one kind whose condition is code the user writes in SV: the publish path
+(`shuttle_trig_scalars`) puts the object's registry id in `trig_arg`, and `build_trigger` turns it
+into a lambda that calls
 `wait_sv_trigger(id)` — a `SvScopeGuard` plus the export `shuttle_sv_trigger_wait`, nothing else.
 So the trigger object, the release latch and `fire()` all stay in SV; only an integer crosses.
 
-`shuttle_edge_watch` is this kind with the interface plumbing written: it extends
-`shuttle_trigger`, registers itself in its constructor (`kind = SHUTTLE_TRIG_SV`, `arg = id_of`), and
-leaves `pure virtual task wait_ready()` for the edge expression — `@(posedge vif.clk)`, or
-`repeat (n) @(...)` for a counted wait, which is why a count belongs to the object and `after_custom`
-has no `n`. Nothing runs between frames: the edge is waited in the delivery process of the frame that
-needs it, so there is no producer process and no per-edge DPI. The cost is the cancellation boundary
-below, and it is real: a revoked frame is settled at once and never delivered, but its parked wait
-ends only when the edge (or a `fire()`) arrives. `after_edge(weave_edge)` keeps `Edge::wait()` and
-therefore a cancellable wait, which is why the built-in edge kind stays on the C++ path.
-
-The wait runs in the frame's **own delivery process**, not in the publisher's: weave starts one
-SV process per weave task (`weave_sv_spawn`, a `fork`/`join_none` into `weave_task_main`), and
-every suspension of a task happens inside that process through `weave_sv_wait`. A C++→SV export
-task call therefore parks exactly this delivery unit with its C++ stack frozen, while the other
-targets of the same publication, the publishing process and the scheduler keep running. Entering
-the wait lazily this way is what makes a design condition cheap: no watcher, no registration, no
-per-edge DPI — one crossing per frame that actually waits.
-
-`wait_release()` runs the condition (`virtual task wait_ready()`, the override point: `@(posedge
-vif.clk)`, `@(vif.valid)`, a handshake loop) beside the release latch and drops whichever branch is
-still waiting when the other finishes. The kill happens in a private child process and is spelled
-`disable fork`. Naming the two branches is wrong: a named block is one statement shared by every
-activation of the method, so `disable <name>` in one frame's wait ends the arms of every other
-frame waiting on the same object — that frame is then released before its condition holds. Killing
-from the invocation's own fork keeps the scope local, and it also stays clear of the process's
-other children: weave forks its timer service from the first process that arms a deadline.
-
-Consequences that hold for every SV-side condition:
-
-- **Lazy, not pre-armed.** Nothing observes the design until a frame waits, so a condition that is
-already true is not missed the way an edge fire is (the `after_edge` latch-free semantics do not
-apply here): the first evaluation happens when the frame gets there.
-- **Sharing is the object's.** The condition belongs to the trigger object, so two frames publishing
-with one trigger each enter their own `wait_ready()`, and one `fire()` releases both. This is not
-"one wait, many waiters" — every delivery unit waits for itself.
-- **`fire()` is not `revoke()`.** `fire()` means *the condition holds*: released frames are delivered
-normally and later frames created with the same object pass without waiting (sticky). Revocation is
-the other verb: it settles a target without delivering, and it does not fire the trigger, so
-sibling frames stay pending.
-- **Cancellation boundary.** A native `@(...)` inside `wait_ready()` is a wait weave cannot see:
-`Task::cancel` cannot unwind it. A revoked frame still settles `revoked` immediately and is still
-never delivered (`dispatch` re-checks the target's terminal state when `wait_trigger` returns), but
-that unit's SV process stays parked until the condition holds or `fire()` lands. This is the same
-edge the SV callback already has with a bare `#delay`, and it is why built-in kinds keep their
-weave-visible waits (`delay` → `weave::sleep`, `pub` → `pub_wait`, `edge` → `Edge::wait()`)
-instead of moving onto this path.
-- **Ids are monotonic and never reused.** A released id can never address a newer trigger: `from_id`
-returns null and the frame fails with a `<trigger>` failure instead of waiting on the wrong
-condition.
-
+An interface edge is this kind with the edge as the condition. The `*_watch_class` macro writes two
+classes: an interface wrapper that holds the vif and an `after(n)` that builds triggers, and the
+trigger it returns — a `shuttle_trigger` subclass that registers itself in its constructor
+(`kind = SHUTTLE_TRIG_SV`, `arg = id_of`), holds the count, and overrides `wait_ready()` with
+`repeat (count_) @(posedge vif.clk)`. The count is an argument of `after(n)`, not of the type or of
+`shuttle_trigger`: one wrapper serves every count, and every call is a new trigger with its own
+sticky flag and `fire()`. No shared base class exists for the edge family — the two lines it would
+save per macro (registration, the repeat) are not worth a public type users never name: the
+generated class names its own condition directly. Nothing runs between frames: the edge is waited in the delivery process of
+the frame that needs it, so there is no producer process and no per-edge DPI. The cost is
 ### VCS 2018.09 constraints
 
 - `small`, `edge` and `bind` are reserved words (Verilog-AMS keywords) and
@@ -431,13 +392,18 @@ condition.
   `release` is reserved too, which is why the lifetime verb on an SV
   `shuttle_trigger` is `drop()`.
 - Methods cannot be overloaded inside a class — a second `after_edge` fails
-  with `Error-[IPD] Identifier previously declared as Function`, so a watcher is
-  a trigger subclass (`shuttle_trigger::after_watch` was a second, non-overloaded
-  factory for the same reason).
+  with `Error-[IPD] Identifier previously declared as Function`, which is why the
+  edge form is a factory method on the wrapper (`w.after(n)`) rather than an
+  overload of a static one.
+- A class is a type only once its declaration has been read: naming it in a method
+  declared above it fails with `Error-[SE] Syntax error ... Token 'X_trigger' not
+  recognized as a type`. The watch macros therefore emit `<CLASS>_trigger` before the
+  wrapper, and use token pasting (`` `` ``, LRM-2001) for the second name instead of
+  a nested class — not every tool of this vintage accepts one.
 - A class in a package may name an interface type only if the interface is
   compiled before the package; `virtual IF` members then work there (verified).
-  That is what makes `shuttle_edge_watch` usable from a package or an agent
-  instead of a module-scope `always`.
+  That is what makes the `*_watch_class` wrappers usable from a package or an
+  agent instead of a module-scope `always`.
 - An inline `new(...)` in an argument list does not parse — `f(new("x"))` fails
   with `Error-[SE] Syntax error ... token is '('`; allocate first
   (`weave_edge e = new("clk");`) and pass the handle. The trigger examples

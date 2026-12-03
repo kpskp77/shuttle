@@ -599,17 +599,22 @@ above sound). Edge semantics are edge, not latch: a `fire()` before the wait reg
 
 The SV-side *producer* of that edge is a class, for one reason: `@(posedge vif.clk)` is procedural
 code and `always` exists only in module/interface scope, so a package or an agent cannot own one.
-The class that carries the expression is therefore a `shuttle_trigger` subclass —
-`shuttle_edge_watch`, whose only addition is "the wait is an interface expression", left in a `pure
-virtual task wait_ready()`. It is not a producer at all: there is no checker process and no
-`start()`, because the wait is entered on demand by the frame that needs it, inside that frame's
-delivery process (`after_custom`, next chapter). Polarity is the macro name (`shuttle_edge_watch_class`
-/ `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, which write that class at package or
-file scope); a count is a `repeat (n) @(...)` in the override, so it belongs to the object rather
-than the frame — two counts are two objects and cost nothing while nobody waits. A package-level
-function cannot replace it: SV has no structural polymorphism over interface members, so
-`vif.<signal>` must be written statically somewhere, and the only scope that knows both the
-interface type and the signal is the user's own class (or the macro that writes it).
+What the class carries is the expression alone, so the macro writes two of them: the generated
+trigger extends `shuttle_trigger` directly, adds a count and the registration, and overrides
+`wait_ready()` with `repeat (count_) @(posedge vif.clk)`. There is no shared base class for the
+family: a base would save the macro two lines and cost a public type nobody name-checks. The
+generated interface wrapper (`uart_pos_watch`) holds the `virtual uart_if` once, and its
+`after(n)` returns one of those triggers — so the count is neither a class parameter nor a member of
+`shuttle_trigger`, one wrapper serves every count, and two calls are two triggers with their own
+sticky flag and `fire()`. Polarity is the macro name (`shuttle_edge_watch_class` /
+`shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, which write the wrapper and its
+trigger class at package or file scope). Making the count a class parameter (`repeat (n)
+@(...)` in an override) would make the number of classes grow with the number of distinct counts,
+for nothing.
+
+A package-level function cannot replace the class: SV has no structural polymorphism over interface
+members, so `vif.<signal>` must be written statically somewhere, and the only scope that knows both
+the interface type and the signal is the user's own class (or the macro that writes it).
 
 The consequence is that path's revocation boundary: the frame is settled at once and never
 delivered, but the parked wait ends only when the edge arrives (a native `@` is invisible to
@@ -626,8 +631,9 @@ edges would mean `n` crossings plus a shared edge several frames contend for. Pa
 function pointer would carry the same cost onto every `after_edge` publish. Letting the C++
 trigger lambda block in an exported SV task — the shape every built-in kind deliberately avoids —
 only matters if the *wait* can be entered lazily. An interface signal's edge is the common case of
-this, and `shuttle_edge_watch` is its built-in form (previous chapter): one subclass, one static
-`vif.<signal>` expression, no producer.
+this, and the `*_watch_class` macros are its built-in form (previous chapter): the wrapper's
+`after(n)` returns a trigger whose `wait_edge()` is one static `vif.<signal>` expression, and there
+is no producer.
 
 So the condition is an object in SV (`SHUTTLE_TRIG_SV`), and its wait is entered **on demand, in
 the frame's own delivery process**: `build_trigger` builds a lambda that calls

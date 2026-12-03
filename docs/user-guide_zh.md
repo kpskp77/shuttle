@@ -457,42 +457,36 @@ shuttle_trigger::after_delay(fs);        // 仿真延迟
 shuttle_trigger::after_pub(h);           // 另一个 Publication 完成
 weave_edge clk_edge = new("clk");        // weave 边沿，按名字（VCS 2018.09 不接受行内 new()）
 shuttle_trigger::after_edge(clk_edge);
+w.after(3);                              // 接口边沿等三次（见下）
 ```
 
-接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。所以那条边沿表达式是类的代码，
-而承载它的类**就是**触发器：
+接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。所以宏围绕一条边沿表达式写两个类：
+一个持有 vif 的接口包装对象，和它发出来的触发器：
 
 ```systemverilog
-`shuttle_edge_watch_class(uart_clk_trigger, uart_if, clk)              // 双沿
-`shuttle_posedge_watch_class(uart_pos_trigger, uart_if, clk)          // 包或文件作用域
-`shuttle_negedge_watch_class(uart_neg_trigger, uart_if, clk)
+`shuttle_edge_watch_class(uart_clk_watch, uart_if, clk)              // 双沿
+`shuttle_posedge_watch_class(uart_pos_watch, uart_if, clk)          // 包或文件作用域
+`shuttle_negedge_watch_class(uart_neg_watch, uart_if, clk)
 
-uart_pos_trigger w  = new(vif);     // vif：类持有的 `virtual uart_if`
-uart_pos_trigger w2 = new(vif2);    // 第二个接口实例：自己的对象
-pub.publish_serial(tx, w);          // 直接交出去——w 就是触发器
+uart_pos_watch w = new(vif);             // vif：包装对象持有的 `virtual uart_if`
+pub.publish_serial(tx, w.after());       // 等一个上升沿
+pub.publish_serial(tx, w.after(3));      // 等三个上升沿
+uart_pos_watch w2 = new(vif2);           // 第二个接口实例：自己的包装对象
 ```
 
-极性写在宏名里，不是运行时参数；帧与帧之间什么都不跑：边沿由需要它的那个帧在自己的投递进程里
-按需求值。没有检查进程，没有逐边沿的 DPI 穿越，没人等的时候什么都不武装。个数属于那次等待，因此
-属于重载，也属于对象：
+极性写在宏名里，不是运行时参数。次数是 `after(n)` 的参数，所以一个包装对象服务所有次数，每次调用
+返回自己的触发器——自己的粘滞标志、自己的 `fire()`，提前放行这一帧的条件永远不会放行别人的条件。
+同一条件要反复发布时把结果提到局部量（`shuttle_trigger t = w.after(3);`）；每次调用都会分配一个
+触发器和一个注册 id。
 
-```systemverilog
-class UartTwoEdgeTrigger extends shuttle_edge_watch;
-  virtual uart_if vif;
-  function new(virtual uart_if v);
-    super.new();                    // 把对象注册成 SV 侧条件
-    vif = v;
-  endfunction
-  virtual task wait_ready();
-    repeat (2) @(posedge vif.clk);  // 这个接口的两个沿，在帧里等
-  endtask
-endclass
-```
+不用宏时这两个类各几行：包装对象持 `virtual uart_if vif`，`after(n)` 负责造触发器；生成的类
+`<CLASS>_trigger` 继承 `shuttle_trigger`，持同一个 vif 和次数，自己注册，并用
+`repeat (count_) @(posedge vif.clk)` 重载 `wait_ready()`。除了这一条表达式，它不点任何具体接口的
+名字，所以包里给不出的只有那条边沿表达式本身。还要加门控（`@(posedge vif.clk iff vif.ready)`）或组合几个信号的，
+写一个重载 `wait_ready()` 的 `shuttle_trigger` 子类，见下一节。
 
-宏和手写的类是同一个形状：`shuttle_edge_watch` 就是一个 `shuttle_trigger`，只多出"等待是一个接口
-表达式"这一条，而这一点 SV 只能写在子类里。没有 `start()`，也没有要跑起来的 `watch()` 循环——
-没有东西需要武装，也没有东西在后台常驻。边沿还没放行的帧，`fire()` 仍能放行，之后保持粘滞
-（见下文《写在 SV 里的触发条件》）。
+帧与帧之间同样什么都不跑：边沿由需要它的那个帧在自己的投递进程里按需求值——没有检查进程，
+没有逐边沿的 DPI 穿越，没人等的时候什么都不武装。
 
 与普通 `weave_edge` 有一处不同：原生 `@` 是 weave 看不见的等待，所以被撤销的帧当刻结算、永不
 投递，但那个单元停在边沿（或一次 `fire()`）上直到它到来。若同一条信号也以 `weave_edge` 发布，
@@ -501,8 +495,8 @@ endclass
 ### 写在 SV 里的触发条件
 
 框架没有建模的条件——一次握手、一台状态机、几个信号的组合——就是一个 `shuttle_trigger` 子类：
-重载 `wait_ready()`，写出设计需要的那种等待，再用这个对象发布（子类不自己注册时用
-`after_custom(t)`）。
+重载 `wait_ready()`，写出设计需要的那种等待，再用这个对象发布。构造出来的触发器本身就是 SV 侧
+条件——没有绑定它的工厂。
 
 ```systemverilog
 class UartReadyTrigger extends shuttle_trigger;
@@ -515,21 +509,19 @@ class UartReadyTrigger extends shuttle_trigger;
   endtask
 endclass
 
-UartReadyTrigger     t = new(vif);                   // 普通触发器：kind 还是 NONE
-shuttle_trigger      g = shuttle_trigger::after_custom(t);   // 绑定 id，返回 t 本身
-shuttle_publication  h = pub.publish_serial(tx, g);  // 此刻快照，条件成立后投递
+UartReadyTrigger     t = new(vif);                   // 构造出来 kind 就是 SHUTTLE_TRIG_SV
+shuttle_publication  h = pub.publish_serial(tx, t);  // 此刻快照，条件成立后投递
 if (abort) t.fire();                                // 手动提前放行：立刻投递
 t.fired();  t.kind == SHUTTLE_TRIG_SV;
 ```
 
 没有帧在等待时什么都不跑，所以一条设计上的条件只付每帧一次 DPI 过界费，中间不付任何东西——
-不会预先武装一个进程。`shuttle_edge_watch` 就是这个类，接口那部分的管道已经写好（`super.new()`
-自己注册，不需要 `after_custom`）；`manual()` 也自己注册。共享属于对象：用同一个触发器发布的多帧各自进入自己的 `wait_ready()`，
-一次 `fire()` 全部放行（粘滞，所以之后新建的帧也不再等待）。`shuttle_trigger::manual()` 是基
-本形式——唯一的条件就是 `fire()`：
+不会预先武装一个进程。id 在第一次发布时分配，子类自己不需要注册任何东西。共享属于对象：用同一个触发器发布的多帧各自进入
+自己的 `wait_ready()`，一次 `fire()` 全部放行（粘滞，所以之后新建的帧也不再等待）。裸的
+`shuttle_trigger` 没有别的条件，只有那次放行：
 
 ```systemverilog
-shuttle_trigger gate = shuttle_trigger::manual();
+shuttle_trigger gate = new();   // 除了那次放行没有别的条件
 shuttle_publication h1 = pub.publish_serial(a, gate);
 shuttle_publication h2 = pub.publish_serial(b, gate);   // 两帧都延后，共用一个条件
 gate.fire();                                            // 两帧都投递

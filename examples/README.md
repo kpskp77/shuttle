@@ -34,7 +34,7 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 | `shuttle_demo_edge.cpp` | C++ | failure and timeout edges: `publish_now` against a blocking entry (`CapabilityError`), the `wait(timeout)` verdict, `TopicPatternError` for wildcard misuse |
 | `shuttle_demo_msgs.hpp` | C++ | the message types shared by the subject files (the mirror of `shuttle_demo_msgs.sv`) |
 | `shuttle_demo.cpp` | C++ (top) | the ordered call of the subject files and the only `WEAVE_TEST` of the C++ half |
-| `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`: `after_delay` / `after_pub` / `after_edge` (weave_edge), snapshot-at-publish semantics |
+| `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`: `after_delay` / `after_pub` / `after_edge` (weave_edge), a `shuttle_posedge_watch_class` watcher (`after(n)` → a trigger waiting n posedges), snapshot-at-publish semantics |
 | `shuttle_demo_revoke.sv` | SV | revocation: `shuttle_publication::revoke()` with `shuttle_subscribe_with_cleanup`/`shuttle_cleanup_sink`, `revoke_requested()`/`revoked()`/`first_error()`, batch `shuttle_revoke_topic` / `shuttle_revoke_all` |
 | `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`, both entries on one class, `publish_now`/`publish_serial`/`publish_concurrent`, mailbox (pure SV), multi-publisher, nested message types, inherited message classes (`` `shuttle_base ``), a namespaced message class, object references (`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` over one object, echoed through the C++ interposer, resolved back to the same handle), a request/response pair carrying a reference through `shuttle_ref_codec` (`shuttle_requester`/`shuttle_serve` unchanged), a pure-SV requester with `shuttle_requester`/`shuttle_call` against a nonblocking responder (`shuttle_publisher::reply`), unsubscribe; also launches the C++ demos via `weave_run` |
 
@@ -145,10 +145,14 @@ and 0 on the repeat; `revoke_all()` returns 1 for the frame left. A revoked targ
 ```
 [trigger] after_pub: second frame followed the first to completion
 [trigger] after_edge: callback started when the edge fired
+[trigger] watch: two posedges, then the callback started
 ```
 
 `after_delay` holds a frame for 100ns before its callback starts; `after_pub` chains the second
-frame to the first's terminal state; `after_edge` starts the callback when the `weave_edge` fires.
+frame to the first's terminal state; `after_edge` starts the callback when the `weave_edge` fires;
+the watcher's `after(2)` trigger waits for two posedges of an interface clock that is not a
+`weave_edge` — the wait happens on demand, in the frame's delivery process, one native `@` per
+edge.
 
 ## Working agreement
 

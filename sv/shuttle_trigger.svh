@@ -8,17 +8,20 @@
 // Two families share this class:
 //   - the built-in kinds (delay / pub / edge): the condition is evaluated on the C++ side and this
 //     object is only the recipe that describes it (kind + arg + edge name);
-//   - an SV-side condition (SHUTTLE_TRIG_SV: `after_custom`, `manual`, and any subclass — a
-//     `shuttle_edge_watch` from shuttle_edge.svh is one): the object owns the wait. It is entered
+//   - an SV-side condition (SHUTTLE_TRIG_SV, the default for a constructed object — `new()` is the
+//     manual latch, a subclass overriding wait_ready() a design condition, the `*_watch_class`
+//     wrappers from shuttle_edge.svh hand out one): the object owns the wait. It is entered
 //     on demand, inside the frame's own delivery process, when the frame is due — a condition on
 //     the design (a clock edge, a handshake) costs nothing while no frame waits for it and costs one
 //     DPI crossing per frame. wait_ready() is the override point, fire() the manual release.
 //
 // Included after shuttle_publication.svh, because after_pub takes a frame. shuttle_edge.svh comes
-// after this file: a watcher is a trigger subclass. Consumers (shuttle_publisher.svh,
+// after this file: its generated triggers extend this class. Consumers (shuttle_publisher.svh,
 // shuttle_requester.svh, shuttle_ref.svh) come later in the package order.
 class shuttle_trigger;
-  int     kind = SHUTTLE_TRIG_NONE;
+  // NONE is the immediate trigger (`none()`); every constructed object starts as an SV-side
+  // condition and the built-in factories overwrite this with their kind.
+  int     kind = SHUTTLE_TRIG_SV;
   longint arg  = 0;
   // NB: not named `edge` — VCS 2018.09 rejects it as a reserved word (as with `small`).
   string  edge_name = "";
@@ -28,6 +31,7 @@ class shuttle_trigger;
   // and all of its state stay here. Ids are monotonic and never reused, so a released id can never
   // address a newer trigger — its wait reports "gone" instead of waiting on the wrong condition.
   protected int   sv_id_ = -1;
+  protected bit   dropped_ = 0;
   protected bit   fired_ = 0;
   protected event fired_ev_;  // the release edge; `fired_` is the sticky half (see wait_ready)
   static shuttle_trigger sv_by_id_[int];
@@ -35,6 +39,7 @@ class shuttle_trigger;
 
   static function shuttle_trigger none();
     shuttle_trigger t = new();
+    t.kind = SHUTTLE_TRIG_NONE;
     return t;
   endfunction
   // Simulation delay (femtoseconds)
@@ -56,8 +61,8 @@ class shuttle_trigger;
   // Edge semantics, not a latch: a fire() that happens before the frame's delivery process has
   // registered its wait is lost, and the frame stays pending until the next fire().
   // One fire: `arg` stays 0 and C++ clamps it to 1. To count, use a counted SV-side condition (a
-  // `shuttle_edge_watch` subclass with `repeat (n) @(posedge vif.clk)`) — the count then belongs to
-  // the trigger object instead of the frame, and two counts are two objects.
+  // `*_watch_class` wrapper's `after(n)` returns one) — the count then belongs to the
+  // trigger object instead of the frame, and two counts are two objects.
   static function shuttle_trigger after_edge(weave_edge e);
     shuttle_trigger t = new();
     if (e == null || e.id < 0)
@@ -66,8 +71,9 @@ class shuttle_trigger;
     t.edge_name = (e == null) ? "" : e.name;
     return t;
   endfunction
-  // The class form (sv/shuttle_edge.svh): a watcher carries the expected wait and *is* a trigger,
-  // so it is handed to publish directly. Not an `after_edge` overload — VCS 2018.09 rejects
+  // The class form (sv/shuttle_edge.svh): a `*_watch_class` wrapper holds the interface handle and
+  // its `after(n)` returns a trigger whose `wait_ready()` waits `n` edges of one expression — the
+  // count is an argument, never a class. Not an `after_edge` overload: VCS 2018.09 rejects
   // overloaded methods inside a class.
   // ── SV-side condition: the wait runs in SV, on demand ───────────────────────────────────
   // The condition. Entered in the frame's own delivery process when the frame is due: implement it
@@ -112,7 +118,7 @@ class shuttle_trigger;
   // (`shuttle_publication::revoke()`) is the one verb that settles it without delivering.
   function void fire();
     if (kind != SHUTTLE_TRIG_SV) begin
-      trace_trigger().error("fire() needs an SV-side trigger (manual(), after_custom(), or a registered subclass)");
+      trace_trigger().error("fire() needs a manually released trigger (new()) or an SV-side condition (a shuttle_trigger subclass)");
       return;
     end
     if (fired_) return;
@@ -129,46 +135,20 @@ class shuttle_trigger;
   // reports an error, while a wait already in flight keeps the object and is unaffected. Optional —
   // a run may keep every trigger alive to its end; this is what keeps a long run's registry bounded.
   function void drop();
+    if (dropped_) return;
+    dropped_ = 1;
     if (sv_id_ < 0) return;
     if (sv_by_id_.exists(sv_id_)) sv_by_id_.delete(sv_id_);
-    sv_id_ = -1;
   endfunction
 
-  // A trigger whose only condition is fire(): publish with it and release the frame when SV is
-  // ready. Same object as after_custom(new), named for the common case.
-  static function shuttle_trigger manual();
-    shuttle_trigger t = new();
-    return after_custom(t);
-  endfunction
-
-  // Publish on an SV-side condition: `t` carries the wait (a subclass overriding wait_ready() —
-  // shuttle_edge_watch included — or the plain manual latch) and fire() releases it. The publish is
-  // the same deferred publish as the built-in kinds: snapshot at the call, delivery starts when the
-  // wait ends, one wait per frame, so every frame publishing with one object shares its condition
-  // and is released by the same fire().
-  //
-  // A subclass that is registered by its own constructor (shuttle_edge_watch does it) can be passed
-  // to publish as it is; after_custom(t) is then a no-op that returns t.
-  static function shuttle_trigger after_custom(shuttle_trigger t);
-    if (t == null) begin
-      trace_trigger().error("after_custom needs a shuttle_trigger (pass the trigger, not null)");
-      return none();
-    end
-    if (t.kind != SHUTTLE_TRIG_NONE && t.kind != SHUTTLE_TRIG_SV) begin
-      trace_trigger().error("after_custom needs an SV-side trigger (a subclass or shuttle_trigger::manual())");
-      return none();
-    end
-    t.make_sv_condition();
-    return t;
-  endfunction
-
-  // Idempotent: make this object an SV-side condition (kind + registry id). Called by after_custom()
-  // and by a subclass constructor that wants its instances publishable as they are — a trigger
-  // whose `kind` is still NONE is immediate, i.e. it would not wait at all.
-  protected function void make_sv_condition();
-    if (kind == SHUTTLE_TRIG_SV) return;
-    kind = SHUTTLE_TRIG_SV;
-    arg  = id_of(this);
+  // The id the frame waits on, allocated at the first publish: the object is an SV-side condition
+  // from its construction on (a subclass only overrides wait_ready()), so publishing it is the
+  // whole registration — there is no factory to bind it, and no way to publish a trigger whose id
+  // was never assigned. After drop() the id is handed over as it stands, so the frame reports a
+  // stale id instead of quietly re-creating the object in the registry.
+  function int publish_id();
+    if (!dropped_ && sv_id_ < 0) sv_id_ = id_of(this);
+    return sv_id_;
   endfunction
 
   // Internal: the registry id of `t`, allocated on first use.

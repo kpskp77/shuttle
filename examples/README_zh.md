@@ -33,7 +33,7 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 | `shuttle_demo_edge.cpp` | C++ | 失败与超时边界：`publish_now` 碰到 blocking 入口（`CapabilityError`）、`wait(timeout)` 的判定值、通配符误用的 `TopicPatternError` |
 | `shuttle_demo_msgs.hpp` | C++ | 各对象文件共用的线路层消息类型（`shuttle_demo_msgs.sv` 的镜像） |
 | `shuttle_demo.cpp` | C++（顶层） | 按顺序调用各对象文件，C++ 侧唯一的 `WEAVE_TEST` |
-| `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`：`after_delay` / `after_pub` / `after_edge`（weave_edge）、发布时刻快照语义 |
+| `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`：`after_delay` / `after_pub` / `after_edge`（weave_edge）、`shuttle_posedge_watch_class` 生成的 watcher（`after(n)` 产出等 n 个上升沿的触发器）、发布时刻快照语义 |
 | `shuttle_demo_revoke.sv` | SV | 撤销：`shuttle_publication::revoke()` 配 `shuttle_subscribe_with_cleanup`/`shuttle_cleanup_sink`、`revoke_requested()`/`revoked()`/`first_error()`、批量 `shuttle_revoke_topic` / `shuttle_revoke_all` |
 | `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`、一个类挂两个入口、`publish_now`/`publish_serial`/`publish_concurrent`、邮箱（纯 SV）、多 publisher、嵌套消息类型、继承消息类（`` `shuttle_base ``）、命名空间消息类、对象引用（`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` 共用一个对象，经 C++ 转发方回环后解回同一个句柄）、经 `shuttle_ref_codec` 在请求/应答里携带引用（`shuttle_requester`/`shuttle_serve` 原样使用）、纯 SV 请求者（`shuttle_requester`/`shuttle_call` 对接 nonblocking 响应者的 `shuttle_publisher::reply`）、退订；并经 `weave_run` 启动 C++ 演示 |
 
@@ -138,6 +138,7 @@ fire、`code=6` 要等命名跨界边沿 fire、`code=7` 要等两个赛跑事�
 ```
 [trigger] after_pub: second frame followed the first to completion
 [trigger] after_edge: callback started when the edge fired
+[trigger] watch: two posedges, then the callback started
 ```
 
 `after_delay` 让帧在回调开始前空等 100ns；`after_pub` 把第二帧拴在第一帧的终态之后；
