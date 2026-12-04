@@ -91,7 +91,7 @@ consists of four pieces with strictly separated concerns:
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
-`bridge.cpp` through the five-entry contract in `src/backend/backend.hpp`;
+`bridge.cpp` through the seven-entry contract in `src/backend/backend.hpp`;
 `bridge.cpp` calls back into SV through the `shuttle_sv_*` exports declared in
 `sv/shuttle_pkg.sv`.
 
@@ -304,7 +304,7 @@ integers:
   force every existing sink to implement a body it never needs. Being revocable is
   not what the array marks; every target is revocable, and the array says where
   the cleanup of a revoked frame runs. `shuttle_sv_revoke_` routes by id to
-  `dispatch_cleanup`, which is silent for an id whose subscriber already left
+  `dispatch_cleanup_`, which is silent for an id whose subscriber already left
   (nothing can be running) and an `error` for an id that was never registered
   that way (a broker/registry mismatch).
 - Revocation cannot be pushed into an SV process the way it is into a C++
@@ -385,7 +385,7 @@ the deadline then mixed two units. Every shifted bound — `shuttle_mailbox::rec
 The three wakeup carriers (a mailbox queue, a reference mailbox queue, one call's reply slot) are
 `weave_pulse`, weave's public SV half of `weave::Pulse`: `fire()` from the delivery side,
 `wait_pulse()` or `wait_pulse_for(fs, hit)` from the waiter. Nothing is latched — a fire with no
-waiter is gone — and that is what these designs want: the queue, or the call's `cancelled` flag,
+waiter is gone — and that is what these designs want: the queue, or the call's `cancelled_` flag,
 is the state, and the wait loop re-checks it after each wake with the deadline compared against
 `weave_sv_now_fs()`. So `hit` answers "the wait ended early", never "a frame arrived": a push and
 the deadline can land in the same time slot, and the old status flag could not tell them apart.
@@ -408,8 +408,8 @@ So the trigger object, the release latch and `fire()` all stay in SV; only an in
 An interface edge is this kind with the edge as the condition. The `*_watch_class` macro writes two
 classes: an interface wrapper that holds the vif and an `after(n)` that builds triggers, and the
 trigger it returns — a `shuttle_trigger` subclass that registers itself in its constructor
-(`kind = SHUTTLE_TRIG_SV`, `arg = id_of`), holds the count, and overrides `wait_ready()` with
-`repeat (count_) @(posedge vif.clk)`. The count is an argument of `after(n)`, not of the type or of
+(`kind_ = SHUTTLE_TRIG_SV`, `arg_ = id_of_`), holds the count, and overrides `wait_ready()` with
+`repeat (count_) @(posedge vif_.clk)`. The count is an argument of `after(n)`, not of the type or of
 `shuttle_trigger`: one wrapper serves every count, and every call is a new trigger with its own
 sticky flag and `fire()`. No shared base class exists for the edge family — the two lines it would
 save per macro (registration, the repeat) are not worth a public type users never name: the
@@ -418,7 +418,7 @@ the frame that needs it, so there is no producer process and no per-edge DPI. Th
 ### VCS 2018.09 constraints
 
 - `small`, `edge` and `bind` are reserved words (Verilog-AMS keywords) and
-  cannot be identifiers; `shuttle_trigger` names its field `edge_name`
+  cannot be identifiers; `shuttle_trigger` names its field `edge_name_`
   accordingly, and error locations often point at the adjacent token.
   `release` is reserved too, which is why the lifetime verb on an SV
   `shuttle_trigger` is `drop()`.
@@ -532,7 +532,7 @@ directory and the systemc build does not compile them. The price is an
 explicitly accepted, permanent asymmetry: the svdpi directory sees broker
 internals (`broker/broker.hpp`) because `facade.cpp` must orchestrate
 preflight, envelope construction, and target-set snapshots, while the systemc
-backend knows the broker only through the five-entry narrow port above. A
+backend knows the broker only through the seven-entry narrow port above. A
 future backend with external subscribers would follow the svdpi arrangement —
-its own FFI surface in its own directory — and the five-entry contract would
+its own FFI surface in its own directory — and the seven-entry contract would
 still be the only face the broker sees.

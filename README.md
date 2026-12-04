@@ -203,7 +203,7 @@ include/shuttle/    Public API: shuttle.hpp (umbrella) + publisher/subscription/
 src/                Backend-agnostic translation units (publication, subscription,
                     introspection, exception, trigger) — no DPI knowledge
 src/broker/         Broker internals: model, routing/validation/binding, dispatch scheduling
-src/backend/        Backend boundary (backend.hpp, 5 entries) + exactly one backend directory
+src/backend/        Backend boundary (backend.hpp, 7 entries) + exactly one backend directory
                     (svdpi: bridge + DPI surface + facade; systemc: degenerate bridge)
 sv/                 shuttle_pkg.sv — the SV-side package (compile after weave_pkg.sv + simlog_pkg.sv)
 examples/           Per-feature demos of the whole public API, both languages + expected output

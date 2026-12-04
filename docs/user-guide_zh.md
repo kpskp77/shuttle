@@ -133,7 +133,7 @@ subscriber_count()`，`done() ≡ finished() == subscriber_count()`；且
 `revoked`。提前收工正是清理钩子要支持的配合方式，所以它算被撤销的投递，不算完成的投递。
 `delivered` 因此只表示“在撤销被接受之前就结束了”，两种语言都没有让回调声明相反结果的 API。
 
-撤销是**尽力而为，不是回滚**。它落地时，回调可能已经弹掉队列槽、写过 scoreboard、驱动过 SV
+撤销是**尽力而为，不是回滚**。撤销生效时，回调可能已经弹掉队列槽、写过 scoreboard、驱动过 SV
 信号。`revoked` 说的是这一帧被收回，不是副作用被撤销；撤销之后的重试仍须在你的设计里保持幂等。
 
 撤销够不到的地方：
@@ -487,12 +487,12 @@ uart_pos_watch w2 = new(vif2);           // 第二个接口实例：自己的包
 
 不用宏时这两个类各几行：包装对象持 `virtual uart_if vif`，`after(n)` 负责造触发器；生成的类
 `<CLASS>_trigger` 继承 `shuttle_trigger`，持同一个 vif 和次数，自己注册，并用
-`repeat (count_) @(posedge vif.clk)` 重载 `wait_ready()`。除了这一条表达式，它不点任何具体接口的
-名字，所以包里给不出的只有那条边沿表达式本身。还要加门控（`@(posedge vif.clk iff vif.ready)`）或组合几个信号的，
-写一个重载 `wait_ready()` 的 `shuttle_trigger` 子类，见下一节。
+`repeat (count_) @(posedge vif_.clk)` 重载 `wait_ready()`。除了这一条表达式，它不点任何具体接口的
+名字，所以包里给不出的只有那条边沿表达式本身。还要加门控（`@(posedge vif_.clk iff
+vif_.ready)`）或组合几个信号的，写一个重载 `wait_ready()` 的 `shuttle_trigger` 子类，见下一节。
 
 帧与帧之间同样什么都不跑：边沿由需要它的那个帧在自己的投递进程里按需求值——没有检查进程，
-没有逐边沿的 DPI 穿越，没人等的时候什么都不武装。
+没有逐边沿的 DPI 穿过边界，没人等的时候不留下任何待命的东西。
 
 与普通 `weave_edge` 有一处不同：原生 `@` 是 weave 看不见的等待，所以被撤销的帧当刻结算、永不
 投递，但那个单元停在边沿（或一次 `fire()`）上直到它到来。若同一条信号也以 `weave_edge` 发布，
@@ -522,8 +522,9 @@ t.fired();                                           // 提前放行，帧已投
 ```
 
 没有帧在等待时什么都不跑，所以一条设计上的条件只付每帧一次 DPI 过界费，中间不付任何东西——
-不会预先武装一个进程。id 在第一次发布时分配，子类自己不需要注册任何东西。共享属于对象：用同一个触发器发布的多帧各自进入
-自己的 `wait_ready()`，一次 `fire()` 全部放行（粘滞，所以之后新建的帧也不再等待）。裸的
+不会先起一个进程待命。id 在第一次发布时分配，子类自己不需要注册任何东西。共享属于对象：
+用同一个触发器发布的多帧各自进入自己的 `wait_ready()`，一次 `fire()` 全部放行（粘滞，所以之后
+新建的帧也不再等待）。裸的
 `shuttle_trigger` 没有别的条件，只有那次放行：
 
 ```systemverilog
@@ -632,7 +633,7 @@ client.inflight(); client.stale_responses(); client.last_error();
 ### 对象引用
 
 codec 子集是*跨语言*的约束：SV 和 C++ 类型系统不同，要跨边界的消息只能带两边都能编码
-的字段——这是必须接受、绕开设计就行的限制。语言内部本不该有这层限制，可一个带队列、
+的字段——这是必须接受的限制，绕开设计解决不了。语言内部本不该有这层限制，可一个带队列、
 嵌套句柄或 interface 的 SV 类就是没法编码成值消息。**对象引用**补上这个缺口：对象留在
 SV 侧，帧里只带一个 4 字节的内部 id（tag 默认 `$typename(T)`），于是这个 topic 和普通
 topic 一样工作——名字 ∩ 类型匹配、retained 重放、trigger、顺序语义全都照旧。跨语言的
@@ -640,7 +641,8 @@ topic 一样工作——名字 ∩ 类型匹配、retained 重放、trigger、�
 
 独立的封装有 `shuttle_ref_publisher #(T)`、`shuttle_ref_subscription #(T)`
 （`::blocking` / `::with_cleanup` / `::nonblocking` 工厂，配 `shuttle_ref_sink` /
-`shuttle_ref_cleanup_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`；它们的 `type_tag` 都可以省略，默认取 `$typename(T)`。值消息里要捎带引用，用
+`shuttle_ref_cleanup_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`；它们的
+`type_tag` 都可以省略，默认取 `$typename(T)`。值消息里要捎带引用，用
 `typedef shuttle_ref_codec #(T) alias;` 加 `` `shuttle_field(f, alias) ``。生命周期动词
 只有 `free(obj)` 和 `clear()`；id 单调递增，绝不复用。
 

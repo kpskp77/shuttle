@@ -546,9 +546,9 @@ and a registry id.
 The two classes are a handful of lines each without the macro: the wrapper holds `virtual uart_if vif`
 and its `after(n)` builds the trigger; the generated `<CLASS>_trigger` extends `shuttle_trigger`, holds
 the same vif plus the count, registers itself, and overrides `wait_ready()` with
-`repeat (count_) @(posedge vif.clk)`. Nothing in it names an interface-specific type beyond that one
+`repeat (count_) @(posedge vif_.clk)`. Nothing in it names an interface-specific type beyond that one
 expression, so the edge expression is the only part a package cannot provide. A condition that
-also gates (`@(posedge vif.clk iff vif.ready)`) or combines several signals is a `shuttle_trigger`
+also gates (`@(posedge vif_.clk iff vif_.ready)`) or combines several signals is a `shuttle_trigger`
 subclass with `wait_ready()`, next section.
 
 Nothing runs between frames either: the edge is waited for on demand, inside the delivery process of

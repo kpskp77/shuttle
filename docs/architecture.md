@@ -46,7 +46,7 @@ Consequences that are used everywhere below:
         │  three publish schedulings / retained   │<──DPI─>│  trigger / event / publisher  │
         │  C++ API and handles: src/*.cpp         │        │  frame pull + {>>{}} packing  │
         └───────┬────────────────────────▲────────┘        └───────────────────────────────┘
-                │ backend-agnostic       │ backend boundary (5-entry detail::backend facade,
+                │ backend-agnostic       │ backend boundary (7-entry detail::backend facade,
      ┌──────────▼─────────┐   ┌──────────┴─────────┐          src/backend/backend.hpp)
      │ backend/svdpi/     │   │ backend/systemc/   │
      │ bridge + DPI face  │   │ no SV bridge:      │
@@ -57,9 +57,9 @@ Consequences that are used everywhere below:
 ```
 
 - The broker core knows nothing about DPI or SystemC. It reaches the outside only through the
-  5-entry `detail::backend` facade in `src/backend/backend.hpp` (`available` / `dispatch` /
-  `dispatch_nb` / `revoke` / the two delivery-feedback channels). Time is **not** in that
-  facade: `Meta::stamp` and all timeout arithmetic read `weave::now()` directly.
+  7-entry `detail::backend` facade in `src/backend/backend.hpp` (`available` / `dispatch` /
+  `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`).
+  Time is **not** in that facade: `Meta::stamp` and all timeout arithmetic read `weave::now()` directly.
 - `src/backend/<backend>/` directories never include each other; there are no
   `SHUTTLE_BACKEND_*` macros. Switching backend = switching directory (selected by
   `add_files("src/backend/<backend>/**.cpp")` in `xmake.lua`). svdpi is the sole exception to
@@ -553,10 +553,10 @@ leaves `valid()` false with `last_error()` set, `send_*` returns a null call ins
 and `recv`/`wait_*` report `ok == 0` for both timeout and cancellation (`TimeoutError` /
 `CancelledError` do not exist there). The demux needs a handlable subscription callback but the
 queue belongs to a parameterized class, so `shuttle_reply_target_` is a non-parameterized base
-whose `accept_response` the requester overrides. Requests go out through the publish DPI entries
+whose `accept_response_` the requester overrides. Requests go out through the publish DPI entries
 directly, not through `shuttle_publisher` — the public trio has no `corr_id` parameter, on purpose, and
 that is exactly why `shuttle_publisher::reply` bypasses it too. Cancellation is explicit
-(`cancel()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune()` can only
+(`cancel()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune_()` can only
 drop cancelled calls, and replies for those are counted in `stale_responses()`.
 
 ### Mailbox is a subscriber plus a queue, not a new delivery mechanism
@@ -609,13 +609,13 @@ failure and single ownership. Waits go through `Edge::wait()` / `Pulse::wait()` 
 inheriting weave's suspension bookkeeping (cancellation injection, the wait
 graph, and "no current task while suspended" — the last one is what makes the self-wait diagnosis
 above sound). Edge semantics are edge, not latch: a `fire()` before the wait registers is lost (use
-`after(weave::Event&)` for latching). VCS 2018.09 reserves `edge`, so the SV field is `edge_name`.
+`after(weave::Event&)` for latching). VCS 2018.09 reserves `edge`, so the SV field is `edge_name_`.
 
-The SV-side *producer* of that edge is a class, for one reason: `@(posedge vif.clk)` is procedural
+The SV-side *producer* of that edge is a class, for one reason: `@(posedge vif_.clk)` is procedural
 code and `always` exists only in module/interface scope, so a package or an agent cannot own one.
 What the class carries is the expression alone, so the macro writes two of them: the generated
 trigger extends `shuttle_trigger` directly, adds a count and the registration, and overrides
-`wait_ready()` with `repeat (count_) @(posedge vif.clk)`. There is no shared base class for the
+`wait_ready()` with `repeat (count_) @(posedge vif_.clk)`. There is no shared base class for the
 family: a base would save the macro two lines and cost a public type nobody name-checks. The
 generated interface wrapper (`uart_pos_watch`) holds the `virtual uart_if` once, and its
 `after(n)` returns one of those triggers — so the count is neither a class parameter nor a member of
@@ -627,7 +627,7 @@ trigger class at package or file scope). Making the count a class parameter (`re
 for nothing.
 
 A package-level function cannot replace the class: SV has no structural polymorphism over interface
-members, so `vif.<signal>` must be written statically somewhere, and the only scope that knows both
+members, so `vif_.<signal>` must be written statically somewhere, and the only scope that knows both
 the interface type and the signal is the user's own class (or the macro that writes it).
 
 The consequence is that path's revocation boundary: the frame is settled at once and never
@@ -646,7 +646,7 @@ function pointer would carry the same cost onto every `after_edge` publish. Lett
 trigger lambda block in an exported SV task — the shape every built-in kind deliberately avoids —
 only matters if the *wait* can be entered lazily. An interface signal's edge is the common case of
 this, and the `*_watch_class` macros are its built-in form (previous chapter): the wrapper's
-`after(n)` returns a trigger whose `wait_edge()` is one static `vif.<signal>` expression, and there
+`after(n)` returns a trigger whose `wait_edge()` is one static `vif_.<signal>` expression, and there
 is no producer.
 
 So the condition is an object in SV (`SHUTTLE_TRIG_SV`), and its wait is entered **on demand, in

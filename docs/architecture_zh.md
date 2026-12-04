@@ -39,7 +39,7 @@
         │  three publish schedulings / retained   │<──DPI──>│  trigger / event / publisher  │
         │  C++ API and handles: src/*.cpp         │         │  frame pull + {>>{}} packing  │
         └───────┬────────────────────────▲────────┘         └───────────────────────────────┘
-                │ backend-agnostic       │ backend boundary (5-entry detail::backend facade,
+                │ backend-agnostic       │ backend boundary (7-entry detail::backend facade,
      ┌──────────▼─────────┐   ┌──────────┴─────────┐          src/backend/backend.hpp)
      │ backend/svdpi/     │   │ backend/systemc/   │
      │ bridge + DPI face  │   │ no SV bridge:      │
@@ -49,10 +49,10 @@
         weave (task/event/port; both backends)  ← concurrency, single-active-process contract
 ```
 
-- broker 核心不认识 DPI，也不认识 SystemC。它与外部只经 `src/backend/backend.hpp` 里那 5
+- broker 核心不认识 DPI，也不认识 SystemC。它与外部只经 `src/backend/backend.hpp` 里那七
   个入口的 `detail::backend` 门面打交道（`available` / `dispatch` / `dispatch_nb` /
-  `note_retired_delivery` / `take_retired_delivery`）。时间**不在**门面里：`Meta::stamp`
-  和所有超时算术直接读 `weave::now()`。
+  `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`）。时间**不在**
+  门面里：`Meta::stamp` 和所有超时算术直接读 `weave::now()`。
 - `src/backend/<backend>/` 各目录互不 include，也没有 `SHUTTLE_BACKEND_*` 宏。换后端就是
   换目录（选谁由 `xmake.lua` 的 `add_files("src/backend/<backend>/**.cpp")` 决定）。后端
   隔离只有一处例外：svdpi 是唯一带 FFI 通道的后端，所以只有它的 `facade.cpp` 额外看得见
@@ -237,7 +237,7 @@ on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++
 穿过工厂交给它替用户建立的那次注册，而工厂是唯一能把它命名出来的地方。异步应答的服务——等一段
 延迟之后、从另一个进程里——仍然手写组合：用 `shuttle_cleanup_sink` 加
 `shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答，因为没有任何
-adapter 能替它决定“什么时候算答完”。两条路都是正经支持，谁也不比谁更像变通。
+adapter 能替它决定“什么时候算答完”。两条路都受支持，谁也不是权宜之计。
 
 export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制权。
 撤销还是进得去，因为 SV 代码真正睡下去的等待点是框架自己的：`shuttle_c_wait_pub_` 挂在一个 weave
@@ -248,24 +248,28 @@ export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧�
 
 帧的撤销标志仍然在整次派发期间被*发布*（`backend::FrameScope`，读的就是帧自己的
 `revoke_requested`），responder adapter 在应答前问的是同一个事实（`shuttle_c_frame_revoked_`），
-所以被撤销的请求永远不会被回答：撤销之后才算出来的答案谁也收不到。这次发布的标志属于投递任务而非进程：阻塞入口在 export 里挂起，这样的投递可以同时挂起好几个，恢复顺序由调度器决定而不是后进先出，只留一个格子就会把一个帧的标志交给另一个帧的回调。这次发布不是终态通道，所以
-任何后端都不许自造终态；后端唯一上报的仍然是 retired 通道（在途退订只有 SV 注册表知道）。
+所以被撤销的请求永远不会被回答：撤销之后才算出来的答案谁也收不到。
+
+这个标志按投递任务发布，不是按进程：blocking 入口在 export 里挂起，同时可以有好几个这样的投
+递挂在半路，恢复顺序由调度器决定，不是后进先出——只留一个格子，就会把一帧的标志交给另一帧的
+回调。它也不是终态通道，所以任何后端都不许自造终态；后端唯一上报的仍然是 retired 通道（在途
+退订只有 SV 注册表知道）。
 
 ### 撤销只落在 weave 看得见的地方
 
 `Task::cancel` 是协作式的，而且同一时刻只有一个协程在跑，所以撤销唯一能打断的东西，是停在（或
 者走到）weave 阻塞点上的回调；其余形态都会跑完它所在的那段区域。这是 weave 模型的推论，不是
-broker 的缺陷，broker 把它讲明白而不是糊过去——有哪几种形态、shield 这条让一段逻辑保持原子的
+broker 的缺陷，broker 把这件事讲清楚，而不是一带而过——有哪几种形态、shield 这条让一段逻辑保持原子的
 边界、每种形态的结算方式，都列在[用户指南](user-guide_zh.md)里。broker 保证的是结果始终可数、
 不撒谎：钩子对撤销时 active 的每个目标只跑一次，而撤销在它完成之前就够到的目标，永远不会被记成
-`delivered`（case 29、30、31 把 shield 形态、拒绝形态和逐目标形态钉住）。
+`delivered`（case 29、30、31 分别覆盖 shield、拒绝和逐目标三种形态）。
 
 一次撤销的作用域是快照，不是策略：
 
 - `Publication::revoke()`——这一帧；
 - `revoke_topic(pattern)`——所有在途帧中 `meta.topic_name` 具体名匹配该模式的帧（NATS 语
-  法，与订阅用同一个匹配器）。它匹配的是帧的主题名而不是订阅模式，所以形参 `string_view`
-  够用，broker 状态也不用改形状；
+  法，与订阅用同一个匹配器）。它匹配的是帧的主题名，不是订阅模式，所以形参用 `string_view`
+  就够，broker 的状态也不用跟着动；
 - `revoke_all()`——所有在途帧。
 
 两个批量形式都返回"本次调用新推进到撤销中的帧数"，所以第二次调用返回 0、什么都不会重跑；
@@ -425,7 +429,7 @@ class 承载：`shuttle_responder` 是带 `output TResp resp` 的 `task`（SV �
 套不暴露它——`Publisher::publish_*` 永远发 `corr_id = 0`；只有 `Requester::send_*`、`serve`
 与 SV `shuttle_publisher::reply` 会写它（经内部 `detail::pub_*` 的尾参数）。
 
-为什么不放进载荷——三条理由，每一条都承重：
+为什么不放进载荷——三条理由缺一不可：
 
 - 发布方看不到自己的 `topic_seq`，所以从 seq 派生的 id 没法在发布前写进载荷；
 - 顺序上要求 id 在发布*之前*就入表：`send_now` 加 nonblocking 入口意味着响应者在发布者栈
@@ -456,11 +460,11 @@ id，乱序回执就会错配（两个在途请求、FIFO 顺序、答案互换�
 不同的地方是语言，不是设计：SV 没有异常，所以构造失败留在 `valid()` 为假加 `last_error()`，
 `send_*` 返回空调用而不抛，`recv` / `wait_*` 对超时与取消都用 `ok == 0` 作答（那边没有
 `TimeoutError` / `CancelledError`）。分发需要一个能持句柄的订阅回调，而队列属于参数化类，所
-以 `shuttle_reply_target_` 是个非参数化的基类，请求者覆写它的 `accept_response`。请求直接走发
+以 `shuttle_reply_target_` 是个非参数化的基类，请求者覆写它的 `accept_response_`。请求直接走发
 布的 DPI 入口，不经 `shuttle_publisher`——公开三件套故意没有 `corr_id` 参数，
-`shuttle_publisher::reply` 绕开它的原因也在这里。取消是显式的（`cancel()`，或把帧与调用一起收掉的 `revoke()`）：SV 没有
-`weak_ptr`，调用方丢掉的槽不可见，`prune()` 只能清掉已取消的调用，它们的回执计进
-`stale_responses()`。
+`shuttle_publisher::reply` 绕开它也是这个道理。取消是显式的（`cancel()`，或把帧与调用一起收掉
+的 `revoke()`）：SV 没有 `weak_ptr`，调用方丢掉的槽不可见，`prune_()` 只能清掉已取消的调用，
+它们的回执计进 `stale_responses()`。
 
 ### Mailbox = 订阅者 + 队列，不是第二种投递机制
 
@@ -505,20 +509,21 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 weave 的挂起记账（取消注入、等待图、"挂起时没有当前任务"——最后
 这条正是上面自等待诊断成立的前提）。边沿语义就是边沿，不是闩锁：`fire()` 早于等待登记就丢
 了（要闩锁用 `after(weave::Event&)`）。VCS 2018.09 保留 `edge`，所以 SV 侧字段名是
-`edge_name`。
+`edge_name_`。
 
-SV 侧这条边沿做成类，理由只有一条：`@(posedge vif.clk)` 是过程代码，而 `always` 只在
+SV 侧这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是过程代码，而 `always` 只在
 module/interface 作用域存在，包或 agent 都持有不了。类承载的只有这条表达式，所以宏写两个类。
 生成的触发器直接继承 `shuttle_trigger`，除次数与注册之外不加任何机制，用
-`repeat (count_) @(posedge vif.clk)` 重载 `wait_ready()`。边沿这一族没有共享基类：基类只能替宏省下
-两行，代价是多一个没人会写的公开类型。生成的接口包装对象（`uart_pos_watch`）只持一次 `virtual uart_if`，它的
-`after(n)` 返回一个这样的触发器——次数既不是类的参数也不是 `shuttle_trigger` 的成员，一个包装
-对象服务所有次数，两次调用就是两个触发器，各有自己的粘滞标志和 `fire()`。极性落在宏名上
+`repeat (count_) @(posedge vif_.clk)` 重载 `wait_ready()`。边沿这一族没有共享基类：基类只能替
+宏省下两行，代价是多一个没人会写的公开类型。生成的接口包装对象（`uart_pos_watch`）只持一次
+`virtual uart_if`，它的 `after(n)` 返回一个这样的触发器——次数既不是类的参数也不是
+`shuttle_trigger` 的成员，一个包装对象服务所有次数，两次调用就是两个触发器，各有自己的粘滞
+标志和 `fire()`。极性落在宏名上
 （`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`，
 它们把包装对象和嵌套的触发器类写在包或文件作用域）。把次数做成类的参数（在重载里写 `repeat (n)
 @(...)`），类的数量就会随不同次数的数量增长，什么也换不来。
 
-包级函数替代不了它：SV 对接口成员没有结构化多态，`vif.<signal>` 总得在某个地方静态写出来，而
+包级函数替代不了它：SV 对接口成员没有结构化多态，`vif_.<signal>` 总得在某个地方静态写出来，而
 同时知道接口类型和信号的那个作用域，只能是用户自己的类（或写出这个类的宏）。
 
 代价是那条路径的撤销边界：帧当刻结算、永不投递，但停住的等待要等边沿到来才结束（原生 `@` 是
@@ -526,7 +531,7 @@ weave 看不见的等待）。`after_edge(weave_edge)` 是同一条信号在 C++
 `Edge::wait()`，所以撤销能就地取消它——这正是内置边沿种类留在 C++ 路径、两种形式不合并成一种
 的原因。
 
-### SV 侧条件按需求值，不预先武装
+### SV 侧条件按需求值，不预先待命
 
 有些条件在 C++ 侧没有对偶物：一次握手、一台状态机、`posedge` 还带一个门控信号。常见的几种编码
 方式都因同一个理由不成立。用 `always` 驱动的产生者会从一开始就跑，无论有没有人在等，每个
@@ -534,7 +539,7 @@ weave 看不见的等待）。`after_edge(weave_edge)` 是同一条信号在 C++
 CV 函数指针，则会把这份代价摊到每一次 `after_edge` 发布上。而让 C++ 触发 lambda 阻塞在导出的
 SV task 里——正是内置种类刻意避开的形式——只有把“等待”改成按需进入才有意义。接口信号的边沿
 是这类条件中最常见的一种，`*_watch_class` 宏就是它的内置形式（上一章）：包装对象的
-`after(n)` 返回的触发器里 `wait_edge()` 只写一条静态的 `vif.<signal>`，没有产生者。
+`after(n)` 返回的触发器里 `wait_edge()` 只写一条静态的 `vif_.<signal>`，没有产生者。
 
 所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：
 `build_trigger` 生成调用 `shuttle_sv_trigger_wait_(id)` 的 lambda，export 在那个进程里跑
@@ -570,7 +575,7 @@ C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代�
 另外两条路各有各的不成立之处。把 `fire()` 做进 `Trigger`，等于让每个条件背后都多一层构造期的
 竞争链，这会改变 `after(d)` 的行为（从每个等待单元一个 sleep 变成共用一个 sleep），还得把
 `after(Pulse&)` / `after(sv::Edge&)` 改成闩锁——它们“等待注册之前发生的边沿会丢失”的契约由两侧
-测试钉住。让 `fire()` 去 cancel 那个条件 task 则不只是代价问题：取消在投递单元内部是*撤销*
+测试固定。让 `fire()` 去 cancel 那个条件 task 则不只是代价问题：取消在投递单元内部是*撤销*
 的信号，所以 `wait()` 必须吞掉“fire”或“本帧被撤销”两者之一，而它们是同一个
 `weave::CancelledError`，公开 API 无法区分。weave 的规矩是取消不得被吞（吞掉的 task 会以 DONE
 终结，破坏 `TaskGroup` / `wait_for` 的判定），而且 `Task::await()` 只拿*等待者*自己的 abort
@@ -601,9 +606,10 @@ C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代�
 ### 对象引用以内部 id 过界
 
 用户指南已经讲过动机：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也行不通——
-句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle_ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是
-`$typename(T)`。broker 对此一无所知——串行、并发、now、触发器、retained 重放、跨语言路由
-都照常作用在这条引用帧上，只负责转发的 C++ 对端看到的就是一个普通的大端 u32。SV 侧用
+句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle_ref.svh`：对象
+留在 SV 侧的表里，帧携带 4 字节引用，类型标签是 `$typename(T)`。broker 对此一无所知——串
+行、并发、now、触发器、retained 重放、跨语言路由都照常作用在这条引用帧上，只负责转发的 C++
+对端看到的就是一个普通的大端 u32。SV 侧用
 `shuttle_u32`（`pack_obj` / `unpack_into`）编这个 u32，走的是与反射过的 `logic [31:0]` 字段
 同一条编解码通路——字节布局只有一份，没有第二份。
 
@@ -673,11 +679,11 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 - `T` 在两侧必须是同一个类类型（声明在 package 里，或放进两侧共同 include 的文件）：表与标
   签按 `#(T)` 特化隔离，也没有运行时注册这一步。标签既然是 `$typename(T)`，package 作用域的
   类发出的帧就带 `pkg::T`——C++ 对端用这个拼写反射一个只含 `std::uint32_t` 的结构体即可。
-- id 单调分配、永不复用，所以过期引用会在投递处大声写一行 error，绝不静默指到更新的对象上；
+- id 单调分配、永不复用，所以过期引用会在投递处直接记一行 error，绝不默不作声地指到更新的对象上；
   mailbox 把这类帧挡在队列外，计入 `unresolved()`。
 - 表持强引用，所以发布方要等携带该引用的在途帧与 retained 帧都消费完，才能 `free(obj)` 或
   `clear()`。retained 帧在重放时才重新查表——这既让发布后的字段改动对迟到的订阅者可见，也
-  让过早的 `free` 变成大声报错而不是悬空读。
+  让过早的 `free` 变成一条看得见的错误，而不是读悬空。
 - 同一对象重复发布只占一个引用，所以高频发布方不会逐帧把表撑大；表只随不同对象增长，`free`
   是它唯一的收缩途径。
 
@@ -690,7 +696,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 `Meta::topic_name` / `Meta::type_tag` 是指向 broker 已有存储的 `std::string_view`（`topics`
 的键与 `Binding::tag`），而那块存储永不迁移，所以建帧没有额外分配，拷贝 `Meta` 只是两对
-（指针, 长度）。它们都不以 NUL 结尾：DPI export 表要 `const char*`，所以
+（指针、长度）。它们都不以 NUL 结尾：DPI export 表要 `const char*`，所以
 `src/backend/svdpi/bridge.cpp` 只在 SV 投递路径上物化 `std::string`，纯 C++ 用法不受影响。
 用户写 `meta.topic_name == "dev.tx"`，也可以
 `std::string s{meta.topic_name}`——拷贝初始化的 `std::string s = meta.topic_name;` 编不过
@@ -730,7 +736,7 @@ DPI 库自己的 `printf` 根本到不了 `simv -l`——那是宿主进程的�
 | `shuttle.sub` | 两侧的订阅生命周期：注册、退订、退订之后才到的投递 |
 | `shuttle.dispatch` | 发布调度：投递单元、链尾交接、完成、记录的失败、带超时的等待 |
 | `shuttle.pub` | 发布入口与 `Publication::wait`；SV 的那部分：接受的帧、拒绝的 `publish_now`、retained 开关 |
-| `shuttle.trigger` | `after_any` 的赛跑；SV 的那部分：拿死边造出来的触发 |
+| `shuttle.trigger` | `after_any` 的赛跑；SV 的那部分：给一条永不触发的边沿建出的触发器 |
 | `shuttle.svdpi` | 外部门面（`ext_*` / `pub_*`），即同一批操作的 SV 侧 |
 | `shuttle.mailbox` | 队列溢出、收信超时、关闭——两侧同一个对象 |
 | `shuttle.requester` | 请求发出、按回复分派、过期回复、已取消的调用、响应方注册——两侧 |

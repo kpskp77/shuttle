@@ -193,7 +193,7 @@ include/shuttle/    公开 API：shuttle.hpp（伞头）+ publisher/subscription
 src/                后端无关翻译单元（publication、subscription、introspection、
                     exception、trigger）——不认识 DPI
 src/broker/         broker 内部：model、路由/校验/绑定、dispatch 调度
-src/backend/        后端边界（backend.hpp，5 入口）+ 恰好一个后端目录
+src/backend/        后端边界（backend.hpp，七入口）+ 恰好一个后端目录
                     （svdpi：桥 + DPI 面 + facade；systemc：退化桥）
 sv/                 shuttle_pkg.sv——SV 侧包（在 weave_pkg.sv + simlog_pkg.sv 之后编译）
 examples/           覆盖整个公开 API 的逐特性演示，含两种语言与预期输出（一个对象一个文件，
@@ -205,7 +205,7 @@ docs/               architecture.md / backends.md 及中文孪生（README_zh.md
 
 ## 延伸阅读
 
-- [user guide](docs/user-guide_zh.md)：基本概念、术语与完整公开 API（C++ 与 SV）
-- [architecture](docs/architecture.md)：broker 模型——快照语义、三种发布路径、终态记账、关键设计决策
-- [backends](docs/backends.md)：DPI 协议（import/export 表、字节布局）、systemc 后端、ABI 说明
+- [用户指南](docs/user-guide_zh.md)：基本概念、术语与完整公开 API（C++ 与 SV）
+- [设计说明](docs/architecture_zh.md)：broker 模型——快照语义、三种发布路径、终态记账、关键设计决策
+- [后端与 DPI](docs/backends_zh.md)：DPI 协议（import/export 表、字节布局）、systemc 后端、ABI 说明
 - [AGENTS.md](AGENTS.md)：每次改动都要对照的约束清单
