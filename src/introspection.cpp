@@ -34,6 +34,7 @@ std::optional<TopicInfo> topic_info(std::string_view name) {
   info.retired = t.retired;
   info.skipped = t.skipped;
   info.failed = t.failed;
+  info.revoked = t.revoked;
   info.deferred = t.deferred;
   return info;
 }

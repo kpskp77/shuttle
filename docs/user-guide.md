@@ -432,7 +432,7 @@ client.inflight(); client.stale_responses();
 shuttle::broker::topics();                       // topics with ≥1 publication
 auto info = shuttle::broker::topic_info("uart0.tx");
 // info->published / delivered / dropped / retired / skipped / failed /
-//      deferred / subscriber_count / type_tag / retained
+//      revoked / deferred / subscriber_count / type_tag / retained
 ```
 
 ### Exceptions

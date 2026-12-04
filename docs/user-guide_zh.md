@@ -378,7 +378,7 @@ client.inflight(); client.stale_responses();
 shuttle::broker::topics();                       // 至少发布过一帧的 topic
 auto info = shuttle::broker::topic_info("uart0.tx");
 // info->published / delivered / dropped / retired / skipped / failed /
-//      deferred / subscriber_count / type_tag / retained
+//      revoked / deferred / subscriber_count / type_tag / retained
 ```
 
 ### 异常

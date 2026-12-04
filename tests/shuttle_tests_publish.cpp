@@ -215,7 +215,7 @@ void shuttle_tests_publish() {
     expect_eq(static_cast<long long>(info->retired), 0, "no unsubscribes");
     expect_eq(static_cast<long long>(info->skipped), 0, "no policy skips");
     expect_eq(static_cast<long long>(info->dropped), 1,
-              "topic-level dropped == retired + skipped + failed");
+              "topic-level dropped == retired + skipped + failed + revoked");
 
     bool threw = false;
     std::string what;
@@ -598,6 +598,13 @@ void shuttle_tests_publish() {
     expect(second.failures().empty(), "revocation is not a failure");
     expect(second.revoke_requested(), "the frame remembers the decision");
     expect(!second.revoke(), "revocation is idempotent");
+    const auto info = shuttle::broker::topic_info("pub.rev.queued");
+    expect(info.has_value(), "the revoked topic is introspectable");
+    expect_eq(static_cast<long long>(info->revoked), 1, "topic-level revoked recorded");
+    expect_eq(static_cast<long long>(info->dropped), 1, "the revoked target counts as dropped");
+    expect_eq(static_cast<long long>(info->dropped),
+              static_cast<long long>(info->retired + info->skipped + info->failed + info->revoked),
+              "topic-level dropped == retired + skipped + failed + revoked");
     gate.set();
     first.wait();
     expect(seen.size() == 1 && seen[0] == 1, "the revoked frame's callback never ran");

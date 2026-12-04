@@ -309,14 +309,15 @@ void shuttle_tests_broker() {
     expect_eq(static_cast<long long>(a.dropped()), 1,
               "retiring counts into the dropped of that subscriber");
     expect(b.valid(), "b never unsubscribed");
-    // three-way split: dropped is the sum of retired / skipped / failed (same accounting as
-    // architecture §9.2 item 5)
+    // four-way split: dropped is the sum of retired / skipped / failed / revoked (same
+    // accounting as architecture §9.2 item 5)
     expect_eq(static_cast<long long>(info->retired), 1, "retired component readable separately");
     expect_eq(static_cast<long long>(info->skipped), 0, "no policy skips");
     expect_eq(static_cast<long long>(info->failed), 0, "no failures");
+    expect_eq(static_cast<long long>(info->revoked), 0, "no revocations");
     expect_eq(static_cast<long long>(info->dropped),
-              static_cast<long long>(info->retired + info->skipped + info->failed),
-              "topic-level dropped == retired + skipped + failed");
+              static_cast<long long>(info->retired + info->skipped + info->failed + info->revoked),
+              "topic-level dropped == retired + skipped + failed + revoked");
   });
 
   // case13: neither ">" nor "*" matches the prefix itself (at least one more level is required).

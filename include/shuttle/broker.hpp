@@ -22,11 +22,14 @@ struct TopicInfo {
   std::uint64_t published;  // cumulative published frames
   std::uint64_t delivered;  // cumulative deliveries (summed over all subscribers)
   std::uint64_t dropped;    // cumulative unsuccessful deliveries (retired + skipped + failed +
-                            // revoked; `revoked` has no field of its own here)
+                            // revoked)
   std::uint64_t retired;    // of which: unsubscribed after the snapshot
   std::uint64_t skipped;    // of which: skipped by the NowPolicy::skip policy
   std::uint64_t failed;     // of which: callback threw / delivery cancelled /
                             // delivery-unit-level failure
+  std::uint64_t revoked;    // of which: the publisher revoked the frame before this target
+                            // finished (it settles revoked whatever it did next, and produces
+                            // no Failure)
   std::uint64_t deferred;   // cumulative deliveries deferred to the background serial chain
 };
 
