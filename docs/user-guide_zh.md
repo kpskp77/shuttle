@@ -41,7 +41,8 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 | blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | 能 |
 | nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | 不能（零延迟） |
 
-SV 侧每个入口都把 tag 当必填实参，空 tag 一律被拒。传 `T::type_tag`（或
+SV 侧接收 tag 的入口都要求显式给出，只有 `shuttle_ref_*` 系列可以省略（省略时取
+`$typename(T)`）；空 tag 无论哪里都被拒。传 `T::type_tag`（或
 `$typename(T)`）就按类型过滤；传 `"*"` 则不按 tag 过滤，该注册会收到该 pattern 下的所有帧，
 等价于 C++ 的 `subscribe_bytes`。SV 侧发布必须指定一个类型，所以 `""` 和 `"*"` 都不接受。
 C++ 的 tag 跟着注册类型走，所以只有字节动词（`subscribe_bytes`、`mailbox_bytes`）才没有 tag。
@@ -639,7 +640,7 @@ topic 一样工作——名字 ∩ 类型匹配、retained 重放、trigger、�
 
 独立的封装有 `shuttle_ref_publisher #(T)`、`shuttle_ref_subscription #(T)`
 （`::blocking` / `::with_cleanup` / `::nonblocking` 工厂，配 `shuttle_ref_sink` /
-`shuttle_ref_cleanup_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`。值消息里要捎带引用，用
+`shuttle_ref_cleanup_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`；它们的 `type_tag` 都可以省略，默认取 `$typename(T)`。值消息里要捎带引用，用
 `typedef shuttle_ref_codec #(T) alias;` 加 `` `shuttle_field(f, alias) ``。生命周期动词
 只有 `free(obj)` 和 `clear()`；id 单调递增，绝不复用。
 
@@ -654,4 +655,4 @@ topic 一样工作——名字 ∩ 类型匹配、retained 重放、trigger、�
 | 在我进程里"等到 N 帧" | `Mailbox` |
 | 带超时的问答 | `Requester` + `serve` |
 | 迟到者也能拿到最新值 | retained topic |
-| 旁观一个 topic，不关心类型 | `subscribe_bytes` / `shuttle_mailbox` |
+| 旁观一个 topic，不关心类型 | `subscribe_bytes`，或 SV 的 `"*"`（订阅与邮箱都行） |

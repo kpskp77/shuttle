@@ -53,8 +53,9 @@ exactly one **entry**, fixed at the registering call — never a runtime flag:
 | blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | yes |
 | nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | no (zero-delay) |
 
-Crossing the tag: every SV entry point takes it as a required argument, and an
-empty one is refused. Pass `T::type_tag` (or `$typename(T)`) to filter by type,
+Crossing the tag: every SV entry point that takes one requires it explicitly, except the
+`shuttle_ref_*` facades, where it may be omitted and defaults to `$typename(T)`; an empty tag is
+refused everywhere. Pass `T::type_tag` (or `$typename(T)`) to filter by type,
 or `"*"` to match every frame under the pattern whatever its tag — the SV
 counterpart of `subscribe_bytes`. An SV publish names one type, so it accepts
 neither `""` nor `"*"`. On the C++ side the tag comes from the registered type,
@@ -715,8 +716,8 @@ owning side resolves the id.
 The standalone facades are `shuttle_ref_publisher #(T)`,
 `shuttle_ref_subscription #(T)` (`::blocking` / `::with_cleanup` /
 `::nonblocking` factories over `shuttle_ref_sink` / `shuttle_ref_cleanup_sink` /
-`shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)`. A
-value message embeds a reference next to its data through
+`shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)`; each takes an optional `type_tag` that
+defaults to `$typename(T)`. A value message embeds a reference next to its data through
 `typedef shuttle_ref_codec #(T) alias;` plus `` `shuttle_field(f, alias) ``.
 Lifetime verbs are `free(obj)` and `clear()` only; ids are monotonic and never
 reused.
@@ -732,4 +733,4 @@ reused.
 | "wait until N frames arrived" in my process | `Mailbox` |
 | ask-and-answer with timeout | `Requester` + `serve` |
 | latest value to late joiners | retained topic |
-| watch a topic without knowing its type | `subscribe_bytes` / `shuttle_mailbox` |
+| watch a topic without knowing its type | `subscribe_bytes`, or SV `"*"` (on a subscription or a mailbox) |
