@@ -17,7 +17,7 @@ module shuttle_tests_mailbox;
 
   // ── Mailbox: subscription + queue, pure SV (weave_pkg's event primitives only) ──────────────────
   task automatic case_mailbox();
-    automatic shuttle_mailbox     box    = new("sv.t.mbox");
+    automatic shuttle_mailbox     box    = new("sv.t.mbox", "*");
     automatic shuttle_publisher #(XMsg) pub    = new("sv.t.mbox");
     automatic XMsg                m      = new();
     automatic byte                payload[];
@@ -25,7 +25,7 @@ module shuttle_tests_mailbox;
     automatic bit                 ok;
     automatic XMsg                got;
     automatic shuttle_publication      h;
-    automatic shuttle_mailbox     cap_box = new("sv.t.mboxcap", "", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
+    automatic shuttle_mailbox     cap_box = new("sv.t.mboxcap", "*", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
     automatic shuttle_publisher #(XMsg) pub2  = new("sv.t.mboxcap");
 
     // nonblocking fill: publish_now delivers to the nonblocking entry synchronously

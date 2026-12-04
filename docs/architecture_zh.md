@@ -299,6 +299,14 @@ broker 的缺陷，broker 把它讲明白而不是糊过去——有哪几种形
 一道防线：`raw_ops` 帧（topic 未绑定、纯字节）碰上 typed 订阅者时抛 `PublishError`，而不是
 把 `vector<byte>` 强转成 `T`。
 
+`Subscriber::filter_tag` 为空不是“类型不相交”：它对名字匹配的每一帧都成立，`subscribe_bytes`
+与 SV 的字节 sink 就是这样注册的。但它只在内部存在，用户侧的入口没有一个能直接写出空 tag。
+通配有自己的拼写 `"*"`（与 topic pattern 里的 `*` 同一个符号），由 `svdpi` 翻成空 filter：
+`subscription_tag` 接受 `"*"`、拒掉 `""`，`publication_tag` 两个都拒（一帧只属于一个类型）。
+SV 的订阅入口把 tag 当必填实参，能省略的地方默认取 `$typename(T)`，绝不默认 `""`：默认空串
+会让“忘了写 tag”和“要所有类型”变成同一个表达式，下游无法区分，而外部载荷从不被重新解释，
+错误只会在 SV 回调里以解错的数据出现，离真正写错的那行很远。
+
 ### 完成只在一个地方推进
 
 `Publication::finished()` 的含义是"已经到达终态的目标数"，唯一推进点是

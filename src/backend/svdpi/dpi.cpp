@@ -59,6 +59,27 @@ shuttle::NowPolicy now_policy_of(int v) {
   }
 }
 
+// The SV-facing spelling of the two tag roles. A subscription may assert no type with "*"
+// (the SV counterpart of C++ subscribe_bytes); a publication always names one type, so "*"
+// there is the subscription wildcard in the wrong place. Neither accepts the empty string: a
+// tag nobody wrote must be an error at the call site, never a silent wildcard. Internally the
+// wildcard is still the empty `filter_tag` (see docs/architecture.md, "The target set is
+// name ∩ type").
+std::string subscription_tag(const char* tag) {
+  if (tag == nullptr || *tag == '\0')
+    throw std::invalid_argument(
+        "shuttle: subscription type_tag is required; pass \"*\" to match every type");
+  return std::strcmp(tag, "*") == 0 ? std::string() : std::string(tag);
+}
+
+std::string publication_tag(const char* tag) {
+  if (tag == nullptr || *tag == '\0')
+    throw std::invalid_argument("shuttle: publication type_tag is required");
+  if (std::strcmp(tag, "*") == 0)
+    throw std::invalid_argument("shuttle: \"*\" is a subscription wildcard, not a message type");
+  return std::string(tag);
+}
+
 // Read a byte stream from an SV open array (byte payload[] → contiguous 8-bit elements).
 // `svGetArrayPtr` hands back the canonical layout in one shot, so the copy is a single
 // memcpy; the LRM allows a null pointer when the array is not in canonical form, so the
@@ -133,12 +154,15 @@ int publish_frame_bg(const char* topic, const char* type_tag, const svOpenArrayH
                      int trig_kind, long long trig_arg, const char* trig_name, unsigned int corr_id,
                      bool concurrent) {
   try {
+    // The tag is checked before the payload is read: a rejected frame must report the tag, and
+    // an empty SV array is not the error a caller needs to hear about.
+    const std::string tag = publication_tag(type_tag);
     std::vector<std::byte> frame = read_payload(payload);
     shuttle::Trigger trig = build_trigger(trig_kind, trig_arg, trig_name);
     // The frame buffer is moved into the broker (raw frames keep it untouched);
-    // topic/type_tag stay views into the SV strings for the duration of the call.
+    // topic stays a view into the SV string for the duration of the call, and
+    // the tag was copied once so the verdict precedes the payload read.
     const char* const t = topic ? topic : "";
-    const char* const tag = type_tag ? type_tag : "";
     const shuttle::Publication pub =
         concurrent
             ? shuttle::detail::ext_pub_concurrent(t, tag, std::move(frame), std::move(trig),
@@ -195,9 +219,11 @@ int shuttle_c_publish_now(const char* topic, const char* type_tag, const svOpenA
   // svScope around every one of its own imports, so its exports resolve
   // whatever scope the caller happens to be in.
   try {
-    const shuttle::Publication pub =
-        shuttle::detail::ext_pub_now(topic ? topic : "", type_tag ? type_tag : "",
-                                     read_payload(payload), now_policy_of(now_policy), corr_id);
+    // Validation precedes the payload read: the tag verdict is the one a caller needs to see
+    // first, and an SV array can be empty without being the error.
+    const std::string tag = publication_tag(type_tag);
+    const shuttle::Publication pub = shuttle::detail::ext_pub_now(
+        topic ? topic : "", tag, read_payload(payload), now_policy_of(now_policy), corr_id);
     return shuttle::detail::pub_id(pub);
   } catch (const std::exception& e) {
     set_last_error(e.what());
@@ -316,7 +342,7 @@ const char* shuttle_c_pub_error(int pub_id) {
 int shuttle_c_subscribe(const char* topic_pattern, int caps, const char* type_tag, int sv_sid) {
   try {
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", caps,
-                                    type_tag ? type_tag : "", sv_sid);
+                                    subscription_tag(type_tag), sv_sid);
   } catch (const std::exception& e) {
     set_last_error(e.what());
     return 1;
@@ -335,7 +361,7 @@ int shuttle_c_subscribe_with_cleanup(const char* topic_pattern, const char* type
   try {
     // Same wire value as shuttle_subscribe's caps argument (1 = blocking entry).
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", /*caps=*/1,
-                                    type_tag ? type_tag : "", sv_sid, /*has_cleanup=*/true);
+                                    subscription_tag(type_tag), sv_sid, /*has_cleanup=*/true);
   } catch (const std::exception& e) {
     set_last_error(e.what());
     return 1;

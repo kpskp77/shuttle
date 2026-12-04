@@ -361,6 +361,17 @@ wrong tag would silently exclude the subscriber from every frame depending on re
 The last line of defense inside `deliver`: a `raw_ops` frame (unbound topic, pure bytes) hitting a
 typed subscriber throws `PublishError` instead of bit-casting `vector<byte>` to `T`.
 
+An empty `Subscriber::filter_tag` is not type-disjoint: it matches every tag under the name, which
+is what `subscribe_bytes` and the SV byte sinks register. It is internal, though — no user-facing
+entry point lets a caller spell it empty. The wildcard has a spelling of its own, `"*"` (the same
+`*` topic patterns use), and `svdpi` translates it to the empty filter: `subscription_tag` accepts
+`"*"`, refuses `""`, and `publication_tag` refuses both (a frame names one type). The tag is a
+required argument of the SV subscription entry points, and where it can be omitted it defaults to
+`$typename(T)`, never to `""`. An empty default would make "the tag was forgotten" and "every type
+is wanted" the same expression, and nothing downstream could tell them apart: external payloads
+are never reinterpreted, so the mistake would surface as a mis-decoded payload inside the SV
+callback, far from the call site that made it.
+
 ### Exactly one completion advance point
 
 `Publication::finished()` means "targets that reached a terminal state", and the only place that

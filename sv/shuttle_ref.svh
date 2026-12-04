@@ -252,11 +252,12 @@ class shuttle_ref_publisher #(type T);
   local string tag_;
   local T      seen_[$];  // objects this publisher handed out ids for (for free/clear)
 
-  // type_tag: empty means $typename(T) (which includes the declaring scope); pass the mirror's
-  // spelling when a peer in another language, or a value-typed subscriber, must match it.
-  function new(string topic, string type_tag = "");
+  // type_tag: defaults to $typename(T) (which includes the declaring scope); pass the mirror's
+  // spelling when a peer in another language, or a value-typed subscriber, must match it. Never
+  // empty (rejected at the DPI boundary) and never "*" — the wildcard belongs to subscriptions.
+  function new(string topic, string type_tag = $typename(T));
     topic_ = topic;
-    tag_   = (type_tag == "") ? $typename(T) : type_tag;
+    tag_   = type_tag;
   endfunction
 
   local function string tag();
@@ -345,12 +346,14 @@ endclass
 // ::blocking mirrors shuttle_subscribe (the callback runs on the serial chain, inside a background
 // delivery task, and may consume simulation time); ::nonblocking mirrors shuttle_subscribe_nb
 // (invoked inline, also by publish_now, and must not suspend). The entry kind fixes the sink kind:
-// a task sink can only be registered blocking, a function sink only nonblocking.
+// a task sink can only be registered blocking, a function sink only nonblocking. The tag defaults
+// to $typename(T) and takes the subscription spelling otherwise: a mirror's tag, or "*" for every
+// type (the C++ subscribe_bytes counterpart).
 class shuttle_ref_subscription #(type T);
   local shuttle_subscription sub_;
 
   static function shuttle_ref_subscription #(T) blocking(string topic, shuttle_ref_sink #(T) sink,
-                                                         string type_tag = "");
+                                                         string type_tag = $typename(T));
     shuttle_ref_subscription #(T) sub = new ();
     shuttle_ref_cb #(T) cb;
     if (sink == null) begin
@@ -358,13 +361,13 @@ class shuttle_ref_subscription #(type T);
       return sub;
     end
     cb       = new (sink);
-    sub.sub_ = shuttle_subscribe(topic, cb, (type_tag == "") ? $typename(T) : type_tag);
+    sub.sub_ = shuttle_subscribe(topic, cb, type_tag);
     return sub;
   endfunction
 
   static function shuttle_ref_subscription #(T) nonblocking(string topic,
                                                             shuttle_ref_sink_nb #(T) sink,
-                                                            string type_tag = "");
+                                                            string type_tag = $typename(T));
     shuttle_ref_subscription #(T) sub = new ();
     shuttle_ref_cb_nb #(T) cb;
     if (sink == null) begin
@@ -372,7 +375,7 @@ class shuttle_ref_subscription #(type T);
       return sub;
     end
     cb       = new (sink);
-    sub.sub_ = shuttle_subscribe_nb(topic, cb, (type_tag == "") ? $typename(T) : type_tag);
+    sub.sub_ = shuttle_subscribe_nb(topic, cb, type_tag);
     return sub;
   endfunction
 
@@ -382,7 +385,7 @@ class shuttle_ref_subscription #(type T);
   // a hook.
   static function shuttle_ref_subscription #(T) with_cleanup(string topic,
                                                              shuttle_ref_cleanup_sink #(T) sink,
-                                                             string type_tag = "");
+                                                             string type_tag = $typename(T));
     shuttle_ref_subscription #(T) sub = new ();
     shuttle_ref_cb_cleanup #(T) cb;
     if (sink == null) begin
@@ -390,7 +393,7 @@ class shuttle_ref_subscription #(type T);
       return sub;
     end
     cb = new (sink);
-    sub.sub_ = shuttle_subscribe_with_cleanup(topic, cb, (type_tag == "") ? $typename(T) : type_tag);
+    sub.sub_ = shuttle_subscribe_with_cleanup(topic, cb, type_tag);
     return sub;
   endfunction
 
@@ -524,10 +527,10 @@ class shuttle_ref_mailbox #(type T);
   local shuttle_subscription          sub_;
   local shuttle_ref_mailbox_sink #(T) sink_;
 
-  function new(string topic, string type_tag = "", int capacity = 0,
+  function new(string topic, string type_tag = $typename(T), int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
     sink_ = new (capacity, overflow);
-    sub_  = shuttle_subscribe_nb(topic, sink_, (type_tag == "") ? $typename(T) : type_tag);
+    sub_  = shuttle_subscribe_nb(topic, sink_, type_tag);
   endfunction
 
   function bit valid();

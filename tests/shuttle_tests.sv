@@ -71,6 +71,7 @@ module shuttle_tests;
     m_broker.case_retired();
     m_broker.case_bind_conflict();
     m_broker.case_bad_topic();
+    m_broker.case_tag_spelling();
     m_publish.case_snapshot();
     m_publish.case_revoke_queued();
     m_publish.case_revoke_trigger_pending();

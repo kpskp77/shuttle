@@ -17,6 +17,9 @@
 // registration order).
 // Capacity: capacity == 0 is unbounded; a bounded mailbox drops the oldest or
 // the newest item and counts it in overflowed() (no blocking, no exceptions).
+// The type_tag is required, exactly as on the subscription entry points: a tag
+// filters by type, "*" accepts every frame under the pattern, and an empty tag
+// is rejected at the DPI boundary.
 class shuttle_mailbox_item;
   byte         data[];
   shuttle_meta meta;
@@ -151,7 +154,7 @@ class shuttle_mailbox;
   local shuttle_subscription         sub_;   // nonblocking registration
   local shuttle_mailbox_sink sink_; // owns the queue; must outlive the registration
 
-  function new(string pattern, string type_tag = "", int capacity = 0,
+  function new(string pattern, string type_tag, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
     sink_ = new(capacity, overflow, pattern);
     sub_  = shuttle_subscribe_nb(pattern, sink_, type_tag);

@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_tests_broker.sv — registrations, unsubscribe, retired, bind conflict, topic-name checks
+// shuttle_tests_broker.sv — registrations, unsubscribe, retired, bind conflict, topic-name and tag spelling checks
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
@@ -123,6 +123,50 @@ module shuttle_tests_broker;
     // a legal sibling name at the same level is unaffected
     h = sib.publish_now(m, SHUTTLE_NOW_SKIP);
     check(h != null, "badtopic.sibling_ok");
+  endtask
+
+  // ── type_tag spelling: "*" is the wildcard, an empty tag is never accepted ────────────────────
+  // The tag is a required argument at every entry point, so the wildcard needs a spelling of its
+  // own: "*", the subscription counterpart of C++ subscribe_bytes. An empty tag is refused at the
+  // DPI boundary and nothing is registered, so "" can never silently mean "every type". Both
+  // verdicts are read through the DPI entries directly: a wrapper turns a refused registration
+  // into an error-level line (which fails the run), so a case that keeps going asserts on the
+  // return value and shuttle_c_last_error() instead.
+  task automatic case_tag_spelling();
+    automatic Rec                      rec  = new();
+    automatic int                      sid  = shuttle_registry::add(null, rec);
+    automatic shuttle_publisher #(XMsg) pubx = new("sv.t.anytag.x");
+    automatic shuttle_publisher #(YMsg) puby = new("sv.t.anytag.y");
+    automatic XMsg                     mx   = new();
+    automatic YMsg                     my   = new();
+    automatic byte                     empty_payload[];
+    automatic int                      rc;
+    automatic shuttle_publication      hx;
+    automatic shuttle_publication      hy;
+
+    // an empty tag: refused with the reason recorded, and no subscriber created
+    rc = shuttle_c_subscribe("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "", sid);
+    check(rc != 0, "tagspelling.empty_rejected");
+    check(shuttle_c_last_error() != "", "tagspelling.empty_has_error_text");
+
+    // "*" is the wildcard: one registration, two different payload types, both delivered
+    rc = shuttle_c_subscribe("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "*", sid);
+    check(rc == 0, "tagspelling.star_accepted");
+    mx.addr = 1;
+    my.addr = 2;
+    hx = pubx.publish_serial(mx);
+    hx.wait_done();
+    hy = puby.publish_serial(my);
+    hy.wait_done();
+    check(rec.nb_count == 2, "tagspelling.star_matches_every_type");
+    shuttle_c_unsubscribe(sid);
+    shuttle_registry::remove(sid);
+
+    // the publication half: a frame names one type, so neither "" nor "*" is one
+    check(shuttle_c_publish_now("sv.t.anytag.z", "", empty_payload, SHUTTLE_NOW_SKIP, 0) == 0,
+          "tagspelling.empty_publication_rejected");
+    check(shuttle_c_publish_now("sv.t.anytag.z", "*", empty_payload, SHUTTLE_NOW_SKIP, 0) == 0,
+          "tagspelling.star_publication_rejected");
   endtask
 
   task automatic case_unsubscribe();

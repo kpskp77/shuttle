@@ -53,6 +53,13 @@ exactly one **entry**, fixed at the registering call — never a runtime flag:
 | blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | yes |
 | nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | no (zero-delay) |
 
+Crossing the tag: every SV entry point takes it as a required argument, and an
+empty one is refused. Pass `T::type_tag` (or `$typename(T)`) to filter by type,
+or `"*"` to match every frame under the pattern whatever its tag — the SV
+counterpart of `subscribe_bytes`. An SV publish names one type, so it accepts
+neither `""` nor `"*"`. On the C++ side the tag comes from the registered type,
+so only the byte verbs (`subscribe_bytes`, `mailbox_bytes`) are untagged.
+
 The entry decides *where* the callback may run:
 
 - `publish_serial` / `publish_concurrent` invoke whichever entry the
@@ -638,6 +645,9 @@ mb.recv(ok, payload, meta);              // blocks; timeout via third argument
 if (mb.try_recv(payload, meta)) ...;     // nonblocking
 mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ```
+
+The second argument is required here too: `"*"` accepts every type,
+`Resp::type_tag` accepts only `Resp` frames, and an empty tag is refused.
 
 ### Request / response
 

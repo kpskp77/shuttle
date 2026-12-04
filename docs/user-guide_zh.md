@@ -41,6 +41,11 @@ shuttle 的一切都从一条前提出发：**仿真进程是协程，不是线�
 | blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | 能 |
 | nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | 不能（零延迟） |
 
+SV 侧每个入口都把 tag 当必填实参，空 tag 一律被拒。传 `T::type_tag`（或
+`$typename(T)`）就按类型过滤；传 `"*"` 则不按 tag 过滤，该注册会收到该 pattern 下的所有帧，
+等价于 C++ 的 `subscribe_bytes`。SV 侧发布必须指定一个类型，所以 `""` 和 `"*"` 都不接受。
+C++ 的 tag 跟着注册类型走，所以只有字节动词（`subscribe_bytes`、`mailbox_bytes`）才没有 tag。
+
 入口决定回调*能在哪里跑*：
 
 - `publish_serial` / `publish_concurrent` 调注册时用的那个入口。
@@ -572,6 +577,8 @@ mb.recv(ok, payload, meta);              // 阻塞；第三个实参给超时
 if (mb.try_recv(payload, meta)) ...;     // 非阻塞
 mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ```
+
+第二个实参同样必填：`"*"` 收所有类型，`Resp::type_tag` 只收 `Resp`，空 tag 直接报错。
 
 ### 请求 / 应答
 

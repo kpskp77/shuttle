@@ -147,8 +147,15 @@ endclass
 //   shuttle_subscribe_nb → register the nonblocking entry (export function,
 //                            zero delay, enforced by the compiler)
 // To get both entries on one object, register twice (two subscribers, two
-// callbacks per frame); a non-empty type_tag is validated against the
-// topic's type binding, with mismatches reported on the C++ side.
+// callbacks per frame). The type_tag is a required argument of every entry
+// point — whether a registration is type-filtered is a decision at the call
+// site, never a parameter someone forgot — and an empty tag is rejected (the
+// error line below: no subscriber, no silent wildcard). A concrete type_tag is
+// validated against the topic's type binding, with mismatches reported on the
+// C++ side. "*" is the wildcard: the registration then matches every frame
+// under the pattern whatever its tag, which is the SV counterpart of C++
+// subscribe_bytes (an SV sink receives bytes anyway, so the broker never
+// reinterprets its payload, and retained replays follow the same rule).
 // For "two behaviors behind the same entry", create two objects — SV has no
 // closures, which is equivalent to two lambdas on the C++ side.
 // The entry is no longer inferred from "which interface classes the class
@@ -182,13 +189,13 @@ endfunction
 
 // blocking entry (SV: export task): ≙ C++ subscribe(topic, fn)
 function automatic shuttle_subscription shuttle_subscribe(string topic, shuttle_sink cb,
-                                                 string type_tag = "");
+                                                          string type_tag);
   return shuttle_register(topic, cb, null, type_tag, SHUTTLE_CAP_BLOCKING);
 endfunction
 
 // nonblocking entry (SV: export function): ≙ C++ subscribe(topic, nb(fn))
 function automatic shuttle_subscription shuttle_subscribe_nb(string topic, shuttle_sink_nb cb,
-                                                    string type_tag = "");
+                                                             string type_tag);
   return shuttle_register(topic, null, cb, type_tag, SHUTTLE_CAP_NONBLOCKING);
 endfunction
 
@@ -198,7 +205,7 @@ endfunction
 // docs/architecture.md, "Revocation is a decision taken while the frame is in
 // flight") — there is no nonblocking variant.
 function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
-    string topic, shuttle_cleanup_sink cb, string type_tag = "");
+    string topic, shuttle_cleanup_sink cb, string type_tag);
   return shuttle_register(topic, cb, null, type_tag, SHUTTLE_CAP_BLOCKING, cb);
 endfunction
 

@@ -86,6 +86,14 @@ no locks, no atomics, no threads anywhere in the broker.
 - Target set = name ∩ type, fixed at snapshot (`match_subs`). Type-disjoint subscribers are not
   targets: no `target_count`, no delivery unit, no `dropped`. Typed subscribers never receive
   `raw_ops` frames (`deliver` throws `PublishError`).
+- An empty `filter_tag` matches every tag, but no user-facing entry point accepts one. The SV
+  wildcard spelling is `"*"` (subscription side only: `svdpi` maps it to the empty internal
+  filter) and every `shuttle_c_*` tag argument rejects `""`; a publication names one type, so it
+  rejects both. SV entry points (`shuttle_subscribe`, `shuttle_subscribe_nb`,
+  `shuttle_subscribe_with_cleanup`, `shuttle_mailbox::new`) take `type_tag` as a required
+  argument, and where it may be omitted it defaults to `$typename(T)`, never `""`. Only the byte
+  verbs (`subscribe_bytes`, `mailbox_bytes`) reach an empty filter from C++; the broker spells it
+  `*` in the `shuttle.sub` registration line.
 - `finished` advances only in `Broker::target_finished()`; every terminal path goes through it,
   including the backfill of unattempted targets (unit-level failure, revocation). Zero-target
   publishes complete immediately (`publish_serial` short-circuits).

@@ -428,10 +428,16 @@ std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind ki
   sub->has_cleanup = has_cleanup || bool(sub->on_cleanup);
   check_filter_early(*sub);
   subs.push_back(sub);
-  trace_sub()->debug("subscriber registered: {} pattern=\"{}\" kind={} cap={} filter=\"{}\"{}",
-                     describe(sub), sub->pattern, kind_name(sub->kind),
-                     sub->cap == Capability::nonblocking ? "nonblocking" : "blocking",
-                     sub->filter_tag, sub->has_cleanup ? " cleanup" : "");
+  // An empty filter is "any type": this field is the raw filter, and no entry
+  // point lets a caller spell it empty (`"*"` is the wildcard spelling, an
+  // empty tag is refused at the DPI boundary). It prints as `*` so a wildcard
+  // registration is never confused with a tag someone forgot.
+  trace_sub()->debug(
+      "subscriber registered: {} pattern=\"{}\" kind={} cap={} filter=\"{}\"{}", describe(sub),
+      sub->pattern, kind_name(sub->kind),
+      sub->cap == Capability::nonblocking ? "nonblocking" : "blocking",
+      sub->filter_tag.empty() ? std::string_view("*") : std::string_view(sub->filter_tag),
+      sub->has_cleanup ? " cleanup" : "");
   retained_catchup(sub);
   return sub;
 }

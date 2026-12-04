@@ -13,9 +13,9 @@ module shuttle_demo_mailbox;
   import shuttle_demo_msgs::*;
 
   task automatic run();
-    automatic shuttle_mailbox              mbox = new("mbox.demo");
+    automatic shuttle_mailbox              mbox = new("mbox.demo", "*");
     automatic shuttle_publisher #(UartTx)  mpub = new("mbox.demo");
-    automatic shuttle_mailbox              cap  = new("mbox.cap", "", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
+    automatic shuttle_mailbox              cap  = new("mbox.cap", "*", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
     automatic shuttle_publisher #(UartTx)  cpub = new("mbox.cap");
     automatic UartTx                       tx   = new();
     automatic byte                         payload[];
