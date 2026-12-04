@@ -15,7 +15,9 @@
 // reads it directly and no backend can disagree about what time it is.
 //
 // Current implementations:
-//   src/backend/svdpi/    bridge.cpp (this interface) + dpi.cpp (DPI-C export surface)
+//   src/backend/svdpi/    bridge.cpp (this interface) + facade.cpp (broker-side
+//                         `ext_*` / `pub_*` calls) + dpi.cpp (DPI-C surface) +
+//                         svdpi_internal.hpp (the directory's private header)
 //   src/backend/systemc/  bridge.cpp (degraded: no external-subscriber channel)
 //
 // This header belongs to the backend boundary, hence it lives in
@@ -45,8 +47,8 @@ void dispatch(int handle, std::string_view topic_name, std::string_view type_tag
               const std::vector<std::byte>& payload);
 
 // Delivery for `publish_now`: called in the publisher's process context and
-// **must not block at all** (an import function's call chain cannot invoke an
-// export task; see AGENTS.md invariant 3).
+// **must not block at all** (the call chain of a DPI import cannot suspend
+// inside an export task).
 void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_tag,
                  std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
                  const std::vector<std::byte>& payload);
@@ -63,8 +65,8 @@ void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
 // Unsubscribe feedback channel: when the backend finds during dispatch that
 // the target has already unsubscribed (an in-flight delivery was dropped), it
 // calls `note_retired_delivery()`; after the export returns, the broker calls
-// `take_retired_delivery()` to record this delivery as retired (AGENTS.md
-// invariant 7).
+// `take_retired_delivery()` to record this delivery as retired (the
+// in-flight-unsubscribe rule in AGENTS.md).
 void note_retired_delivery();
 bool take_retired_delivery();
 

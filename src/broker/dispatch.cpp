@@ -104,8 +104,10 @@ void Broker::pub_complete(const std::shared_ptr<PubState>& pub) {
   pub->done_ev.set();
 }
 
-// All delivery flavors advance `finished` only here; completion counts are
-// always per target subscriber.
+// All delivery flavors advance `finished` per target only here; completion
+// counts are always per target subscriber. A `publish_now(defer)` handle adds
+// its deferred half's count in one step when that chain completes (see
+// `dispatch_now`), because those targets never get a slot of their own.
 void Broker::target_finished(const std::shared_ptr<PubState>& pub) {
   if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 }
@@ -215,8 +217,10 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
     if (unit.valid() && !unit.done()) unit.cancel("publication revoked");
   }
 
-  // 3. Settle every target that has not started. Targets that were running are
-  //    settled by their unit's own catch when the cancellation reaches them.
+  // 3. Settle every target that has not started. A running target is settled by
+  //    the delivery path's own end (a revoked delivery returns `revoked`) once
+  //    the cancellation reaches it, or by the backfill when the unit was already
+  //    cancelled past its loop.
   for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
     if (pub->slots[idx].end == TargetEnd::none && !pub->slots[idx].active)
       settle_target(pub, idx, backfill_end(pub, idx));
@@ -271,7 +275,8 @@ namespace {
 // installing `mine` is a single step: no suspension point may lie between them
 // (single-active-process invariant), and it must not happen at publish time for
 // a frame whose trigger is not satisfied yet — an un-fired trigger holding the
-// tail would stall every later frame of that chain (AGENTS.md invariant 12).
+// tail would stall every later frame of that chain (the chain-tail handoff
+// rule in AGENTS.md).
 // Returns the displaced tail (empty when nothing was in flight): the frame must
 // await its task before delivering, and that same handle is what
 // check_self_blocked compares itself against.
@@ -369,10 +374,10 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
   pub->target_subs = std::move(targets);
   pub->slots.resize(pub->target_subs.size());
   // `mine` — the chain-tail link this frame must release — is always created
-  // here and never re-read from the topic later (invariant 5). Its task handle is
-  // filled in as soon as the unit exists (below), because that handle is the
-  // signal a waiter awaits: a link sitting in the chain with no handle yet would
-  // read as "nothing to wait for".
+  // here and never re-read from the topic later (the chain-tail capture rule in
+  // AGENTS.md). Its task handle is filled in as soon as the unit exists (below),
+  // because that handle is the signal a waiter awaits: a link sitting in the
+  // chain with no handle yet would read as "nothing to wait for".
   auto mine = std::make_shared<ChainLink>();
   // A frame whose trigger is already satisfied reserves the tail inside the
   // publish call, so its delivery order equals the publish order and does not
@@ -499,8 +504,9 @@ std::shared_ptr<PubState> Broker::start_concurrent(
   // whose trigger is already satisfied reserves its tail inside the publish
   // call, so per-subscriber order equals publish order and does not depend on
   // when weave first runs the task; a deferred frame joins the chain only after
-  // wait_trigger returns (invariant 12 — reserving early would let an un-fired
-  // trigger hold the tail and stall that subscriber's later frames).
+  // wait_trigger returns (the chain-tail handoff rule in AGENTS.md — reserving
+  // early would let an un-fired trigger hold the tail and stall that
+  // subscriber's later frames).
   const bool queued = trig.immediate();
   trace_dispatch()->debug("pub {} on '{}': concurrent delivery, {} target(s){}", pub->id, topic,
                           pub->target_subs.size(), queued ? "" : " (deferred trigger)");

@@ -93,7 +93,7 @@ endclass
 
 ```bash
 just example-sc    # systemc 后端本地跑；末行 "WEAVE TEST PASSED"
-just example-vcs   # svdpi 后端 + 真实 VCS；以 "SHUTTLE CPP DEMO PASSED" 为判据
+just example-vcs   # svdpi 后端 + 真实 VCS；以 "SHUTTLE DEMO PASSED" 为判据
 ```
 
 预期输出中两侧交错——SV 订阅者收到 SV 发布和 C++ 发布各一帧，C++ 订阅者收到 C++ 发布，
@@ -105,7 +105,7 @@ broker 计数收尾：
 [async]   seq=4 addr=0x00000011 data=0x0000005a   ← C++ 订阅者收到 C++ 发布
 [raw] topic=uart0.tx payload=8 bytes
 [broker] topic=uart0.tx type=UartTx subs=6 published=8 delivered=20
-SHUTTLE CPP DEMO PASSED
+SHUTTLE DEMO PASSED
 ```
 
 `seq` 是按 topic 编号的 `topic_seq`：跨语言单调，出现跳号即丢帧。每个示例文件练什么：
@@ -170,7 +170,7 @@ target("my_test")
 
 ```bash
 just example-sc    # systemc 后端本地跑；末行 "WEAVE TEST PASSED"
-just example-vcs   # svdpi 后端 + 真实 VCS；以 "SHUTTLE CPP DEMO PASSED" 为判据
+just example-vcs   # svdpi 后端 + 真实 VCS；以 "SHUTTLE DEMO PASSED" 为判据
 just example-all   # 两个后端各跑一遍示例
 just test-all      # 完整测试套件（systemc + VCS）
 ```

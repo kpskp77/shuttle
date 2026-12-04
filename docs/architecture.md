@@ -117,7 +117,7 @@ background chain, after `publish_now` returns.
 |---|---|---|
 | `reject` | throws `CapabilityError` (C++) / returns null + last_error (SV) | the frame is never published: no `seq`, retained or counter advances |
 | `skip` | drops those targets, counted in `skipped()` | other targets unaffected |
-| `defer` (default) | hands the whole frame to the topic's serial chain | those callbacks run after `publish_now` returns |
+| `defer` (default) | hands the frame's blocking targets to the topic's serial chain (the nonblocking ones run now) | those callbacks run after `publish_now` returns |
 
 For nonblocking targets `skip` and `defer` are indistinguishable: both complete before
 `publish_now` returns. The hard constraint underneath is DPI: an export *task* may not run inside
@@ -259,16 +259,17 @@ it statically known, one-shot, and visible in the subscriber's type. Every targe
 revocable whether or not its registration carries a hook; the hook decides only *where* the cleanup
 of a revoked frame runs. Consequently it is invoked *only* for targets that are `active` at
 revocation time — a target that never started has nothing to clean up, and one that already returned
-has already cleaned up — and its payload is the frame payload (nil for raw frames), not the
-callback's decoded copy.
+has already cleaned up — and its payload is the frame payload (the raw byte stream for a
+`raw_ops` frame, never a null pointer), not the callback's decoded copy.
 
 Only a blocking entry can carry a hook, and that follows from cancellation, not from the registration
 surface. `Task::cancel` stops a callback only at a weave blocking point, so a hook is useful exactly
 where such a point exists: it has to have run before that point is allowed to throw. A nonblocking
 callback has no such point — cancellation never lands in it, and while it runs no other coroutine can
-(single active process), so a revocation never observes it in flight on any path: the synchronous
-segment of `publish_now` has no delivery unit to cancel, and the `serial` / `concurrent` units that
-do invoke nonblocking entries are never interruptible there. A hook registered on one would only ever
+(single active process), so a revocation can observe it in flight only from a callback that sits
+above it on the same stack: the synchronous segment of `publish_now` has no delivery unit to cancel,
+and the `serial` / `concurrent` units that do invoke nonblocking entries are never interruptible
+there. A hook registered on one would only ever
 run against a callback that keeps running, which is worse than no hook at all. The capability is
 therefore fixed by the registering call, and one registration = one entry still holds: a registration
 with a hook is a blocking one.
@@ -375,7 +376,7 @@ callback, far from the call site that made it.
 ### Exactly one completion advance point
 
 `Publication::finished()` means "targets that reached a terminal state", and the only place that
-advances it is `Broker::target_finished()`:
+advances it per target is `Broker::target_finished()`:
 
 ```cpp
 void target_finished(const std::shared_ptr<PubState>& pub) {
@@ -383,16 +384,19 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 }
 ```
 
-Every path — successful delivery, retired skip, callback exception, a serial unit's unit-level
-failure (unattempted targets are still counted) — goes through it. There is no branch that sets
-`finished = target_count` wholesale at unit end; that shape would make `done()` true before
-delivery actually finished. `pub_complete()` runs hooks before setting `done_ev`, so a waiter
-woken by the event never observes the "SV process not yet woken" intermediate state. A publish
-with zero targets completes immediately (`publish_serial` short-circuits too). Everything that
+Every per-target path — successful delivery, retired skip, callback exception, a serial unit's
+unit-level failure (unattempted targets are still counted) — goes through it. There is no branch that
+sets `finished = target_count` wholesale at unit end; that shape would make `done()` true before
+anding. The one bulk advance is the `publish_now(defer)` merge: those targets never get a slot of
+their own, so the deferred chain's `on_complete` adds its `target_count` in one step
+(`pub->finished += n`) and then calls `pub_complete`. `pub_complete()` runs hooks before setting
+`done_ev`, so a waiter woken by the event never observes the "SV process not yet woken" intermediate
+state. A publish with zero targets completes immediately (`publish_serial` short-circuits too).
+Everything that
 "did not arrive" is countable: policy `skip` lands in `skipped()`, snapshot-time unsubscribe in
 `retired()`, type-disjoint frames never enter the target set.
 
-The five terminal states:
+The six terminal states:
 
 | State | Meaning | Counted at |
 |---|---|---|
@@ -411,9 +415,12 @@ level):
 3. `finished()` counts only delivered + retired + failed + revoked; hence `finished() ≤ subscriber_count()`;
 4. subscriber-level `received() + dropped()` counts every frame whose name ∩ type matched it — note the frame-level/subscriber-level denominator differs by the `skip` step: `dropped()` counts policy-skipped frames, `subscriber_count()` does not.
 
-Every terminal state is produced by one place, `Broker::settle_target(pub, idx, end)`, which reads the
-target's slot: that is what makes a second settlement of the same target impossible, and what keeps
-the counters above true across the four scheduling flavors.
+Every settlement state is produced by one place, `Broker::settle_target(pub, idx, end)`, which reads
+the target's slot: that is what makes a second settlement of the same target impossible, and what
+keeps the counters above true across the four scheduling flavors. The two states that are decided
+before a target ever gets a slot — `skipped` (policy) and `deferred` (the defer marker) — are
+counted by `dispatch_now` at partition time, because those targets are not part of the frame's
+slot list.
 
 ### Wildcards belong to subscription patterns only
 
@@ -940,14 +947,16 @@ methods — including `shuttle_ref_msg::unpack()`.
 Dependencies point downwards; `shuttle.hpp` is the umbrella and defines what is public:
 
 ```
-shuttle/types.hpp        Capability / SubKind / NowPolicy / OverflowPolicy / errors
+shuttle/types.hpp        Capability / NowPolicy / OverflowPolicy
+shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
+                         TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
 shuttle/codec.hpp        Writer / Reader (big-endian) + SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
 shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)
-shuttle/publisher.hpp    Publisher<T> (pub_* ABI visible here; pulls detail/abi.hpp)
-shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription (pulls detail/abi.hpp)
 shuttle/publication.hpp  Publication (handle over shared Impl)
+shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription (pulls detail/abi.hpp)
+shuttle/publisher.hpp    Publisher<T> (pub_* ABI visible here; pulls detail/abi.hpp)
 shuttle/mailbox.hpp      Mailbox<T> — header-only, no broker state
 shuttle/requester.hpp    Requester / Call / serve — header-only, no broker state
 shuttle/broker.hpp       read-only introspection (shuttle::broker::topic_info …)
@@ -955,8 +964,10 @@ shuttle.hpp              umbrella
 ```
 
 The installed `include/shuttle/detail/` carries `abi.hpp` (the stable second layer the templates
-need), `wait.hpp` (`detail::wait_wake`, shared by the three
-event-or-timeout races in mailbox / requester / `Publication::wait`), and the reflection support.
+need), `trace.hpp` (the simlog module loggers), and `wait.hpp` (`detail::wait_wake`, shared by the
+three event-or-timeout races in mailbox / requester / `Publication::wait`). Notably it does *not*
+carry the reflection support: `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` are macros in
+`codec.hpp`.
 `xmake.lua`'s header glob must stay `include/(shuttle/**.hpp)`: a narrower glob silently drops
 `detail/abi.hpp` from installed packages and user code including `publisher.hpp` fails to compile.
 

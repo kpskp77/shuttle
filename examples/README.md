@@ -10,7 +10,7 @@ example-all` — compare against it when a run "passes" but looks wrong.
 
 ```bash
 just example-sc    # systemc backend locally; the last line is "WEAVE TEST PASSED"
-just example-vcs   # svdpi backend under VCS; judged by "SHUTTLE CPP DEMO PASSED"
+just example-vcs   # svdpi backend under VCS; judged by "SHUTTLE DEMO PASSED"
 ```
 
 On the svdpi backend, `shuttle_demo.sv` — the ordered top over the `shuttle_demo_*.sv` subject
@@ -106,7 +106,7 @@ encoded payloads (8 + 17): a byte subscriber receives the frame as published, un
 ### `shuttle_demo_requester.cpp`
 
 ```
-[driver] addr=0x04 corr_id=1 -> 2 resp(s), 2 target(s)
+[driver] addr=0x04 corr_id=8 -> 2 resp(s), 2 target(s)
 [driver]   status=0 value=0x01004
 [driver]   status=1 value=0x00000
 [driver] demux ok: A=0x01006 B=0x01002

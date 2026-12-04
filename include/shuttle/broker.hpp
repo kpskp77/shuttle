@@ -21,7 +21,8 @@ struct TopicInfo {
 
   std::uint64_t published;  // cumulative published frames
   std::uint64_t delivered;  // cumulative deliveries (summed over all subscribers)
-  std::uint64_t dropped;    // cumulative unsuccessful deliveries (retired + skipped + failed)
+  std::uint64_t dropped;    // cumulative unsuccessful deliveries (retired + skipped + failed +
+                            // revoked; `revoked` has no field of its own here)
   std::uint64_t retired;    // of which: unsubscribed after the snapshot
   std::uint64_t skipped;    // of which: skipped by the NowPolicy::skip policy
   std::uint64_t failed;     // of which: callback threw / delivery cancelled /

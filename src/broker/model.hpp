@@ -56,7 +56,7 @@ inline const std::vector<std::byte>& envelope_bytes(const Envelope& env) {
 
 // ── Subscriber ───────────────────────────────────────────────────────────
 // One registration has exactly one entry: cap is decided by the function
-// called at registration (AGENTS.md invariant 4).
+// called at registration (the one-registration-one-entry rule in AGENTS.md).
 enum class SubKind { typed, bytes, external };
 
 struct Subscriber {
@@ -103,7 +103,8 @@ struct Subscriber {
 };
 
 // Terminal state of one target of one publication. `none` = not settled yet;
-// every target reaches exactly one of the others (AGENTS.md invariant 7).
+// every target reaches exactly one of the others (the terminal-state rule in
+// AGENTS.md).
 enum class TargetEnd : std::uint8_t { none, delivered, retired, failed, revoked };
 
 // One target's delivery state, parallel to PubState::target_subs. `active`

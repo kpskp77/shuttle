@@ -29,12 +29,15 @@ import/export 表、协议常量与字节布局本身就是定义。改动必须
   systemc 下只有一个 `bridge.cpp`，`facade.cpp`、`dpi.cpp` 与
   `sv/shuttle_pkg.sv` 完全不参与构建。
 
-用真实仿真器跑 svdpi 后端走 `tests/run-eda.sh`——唯一的 VCS 运行器。两个 phony xmake 目标
-`shuttle_examples_svdpi_vcs` 与 `shuttle_tests_svdpi_vcs` 分别用 `SHUTTLE_SV_TB` 指定测试
-平台、用 `SHUTTLE_PASS_MARKER` 指定通过标记（`SHUTTLE_SV_PKG` 可换包，供兼容性探针
-用）。脚本经 `VCS_HOME`/`PATH` 定位 vcs，编译 `weave_pkg.sv` + `simlog_pkg.sv` + `shuttle_pkg.sv`
-+ 测试平台，通过 `-sv_root`/`-sv_lib` 带载荷库运行 simv，凭输出标记判通过，同时要求日志里没有
-`Error-[`/`^Error` 行；`PATH` 上没有 vcs 时打印 `[svdpi-test] skipped` 并以 0 退出。simv
+用真实仿真器跑 svdpi 后端走 `tests/run-eda.sh`——唯一的 VCS 运行器。四个 phony xmake 目标
+驱动它：`shuttle_examples_svdpi_vcs`、`shuttle_tests_svdpi_vcs`，以及致命路径的
+`shuttle_tests_fatal_cpp_vcs` / `shuttle_tests_fatal_sv_vcs`。前两个把 SV 文件按位次传入（编译
+顺序照参数顺序）并用 `SHUTTLE_PASS_MARKER` 指定通过标记，后两个改传 `--expect-fatal --expect
+<文本>`；`SHUTTLE_SV_TB` 只是没传 SV 文件时的回退测试平台，`SHUTTLE_SV_PKG` 可换包，供兼容性
+探针用。脚本经 `VCS_HOME`/`PATH` 定位 vcs，按 `simlog_pkg.sv` + `weave_pkg.sv` +
+`shuttle_pkg.sv` + 测试平台文件的顺序编译，通过 `-sv_root`/`-sv_lib` 带载荷库运行 simv，凭输出
+标记判通过，同时要求日志里没有 `Error-[` / `^Error` / `][error]` 三种行形；`PATH` 上没有 vcs 时
+打印 `[svdpi-test] skipped` 并以 0 退出。simv
 一律经 `xmake run` 启动，因为 xmake 准备好的运行时搜索路径让 simv 能找到
 `libshuttle.so` → `libweave.so` 以及它们的 simlog/spdlog 依赖。
 
@@ -67,7 +70,7 @@ svdpi 后端是唯一带外部订阅者通道的构建，由四块关注点严�
 | --- | --- |
 | `src/backend/svdpi/dpi.cpp` | DPI-C 面：`shuttle_c_*` import（仿真器调用）与 SV export 原型。只做 DPI 类型翻译与错误上报；无 broker 状态。 |
 | `src/backend/svdpi/facade.cpp` | 外部门面：`ext_*`（字节帧发布、外部订阅者注册）与 `pub_*`（按 `pub_id` 的查询/等待）。只做 broker 编排；不认识 DPI。 |
-| `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `FrameScope` / `frame_revoked` 加帧拉取通道。 |
+| `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`，以及 `FrameScope` 与帧拉取通道。 |
 | `src/backend/svdpi/svdpi_internal.hpp` | 目录私有头：`SvScopeGuard`、`FrameContext`、`g_frame`、协议常量、`ext_*`/`pub_*` 声明。 |
 | `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 宏（各写一个持 vif 的接口包装对象，它的 `after(n)` 返回生成的 `<CLASS>_trigger`——一个带次数的 `shuttle_trigger` 子类）、`shuttle_mailbox`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
 
@@ -188,8 +191,9 @@ VCS 2018.09 上实测：SV 进程调用过返回 `string` 的 import（如 `shut
 
 推论：
 
-- `dispatch` 与 `dispatch_nb`（bridge.cpp）在 export 调用外面套 `SvScopeGuard`——这
-  两个入口可能被污染。
+- `dispatch`、`dispatch_nb`、`revoke` 与 `wait_sv_trigger`（bridge.cpp）在 export 调用外面套
+  `SvScopeGuard`——凡是要回调进 SV 的入口都带上它，于是不管 broker 当时处在哪个作用域，
+  export 都在 `shuttle_pkg` 里解析。
 - 发布 import 可能间接驱动 weave（建任务、挂起），却不需要自己做作用域切换：weave 的
   DPI 后端在每个自己的 import 外面套了作用域守卫，所以无论调用方碰巧处在哪个作用域，它的 export 都能
   解析。shuttle 因此从不直接调用 weave 的 export，也从不为 `weave_pkg` 切作用域；早年
@@ -376,6 +380,8 @@ C++ 路径上，就是为了这一点。
 - `note_retired_delivery()` 是空操作、`take_retired_delivery()` 恒 `false`：没有 SV
   注册表来报告在途退订。`frame_revoked()` 同样恒 `false`——这个构建里没有投递属于被撤销
   的帧。
+- `FrameScope` 的构造与析构都是空操作：这里没有需要按帧丢弃的应答，因为这里根本
+  不会产生应答。
 - 仿真时间从不走后端，shuttle 也不持有自己的时钟：`Meta::stamp` 与所有超时算术直
   接读 `weave::now()`（systemc 下 weave 自己的端口读 `sc_time_stamp()`），所以任何后
   端对"现在几点"都不会有不同答案。

@@ -227,7 +227,7 @@ trigger 只决定*何时*，不决定*发给谁*、*发什么*。等待期间的
 | target set | 按名字 ∩ 类型匹配到本帧的订阅者集合，快照时定死 |
 | snapshot | 报文拷贝 + 目标集合，在发布调用时锁定 |
 | chain | 每 topic（`serial`）或每订阅者（`concurrent`）的待投递 FIFO |
-| terminal state | 一个目标的投递结局：delivered / failed / retired / skipped / deferred |
+| terminal state | 一个目标的投递结局：delivered / failed / retired / revoked / skipped / deferred |
 | publication | 一帧的完成句柄与计数器 |
 | retained | 每 topic 锁存最新一帧，订阅时重放 |
 | mailbox | 自带队列（有界或无界）的 nonblocking 订阅者 |
@@ -284,7 +284,7 @@ auto s3 = shuttle::subscribe_bytes("uart0.>",       // 原始字节，无 codec
 
 `Subscription`（共享语义；最后一个句柄析构时自动退订）：`unsubscribe()`（幂等，计数器仍
 可读）、`valid()`、`topic()`（pattern 原样保留）、`capability()`、`received()`、
-`dropped()`。
+`dropped()`、`revoked()`。
 
 ### 等待发布完成
 
@@ -343,7 +343,8 @@ gate.fire();                                 // 立即放行；重复调用返�
 ### Mailbox
 
 ```cpp
-shuttle::Mailbox<Resp> mb("dev.resp", {16, shuttle::OverflowPolicy::drop_oldest});
+// 工厂是唯一的造法：构造函数是私有的
+auto mb = shuttle::mailbox<Resp>("dev.resp", {16, shuttle::OverflowPolicy::drop_oldest});
 auto item = mb.recv();              // 阻塞；排空后关闭抛 MailboxClosed
 auto maybe = mb.recv(1_ms);         // std::optional；nullopt = 超时
 auto now   = mb.try_recv();         // 不阻塞，不抛异常
@@ -382,10 +383,10 @@ auto info = shuttle::broker::topic_info("uart0.tx");
 
 ### 异常
 
-这些异常都派生自 `shuttle::ShuttleError`（它本身继承 `std::runtime_error`）：`PublishError`（类型绑
-定冲突、编码失败）、`CapabilityError`（`NowPolicy::reject`）、`TypeMismatchError`、
-`TopicPatternError`（通配符误用）、`DecodeError`、`MailboxClosed`、
-`MailboxOverflowError`。
+这些异常都派生自 `shuttle::ShuttleError`（它本身继承 `std::runtime_error`）：`PublishError`（编码
+失败、载荷长度超限、`publish_now` 嵌套超过重入上限）、`CapabilityError`（`NowPolicy::reject`）、
+`TypeMismatchError`（类型绑定冲突）、`TopicPatternError`（通配符误用）、`DecodeError`、
+`MailboxClosed`、`MailboxOverflowError`。
 
 ## 公开 API —— SystemVerilog
 
@@ -543,7 +544,7 @@ weave 看不见：被撤销的帧仍然立刻结算、仍然永不投递，但�
 ### 撤销一帧
 
 撤销经由框架自己掌握的等待点打进 SV 回调：对一个还在途的发布调 `wait_done()` 会立刻返回
-`SHUTTLE_WAIT_CANCELLED`，同一回调里之后的每个 `wait_done()` / `wait()` 都继续带着这次取消。
+`SHUTTLE_WAIT_CANCELLED`，同一回调里之后的每个 `wait_done()` 都继续带着这次取消。
 卡在普通 `#delay` 或 SV event 的 `@` 上的回调中断不了，撤销只能等它返回，目标照样记 `revoked`
 （`shuttle_serve` 的适配器会丢掉撤销之后才算出来的回执，被撤销的请求永远不会被回答；结算规则见
 前面 *撤销一帧的语义*）。
@@ -575,7 +576,8 @@ shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
 shuttle_mailbox mb = new("dev.resp", Resp::type_tag, 16,
                          SHUTTLE_OVERFLOW_DROP_OLDEST);
 bit ok; byte payload[]; shuttle_meta meta;
-mb.recv(ok, payload, meta);              // 阻塞；第三个实参给超时
+mb.recv(ok, payload, meta);              // 阻塞；超时是第四个实参（单位 fs）
+mb.recv(ok, payload, meta, 1_000_000);   // 1 µs，写成飞秒；0 = 一直等
 if (mb.try_recv(payload, meta)) ...;     // 非阻塞
 mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ```
@@ -623,7 +625,7 @@ shuttle_serve #(Req, Resp) guarded = shuttle_serve #(Req, Resp)::with_cleanup(
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // 也有 send_now / send_concurrent
 Resp out[$];
-call.wait_all(out, 1ms);                 // 还有 wait_for(n, out, timeout)、recv(...)
+call.wait_all(out, 1_000_000);           // 还有 wait_for(n, out, timeout_fs)、recv(...)
 call.cancel();                           // 不再接收回执
 call.revoke();                           // 一并撤销请求帧
 call.corr_id(); call.publication(); call.cancelled();

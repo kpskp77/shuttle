@@ -277,7 +277,7 @@ a revocation settles the frames, it does not retire a condition that never settl
 | target set | subscribers matching a frame by name ∩ type, fixed at snapshot |
 | snapshot | message copy + target set, locked at the publish call |
 | chain | per-topic (`serial`) or per-subscriber (`concurrent`) FIFO of pending frames |
-| terminal state | how one target's delivery ended: delivered / failed / retired / skipped / deferred |
+| terminal state | how one target's delivery ended: delivered / failed / retired / revoked / skipped / deferred |
 | publication | the handle for one frame's completion and counters |
 | retained | per-topic latch of the latest frame, replayed at subscribe time |
 | mailbox | a nonblocking subscriber with its own bounded/unbounded queue |
@@ -337,7 +337,7 @@ auto s3 = shuttle::subscribe_bytes("uart0.>",       // raw bytes, no codec
 
 `Subscription` (shared semantics; the last handle's destructor unsubscribes):
 `unsubscribe()` (idempotent, counters stay readable), `valid()`, `topic()`
-(wildcards verbatim), `capability()`, `received()`, `dropped()`.
+(wildcards verbatim), `capability()`, `received()`, `dropped()`, `revoked()`.
 
 ### Waiting on a publication
 
@@ -397,7 +397,8 @@ gate.fire();                                 // release now; false on a repeat
 ### Mailbox
 
 ```cpp
-shuttle::Mailbox<Resp> mb("dev.resp", {16, shuttle::OverflowPolicy::drop_oldest});
+// the factory is the only way to build one: the constructor is private
+auto mb = shuttle::mailbox<Resp>("dev.resp", {16, shuttle::OverflowPolicy::drop_oldest});
 auto item = mb.recv();              // blocks; throws MailboxClosed when drained
 auto maybe = mb.recv(1_ms);         // std::optional; nullopt = timed out
 auto now   = mb.try_recv();         // never blocks, never throws
@@ -437,8 +438,10 @@ auto info = shuttle::broker::topic_info("uart0.tx");
 ### Exceptions
 
 All derive from `shuttle::ShuttleError` (itself `std::runtime_error`):
-`PublishError` (type-binding conflict, encode failure), `CapabilityError`
-(`NowPolicy::reject`), `TypeMismatchError`, `TopicPatternError` (wildcard
+`PublishError` (encode failure, payload length limit, `publish_now`
+nesting beyond the reentrancy bound), `CapabilityError`
+(`NowPolicy::reject`), `TypeMismatchError` (type-binding conflict),
+`TopicPatternError` (wildcard
 misuse), `DecodeError`, `MailboxClosed`, `MailboxOverflowError`.
 
 ## Public API — SystemVerilog
@@ -609,7 +612,7 @@ run is done with it; a frame published afterwards fails instead of waiting.
 
 Revocation reaches an SV callback through the waits the framework owns: a `wait_done()` on a
 publication that is still in flight returns `SHUTTLE_WAIT_CANCELLED` immediately, and every later
-`wait_done()` / `wait()` in the same callback throws the cancellation further. A callback parked in
+`wait_done()` in the same callback throws the cancellation further. A callback parked in
 a plain `#delay` or an `@` on an SV event cannot be interrupted — the revocation waits for it to
 return, and the target is still counted `revoked` (the `shuttle_serve` adapters drop an answer
 computed after the revocation, so a revoked request is never answered; the settlement rules are in
@@ -642,7 +645,8 @@ service that answered from inside a `#delay` is still counted `revoked` with its
 shuttle_mailbox mb = new("dev.resp", Resp::type_tag, 16,
                          SHUTTLE_OVERFLOW_DROP_OLDEST);
 bit ok; byte payload[]; shuttle_meta meta;
-mb.recv(ok, payload, meta);              // blocks; timeout via third argument
+mb.recv(ok, payload, meta);              // blocks; timeout is the fourth argument (fs)
+mb.recv(ok, payload, meta, 1_000_000);   // 1 µs in femtoseconds; 0 = wait forever
 if (mb.try_recv(payload, meta)) ...;     // nonblocking
 mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ```
@@ -693,7 +697,7 @@ shuttle_serve #(Req, Resp) guarded = shuttle_serve #(Req, Resp)::with_cleanup(
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // send_now / send_concurrent
 Resp out[$];
-call.wait_all(out, 1ms);                 // also wait_for(n, out, timeout), recv(...)
+call.wait_all(out, 1_000_000);           // also wait_for(n, out, timeout_fs), recv(...)
 call.cancel();                           // stop accepting replies
 call.revoke();                           // revoke the request frame as well
 call.corr_id(); call.publication(); call.cancelled();

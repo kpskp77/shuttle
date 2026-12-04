@@ -70,7 +70,7 @@
 //   · subscriber_count() + skipped() == number of target subscribers of this
 //     frame (name ∩ type, fixed at snapshot)
 //   · finished() == the cumulative delivered + retired + failed + revoked; a
-//     deferred delivery always lands in one of the first four once it completes
+//     deferred delivery always lands in one of those four once it completes
 //   · previously published frames are never affected by a later revocation:
 //     revoke only ever moves targets that have not reached a terminal state
 //   · subscriber- and topic-level dropped() is the sum of the non-delivery
@@ -78,9 +78,10 @@
 //     dropped() == retired + skipped + failed + revoked
 //
 // Exception semantics: one subscriber's callback throwing does not affect the
-// others; failure aggregation granularity varies by flavor: `concurrent`
-// collects every subscriber's failure; `serial` keeps only the first (the
-// rest are counted solely in the failed component of dropped); the
+// others; every failure is kept in failures(), and the aggregation differs
+// only in what is rethrown: `concurrent` and `serial` record each subscriber's
+// failure, but a serial frame's `result()`/`wait()` rethrows only the first
+// (the rest are counted solely in the failed component of dropped); the
 // synchronous section of `now` records every failure in failures(), but
 // **finishes attempting all targets and hands the defer section to the
 // background chain first**, and only then rethrows the first exception to the
@@ -131,7 +132,8 @@ public:
   // PubState::target_count counter (a snapshot taken at publish time,
   // including the deferred part, excluding the skip-skipped part)
   [[nodiscard]] std::size_t subscriber_count() const;
-  // Number of subscribers that reached a terminal state (delivered / retired / failed)
+  // Number of subscribers that reached a terminal state (delivered / retired /
+  // failed / revoked)
   // The completion invariant always holds: done() ≡ finished() == subscriber_count()
   // (all three flavors complete immediately when there are zero targets)
   [[nodiscard]] std::size_t finished() const;

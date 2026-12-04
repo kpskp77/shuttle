@@ -40,14 +40,17 @@ scheduling, terminal-state accounting, entry selection — live in
   `sv/shuttle_pkg.sv` do not participate in the build at all.
 
 Running the svdpi backend against a real simulator goes through
-`tests/run-eda.sh`, the only VCS runner. The two phony xmake targets
-`shuttle_examples_svdpi_vcs` and `shuttle_tests_svdpi_vcs` drive it, each passing its own
-testbench through `SHUTTLE_SV_TB` and its own pass marker through `SHUTTLE_PASS_MARKER`
-(`SHUTTLE_SV_PKG` overrides the package for compatibility probing). The script locates
+`tests/run-eda.sh`, the only VCS runner. Four phony xmake targets drive it —
+`shuttle_examples_svdpi_vcs`, `shuttle_tests_svdpi_vcs`, and the fatal pair
+`shuttle_tests_fatal_cpp_vcs` / `shuttle_tests_fatal_sv_vcs` — each passing its SV files
+positionally (compile order as given) and its pass marker through `SHUTTLE_PASS_MARKER`; the fatal
+pair passes `--expect-fatal --expect <text>` instead of a marker. `SHUTTLE_SV_TB` is only the
+fallback testbench when no SV file is passed, and `SHUTTLE_SV_PKG` overrides the package for
+compatibility probing. The script locates
 vcs via `VCS_HOME`/`PATH`, compiles
-`weave_pkg.sv` + `simlog_pkg.sv` + `shuttle_pkg.sv` + the testbench, runs simv with the payload
-library through `-sv_root`/`-sv_lib`, and judges pass by the output marker plus
-the absence of `Error-[`/`^Error` lines; without vcs on `PATH` it prints
+`simlog_pkg.sv` + `weave_pkg.sv` + `shuttle_pkg.sv` + the testbench files, runs simv with the
+payload library through `-sv_root`/`-sv_lib`, and judges pass by the output marker plus
+the absence of `Error-[` / `^Error` / `][error]` lines; without vcs on `PATH` it prints
 `[svdpi-test] skipped` and exits 0. simv is always launched through
 `xmake run`, because xmake's prepared runtime search path is what lets simv find
 `libshuttle.so` → `libweave.so` and their simlog/spdlog dependencies.
@@ -84,7 +87,7 @@ consists of four pieces with strictly separated concerns:
 | --- | --- |
 | `src/backend/svdpi/dpi.cpp` | The DPI-C surface: `shuttle_c_*` imports (called by the simulator) and the SV export prototypes. Only DPI type translation and error reporting; no broker state. |
 | `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
-| `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `FrameScope` / `frame_revoked` plus the frame-pull channel. |
+| `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
 | `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
 `shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `<CLASS>_trigger`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
@@ -227,8 +230,9 @@ contract) before each of our exports and restores the caller's scope on exit.
 
 The consequences:
 
-- `dispatch` and `dispatch_nb` (bridge.cpp) construct a `SvScopeGuard` around
-  the export call — these are the entries whose visibility can be polluted.
+- `dispatch`, `dispatch_nb`, `revoke` and `wait_sv_trigger` (bridge.cpp) construct a
+  `SvScopeGuard` around the export call — every entry that calls back into SV carries it, so the
+  export resolves in `shuttle_pkg` whatever scope the broker was running in.
 - The publish imports may indirectly drive weave (creating tasks, suspending),
   yet need no scope switch of their own: weave's DPI backend wraps
   every one of its own imports in its scope guard, so its exports resolve in
@@ -413,8 +417,13 @@ trigger it returns — a `shuttle_trigger` subclass that registers itself in its
 `shuttle_trigger`: one wrapper serves every count, and every call is a new trigger with its own
 sticky flag and `fire()`. No shared base class exists for the edge family — the two lines it would
 save per macro (registration, the repeat) are not worth a public type users never name: the
-generated class names its own condition directly. Nothing runs between frames: the edge is waited in the delivery process of
-the frame that needs it, so there is no producer process and no per-edge DPI. The cost is
+generated class names its own condition directly. Nothing runs between frames: the edge is waited in
+the delivery process of the frame that needs it, so there is no producer process and no per-edge DPI.
+The cost is the cancellation boundary, and it is real: a revoked frame settles at once and never
+delivers, but the parked wait ends only when the edge (or a `fire()`) arrives. `after_edge(weave_edge)`
+keeps `Edge::wait()` and therefore a cancellable wait — that is why the built-in trigger kinds stay
+on the C++ path.
+
 ### VCS 2018.09 constraints
 
 - `small`, `edge` and `bind` are reserved words (Verilog-AMS keywords) and
@@ -459,8 +468,8 @@ the frame that needs it, so there is no producer process and no per-edge DPI. Th
 
 ## The systemc backend is the broker without an external subscriber channel
 
-`src/backend/systemc/bridge.cpp` implements the same five
-`detail::backend` entries as a set of contract stubs:
+`src/backend/systemc/bridge.cpp` implements the same seven
+`detail::backend` entries (plus `FrameScope`) as a set of contract stubs:
 
 - `available()` returns `false`: the build has no external subscriber channel.
 - `dispatch` / `dispatch_nb` / `revoke` throw `std::logic_error` — unreachable
@@ -471,6 +480,8 @@ the frame that needs it, so there is no producer process and no per-edge DPI. Th
   constantly `false`: no SV registry exists to report an in-flight unsubscribe.
   `frame_revoked()` is likewise constantly `false` — no delivery in this build
   can belong to a revoked frame.
+- `FrameScope` is a pair of no-ops: nothing here needs frame-scoped answer
+  dropping, because nothing here can answer.
 - Simulation time never passes through the backend, and shuttle owns no clock:
   `Meta::stamp` and all timeout arithmetic read `weave::now()` directly
   (under systemc, weave's own port reads `sc_time_stamp()`), so no backend can

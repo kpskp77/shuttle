@@ -96,7 +96,7 @@ broker):
 
 ```bash
 just example-sc    # systemc backend, local run; the last line is "WEAVE TEST PASSED"
-just example-vcs   # svdpi backend under real VCS; judged by "SHUTTLE CPP DEMO PASSED"
+just example-vcs   # svdpi backend under real VCS; judged by "SHUTTLE DEMO PASSED"
 ```
 
 The expected output interleaves both sides — SV subscriber receiving an SV publish and a C++
@@ -108,7 +108,7 @@ publish, a C++ subscriber receiving the C++ publish, and the broker's counters:
 [async]   seq=4 addr=0x00000011 data=0x0000005a   ← C++ subscriber, C++ publish
 [raw] topic=uart0.tx payload=8 bytes
 [broker] topic=uart0.tx type=UartTx subs=6 published=8 delivered=20
-SHUTTLE CPP DEMO PASSED
+SHUTTLE DEMO PASSED
 ```
 
 `seq` is the per-topic `topic_seq`: monotone within a topic across both languages, so a gap means a
@@ -179,7 +179,7 @@ Two things the package does not cover:
 
 ```bash
 just example-sc    # systemc backend, local run; last line "WEAVE TEST PASSED"
-just example-vcs   # svdpi backend under real VCS; judged by "SHUTTLE CPP DEMO PASSED"
+just example-vcs   # svdpi backend under real VCS; judged by "SHUTTLE DEMO PASSED"
 just example-all   # the examples on both backends
 just test-all      # the full test suite (systemc + VCS suites)
 ```

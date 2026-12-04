@@ -61,8 +61,9 @@ public:
   // whose name∩type matched this subscription)
   [[nodiscard]] std::uint64_t received() const;  // frames successfully delivered
   // Frames not successfully delivered = unsubscribed-after-snapshot +
-  // skipped-by-policy + failed + revoked, the sum of the four (the breakdown is not on
-  // this handle; read the three fields of broker::topic_info()). The criterion
+  // skipped-by-policy + failed + revoked, the sum of the four (the breakdown is
+  // not on this handle: broker::topic_info() carries the retired / skipped /
+  // failed components; revoked is folded into its dropped as well). The criterion
   // is "did not end with a successful callback", not "the callback never
   // ran" — the failed kind did enter the callback (and threw after receiving
   // the content). Note this **includes** skipped frames: frame-level

@@ -66,7 +66,8 @@ Publication track_pub(Publication pub) {
 // SV's registration selector (1 = `shuttle_subscribe`, 2 = `shuttle_subscribe_nb`) →
 // Capability. Precisely one of the two: never a set of bits, and never "none" —
 // the entry is a property of the registering call, not of the runtime
-// (AGENTS.md invariant 4). nullopt = a value the protocol does not define.
+// (the one-registration-one-entry rule in AGENTS.md). nullopt = a value the
+// protocol does not define.
 std::optional<Capability> capability_of(int caps) {
   switch (caps) {
     case 1:
@@ -137,7 +138,8 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     // One registration = one entry: caps must be exactly 1 (`shuttle_subscribe`) or 2
     // (`shuttle_subscribe_nb`). Any other value is undefined — otherwise `now`
     // and `serial`/`concurrent` would take different entries for the same
-    // subscriber, violating invariant 4; rejected outright.
+    // subscriber, violating the one-registration-one-entry rule; rejected
+    // outright.
     const std::optional<Capability> entry = capability_of(caps);
     if (!entry)
       throw std::invalid_argument(

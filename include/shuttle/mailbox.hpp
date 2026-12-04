@@ -3,7 +3,7 @@
 // Mailbox: "wait for the next frame" instead of "let a callback handle each
 // frame" — a subscription with a queue attached to it.
 //
-//   shuttle::Mailbox<Resp> replies("dev.resp");
+//   auto replies = shuttle::mailbox<Resp>("dev.resp");
 //   auto req = shuttle::Publisher<Req>("dev.req").publish_serial(Req{...});
 //   req.wait();                       // every responder's callback has returned
 //   if (auto got = replies.recv(1_ms)) use(got->value, got->meta);

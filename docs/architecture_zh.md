@@ -101,7 +101,7 @@
 |---|---|---|
 | `reject` | 抛 `CapabilityError`（C++）/ 返回 null + last_error（SV） | 该帧从未发布：`seq`、retained 与计数器都不前进 |
 | `skip` | 丢掉这些目标，计入 `skipped()` | 其余目标不受影响 |
-| `defer`（默认） | 整帧交给该 topic 的串行链 | 这些回调在 `publish_now` 返回后执行 |
+| `defer`（默认） | 把帧里的 blocking 目标交给该 topic 的串行链（nonblocking 目标当场跑完） | 这些回调在 `publish_now` 返回后执行 |
 
 对 nonblocking 目标，`skip` 与 `defer` 分辨不出来：两者都在 `publish_now` 返回前做完。真正
 的约束来自 DPI：export *task* 不能跑在 import *function* 的调用链里（`Error-[DPI-INCDIC]`），
@@ -219,15 +219,16 @@ retired，不记 revoked。
 on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次、且写在订阅者的
 类型里。一帧的每个目标都会被撤销，有没有钩子都一样；钩子只决定这帧残留的清理跑在哪里。于是
 它**只**对撤销时处于 `active` 的目标调用——没启动的目标没有残留要收，已经返回的目标
-早就收完了；它拿到的载荷是帧载荷（raw 帧为 nil），不是回调解码出来的那份。
+早就收完了；它拿到的就是帧载荷本身（raw 帧给的是原始字节流，不会递一个空指针），不是回调解
+码出来的那份。
 
 只有 blocking 入口能带钩子，理由来自取消机制，不来自注册面。`Task::cancel` 只在 weave 阻塞
 点停下回调，所以钩子只在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。
 nonblocking 回调没有这种点——取消注入不进去，而且它跑的时候别的协程也跑不了（单活跃进程），
-撤销在任何路径上都看不到它正在运行：`publish_now` 的同步段没有投递单元可取消，而确实会调用
-nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可中断。挂在它上面的钩子只
-可能对着一个还在继续跑的回调执行，比没有钩子更糟。因此能力由登记那次调用定死，一个注册 =
-一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
+所以撤销要看到它正在运行，只可能来自压在同一个栈上层的回调：`publish_now` 的同步段没有投递
+单元可取消，而确实会调用 nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可中
+断。挂在它上面的钩子只可能对着一个还在继续跑的回调执行，比没有钩子更糟。因此能力由登记那次
+调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
 响应方一侧是同一个注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler,
 on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通
@@ -313,7 +314,7 @@ SV 的订阅入口把 tag 当必填实参，能省略的地方默认取 `$typena
 
 ### 完成只在一个地方推进
 
-`Publication::finished()` 的含义是"已经到达终态的目标数"，唯一推进点是
+`Publication::finished()` 的含义是"已经到达终态的目标数"，按目标推进它只有一处：
 `Broker::target_finished()`：
 
 ```cpp
@@ -322,14 +323,16 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 }
 ```
 
-每条路径都得走它——投递成功、retired 跳过、回调抛异常、串行单元的单元级失败（没尝试到的目
-标也要补齐计数）。没有"单元末尾一次把 `finished` 置成 `target_count`"的分支；那样写会让
-`done()` 在真完成之前就成立。`pub_complete()` 先跑钩子再 set `done_ev`，所以被事件唤醒的等
+每条按目标结算的路径都得走它——投递成功、retired 跳过、回调抛异常、串行单元的单元级失败（没
+尝试到的目标也要补齐计数）。没有"单元末尾一次把 `finished` 置成 `target_count`"的分支；那样
+写会让 `done()` 在真完成之前就成立。唯一一次批量推进是 `publish_now(defer)` 的合并：这些目标
+没有自己的 slot，所以延迟链的 `on_complete` 一步加上它的 `target_count`
+（`pub->finished += n`），然后调 `pub_complete`。`pub_complete()` 先跑钩子再 set `done_ev`，所以被事件唤醒的等
 待方永远看不到"SV 进程还没被唤醒"这种中间态。零目标的发布立即完成（`publish_serial` 也要
 短路）。所有"没收到"都必须可数：策略 `skip` 落 `skipped()`，快照后退订落 `retired()`，类型
 不相交的根本进不了目标集。
 
-五种终态：
+六种终态：
 
 | 终态 | 含义 | 计在 |
 |---|---|---|
@@ -348,8 +351,10 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 4. 订阅者级的 `received() + dropped()` 统计每一帧名字 ∩ 类型匹配上它的帧——注意帧级与订阅
    者级的分母差一步 `skip`：`dropped()` 算上被策略跳过的帧，`subscriber_count()` 不算。
 
-每个终态只在一个地方产生：`Broker::settle_target(pub, idx, end)`，它读的是该目标的 slot。
-这让同一个目标不可能被结算两次，也让上面几条计数在四种调度方式下都成立。
+每个结算状态只在一个地方产生：`Broker::settle_target(pub, idx, end)`，它读的是该目标的 slot。
+这让同一个目标不可能被结算两次，也让上面几条计数在四种调度方式下都成立。没有 slot 的两个状
+态——`skipped`（策略）与 `deferred`（延迟标记）——由 `dispatch_now` 在分组时就计上，因为它们
+根本不在帧的 slot 列表里。
 
 ### 通配符只属于订阅模式
 
@@ -785,23 +790,26 @@ SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见
 依赖只向下指；`shuttle.hpp` 是伞头，它规定了什么算公开：
 
 ```
-shuttle/types.hpp        Capability / SubKind / NowPolicy / OverflowPolicy / errors
+shuttle/types.hpp        Capability / NowPolicy / OverflowPolicy
+shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
+                         TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
 shuttle/codec.hpp        Writer / Reader（大端）+ SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any 工厂
 shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-only）
-shuttle/publisher.hpp    Publisher<T>（此处可见 pub_* ABI；拉入 detail/abi.hpp）
-shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription（拉入 detail/abi.hpp）
 shuttle/publication.hpp  Publication（shared Impl 之上的句柄）
+shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription（拉入 detail/abi.hpp）
+shuttle/publisher.hpp    Publisher<T>（此处可见 pub_* ABI；拉入 detail/abi.hpp）
 shuttle/mailbox.hpp      Mailbox<T> —— 纯头文件，broker 零状态
 shuttle/requester.hpp    Requester / Call / serve —— 纯头文件，broker 零状态
 shuttle/broker.hpp       只读 introspection（shuttle::broker::topic_info …）
 shuttle.hpp              伞头
 ```
 
-安装出来的 `include/shuttle/detail/` 里带 `abi.hpp`（模板需要的稳定第二层）、`wait.hpp`
-（`detail::wait_wake`——mailbox、requester 与
-`Publication::wait` 三处"等事件、可能带超时"的竞速共用它），以及反射支持。`xmake.lua` 的
+安装出来的 `include/shuttle/detail/` 里带 `abi.hpp`（模板需要的稳定第二层）、`trace.hpp`
+（simlog 模块 logger）与 `wait.hpp`（`detail::wait_wake`——mailbox、requester 与
+`Publication::wait` 三处"等事件、可能带超时"的竞速共用它）。反射支持**不**在这里：
+`SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 是 `codec.hpp` 里的宏。`xmake.lua` 的
 头文件 glob 必须保持 `include/(shuttle/**.hpp)`：glob 收窄会把 `detail/abi.hpp` 从安装包里
 悄悄漏掉，用户一 include `publisher.hpp` 就编不过。
 

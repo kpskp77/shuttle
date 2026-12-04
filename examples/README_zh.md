@@ -10,7 +10,7 @@
 
 ```bash
 just example-sc    # systemc 后端本地跑；末行 "WEAVE TEST PASSED"
-just example-vcs   # svdpi 后端 + VCS；以 "SHUTTLE CPP DEMO PASSED" 为判据
+just example-vcs   # svdpi 后端 + VCS；以 "SHUTTLE DEMO PASSED" 为判据
 ```
 
 svdpi 后端下，`shuttle_demo.sv`（`shuttle_demo_*.sv` 各模块之上的有序顶层）与 C++ 演示在同一个
@@ -101,7 +101,7 @@ SV 与 C++ 回调的交错是调度出来的、不固定——每块内的 `[mon
 ### `shuttle_demo_requester.cpp`
 
 ```
-[driver] addr=0x04 corr_id=1 -> 2 resp(s), 2 target(s)
+[driver] addr=0x04 corr_id=8 -> 2 resp(s), 2 target(s)
 [driver]   status=0 value=0x01004
 [driver]   status=1 value=0x00000
 [driver] demux ok: A=0x01006 B=0x01002
