@@ -7,23 +7,23 @@
 
 // Queue → dynamic array (DPI open-array parameters require dynamic arrays;
 // VCS does not support unpacked arrays as function return types)
-function automatic void shuttle_q2a(const ref byte q[$], output byte a[]);
+function automatic void shuttle_q2a_(const ref byte q[$], output byte a[]);
   a = new [q.size()];
   foreach (q[i]) a[i] = q[i];
 endfunction
 
 // Trigger → (trig_kind, trig_arg, trig_name) scalars; null means start
 // immediately
-function automatic void shuttle_trig_scalars(shuttle_trigger trig, output int kind,
+function automatic void shuttle_trig_scalars_(shuttle_trigger trig, output int kind,
                                             output longint arg, output string name);
   kind = SHUTTLE_TRIG_NONE;
   arg  = 0;
   name = "";
   if (trig != null) begin
-    kind = trig.kind;
+    kind = trig.kind_;
     // An SV-side condition carries the registry id; the built-in kinds carry their own argument.
-    arg  = (kind == SHUTTLE_TRIG_SV) ? longint'(trig.publish_id()) : trig.arg;
-    name = trig.edge_name;
+    arg  = (kind == SHUTTLE_TRIG_SV) ? longint'(trig.publish_id()) : trig.arg_;
+    name = trig.edge_name_;
   end
 endfunction
 
@@ -42,29 +42,29 @@ class shuttle_publisher #(type T = byte);
 
   // Message → dynamic array needed by the DPI open array (pack() produces a
   // queue; see the message-class convention at the top of this file)
-  local function void pack_payload(T msg, output byte payload[]);
+  local function void pack_payload_(T msg, output byte payload[]);
     byte q[$];
     msg.pack(q);
-    shuttle_q2a(q, payload);
+    shuttle_q2a_(q, payload);
   endfunction
 
   // pub_id → handle; returns null on failure. loud=1 additionally logs at error level.
   // `publish_now` stays silent (under the reject policy, failure is the
-  // expected outcome; the reason goes through shuttle_c_last_error() and out
+  // expected outcome; the reason goes through shuttle_c_last_error_() and out
   // as a debug line); `serial`/`concurrent` log because they are
   // fire-and-forget async interfaces where a failure must be visible
   // immediately.
-  local function shuttle_publication wrap(int pid, string what, bit loud);
+  local function shuttle_publication wrap_(int pid, string what, bit loud);
     if (pid <= 0) begin
       if (loud)
-        trace_pub().error($sformatf("%s publish failed (topic='%s'): %s", what, topic_,
-                                    shuttle_c_last_error()));
+        trace_pub_().error($sformatf("%s publish failed (topic='%s'): %s", what, topic_,
+                                    shuttle_c_last_error_()));
       else  // publish_now: the reason is the only voice there is
-        trace_pub().debug($sformatf("%s publish failed (topic='%s'): %s", what, topic_,
-                                    shuttle_c_last_error()));
+        trace_pub_().debug($sformatf("%s publish failed (topic='%s'): %s", what, topic_,
+                                    shuttle_c_last_error_()));
       return null;
     end
-    trace_pub().trace($sformatf("%s publish on '%s' accepted (pub %0d)", what, topic_, pid));
+    trace_pub_().trace($sformatf("%s publish on '%s' accepted (pub %0d)", what, topic_, pid));
     begin
       shuttle_publication h = new(pid);
       return h;
@@ -84,11 +84,11 @@ class shuttle_publisher #(type T = byte);
   // nonblocking part has fully finished when it returns, skipped targets are
   // in skipped(), and deferred targets are still on the background chain —
   // done()/wait_done() cover that part.
-  // Returns null on failure (see shuttle_c_last_error()).
+  // Returns null on failure (see shuttle_c_last_error_()).
   function shuttle_publication publish_now(T msg, int policy = SHUTTLE_NOW_DEFER);
     byte payload[];
-    pack_payload(msg, payload);
-    return wrap(shuttle_c_publish_now(topic_, T::type_tag, payload, policy, 0), "now", 1'b0);
+    pack_payload_(msg, payload);
+    return wrap_(shuttle_c_publish_now_(topic_, T::type_tag, payload, policy, 0), "now", 1'b0);
   endfunction
 
   // `publish_serial`: background single-chain, in-order callbacks
@@ -98,9 +98,9 @@ class shuttle_publisher #(type T = byte);
     int kind;
     longint arg;
     string name;
-    shuttle_trig_scalars(trig, kind, arg, name);
-    pack_payload(msg, payload);
-    return wrap(shuttle_c_publish_serial(topic_, T::type_tag, payload, kind, arg, name, 0),
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    pack_payload_(msg, payload);
+    return wrap_(shuttle_c_publish_serial_(topic_, T::type_tag, payload, kind, arg, name, 0),
                 "serial", 1'b1);
   endfunction
 
@@ -111,9 +111,9 @@ class shuttle_publisher #(type T = byte);
     int kind;
     longint arg;
     string name;
-    shuttle_trig_scalars(trig, kind, arg, name);
-    pack_payload(msg, payload);
-    return wrap(shuttle_c_publish_concurrent(topic_, T::type_tag, payload, kind, arg, name, 0),
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    pack_payload_(msg, payload);
+    return wrap_(shuttle_c_publish_concurrent_(topic_, T::type_tag, payload, kind, arg, name, 0),
                 "concurrent", 1'b1);
   endfunction
 
@@ -128,9 +128,9 @@ class shuttle_publisher #(type T = byte);
   // entry on the response topic is simply never a reply target (counted in skipped()).
   function shuttle_publication reply(T msg, shuttle_meta request);
     byte payload[];
-    pack_payload(msg, payload);
-    return wrap(
-        shuttle_c_publish_now(topic_, T::type_tag, payload, SHUTTLE_NOW_SKIP, request.corr_id),
+    pack_payload_(msg, payload);
+    return wrap_(
+        shuttle_c_publish_now_(topic_, T::type_tag, payload, SHUTTLE_NOW_SKIP, request.corr_id),
         "reply", 1'b1);
   endfunction
 
@@ -139,8 +139,8 @@ class shuttle_publisher #(type T = byte);
   function void set_retained(bit r);
     string state = "cleared";
     if (r) state = "enabled";
-    trace_pub().debug($sformatf("retained %s for topic '%s'", state, topic_));
-    shuttle_c_set_retained(topic_, r);
+    trace_pub_().debug($sformatf("retained %s for topic '%s'", state, topic_));
+    shuttle_c_set_retained_(topic_, r);
   endfunction
 
 endclass

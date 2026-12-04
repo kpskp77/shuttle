@@ -300,7 +300,7 @@ module shuttle_tests_xlang;
   // binds the topic as a raw byte stream (raw_ops). The C++ side then registers a *wildcard* typed
   // subscriber (no topic_declare, so the binding stays raw), and the second publish makes that raw
   // frame hit a typed target it cannot materialize — a PublishError counted as a subscriber
-  // failure. The SV side observes it through shuttle_c_wait_pub (SHUTTLE_WAIT_FAILED), never
+  // failure. The SV side observes it through shuttle_c_wait_pub_ (SHUTTLE_WAIT_FAILED), never
   // through wait_done() (which would $error on a failed frame). ──
   class RawRec implements shuttle_sink;
     int     count = 0;
@@ -337,7 +337,7 @@ module shuttle_tests_xlang;
     // (3) second publish: the raw frame also hits the C++ typed subscriber → PublishError
     m.v    = 32'h2;
     second = pub.publish_serial(m);
-    shuttle_c_wait_pub(second.id(), 0, st);
+    shuttle_c_wait_pub_(second.id(), 0, st);
     check(st == SHUTTLE_WAIT_FAILED, "raw.second_failed");
     check(second.first_error() != "", "raw.second_has_error");
     g_xlang_done++;
@@ -360,7 +360,7 @@ module shuttle_tests_xlang;
       XMsg m = XMsg::unpack(payload);
       count++;
       #(delay_ns * 1ns);
-      if (shuttle_c_frame_revoked() != 0) begin
+      if (shuttle_c_frame_revoked_() != 0) begin
         revoked_seen++;
         return;
       end

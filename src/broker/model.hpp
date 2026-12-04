@@ -213,8 +213,8 @@ struct PubState {
   bool done_flag = false;
   weave::Event done_ev;
   std::vector<Publication::Failure> failures;
-  std::string first_error;  // data source for the SV-side shuttle_c_pub_error
-  // Completion-time callbacks (the SV-side shuttle_c_wait_pub uses them to
+  std::string first_error;  // data source for the SV-side shuttle_c_pub_error_
+  // Completion-time callbacks (the SV-side shuttle_c_wait_pub_ uses them to
   // wake suspended SV processes)
   std::vector<std::function<void()>> on_complete;
 };

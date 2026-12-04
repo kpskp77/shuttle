@@ -8,7 +8,7 @@
 // the "weave: fatal:" headline and never to reach a pass marker.
 //
 // What it pins: detail::check_self_blocked fires at the wait (Publication::wait / wait(timeout) /
-// SV shuttle_c_wait_pub) when the awaited frame sits behind a delivery chain this very task holds.
+// SV shuttle_c_wait_pub_) when the awaited frame sits behind a delivery chain this very task holds.
 // SHUTTLE_FATAL_CHAIN=concurrent selects the per-subscriber chain of publish_concurrent; anything
 // else uses the per-topic chain of publish_serial. Both end in the same diagnosis.
 //

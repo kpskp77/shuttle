@@ -36,7 +36,7 @@ module shuttle_tests_trigger;
   endtask
 
   // A wait_pub deadline: the timeout leg fires, the frame stays pending and completes later.
-  // Exercised through shuttle_c_wait_pub directly because shuttle_publication::wait_done() turns a
+  // Exercised through shuttle_c_wait_pub_ directly because shuttle_publication::wait_done() turns a
   // timeout into $error by design (this file never calls $error).
   task automatic case_wait_timeout();
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.timeout");
@@ -51,10 +51,10 @@ module shuttle_tests_trigger;
     m.addr = 32'hA1;
     m.data = 32'hB2;
     h = pub.publish_serial(m, shuttle_trigger::after_delay(10_000_000));  // the frame is due at 10 ns
-    shuttle_c_wait_pub(h.id(), 1_000_000, st);                            // give up after 1 ns
+    shuttle_c_wait_pub_(h.id(), 1_000_000, st);                            // give up after 1 ns
     check(st == SHUTTLE_WAIT_TIMEOUT, "wait.timeout_fires");
     check(!h.done(), "wait.timeout_leaves_the_frame_pending");
-    shuttle_c_wait_pub(h.id(), 0, st);                                    // no deadline: wait it out
+    shuttle_c_wait_pub_(h.id(), 0, st);                                    // no deadline: wait it out
     check(st == SHUTTLE_WAIT_OK && h.done(), "wait.completes_after_the_deadline");
     check(rec.blk_count == 1, "wait.deadline_delivered_once");
   endtask
@@ -315,7 +315,7 @@ module shuttle_tests_trigger;
     automatic shuttle_trigger          t   = new();
     automatic shuttle_publication      h;
 
-    check(t.kind == SHUTTLE_TRIG_SV, "sv_trigger.kind");
+    check(t.kind_ == SHUTTLE_TRIG_SV, "sv_trigger.kind");
     check(!t.fired(), "sv_trigger.not_fired_initially");
     m.addr = 32'h51;
     h      = pub.publish_serial(m, t);

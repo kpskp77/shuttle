@@ -149,7 +149,7 @@ else
   end)
 
   -- Fatal-path payloads: the payload library carries the C++ body, the two tops below drive the two
-  -- halves of the path (weave_run for the C++ wait, a plain SV process for shuttle_c_wait_pub). A
+  -- halves of the path (weave_run for the C++ wait, a plain SV process for shuttle_c_wait_pub_). A
   -- self-blocked wait ends the run, so both are judged with inverted expectation by run-eda.sh:
   -- the log must carry the "weave: fatal:" headline and never the pass marker.
   target("shuttle_tests_fatal_svdpi", function()

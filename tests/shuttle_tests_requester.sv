@@ -273,7 +273,7 @@ module shuttle_tests_requester;
   endtask
 
   // ── SV-side request/response with both ends in SV: the requester allocates its corr_id through
-  //    shuttle_c_take_corr_id (the counter C++ shares), an nb responder answers inside the publish
+  //    shuttle_c_take_corr_id_ (the counter C++ shares), an nb responder answers inside the publish
   //    call, and the reply is routed back by that id ─────────────────────────────────
   task automatic case_sv_requester();
     automatic SvRqDouble                           hdl = new();

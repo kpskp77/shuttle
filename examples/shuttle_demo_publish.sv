@@ -57,7 +57,7 @@ module shuttle_demo_publish;
     tx.addr = 32'h10; tx.data = 32'hA5;
     begin
       automatic shuttle_publication hn = pub.publish_now(tx, SHUTTLE_NOW_SKIP);
-      if (hn == null) $error("publish_now failed: %s", shuttle_c_last_error());
+      if (hn == null) $error("publish_now failed: %s", shuttle_c_last_error_());
       else if (hn.skipped() != 1)
         $error("publish_now should skip 1 blocking-entry subscriber (got %0d)", hn.skipped());
     end
@@ -104,7 +104,7 @@ module shuttle_demo_publish;
       tx.addr = 32'h15; tx.data = 32'h55;
       begin
         automatic shuttle_publication hn = pub_b.publish_now(tx, SHUTTLE_NOW_SKIP);
-        if (hn == null) $error("multi-publisher publish_now failed: %s", shuttle_c_last_error());
+        if (hn == null) $error("multi-publisher publish_now failed: %s", shuttle_c_last_error_());
       end
       if (mon.last.addr !== 32'h15)
         $error("multi-publisher did not deliver");

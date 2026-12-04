@@ -101,13 +101,13 @@ The two directions use deliberately asymmetric mechanisms:
 
 | Direction | Entry | How the payload crosses |
 | --- | --- | --- |
-| SV → C++ | `shuttle_c_publish_now` / `_serial` / `_concurrent` (import functions) | `byte payload[]` open array; C++ copies it in one `memcpy` through `svGetArrayPtr` into a `std::vector<std::byte>` (`read_payload` in dpi.cpp), falling back to per-element `svGetArrElemPtr1` when the layout is not canonical. |
-| C++ → SV | `shuttle_sv_dispatch` (export task) / `shuttle_sv_dispatch_nb` (export function) | Not through arguments. C++ parks the frame's byte stream in the process-level global `g_frame` (via the RAII `FrameContext`) before calling the export; SV pulls it inside the export body with `shuttle_c_frame_len()` (allocate this many bytes) + `shuttle_c_frame_payload(b)` (fill them), so the payload crosses in one DPI call per frame and the C++ side copies it with a single `memcpy`. |
+| SV → C++ | `shuttle_c_publish_now_` / `_serial` / `_concurrent` (import functions) | `byte payload[]` open array; C++ copies it in one `memcpy` through `svGetArrayPtr` into a `std::vector<std::byte>` (`read_payload` in dpi.cpp), falling back to per-element `svGetArrElemPtr1` when the layout is not canonical. |
+| C++ → SV | `shuttle_sv_dispatch_` (export task) / `shuttle_sv_dispatch_nb_` (export function) | Not through arguments. C++ parks the frame's byte stream in the process-level global `g_frame` (via the RAII `FrameContext`) before calling the export; SV pulls it inside the export body with `shuttle_c_frame_len_()` (allocate this many bytes) + `shuttle_c_frame_payload_(b)` (fill them), so the payload crosses in one DPI call per frame and the C++ side copies it with a single `memcpy`. |
 
 The reverse pull exists because VCS 2018.09's `svdpi.h` has no `svCreateArray`,
 so C++ cannot construct an open array to pass by value; passing the payload as
 an argument would also tie its lifetime to the caller's stack frame. The array
-the pull fills is therefore SV-owned: `shuttle_c_frame_payload` takes the
+the pull fills is therefore SV-owned: `shuttle_c_frame_payload_` takes the
 `byte payload[]` the SV side just allocated and writes it through
 `svGetArrayPtr` (a `memcpy`), falling back to `svGetArrElemPtr1` per element
 when the simulator reports a non-contiguous layout — both inside one crossing,
@@ -120,7 +120,7 @@ stack (hold the previous pointer, restore on destruction), which is what makes
 nested dispatches — a subscriber that publishes to another SV subscriber
 synchronously — safe.
 
-`shuttle_frame_bytes` returns the bytes through an `output byte b[]` parameter
+`shuttle_frame_bytes_` returns the bytes through an `output byte b[]` parameter
 rather than as a function result because VCS does not accept unpacked arrays as
 function return types. `frame_len` / `frame_payload` are svdpi-only entries:
 they are declared in `svdpi_internal.hpp`, not in `backend/backend.hpp`, so
@@ -133,37 +133,37 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 
 | Symbol | Kind | Signature | Purpose |
 | --- | --- | --- | --- |
-| `shuttle_c_publish_now` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | Synchronous publish; returns this frame's `pub_id` (>0) or 0 on failure (see `shuttle_c_last_error`). The nonblocking part has finished before it returns. |
-| `shuttle_c_publish_serial` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | Background publish on the topic's serial chain; returns `pub_id` or 0. |
-| `shuttle_c_publish_concurrent` | function | same as `_serial` | Background publish, one task per subscriber; returns `pub_id` or 0. |
-| `shuttle_c_wait_pub` | task | `(int pub_id, longint timeout_fs, output int status)` | Blocks the calling SV process until the publication completes, the deadline passes, the wait is cancelled, or the wait fails; `status` is a `SHUTTLE_WAIT_*` code. `timeout_fs <= 0` means wait forever. A cancellation (`SHUTTLE_WAIT_CANCELLED`) is a revocation of the frame the caller is working on, not a failure: the entry re-raises the cancellation on the calling task, so the rest of the SV callback is interrupted at its next C++-side wait. |
-| `shuttle_c_pub_done` | function | `(int pub_id) → int` | Nonzero when the publication has reached a terminal state. |
-| `shuttle_c_pub_stat` | function | `(int pub_id, int kind) → int` | Publication counter query; `kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked; unknown `pub_id` returns −1. |
-| `shuttle_c_pub_revoke` | function | `(int pub_id) → int` | Requests revocation of this publication: 1 = accepted, 0 = already terminal or already revoking, −1 = unknown `pub_id`. Nonblocking: it runs the cleanup hooks, cancels the running delivery, settles the targets that will never start, and returns; completion still needs `shuttle_c_wait_pub` / `done()`. |
-| `shuttle_c_pub_revoking` | function | `(int pub_id) → int` | Nonzero when a revocation was accepted for this publication (latched, independent of the outcome counters). |
-| `shuttle_c_revoke_topic` | function | `(string pattern) → int` | Revokes every in-flight publication whose concrete `topic_name` matches the NATS pattern; returns how many this call moved into revoking (0 for a second call). |
-| `shuttle_c_revoke_all` | function | `() → int` | Same for every in-flight publication. |
-| `shuttle_c_subscribe_with_cleanup` | function | `(string topic, string type_tag, int sv_sid) → int` | Registers an external blocking subscriber whose sink also implements `shuttle_cleanup_sink`; the blocking capability is implied (only a blocking entry can carry a hook — see `docs/architecture.md`, "Revocation is a decision taken while the frame is in flight"). Returns 0 on success. |
-| `shuttle_c_pub_error` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
-| `shuttle_c_sub_retired` | function | `(int sv_sid)` | Called back by the SV registry when a dispatch finds its target already unsubscribed; lets C++ record that delivery as retired instead of delivered. |
-| `shuttle_c_frame_revoked` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). The responder adapters read it after the handler returns to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
-| `shuttle_c_subscribe` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success. |
-| `shuttle_c_unsubscribe` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
-| `shuttle_c_set_retained` | function | `(string topic, bit retained)` | Enables/disables the retained latch on a topic. |
-| `shuttle_c_take_corr_id` | function | `() → int` | Allocates the next request/response correlation id from the counter `shuttle::Requester` uses; never 0. Kept C++-side so an SV requester and a C++ requester cannot mint the same id for two calls on one response topic. |
-| `shuttle_c_last_error` | function | `() → string` | The most recent error message on this process (the error channel for every entry that reports failure as a return code). |
-| `shuttle_c_frame_len` | function | `() → int` | Frame-pull protocol: byte length of the frame parked in `g_frame`. |
-| `shuttle_c_frame_payload` | function | `(output byte payload[])` | Frame-pull protocol: copies the parked frame into the array the SV side allocated (one `memcpy` when the handle is contiguous, per-element accessors otherwise). |
+| `shuttle_c_publish_now_` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | Synchronous publish; returns this frame's `pub_id` (>0) or 0 on failure (see `shuttle_c_last_error_`). The nonblocking part has finished before it returns. |
+| `shuttle_c_publish_serial_` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | Background publish on the topic's serial chain; returns `pub_id` or 0. |
+| `shuttle_c_publish_concurrent_` | function | same as `_serial` | Background publish, one task per subscriber; returns `pub_id` or 0. |
+| `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | Blocks the calling SV process until the publication completes, the deadline passes, the wait is cancelled, or the wait fails; `status` is a `SHUTTLE_WAIT_*` code. `timeout_fs <= 0` means wait forever. A cancellation (`SHUTTLE_WAIT_CANCELLED`) is a revocation of the frame the caller is working on, not a failure: the entry re-raises the cancellation on the calling task, so the rest of the SV callback is interrupted at its next C++-side wait. |
+| `shuttle_c_pub_done_` | function | `(int pub_id) → int` | Nonzero when the publication has reached a terminal state. |
+| `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | Publication counter query; `kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked; unknown `pub_id` returns −1. |
+| `shuttle_c_pub_revoke_` | function | `(int pub_id) → int` | Requests revocation of this publication: 1 = accepted, 0 = already terminal or already revoking, −1 = unknown `pub_id`. Nonblocking: it runs the cleanup hooks, cancels the running delivery, settles the targets that will never start, and returns; completion still needs `shuttle_c_wait_pub_` / `done()`. |
+| `shuttle_c_pub_revoking_` | function | `(int pub_id) → int` | Nonzero when a revocation was accepted for this publication (latched, independent of the outcome counters). |
+| `shuttle_c_revoke_topic_` | function | `(string pattern) → int` | Revokes every in-flight publication whose concrete `topic_name` matches the NATS pattern; returns how many this call moved into revoking (0 for a second call). |
+| `shuttle_c_revoke_all_` | function | `() → int` | Same for every in-flight publication. |
+| `shuttle_c_subscribe_with_cleanup_` | function | `(string topic, string type_tag, int sv_sid) → int` | Registers an external blocking subscriber whose sink also implements `shuttle_cleanup_sink`; the blocking capability is implied (only a blocking entry can carry a hook — see `docs/architecture.md`, "Revocation is a decision taken while the frame is in flight"). Returns 0 on success. |
+| `shuttle_c_pub_error_` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
+| `shuttle_c_sub_retired_` | function | `(int sv_sid)` | Called back by the SV registry when a dispatch finds its target already unsubscribed; lets C++ record that delivery as retired instead of delivered. |
+| `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). The responder adapters read it after the handler returns to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
+| `shuttle_c_subscribe_` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success. |
+| `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
+| `shuttle_c_set_retained_` | function | `(string topic, bit retained)` | Enables/disables the retained latch on a topic. |
+| `shuttle_c_take_corr_id_` | function | `() → int` | Allocates the next request/response correlation id from the counter `shuttle::Requester` uses; never 0. Kept C++-side so an SV requester and a C++ requester cannot mint the same id for two calls on one response topic. |
+| `shuttle_c_last_error_` | function | `() → string` | The most recent error message on this process (the error channel for every entry that reports failure as a return code). |
+| `shuttle_c_frame_len_` | function | `() → int` | Frame-pull protocol: byte length of the frame parked in `g_frame`. |
+| `shuttle_c_frame_payload_` | function | `(output byte payload[])` | Frame-pull protocol: copies the parked frame into the array the SV side allocated (one `memcpy` when the handle is contiguous, per-element accessors otherwise). |
 
 Exports — provided by `shuttle_pkg.sv`, called back by the C++ broker
 (prototypes in bridge.cpp):
 
 | Symbol | Kind | Signature | Purpose |
 | --- | --- | --- | --- |
-| `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry` to the subscriber's `shuttle_sink::invoke`. |
-| `shuttle_sv_dispatch_nb` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, lands in `shuttle_sink_nb::invoke_nb`. |
-| `shuttle_sv_revoke` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
-| `shuttle_sv_trigger_wait` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
+| `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry_` to the subscriber's `shuttle_sink::invoke`. |
+| `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, lands in `shuttle_sink_nb::invoke_nb`. |
+| `shuttle_sv_revoke_` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
+| `shuttle_sv_trigger_wait_` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
 logs and SV `$display` can align on `(topic_name, topic_seq)` directly.
@@ -176,14 +176,14 @@ so the two sides cannot drift.
 
 | Family | Constants |
 | --- | --- |
-| Subscription entries (`caps` of `shuttle_c_subscribe`) | `SHUTTLE_CAP_BLOCKING = 1`, `SHUTTLE_CAP_NONBLOCKING = 2` — a registration is exactly one of them; any other value is rejected. |
+| Subscription entries (`caps` of `shuttle_c_subscribe_`) | `SHUTTLE_CAP_BLOCKING = 1`, `SHUTTLE_CAP_NONBLOCKING = 2` — a registration is exactly one of them; any other value is rejected. |
 | Type tag (`type_tag`) | Required in both directions. `"*"` is the wildcard and is accepted only on a subscription, where it becomes the empty internal filter; `""` is rejected everywhere, and `"*"` is rejected on a publish. Where the SV API lets the argument be omitted it defaults to `$typename(T)`. |
 | `publish_now` policy (`now_policy`) | `SHUTTLE_NOW_REJECT = 0`, `SHUTTLE_NOW_SKIP = 1`, `SHUTTLE_NOW_DEFER = 2` (default: anything else falls back to defer). |
 | Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_PUB = 2` (`trig_arg` = another `pub_id`), `SHUTTLE_TRIG_EDGE = 3` (`trig_name` = a `weave_edge` name, `trig_arg` = how many fires to wait for, 0 meaning one — `after_edge` only), `SHUTTLE_TRIG_SV = 4` (`trig_arg` = the registry id of the SV-side trigger object, allocated at its first publish; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
-| Wait status (`status` of `shuttle_c_wait_pub`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error), `SHUTTLE_WAIT_CANCELLED = 3` (the frame was revoked and the wait was cancelled; not a failure). |
+| Wait status (`status` of `shuttle_c_wait_pub_`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error), `SHUTTLE_WAIT_CANCELLED = 3` (the frame was revoked and the wait was cancelled; not a failure). |
 | Mailbox overflow | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`, `SHUTTLE_OVERFLOW_DROP_NEWEST = 1` (no `block`/`reject` on the SV side). |
 | Publication lifecycle (`pub_state`) | 0 = running, 1 = done, 2 = done with failures; −1 = unknown `pub_id` (`kUnknownPub`). |
-| Publication counters (`shuttle_c_pub_stat`) | 0 = target, 1 = finished, 2 = skipped-by-policy, 3 = deferred, 4 = retired, 5 = revoked. |
+| Publication counters (`shuttle_c_pub_stat_`) | 0 = target, 1 = finished, 2 = skipped-by-policy, 3 = deferred, 4 = retired, 5 = revoked. |
 
 The frame meta (`shuttle::Meta` / `shuttle_meta`) has five fields in the same
 logical content on both sides: `topic_name`, `type_tag`, `topic_seq`,
@@ -218,7 +218,7 @@ pre-allocation.
 ### Scope fixing is needed only for our own package-level exports
 
 Measured on VCS 2018.09: after an SV process has called an import that returns
-`string` (such as `shuttle_c_last_error`), subsequent calls to package-level
+`string` (such as `shuttle_c_last_error_`), subsequent calls to package-level
 exports from that same process fail with `Error-[DPI-DXFNF]` — the import call
 changed the current `svScope`, making the export invisible. `SvScopeGuard`
 (`svdpi_internal.hpp`) therefore switches to the scope cached by package name
@@ -237,8 +237,8 @@ The consequences:
   `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE` approach was deleted precisely
   because importing weave's exports from dpi.cpp would bypass weave's own
   guard and re-couple shuttle to weave's package layout.
-- Entries that never call an export need no guard: `shuttle_c_set_retained`,
-  `shuttle_c_take_corr_id`, and the read-only queries (`shuttle_c_pub_done` / `_pub_stat` / `_pub_error`,
+- Entries that never call an export need no guard: `shuttle_c_set_retained_`,
+  `shuttle_c_take_corr_id_`, and the read-only queries (`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`,
   and the frame-pull pair, which only runs inside an export body already under
   a guard).
 - The package name itself can be overridden with `-DSHUTTLE_SV_PACKAGE=`; only
@@ -249,14 +249,14 @@ The consequences:
 DPI forbids an export **task** inside an import **function** call chain
 (`Error-[DPI-INCDIC]`). Because the publish imports are functions, the
 synchronous segment of `publish_now` can only invoke entries that are
-themselves functions — the nonblocking ones (`shuttle_sv_dispatch_nb`). This is
+themselves functions — the nonblocking ones (`shuttle_sv_dispatch_nb_`). This is
 enforced structurally, not by a delivery-time parameter: `dispatch_now`
 partitions the target set by each registration's capability before the
 synchronous loop, so blocking-entry targets never enter it. Under the `defer`
-policy those targets reach `shuttle_sv_dispatch` later, from a background weave
+policy those targets reach `shuttle_sv_dispatch_` later, from a background weave
 task, where the import call chain no longer exists; under `skip` they are
 counted and not delivered; under `reject` the frame is refused before anything
-is built. The same constraint is why `shuttle_sv_dispatch_nb` is a function:
+is built. The same constraint is why `shuttle_sv_dispatch_nb_` is a function:
 the compiler then enforces zero-delay on the SV side.
 
 ### The SV registry turns static export names into integer-handle dispatch
@@ -265,7 +265,7 @@ DPI export names are static — there can be no "one export function per
 subscriber" — so the SV side holds a registry and the C++ side holds only
 integers:
 
-- `shuttle_registry` maps an integer id (`sv_sid`, allocated from 1 upward) to
+- `shuttle_registry_` maps an integer id (`sv_sid`, allocated from 1 upward) to
   the callback object, in one of two associative arrays: `sinks_` (objects
   implementing `shuttle_sink`, the blocking entry) and `sinks_nb_` (objects
   implementing `shuttle_sink_nb`, the nonblocking entry). One object may
@@ -273,25 +273,25 @@ integers:
   live — one registration is one entry, matching the C++ rule.
   `shuttle_serve` registers exactly one of them, decided by which factory —
   `::blocking`, `::with_cleanup` or `::nonblocking` — was called. It reaches
-  them through three small adapters, `shuttle_serve_sink` (holds a
+  them through three small adapters, `shuttle_serve_sink_` (holds a
   `shuttle_responder`, whose `task respond(..., output TResp resp)` may
-  suspend), `shuttle_serve_cleanup_sink` (the same, plus the `cleanup` of
+  suspend), `shuttle_serve_cleanup_sink_` (the same, plus the `cleanup` of
   `shuttle_cleanup_responder`, registered through
   `shuttle_subscribe_with_cleanup` so the id lands in `sinks_cleanup_` too) and
-  `shuttle_serve_sink_nb` (holds a `shuttle_responder_nb`, a plain
+  `shuttle_serve_sink_nb_` (holds a `shuttle_responder_nb`, a plain
   `function TResp respond_nb`), so the shape of the user's handler decides the
   entry without the registry knowing about responders at all.
 - `sv_sid` ownership is SV-side: the registry allocates it, passes it to C++
-  as the opaque `handle` of `shuttle_c_subscribe`, and C++ returns it verbatim
+  as the opaque `handle` of `shuttle_c_subscribe_`, and C++ returns it verbatim
   at dispatch time. Neither side maintains a mapping. `pub_id` ownership is
   the mirror image: C++ allocates it at publish time and SV stores it in
   `shuttle_publication`.
-- Dispatch is two hops: the export (`shuttle_sv_dispatch` / `_nb`) pulls the
-  payload and builds the `shuttle_meta`, then `shuttle_registry::dispatch[_nb]`
+- Dispatch is two hops: the export (`shuttle_sv_dispatch_` / `_nb`) pulls the
+  payload and builds the `shuttle_meta`, then `shuttle_registry_::dispatch_` / `dispatch_nb_`
   routes by id to `invoke` / `invoke_nb`.
-- Unsubscribe-during-flight: `shuttle_registry::remove` deletes the sink and
+- Unsubscribe-during-flight: `shuttle_registry_::remove_` deletes the sink and
   sets `retired_[id]`. A dispatch that arrives after that is dropped silently
-  on the SV side — not an error — but calls `shuttle_c_sub_retired` so C++
+  on the SV side — not an error — but calls `shuttle_c_sub_retired_` so C++
   records the delivery as retired (a real terminal state) instead of a phantom
   delivered. An id that was never registered still logs an `error` line on
   `shuttle.sub`, preserving visibility of genuine defects.
@@ -303,14 +303,14 @@ integers:
   not of every subscriber, and adding a `cleanup` method to `shuttle_sink` would
   force every existing sink to implement a body it never needs. Being revocable is
   not what the array marks; every target is revocable, and the array says where
-  the cleanup of a revoked frame runs. `shuttle_sv_revoke` routes by id to
+  the cleanup of a revoked frame runs. `shuttle_sv_revoke_` routes by id to
   `dispatch_cleanup`, which is silent for an id whose subscriber already left
   (nothing can be running) and an `error` for an id that was never registered
   that way (a broker/registry mismatch).
 - Revocation cannot be pushed into an SV process the way it is into a C++
   coroutine: the C++ broker is inside the export call, so it has no continuation
   to resume. It still reaches SV, through the waits the framework owns: a
-  `shuttle_c_wait_pub` suspension is a weave `Event` wait with an abort leg, so
+  `shuttle_c_wait_pub_` suspension is a weave `Event` wait with an abort leg, so
   cancelling the delivery unit cancels that wait and the entry answers
   `SHUTTLE_WAIT_CANCELLED` (see *wait_done suspends a plain SV process*). A
   callback suspended where weave cannot see it — a plain `#delay`, an `@` on an
@@ -323,7 +323,7 @@ integers:
   terminal state.
 - An error-level log line on the SV side never propagates back to C++: an import that the SV
   code called successfully returns successfully. Interfaces that need a strict
-  error channel must return it explicitly (which is why `shuttle_c_subscribe`
+  error channel must return it explicitly (which is why `shuttle_c_subscribe_`
   and the publish imports answer with codes, and why `shuttle_publisher::publish_now`
   stays silent on failure while `publish_serial` / `publish_concurrent` log
   immediately — fire-and-forget async interfaces have no later moment to
@@ -335,7 +335,7 @@ integers:
 process until a publication completes, and the mechanism is entirely weave's
 public C++ API:
 
-1. `shuttle_c_wait_pub` asks `pub_state(pub_id)`; an already-terminal
+1. `shuttle_c_wait_pub_` asks `pub_state(pub_id)`; an already-terminal
    publication is answered without suspending.
 2. `pub_check_self_blocked(pub_id)` runs before any suspension: a frame whose
    delivery chain is held by the very process waiting for it can never
@@ -353,8 +353,8 @@ public C++ API:
    — is never missed.
 5. The wait's answer maps to the `SHUTTLE_WAIT_*` status: `false` means the
    deadline expired (`TIMEOUT`), otherwise `done_with_failures` means `FAILED`
-   (the subscriber failure text comes from `shuttle_c_pub_error`, an internal
-   error from `shuttle_c_last_error()`).
+   (the subscriber failure text comes from `shuttle_c_pub_error_`, an internal
+   error from `shuttle_c_last_error_()`).
 6. The event wait is also where a revocation reaches SV: when the caller is
    itself a weave task (an SV callback inside a delivery), `Event::wait()`
    registers an abort leg, so cancelling the delivery unit cancels this wait.
@@ -375,7 +375,7 @@ weave task context instead.
 `shuttle_pkg` never reads the simulator clock. Absolute time is `weave_sv_now_fs()`, and a
 duration is built with `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` /
 `weave_fs`, so both sides of the boundary count femtoseconds — the unit `Meta::stamp` already
-carries and the one `shuttle_c_wait_pub`'s `timeout_fs` already takes. A `time` argument cannot
+carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time` argument cannot
 do that job: it crosses a scope boundary as a bare tick count in the **caller's** timeunit, so a
 `timeunit 1ns` testbench passing `1_000_000` to this `timeunit 1ps` package asked for 1 ms, and
 the deadline then mixed two units. Every shifted bound — `shuttle_mailbox::recv`,
@@ -400,9 +400,9 @@ because `fire()` on a closed pulse is a no-op and the queue — not the event �
 ### An SV-side trigger condition
 
 `SHUTTLE_TRIG_SV` is the one kind whose condition is code the user writes in SV: the publish path
-(`shuttle_trig_scalars`) puts the object's registry id in `trig_arg`, and `build_trigger` turns it
+(`shuttle_trig_scalars_`) puts the object's registry id in `trig_arg`, and `build_trigger` turns it
 into a lambda that calls
-`wait_sv_trigger(id)` — a `SvScopeGuard` plus the export `shuttle_sv_trigger_wait`, nothing else.
+`wait_sv_trigger(id)` — a `SvScopeGuard` plus the export `shuttle_sv_trigger_wait_`, nothing else.
 So the trigger object, the release latch and `fire()` all stay in SV; only an integer crosses.
 
 An interface edge is this kind with the edge as the condition. The `*_watch_class` macro writes two
@@ -442,7 +442,7 @@ the frame that needs it, so there is no producer process and no per-edge DPI. Th
 - The `svdpi.h` of this vintage has no `svCreateArray`, which is what forced
   the reverse-pull payload protocol; VCS also rejects unpacked arrays as
   function return types (hence `output byte b[]`) and local functions inside
-  packages (hence `shuttle_register` is a package function with an
+  packages (hence `shuttle_register_` is a package function with an
   internal-marking name).
 - In-package exports work on VCS (verified); if a target simulator rejects
   them, the two export entries move into a module — the protocol is unchanged.
@@ -488,8 +488,8 @@ each allocated on one side and echoed back by the other:
 
 | Handle | Allocated by | Stored by | Returned via |
 | --- | --- | --- | --- |
-| `sv_sid` (subscriber) | `shuttle_registry::add` (SV) | broker `Subscriber::handle` (opaque) | `shuttle_sv_dispatch[_nb]` first argument |
-| `pub_id` (publication) | the broker at publish time (`PubState::id`) | `shuttle_publication::pub_id_` (SV) | every `shuttle_c_pub_*` / `shuttle_c_wait_pub` call |
+| `sv_sid` (subscriber) | `shuttle_registry_::add_` (SV) | broker `Subscriber::handle` (opaque) | `shuttle_sv_dispatch_` / `shuttle_sv_dispatch_nb_` first argument |
+| `pub_id` (publication) | the broker at publish time (`PubState::id`) | `shuttle_publication::pub_id_` (SV) | every `shuttle_c_pub_*` / `shuttle_c_wait_pub_` call |
 
 The only genuinely per-process state on the C++ side of the boundary —
 `g_frame`, the retired-delivery flag, the last-error string — is safe as plain

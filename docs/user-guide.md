@@ -482,7 +482,7 @@ pub.set_retained(1);
 pub.reply(resp, req_meta);        // responder shorthand: echoes req_meta.corr_id
 ```
 
-`publish_*` return `null` on failure (reason via `shuttle_c_last_error()`;
+`publish_*` return `null` on failure (reason via `shuttle_c_last_error_()`;
 `serial`/`concurrent` also log an error line).
 
 ### Subscribing
@@ -580,7 +580,7 @@ endclass
 UartReadyTrigger     t = new(vif);                   // kind = SHUTTLE_TRIG_SV from construction
 shuttle_publication  h = pub.publish_serial(tx, t);  // snapshot now, deliver after the condition
 if (abort) t.fire();                                // manual early release: deliver now
-t.fired();  t.kind == SHUTTLE_TRIG_SV;
+t.fired();                                           // released early, the frame delivered
 ```
 
 Nothing runs while no frame waits, so a condition on the design costs one DPI crossing per frame

@@ -3,7 +3,7 @@
 //
 // An ordinary SV process subscribes to a topic, publishes on that same topic from the callback and
 // calls wait_done() on the new frame. The frame queues behind the very delivery that is asking for
-// it, so shuttle_c_wait_pub's self-block check fires and ends the simulation (weave::fatal →
+// it, so shuttle_c_wait_pub_'s self-block check fires and ends the simulation (weave::fatal →
 // $fatal on this backend). Judged with inverted expectation by tests/run-eda.sh --expect-fatal:
 // returning from wait_done() at all is the failure.
 // ============================================================================

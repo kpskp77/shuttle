@@ -94,7 +94,7 @@ module shuttle_tests_broker;
     // the very first binding is the wrong type: the publish is rejected (returns null), the frame is never published
     h = puby.publish_now(my, SHUTTLE_NOW_SKIP);
     check(h == null, "bind_conflict.rejected");
-    check(shuttle_c_last_error() != "", "bind_conflict.has_error_text");
+    check(shuttle_c_last_error_() != "", "bind_conflict.has_error_text");
     check(rec.nb_count == 0, "bind_conflict.no_callback");
     // the failed attempt changed no state: the correct type can still bind and deliver
     h = pubx.publish_now(mx, SHUTTLE_NOW_SKIP);
@@ -107,7 +107,7 @@ module shuttle_tests_broker;
   endtask
 
   // ── Topic names must not contain wildcards (* / > belong to subscription patterns only) ────────────────────────────────
-  // Only the publish side is tested: `publish_now` fails silently (the reason goes through shuttle_c_last_error) instead of
+  // Only the publish side is tested: `publish_now` fails silently (the reason goes through shuttle_c_last_error_) instead of
   // $error-ing like serial/concurrent; subscription-pattern syntax is covered by case14 of the C++ shuttle_tests_broker.
   task automatic case_bad_topic();
     automatic shuttle_publisher #(XMsg) bad = new("sv.t.bad.*");
@@ -119,7 +119,7 @@ module shuttle_tests_broker;
     // wildcard topic: rejected, no handle, reason recorded (no phantom topic may be created, and no broadcast-like fanout)
     h = bad.publish_now(m, SHUTTLE_NOW_SKIP);
     check(h == null, "badtopic.no_handle");
-    check(shuttle_c_last_error() != "", "badtopic.has_error_text");
+    check(shuttle_c_last_error_() != "", "badtopic.has_error_text");
     // a legal sibling name at the same level is unaffected
     h = sib.publish_now(m, SHUTTLE_NOW_SKIP);
     check(h != null, "badtopic.sibling_ok");
@@ -131,10 +131,10 @@ module shuttle_tests_broker;
   // DPI boundary and nothing is registered, so "" can never silently mean "every type". Both
   // verdicts are read through the DPI entries directly: a wrapper turns a refused registration
   // into an error-level line (which fails the run), so a case that keeps going asserts on the
-  // return value and shuttle_c_last_error() instead.
+  // return value and shuttle_c_last_error_() instead.
   task automatic case_tag_spelling();
     automatic Rec                      rec  = new();
-    automatic int                      sid  = shuttle_registry::add(null, rec);
+    automatic int                      sid  = shuttle_registry_::add_(null, rec);
     automatic shuttle_publisher #(XMsg) pubx = new("sv.t.anytag.x");
     automatic shuttle_publisher #(YMsg) puby = new("sv.t.anytag.y");
     automatic XMsg                     mx   = new();
@@ -145,12 +145,12 @@ module shuttle_tests_broker;
     automatic shuttle_publication      hy;
 
     // an empty tag: refused with the reason recorded, and no subscriber created
-    rc = shuttle_c_subscribe("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "", sid);
+    rc = shuttle_c_subscribe_("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "", sid);
     check(rc != 0, "tagspelling.empty_rejected");
-    check(shuttle_c_last_error() != "", "tagspelling.empty_has_error_text");
+    check(shuttle_c_last_error_() != "", "tagspelling.empty_has_error_text");
 
     // "*" is the wildcard: one registration, two different payload types, both delivered
-    rc = shuttle_c_subscribe("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "*", sid);
+    rc = shuttle_c_subscribe_("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "*", sid);
     check(rc == 0, "tagspelling.star_accepted");
     mx.addr = 1;
     my.addr = 2;
@@ -159,13 +159,13 @@ module shuttle_tests_broker;
     hy = puby.publish_serial(my);
     hy.wait_done();
     check(rec.nb_count == 2, "tagspelling.star_matches_every_type");
-    shuttle_c_unsubscribe(sid);
-    shuttle_registry::remove(sid);
+    shuttle_c_unsubscribe_(sid);
+    shuttle_registry_::remove_(sid);
 
     // the publication half: a frame names one type, so neither "" nor "*" is one
-    check(shuttle_c_publish_now("sv.t.anytag.z", "", empty_payload, SHUTTLE_NOW_SKIP, 0) == 0,
+    check(shuttle_c_publish_now_("sv.t.anytag.z", "", empty_payload, SHUTTLE_NOW_SKIP, 0) == 0,
           "tagspelling.empty_publication_rejected");
-    check(shuttle_c_publish_now("sv.t.anytag.z", "*", empty_payload, SHUTTLE_NOW_SKIP, 0) == 0,
+    check(shuttle_c_publish_now_("sv.t.anytag.z", "*", empty_payload, SHUTTLE_NOW_SKIP, 0) == 0,
           "tagspelling.star_publication_rejected");
   endtask
 

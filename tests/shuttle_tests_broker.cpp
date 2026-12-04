@@ -274,7 +274,7 @@ void shuttle_tests_broker() {
   // before the callback is recorded as retired. The snapshot guarantees "who was selected", not
   // "will certainly be invoked": on the C++ side the snapshot holds a shared_ptr and the object is
   // still alive, so deliver must explicitly check `removed`; on the SV side the sink has been
-  // deleted from the registry and shuttle_c_sub_retired reports it back. Both languages share one
+  // deleted from the registry and shuttle_c_sub_retired_ reports it back. Both languages share one
   // rule.
   run_case(__func__, "case12", [] {
     shuttle::Publisher<BkrTx> pub("bkr.inflight");

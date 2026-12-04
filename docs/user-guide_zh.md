@@ -426,7 +426,7 @@ pub.set_retained(1);
 pub.reply(resp, req_meta);        // 应答方简写：回显 req_meta.corr_id
 ```
 
-`publish_*` 失败返回 `null`（原因看 `shuttle_c_last_error()`；`serial`/`concurrent`
+`publish_*` 失败返回 `null`（原因看 `shuttle_c_last_error_()`；`serial`/`concurrent`
 还会打一条 error 日志）。
 
 ### 订阅
@@ -518,7 +518,7 @@ endclass
 UartReadyTrigger     t = new(vif);                   // 构造出来 kind 就是 SHUTTLE_TRIG_SV
 shuttle_publication  h = pub.publish_serial(tx, t);  // 此刻快照，条件成立后投递
 if (abort) t.fire();                                // 手动提前放行：立刻投递
-t.fired();  t.kind == SHUTTLE_TRIG_SV;
+t.fired();                                           // 提前放行，帧已投递
 ```
 
 没有帧在等待时什么都不跑，所以一条设计上的条件只付每帧一次 DPI 过界费，中间不付任何东西——

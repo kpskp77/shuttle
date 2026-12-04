@@ -83,7 +83,7 @@ std::string publication_tag(const char* tag) {
 // Read a byte stream from an SV open array (byte payload[] → contiguous 8-bit elements).
 // `svGetArrayPtr` hands back the canonical layout in one shot, so the copy is a single
 // memcpy; the LRM allows a null pointer when the array is not in canonical form, so the
-// per-element accessor stays as the fallback (same trick as `shuttle_c_frame_payload`).
+// per-element accessor stays as the fallback (same trick as `shuttle_c_frame_payload_`).
 std::vector<std::byte> read_payload(const svOpenArrayHandle h) {
   if (!h) return {};
   const int n = svSize(h, 1);
@@ -134,8 +134,8 @@ shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* tr
     }
     case TrigKind::sv: {  // wait for a condition that lives on the SV side (SHUTTLE_TRIG_SV). The
       // trigger object and its state stay in SV: only the registry id crosses, and the wait itself
-      // runs in this frame's delivery process through the exported `shuttle_sv_trigger_wait` — so a
-      // condition on the design costs nothing until a frame actually waits for it. The SV side
+      // runs in this frame's delivery process through the exported `shuttle_sv_trigger_wait_` — so
+      // a condition on the design costs nothing until a frame actually waits for it. The SV side
       // reports a released id as status 1, which surfaces here as a `<trigger>` failure on the
       // frame.
       const int trig_id = static_cast<int>(trig_arg);
@@ -196,7 +196,7 @@ extern "C" {
 // as errors). dispatch/dispatch_nb turn the flag into one retired accounting
 // record after the export returns, so the C++ side does not record it as
 // delivered (a phantom success).
-void shuttle_c_sub_retired(int /*sv_sid*/) {
+void shuttle_c_sub_retired_(int /*sv_sid*/) {
   shuttle::detail::backend::note_retired_delivery();
 }
 
@@ -204,16 +204,16 @@ void shuttle_c_sub_retired(int /*sv_sid*/) {
 // drives a responder asks before publishing its answer: an answer to a revoked
 // request is discarded by the broker anyway, and must not reach the reply topic.
 // Zero outside a delivery (a plain SV process asking has no frame).
-int shuttle_c_frame_revoked(void) {
+int shuttle_c_frame_revoked_(void) {
   return shuttle::detail::backend::frame_revoked() ? 1 : 0;
 }
 
 // `publish_now`: returns this frame's pub_id (>0), or 0 on failure (see
-// shuttle_c_last_error). The nonblocking part has finished before returning;
+// shuttle_c_last_error_). The nonblocking part has finished before returning;
 // the deferred subscribers are still on the background serial chain, and the
-// SV side can pass the pub_id to shuttle_c_wait_pub to wait for them.
-int shuttle_c_publish_now(const char* topic, const char* type_tag, const svOpenArrayHandle payload,
-                          int now_policy, unsigned int corr_id) {
+// SV side can pass the pub_id to shuttle_c_wait_pub_ to wait for them.
+int shuttle_c_publish_now_(const char* topic, const char* type_tag, const svOpenArrayHandle payload,
+                           int now_policy, unsigned int corr_id) {
   // These imports may indirectly drive weave (creating tasks/events/suspending
   // waits). No scope switch is needed for that: weave's DPI backend fixes the
   // svScope around every one of its own imports, so its exports resolve
@@ -236,17 +236,17 @@ int shuttle_c_publish_now(const char* topic, const char* type_tag, const svOpenA
 
 // `publish_serial`: background single-chain, in-order callbacks. Returns pub_id (>0), or 0 on
 // failure.
-int shuttle_c_publish_serial(const char* topic, const char* type_tag,
-                             const svOpenArrayHandle payload, int trig_kind, long long trig_arg,
-                             const char* trig_name, unsigned int corr_id) {
+int shuttle_c_publish_serial_(const char* topic, const char* type_tag,
+                              const svOpenArrayHandle payload, int trig_kind, long long trig_arg,
+                              const char* trig_name, unsigned int corr_id) {
   return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id, false);
 }
 
 // `publish_concurrent`: background, one task per subscriber, parallel across subscribers and FIFO
 // per (topic, subscriber). Returns pub_id (>0), or 0 on failure.
-int shuttle_c_publish_concurrent(const char* topic, const char* type_tag,
-                                 const svOpenArrayHandle payload, int trig_kind, long long trig_arg,
-                                 const char* trig_name, unsigned int corr_id) {
+int shuttle_c_publish_concurrent_(const char* topic, const char* type_tag,
+                                  const svOpenArrayHandle payload, int trig_kind,
+                                  long long trig_arg, const char* trig_name, unsigned int corr_id) {
   return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id, true);
 }
 
@@ -257,7 +257,7 @@ int shuttle_c_publish_concurrent(const char* topic, const char* type_tag,
 // arrives here as weave::CancelledError. An ordinary initial/always process owns
 // no task, and its wait simply has nothing to cancel.
 // timeout_fs<=0 means wait forever.
-void shuttle_c_wait_pub(int pub_id, long long timeout_fs, int* status) {
+void shuttle_c_wait_pub_(int pub_id, long long timeout_fs, int* status) {
   int sink = 0;
   if (!status) status = &sink;
   try {
@@ -316,24 +316,24 @@ void shuttle_c_wait_pub(int pub_id, long long timeout_fs, int* status) {
   }
 }
 
-int shuttle_c_pub_done(int pub_id) {
+int shuttle_c_pub_done_(int pub_id) {
   return shuttle::detail::pub_done(pub_id) ? 1 : 0;
 }
 
 // Publication counter query: kind 0=target_count 1=finished 2=skipped-by-policy
 // 3=deferred 4=retired 5=revoked; unknown pub_id returns -1
-int shuttle_c_pub_stat(int pub_id, int kind) {
+int shuttle_c_pub_stat_(int pub_id, int kind) {
   const long long v = shuttle::detail::pub_stat(pub_id, kind);
   return v > 2147483647LL ? 2147483647 : static_cast<int>(v);
 }
 
-const char* shuttle_c_pub_error(int pub_id) {
+const char* shuttle_c_pub_error_(int pub_id) {
   static std::string msg;
   msg = shuttle::detail::pub_error(pub_id);
   return msg.c_str();
 }
 
-int shuttle_c_subscribe(const char* topic_pattern, int caps, const char* type_tag, int sv_sid) {
+int shuttle_c_subscribe_(const char* topic_pattern, int caps, const char* type_tag, int sv_sid) {
   try {
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", caps,
                                     subscription_tag(type_tag), sv_sid);
@@ -347,11 +347,11 @@ int shuttle_c_subscribe(const char* topic_pattern, int caps, const char* type_ta
 }
 
 // SV registration with a cleanup hook: the same blocking entry as
-// shuttle_c_subscribe, plus a cleanup hook reached through backend::revoke when
+// shuttle_c_subscribe_, plus a cleanup hook reached through backend::revoke when
 // a frame targeting this subscriber is revoked while its callback runs. Only a
 // blocking entry can carry a hook (see docs/architecture.md, "Revoking a
 // frame"), so there is no nonblocking variant.
-int shuttle_c_subscribe_with_cleanup(const char* topic_pattern, const char* type_tag, int sv_sid) {
+int shuttle_c_subscribe_with_cleanup_(const char* topic_pattern, const char* type_tag, int sv_sid) {
   try {
     // Same wire value as shuttle_subscribe's caps argument (1 = blocking entry).
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", /*caps=*/1,
@@ -365,11 +365,11 @@ int shuttle_c_subscribe_with_cleanup(const char* topic_pattern, const char* type
   }
 }
 
-void shuttle_c_unsubscribe(int sv_sid) {
+void shuttle_c_unsubscribe_(int sv_sid) {
   shuttle::detail::ext_unsub(sv_sid);
 }
 
-void shuttle_c_set_retained(const char* topic, int retained) {
+void shuttle_c_set_retained_(const char* topic, int retained) {
   try {
     shuttle::detail::topic_set_retained(topic ? topic : "", retained != 0);
   } catch (const std::exception& e) {
@@ -379,7 +379,7 @@ void shuttle_c_set_retained(const char* topic, int retained) {
 
 // Revocation of one frame: 1 = accepted (this call changed the frame's state),
 // 0 = already done or already revoked, -1 = unknown pub_id.
-int shuttle_c_pub_revoke(int pub_id) {
+int shuttle_c_pub_revoke_(int pub_id) {
   try {
     return shuttle::detail::pub_revoke(pub_id);
   } catch (const std::exception& e) {
@@ -391,14 +391,14 @@ int shuttle_c_pub_revoke(int pub_id) {
   }
 }
 
-int shuttle_c_pub_revoking(int pub_id) {
+int shuttle_c_pub_revoking_(int pub_id) {
   return shuttle::detail::pub_revoking(pub_id) ? 1 : 0;
 }
 
 // Batch revocation: returns how many frames this call newly revoked; a
 // malformed pattern (revoke_topic) is reported through the last-error channel
 // and yields 0.
-int shuttle_c_revoke_topic(const char* pattern) {
+int shuttle_c_revoke_topic_(const char* pattern) {
   try {
     return static_cast<int>(shuttle::detail::revoke_topic(pattern ? pattern : ""));
   } catch (const std::exception& e) {
@@ -410,7 +410,7 @@ int shuttle_c_revoke_topic(const char* pattern) {
   }
 }
 
-int shuttle_c_revoke_all() {
+int shuttle_c_revoke_all_() {
   return static_cast<int>(shuttle::detail::revoke_all());
 }
 
@@ -418,24 +418,24 @@ int shuttle_c_revoke_all() {
 // the Requester's counter, so the allocation point stays C++-side and both
 // languages draw from one sequence — an SV corr_id can never collide with a C++
 // one on a shared response topic. Never 0 (0 means "uncorrelated").
-int shuttle_c_take_corr_id() {
+int shuttle_c_take_corr_id_() {
   return static_cast<int>(shuttle::detail::take_corr_id());
 }
 
-const char* shuttle_c_last_error() {
+const char* shuttle_c_last_error_() {
   return last_error().c_str();
 }
 
 // Current frame byte stream: how many bytes, and a one-shot copy into the SV
-// side's array (SV pulls both inside the shuttle_sv_dispatch body). The array is
+// side's array (SV pulls both inside the shuttle_sv_dispatch_ body). The array is
 // SV-owned — VCS 2018.09's svdpi.h has no svCreateArray — so C++ writes into a
 // handle it is given: a memcpy when the simulator reports a contiguous layout,
 // per-element accessors otherwise (still a single DPI crossing per frame).
-int shuttle_c_frame_len() {
+int shuttle_c_frame_len_() {
   return shuttle::detail::backend::frame_len();
 }
 
-void shuttle_c_frame_payload(const svOpenArrayHandle payload) {
+void shuttle_c_frame_payload_(const svOpenArrayHandle payload) {
   if (!payload) return;
   const std::byte* src = shuttle::detail::backend::frame_data();
   if (src == nullptr) return;

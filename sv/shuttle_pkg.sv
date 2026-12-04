@@ -18,9 +18,9 @@
 //   export (provided by SV) : shuttle_sv_* — subscriber callback dispatch + sim time
 //
 // Frame-pull protocol (the dispatch payload does not go through DPI arguments):
-//   before calling shuttle_sv_dispatch[_nb], C++ sets the current frame's byte
+//   before calling shuttle_sv_dispatch_[_nb], C++ sets the current frame's byte
 //   stream as process-level context; SV pulls it inside the export body via
-//   shuttle_c_frame_len / shuttle_c_frame_payload (one DPI call per frame; the
+//   shuttle_c_frame_len_ / shuttle_c_frame_payload_ (one DPI call per frame; the
 //   payload crosses as an open array the SV side allocates, so C++ copies it
 //   with a single memcpy). Relies on the simulator's single-active-process
 //   invariant (the same premise as weave).

@@ -19,55 +19,55 @@ class shuttle_publication;
     return pub_id_ > 0;
   endfunction
   function bit done();
-    return valid() && shuttle_c_pub_done(pub_id_) != 0;
+    return valid() && shuttle_c_pub_done_(pub_id_) != 0;
   endfunction
   // Block until all subscriber callbacks complete; timeout_fs = 0 means
   // wait forever (unit: femtoseconds)
   task wait_done(longint timeout_fs = 0);
     int status;
     if (!valid()) return;
-    shuttle_c_wait_pub(pub_id_, timeout_fs, status);
+    shuttle_c_wait_pub_(pub_id_, timeout_fs, status);
     if (status == SHUTTLE_WAIT_TIMEOUT)
-      trace_pub().error($sformatf("wait on Publication %0d timed out", pub_id_));
+      trace_pub_().error($sformatf("wait on Publication %0d timed out", pub_id_));
     else if (status == SHUTTLE_WAIT_FAILED) begin
       // A subscriber failure carries its own text; an internal error only has the DPI error
       // channel.
       automatic string why = first_error();
-      if (why == "") why = shuttle_c_last_error();
-      trace_pub().error($sformatf("wait on Publication %0d failed: %s", pub_id_, why));
+      if (why == "") why = shuttle_c_last_error_();
+      trace_pub_().error($sformatf("wait on Publication %0d failed: %s", pub_id_, why));
     end else if (status == SHUTTLE_WAIT_CANCELLED)
       // Revoked while this wait was suspended. Not an error and not a failure: the broker
       // settles the target as revoked, and whoever answers for it must not.
-      trace_pub().trace($sformatf("wait on Publication %0d was cancelled: the frame is revoked",
+      trace_pub_().trace($sformatf("wait on Publication %0d was cancelled: the frame is revoked",
                                   pub_id_));
     else
-      trace_pub().trace($sformatf("publication %0d done (%0d/%0d subscribers finished)",
+      trace_pub_().trace($sformatf("publication %0d done (%0d/%0d subscribers finished)",
                                   pub_id_, finished(), subscriber_count()));
   endtask
   // ── Visibility counters (same names and semantics as C++ Publication) ──
   // Target subscriber count of this frame (snapshot at publish time, including the deferred part)
   function int subscriber_count();
-    return valid() ? shuttle_c_pub_stat(pub_id_, 0) : 0;
+    return valid() ? shuttle_c_pub_stat_(pub_id_, 0) : 0;
   endfunction
   // Subscribers finished (successfully or not)
   function int finished();
-    return valid() ? shuttle_c_pub_stat(pub_id_, 1) : 0;
+    return valid() ? shuttle_c_pub_stat_(pub_id_, 1) : 0;
   endfunction
   // Subscribers skipped by policy, to whom this frame will not be delivered
   function int skipped();
-    return valid() ? shuttle_c_pub_stat(pub_id_, 2) : 0;
+    return valid() ? shuttle_c_pub_stat_(pub_id_, 2) : 0;
   endfunction
   // Subscribers deferred to the background serial chain, delivered later
   function int deferred();
-    return valid() ? shuttle_c_pub_stat(pub_id_, 3) : 0;
+    return valid() ? shuttle_c_pub_stat_(pub_id_, 3) : 0;
   endfunction
   // Subscribers unsubscribed after the snapshot, never entered the callback (already counted in finished)
   function int retired();
-    return valid() ? shuttle_c_pub_stat(pub_id_, 4) : 0;
+    return valid() ? shuttle_c_pub_stat_(pub_id_, 4) : 0;
   endfunction
   // Subscribers the publisher revoked before they finished (counted in finished)
   function int revoked();
-    return valid() ? shuttle_c_pub_stat(pub_id_, 5) : 0;
+    return valid() ? shuttle_c_pub_stat_(pub_id_, 5) : 0;
   endfunction
   // ── Revocation ──
   // Revoke this frame: targets not started are dropped, running callbacks get
@@ -75,16 +75,16 @@ class shuttle_publication;
   // 0 = already done or already revoked (idempotent per frame).
   function bit revoke();
     if (!valid()) return 0;
-    return shuttle_c_pub_revoke(pub_id_) == 1;
+    return shuttle_c_pub_revoke_(pub_id_) == 1;
   endfunction
   // Whether revocation was ever accepted for this frame (stays 1 after completion)
   function bit revoke_requested();
-    return valid() && shuttle_c_pub_revoking(pub_id_) != 0;
+    return valid() && shuttle_c_pub_revoking_(pub_id_) != 0;
   endfunction
   // Error message of the first failed subscriber (empty = no failure)
   function string first_error();
     if (!valid()) return "";
-    return shuttle_c_pub_error(pub_id_);
+    return shuttle_c_pub_error_(pub_id_);
   endfunction
 endclass
 
@@ -95,11 +95,11 @@ endclass
 // sequence numbers are untouched, and neither call waits for the cancelled
 // deliveries to unwind.
 function automatic int shuttle_revoke_topic(string pattern);
-  return shuttle_c_revoke_topic(pattern);
+  return shuttle_c_revoke_topic_(pattern);
 endfunction
 
 function automatic int shuttle_revoke_all();
-  return shuttle_c_revoke_all();
+  return shuttle_c_revoke_all_();
 endfunction
 
 `endif  // SHUTTLE_PUBLICATION_SVH

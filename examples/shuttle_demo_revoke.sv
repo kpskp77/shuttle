@@ -11,7 +11,7 @@
 //                                        — batch forms over the in-flight set, returning how many
 //                                          frames this call newly revoked (0 on a repeat).
 // SV declares no terminal state: a revocation reaches a running callback as a cancelled wait
-// (shuttle_c_wait_pub → SHUTTLE_WAIT_CANCELLED), and the broker settles the target revoked from its
+// (shuttle_c_wait_pub_ → SHUTTLE_WAIT_CANCELLED), and the broker settles the target revoked from its
 // own state. The sink's cleanup() runs before any cancel and must not block.
 // ============================================================================
 

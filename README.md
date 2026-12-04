@@ -126,7 +126,7 @@ to your own topic *without* waiting (relay) — works fine, which is why the che
 site. Relay to a different topic, or use a `Mailbox`.
 
 Everything else is counter-readable: `h.failures()` lists `{subscriber, error}` per failed target,
-`shuttle_c_last_error()` / `shuttle::last_error()` carries the latest immediate-call failure, and
+`shuttle_c_last_error_()` / `shuttle::last_error()` carries the latest immediate-call failure, and
 `shuttle::broker::topic_info(name)` shows per-topic `published`/`delivered`/`dropped` (with
 `retired`/`skipped`/`failed` split). A run that prints its pass marker but "looks slow" is a
 half-deadlock — compare `finished()` against `subscriber_count()` before trusting it.

@@ -37,12 +37,12 @@ no locks, no atomics, no threads anywhere in the broker.
   `weave::create_task` returns, and never cleared; it is the release signal itself (`await_chain`, no
   separate event). `Broker::remove_sub` erases the id's tail slot.
 - Self-wait diagnosis (`detail::check_self_blocked`) runs before the suspension in
-  `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub` — never at enqueue. It ends the
+  `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_` — never at enqueue. It ends the
   run through `weave::fatal`; no exception type for it exists or is added (`catch` would only turn
   the diagnosis into a silent hang).
 - Unsubscribe-during-flight is terminal state `retired` from both sources: C++
   (`Subscriber::removed`, checked in `deliver` before the kind dispatch) and SV (registry
-  `retired_[id]` → `shuttle_c_sub_retired` → `take_retired_delivery()`). It counts into `dropped`,
+  `retired_[id]` → `shuttle_c_sub_retired_` → `take_retired_delivery()`). It counts into `dropped`,
   never into `delivered`, and produces no `Failure`. No backend-specific terminal states.
 - Revocation is a second terminal-state source for an in-flight frame, not a delivery path:
   `settle_target(pub, idx, end)` is the only producer, a target settles at most once, and
@@ -66,7 +66,7 @@ no locks, no atomics, no threads anywhere in the broker.
   (`shuttle_cleanup_responder`, blocking shape only); a service that answers asynchronously keeps
   using the manual `shuttle_cleanup_sink` composition, and neither form is preferred.
 - Nothing on the SV side declares a terminal state. A revocation reaches an SV callback as a
-  cancelled wait (`shuttle_c_wait_pub` → `SHUTTLE_WAIT_CANCELLED`, then the cancellation is
+  cancelled wait (`shuttle_c_wait_pub_` → `SHUTTLE_WAIT_CANCELLED`, then the cancellation is
   re-raised on the calling task); the broker settles the target `revoked` from the slot the
   revocation marked (`TargetSlot::revoke_seen`), and publishes the frame's `revoke_requested` for
   the duration of the dispatch (`backend::FrameScope` → `frame_revoked()`) only so the responder
@@ -116,7 +116,7 @@ no locks, no atomics, no threads anywhere in the broker.
 - An SV-side trigger (`SHUTTLE_TRIG_SV`: a constructed `shuttle_trigger`, a subclass overriding
   `wait_ready()`, a generated edge trigger) keeps its condition in SV: only
   the registry id crosses in `trig_arg`, the wait is entered on demand through the export
-  `shuttle_sv_trigger_wait` in the frame's own delivery process, and `fire()` (deliver) stays
+  `shuttle_sv_trigger_wait_` in the frame's own delivery process, and `fire()` (deliver) stays
   distinct from `Publication::revoke()` (settle without delivering). Built-in kinds keep their
   weave-visible waits (`weave::sleep`, `pub_wait`, `Edge::wait()`); an override's native `@` is
   never required to be cancellable.
@@ -136,14 +136,14 @@ no locks, no atomics, no threads anywhere in the broker.
 - Diagnostics go through simlog module loggers, all eight declared in
   `include/shuttle/detail/trace.hpp` (`shuttle.broker`, `shuttle.sub`, `shuttle.dispatch`,
   `shuttle.pub`, `shuttle.trigger`, `shuttle.svdpi`, `shuttle.mailbox`, `shuttle.requester`);
-  `sv/shuttle_trace.svh` mirrors them with the same names (`trace_pub()`, `trace_sub()`,
-  `trace_trigger()`, `trace_mailbox()`, `trace_requester()`), so one `SIMLOG_LEVEL` rule addresses
+  `sv/shuttle_trace.svh` mirrors them with the same names (`trace_pub_()`, `trace_sub_()`,
+  `trace_trigger_()`, `trace_mailbox_()`, `trace_requester_()`), so one `SIMLOG_LEVEL` rule addresses
   both halves — no separate `shuttle.sv.*` subtree, no second definition site. No `printf` /
   `std::cout` / `std::cerr` / `$display` / `$error` for diagnostics, no
   second sink: a failure is an `error`-level line on the logger that owns the path (the run script
   fails a run carrying one), `$fatal` only where the run cannot continue, and test pass markers
   keep their own `$display`. An SV registration is reported once, by the broker's
-  `register_sub` (`shuttle.sub`, handle spelled `sv sid N`); `shuttle_register` / `unsubscribe()` in
+  `register_sub` (`shuttle.sub`, handle spelled `sv sid N`); `shuttle_register_` / `unsubscribe()` in
   `sv/shuttle_subscription.svh` add no line of their own. `debug` for lifecycle and failure
   diagnosis, `trace` for hot-path bookkeeping; C++ arguments stay cheap (ids, views), never a
   pre-built string. In SV the text is `$sformatf`-built at the call site, so a line only goes where
@@ -210,6 +210,11 @@ downwards only.
   asyncio via weave (`CancelledError`, `TimeoutError` naming already settled there). Check the
   familiar model first; do not invent.
 - Subscriber handles in diagnostics are spelled `cpp sub N` / `sv sid N` (see `Failure::subscriber`).
+- SV public vs private is spelled by the trailing underscore: class data members, package-level
+  functions/tasks/classes/variables/typedefs and every DPI symbol end in one `_`, and the C++
+  declaration of that symbol carries the same spelling (no `c_name` mapping). `shuttle_meta`
+  fields, the `SHUTTLE_*` localparams, interface methods (`invoke`, `invoke_nb`, `cleanup`,
+  `respond`, ...) and the public class methods keep none.
 - C++ conventions otherwise: `snake_case` functions, `PascalCase` types, `detail::` and `g_*`
   unconstrained. Build as C++17 and keep the public API complete there.
 - Docs and commits in English; `_zh` twins rewrite, never translate (no calques: stacked 的, long

@@ -7,7 +7,7 @@
 //
 // Two families share this class:
 //   - the built-in kinds (delay / pub / edge): the condition is evaluated on the C++ side and this
-//     object is only the recipe that describes it (kind + arg + edge name);
+//     object is only the recipe that describes it (kind_ + arg_ + edge_name_);
 //   - an SV-side condition (SHUTTLE_TRIG_SV, the default for a constructed object — `new()` is the
 //     manual latch, a subclass overriding wait_ready() a design condition, the `*_watch_class`
 //     wrappers from shuttle_edge.svh hand out one): the object owns the wait. It is entered
@@ -21,13 +21,13 @@
 class shuttle_trigger;
   // NONE is the immediate trigger (`none()`); every constructed object starts as an SV-side
   // condition and the built-in factories overwrite this with their kind.
-  int     kind = SHUTTLE_TRIG_SV;
-  longint arg  = 0;
+  int     kind_ = SHUTTLE_TRIG_SV;
+  longint arg_  = 0;
   // NB: not named `edge` — VCS 2018.09 rejects it as a reserved word (as with `small`).
-  string  edge_name = "";
+  string  edge_name_ = "";
 
   // ── SV-side conditions (SHUTTLE_TRIG_SV) ────────────────────────────────────────────────
-  // The id is the whole binding: only it travels across the DPI boundary (in `arg`), the object
+  // The id is the whole binding: only it travels across the DPI boundary (in `arg_`), the object
   // and all of its state stay here. Ids are monotonic and never reused, so a released id can never
   // address a newer trigger — its wait reports "gone" instead of waiting on the wrong condition.
   protected int   sv_id_ = -1;
@@ -39,36 +39,36 @@ class shuttle_trigger;
 
   static function shuttle_trigger none();
     shuttle_trigger t = new();
-    t.kind = SHUTTLE_TRIG_NONE;
+    t.kind_ = SHUTTLE_TRIG_NONE;
     return t;
   endfunction
   // Simulation delay (femtoseconds)
   static function shuttle_trigger after_delay(longint fs);
     shuttle_trigger t = new();
-    t.kind = SHUTTLE_TRIG_DELAY;
-    t.arg  = fs;
+    t.kind_ = SHUTTLE_TRIG_DELAY;
+    t.arg_  = fs;
     return t;
   endfunction
   // Another publication completes (success or failure both count as done)
   static function shuttle_trigger after_pub(shuttle_publication h);
     shuttle_trigger t = new();
-    t.kind = SHUTTLE_TRIG_PUB;
-    t.arg  = h.id();
+    t.kind_ = SHUTTLE_TRIG_PUB;
+    t.arg_  = h.id();
     return t;
   endfunction
   // A weave edge (clock/reset/any handshake) fires. Only the *name* crosses the boundary: C++
   // resolves it in weave's edge table, so the edge stays one object for both languages.
   // Edge semantics, not a latch: a fire() that happens before the frame's delivery process has
   // registered its wait is lost, and the frame stays pending until the next fire().
-  // One fire: `arg` stays 0 and C++ clamps it to 1. To count, use a counted SV-side condition (a
+  // One fire: `arg_` stays 0 and C++ clamps it to 1. To count, use a counted SV-side condition (a
   // `*_watch_class` wrapper's `after(n)` returns one) — the count then belongs to the
   // trigger object instead of the frame, and two counts are two objects.
   static function shuttle_trigger after_edge(weave_edge e);
     shuttle_trigger t = new();
     if (e == null || !e.valid())
-      trace_trigger().error("after_edge needs a weave_edge (declare one with new(\"name\") first)");
-    t.kind = SHUTTLE_TRIG_EDGE;
-    t.edge_name = (e == null) ? "" : e.name();
+      trace_trigger_().error("after_edge needs a weave_edge (declare one with new(\"name\") first)");
+    t.kind_ = SHUTTLE_TRIG_EDGE;
+    t.edge_name_ = (e == null) ? "" : e.name();
     return t;
   endfunction
   // The class form (sv/shuttle_edge.svh): a `*_watch_class` wrapper holds the interface handle and
@@ -86,7 +86,7 @@ class shuttle_trigger;
   // latch side by side, so a fire() abandons an overriding wait (a native @ included) as soon as
   // it lands. Overriders that want to react to it may still read fired().
   virtual task wait_ready();
-    wait_fire();
+    wait_fire_();
   endtask
 
   // Internal, called by the DPI export: run the condition and the manual release together and drop
@@ -105,7 +105,7 @@ class shuttle_trigger;
       begin
         fork
           wait_ready();
-          wait_fire();
+          wait_fire_();
         join_any
         disable fork;
       end
@@ -117,8 +117,8 @@ class shuttle_trigger;
   // and nothing else: a frame released this way is delivered normally, while revoking a publication
   // (`shuttle_publication::revoke()`) is the one verb that settles it without delivering.
   function void fire();
-    if (kind != SHUTTLE_TRIG_SV) begin
-      trace_trigger().error("fire() needs a manually released trigger (new()) or an SV-side condition (a shuttle_trigger subclass)");
+    if (kind_ != SHUTTLE_TRIG_SV) begin
+      trace_trigger_().error("fire() needs a manually released trigger (new()) or an SV-side condition (a shuttle_trigger subclass)");
       return;
     end
     if (fired_) return;
@@ -147,12 +147,12 @@ class shuttle_trigger;
   // was never assigned. After drop() the id is handed over as it stands, so the frame reports a
   // stale id instead of quietly re-creating the object in the registry.
   function int publish_id();
-    if (!dropped_ && sv_id_ < 0) sv_id_ = id_of(this);
+    if (!dropped_ && sv_id_ < 0) sv_id_ = id_of_(this);
     return sv_id_;
   endfunction
 
   // Internal: the registry id of `t`, allocated on first use.
-  static function int id_of(shuttle_trigger t);
+  static function int id_of_(shuttle_trigger t);
     if (t.sv_id_ < 0) begin
       t.sv_id_ = sv_next_id_;
       sv_next_id_ += 1;
@@ -162,7 +162,7 @@ class shuttle_trigger;
   endfunction
 
   // Internal: the object behind an id, null once it was released.
-  static function shuttle_trigger from_id(int id);
+  static function shuttle_trigger from_id_(int id);
     if (sv_by_id_.exists(id)) return sv_by_id_[id];
     return null;
   endfunction
@@ -170,7 +170,7 @@ class shuttle_trigger;
   // Internal: the release latch, a plain wait on this object's own edge. The flag is written before
   // the edge, and both are observed without a scheduling point in between, so a fire() that lands
   // between the check and the @ is never lost (the systemc/sv analogue of a durable wait).
-  protected task wait_fire();
+  protected task wait_fire_();
     if (!fired_) @(fired_ev_);
   endtask
 endclass
@@ -182,8 +182,8 @@ endclass
 //
 // The wait is entered from the delivery unit's weave task (a C++→SV export call, which freezes this
 // SV process with the C++ stack, exactly like weave's own wait); every other frame keeps running.
-task automatic shuttle_sv_trigger_wait(input int trig_id, output int status);
-  shuttle_trigger t = shuttle_trigger::from_id(trig_id);
+task automatic shuttle_sv_trigger_wait_(input int trig_id, output int status);
+  shuttle_trigger t = shuttle_trigger::from_id_(trig_id);
   if (t == null) begin
     status = 1;
     return;

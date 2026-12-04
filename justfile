@@ -30,7 +30,7 @@ test-vcs:
 test-fatal-sc:
     xmake f --backend=systemc -y && xmake run shuttle_tests_fatal_sc_run
 
-# both halves on VCS: the C++ wait through weave_run, then the SV wait through shuttle_c_wait_pub
+# both halves on VCS: the C++ wait through weave_run, then the SV wait through shuttle_c_wait_pub_
 test-fatal-vcs:
     xmake f --backend=svdpi -y && xmake run shuttle_tests_fatal_cpp_vcs && xmake run shuttle_tests_fatal_sv_vcs
 

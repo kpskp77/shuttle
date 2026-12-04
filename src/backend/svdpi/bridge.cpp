@@ -4,7 +4,7 @@
 // Frame payloads do not go through DPI arguments: before C++ calls the export,
 // it puts the current frame's byte stream into the process-level context
 // (FrameContext), and the SV side pulls it inside the export body via the
-// imports shuttle_c_frame_len / shuttle_c_frame_payload. The DPI-C export
+// imports shuttle_c_frame_len_ / shuttle_c_frame_payload_. The DPI-C export
 // surface (shuttle_c_*) lives in dpi.cpp.
 
 #include <svdpi.h>
@@ -23,15 +23,15 @@
 
 // ── C prototypes of the SV-side exports (defined in shuttle_pkg.sv) ──────
 extern "C" {
-void shuttle_sv_dispatch(int sv_sid, const char* topic_name, const char* type_tag,
-                         long long topic_seq, long long stamp, unsigned int corr_id);
-void shuttle_sv_dispatch_nb(int sv_sid, const char* topic_name, const char* type_tag,
-                            long long topic_seq, long long stamp, unsigned int corr_id);
-void shuttle_sv_revoke(int sv_sid, const char* topic_name, const char* type_tag,
-                       long long topic_seq, long long stamp, unsigned int corr_id);
+void shuttle_sv_dispatch_(int sv_sid, const char* topic_name, const char* type_tag,
+                          long long topic_seq, long long stamp, unsigned int corr_id);
+void shuttle_sv_dispatch_nb_(int sv_sid, const char* topic_name, const char* type_tag,
+                             long long topic_seq, long long stamp, unsigned int corr_id);
+void shuttle_sv_revoke_(int sv_sid, const char* topic_name, const char* type_tag,
+                        long long topic_seq, long long stamp, unsigned int corr_id);
 // Blocks the calling SV process (the frame's delivery task) until an SV-side trigger condition
 // holds or is fired; status 1 = the trigger id was released, i.e. the SV trigger object is gone.
-void shuttle_sv_trigger_wait(int trig_id, int* status);
+void shuttle_sv_trigger_wait_(int trig_id, int* status);
 }
 
 namespace shuttle::detail {
@@ -40,7 +40,7 @@ namespace backend {
 namespace {
 
 // Whether the SV registry reported "target already unsubscribed" during this
-// dispatch (see shuttle_c_sub_retired in dpi.cpp). One slot is LIFO-safe here
+// dispatch (see shuttle_c_sub_retired_ in dpi.cpp). One slot is LIFO-safe here
 // for the same reason as g_frame_revoked is not: the export that sets it
 // returns without blocking and Broker::deliver consumes it right after, so the
 // write and the read sit in one non-suspending window. A flag that has to
@@ -71,8 +71,8 @@ void dispatch(int handle, std::string_view topic_name, std::string_view type_tag
   // guaranteed to be one: materialize here (on the SV-delivery path only).
   const std::string topic{topic_name};
   const std::string tag{type_tag};
-  shuttle_sv_dispatch(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
-                      static_cast<long long>(stamp), corr_id);
+  shuttle_sv_dispatch_(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
+                       static_cast<long long>(stamp), corr_id);
 }
 
 void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_tag,
@@ -84,8 +84,8 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
   // Same materialization as dispatch(): the view may not be NUL-terminated.
   const std::string topic{topic_name};
   const std::string tag{type_tag};
-  shuttle_sv_dispatch_nb(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
-                         static_cast<long long>(stamp), corr_id);
+  shuttle_sv_dispatch_nb_(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
+                          static_cast<long long>(stamp), corr_id);
 }
 
 void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
@@ -97,8 +97,8 @@ void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
   FrameContext ctx(payload);
   const std::string topic{topic_name};
   const std::string tag{type_tag};
-  shuttle_sv_revoke(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
-                    static_cast<long long>(stamp), corr_id);
+  shuttle_sv_revoke_(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
+                     static_cast<long long>(stamp), corr_id);
 }
 
 void wait_sv_trigger(int trig_id) {
@@ -106,7 +106,7 @@ void wait_sv_trigger(int trig_id) {
   // model, so the other delivery tasks of the same publication keep running.
   SvScopeGuard scope;
   int status = 0;
-  shuttle_sv_trigger_wait(trig_id, &status);
+  shuttle_sv_trigger_wait_(trig_id, &status);
   if (status != 0)
     throw std::invalid_argument("shuttle: unknown SV trigger id " + std::to_string(trig_id) +
                                 " (released after the frame was created)");

@@ -121,7 +121,7 @@ SHUTTLE CPP DEMO PASSED
 别的 topic，或者用 `Mailbox`。
 
 其余问题都能从计数读出：`h.failures()` 列出每个失败目标的 `{subscriber, error}`，
-`shuttle_c_last_error()` / `shuttle::last_error()` 保存最近一次立即调用的失败，
+`shuttle_c_last_error_()` / `shuttle::last_error()` 保存最近一次立即调用的失败，
 `shuttle::broker::topic_info(name)` 给出逐 topic 的
 `published`/`delivered`/`dropped`（含 `retired`/`skipped`/`failed` 分解）。打出通过标记
 但"看着慢"的 run 是半死锁——先比 `finished()` 和 `subscriber_count()` 再下结论。

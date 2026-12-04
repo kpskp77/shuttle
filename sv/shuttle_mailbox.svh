@@ -20,21 +20,21 @@
 // The type_tag is required, exactly as on the subscription entry points: a tag
 // filters by type, "*" accepts every frame under the pattern, and an empty tag
 // is rejected at the DPI boundary.
-class shuttle_mailbox_item;
-  byte         data[];
-  shuttle_meta meta;
+class shuttle_mailbox_item_;
+  byte         data_[];
+  shuttle_meta meta_;
   function new(input byte d[], input shuttle_meta m);
-    data = d;  // dynamic array assignment copies
-    meta = m;
+    data_ = d;  // dynamic array assignment copies
+    meta_ = m;
   endfunction
 endclass
 
 // The queue, the counters and the wakeup carrier. This is also the landing
 // implementation of the nonblocking entry: pushing never blocks, so it is a
 // legal export function body.
-class shuttle_mailbox_sink implements shuttle_sink_nb;
+class shuttle_mailbox_sink_ implements shuttle_sink_nb;
   local weave_pulse     wake_;  // wakeup carrier; a fire is not latched, the queue is the state
-  local shuttle_mailbox_item q[$];
+  local shuttle_mailbox_item_ q_[$];
   local int             capacity_;
   local int             overflow_;
   local string          pattern_;  // diagnostics only: the pattern this queue subscribes to
@@ -51,42 +51,42 @@ class shuttle_mailbox_sink implements shuttle_sink_nb;
   endfunction
 
   virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    push(payload, meta);
+    push_(payload, meta);
   endfunction
 
-  function void push(input byte payload[], input shuttle_meta meta);
+  function void push_(input byte payload[], input shuttle_meta meta);
     if (closed_) return;  // closed: no new frames (queued ones stay readable)
-    if (capacity_ > 0 && q.size() >= capacity_) begin
+    if (capacity_ > 0 && q_.size() >= capacity_) begin
       if (overflow_ == SHUTTLE_OVERFLOW_DROP_NEWEST) begin
         overflowed_++;
-        trace_mailbox().debug($sformatf(
+        trace_mailbox_().debug($sformatf(
             "mailbox '%s': queue full (capacity %0d), dropping the newest frame (overflowed %0d)",
             pattern_, capacity_, overflowed_));
         return;
       end
-      q.pop_front();  // DROP_OLDEST (and the default)
+      q_.pop_front();  // DROP_OLDEST (and the default)
       overflowed_++;
-      trace_mailbox().debug($sformatf(
+      trace_mailbox_().debug($sformatf(
           "mailbox '%s': queue full (capacity %0d), dropping the oldest frame (overflowed %0d)",
           pattern_, capacity_, overflowed_));
     end
     begin
-      shuttle_mailbox_item it = new(payload, meta);
-      q.push_back(it);
+      shuttle_mailbox_item_ it = new(payload, meta);
+      q_.push_back(it);
     end
     received_++;
     wake_.fire();  // schedules the waiters present now, never runs them inline
   endfunction
 
   function bit try_recv(output byte payload[], output shuttle_meta meta);
-    shuttle_mailbox_item it;
-    if (q.size() == 0) begin
+    shuttle_mailbox_item_ it;
+    if (q_.size() == 0) begin
       payload = {};
       return 0;
     end
-    it      = q.pop_front();
-    payload = it.data;
-    meta    = it.meta;
+    it      = q_.pop_front();
+    payload = it.data_;
+    meta    = it.meta_;
     return 1;
   endfunction
 
@@ -100,16 +100,16 @@ class shuttle_mailbox_sink implements shuttle_sink_nb;
     bit             hit;
     bit             has_deadline;
     longint         deadline;
-    shuttle_mailbox_item it;
+    shuttle_mailbox_item_ it;
     ok           = 0;
     payload      = {};
     has_deadline = (timeout_fs > 0);
     if (has_deadline) deadline = weave_sv_now_fs() + timeout_fs;
     forever begin
-      if (q.size() > 0) begin
-        it      = q.pop_front();
-        payload = it.data;
-        meta    = it.meta;
+      if (q_.size() > 0) begin
+        it      = q_.pop_front();
+        payload = it.data_;
+        meta    = it.meta_;
         ok      = 1;
         return;
       end
@@ -127,7 +127,7 @@ class shuttle_mailbox_sink implements shuttle_sink_nb;
   endtask
 
   function int size();
-    return q.size();
+    return q_.size();
   endfunction
 
   function longint received();
@@ -144,7 +144,7 @@ class shuttle_mailbox_sink implements shuttle_sink_nb;
 
   function void close();
     if (closed_) return;
-    trace_mailbox().debug($sformatf("mailbox '%s': closed (queue %0d)", pattern_, q.size()));
+    trace_mailbox_().debug($sformatf("mailbox '%s': closed (queue %0d)", pattern_, q_.size()));
     closed_ = 1;
     // Closed, not fired: weave_pulse::close() never suspends (it releases the parked
     // waiters and destroys the id right there, or hands it to the last waiter out), so
@@ -157,7 +157,7 @@ endclass
 
 class shuttle_mailbox;
   local shuttle_subscription         sub_;   // nonblocking registration
-  local shuttle_mailbox_sink sink_; // owns the queue; must outlive the registration
+  local shuttle_mailbox_sink_ sink_; // owns the queue; must outlive the registration
 
   function new(string pattern, string type_tag, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);

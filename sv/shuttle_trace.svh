@@ -41,56 +41,56 @@
 // text is formatted at the call site with $sformatf — which happens even when
 // SIMLOG_LEVEL filters the line out. There is no cheap disabled line here, so
 // the sites stay on the interesting paths and the formats stay short.
-typedef simlog_pkg::simlog_logger shuttle_sv_logger;
+typedef simlog_pkg::simlog_logger shuttle_sv_logger_;
 
 // Publish/lifecycle: a frame accepted by the broker, a rejected publish, a
 // publication that finished.
-shuttle_sv_logger lg_pub = null;
+shuttle_sv_logger_ lg_pub_ = null;
 // Subscription registry: deliveries that arrive after unsubscribe (the SV
 // terminal state is this registry's `retired` set, C++'s is
 // `Subscriber::removed`). Registration and unsubscription are not logged here:
 // the broker's `register_sub` / `remove_sub` lines report both halves —
 // "subscriber registered: sv sid 3 pattern=... kind=external cap=blocking
 // filter=..." — and one event keeps one voice.
-shuttle_sv_logger lg_sub = null;
+shuttle_sv_logger_ lg_sub_ = null;
 // Triggers: a trigger built from something that is not a live edge.
-shuttle_sv_logger lg_trigger = null;
+shuttle_sv_logger_ lg_trigger_ = null;
 // Mailbox queue: capacity overflow, close. Same object, same name on both
 // sides (Mailbox in C++, shuttle_mailbox in SV).
-shuttle_sv_logger lg_mailbox = null;
+shuttle_sv_logger_ lg_mailbox_ = null;
 // Request/response: calls going out, replies demultiplexed by corr_id, stale
 // replies, cancelled calls, responder registration.
-shuttle_sv_logger lg_requester = null;
+shuttle_sv_logger_ lg_requester_ = null;
 
-function automatic shuttle_sv_logger trace_pub();
-  if (lg_pub == null) lg_pub = new ("shuttle.pub");
-  return lg_pub;
+function automatic shuttle_sv_logger_ trace_pub_();
+  if (lg_pub_ == null) lg_pub_ = new ("shuttle.pub");
+  return lg_pub_;
 endfunction
 
-function automatic shuttle_sv_logger trace_sub();
-  if (lg_sub == null) lg_sub = new ("shuttle.sub");
-  return lg_sub;
+function automatic shuttle_sv_logger_ trace_sub_();
+  if (lg_sub_ == null) lg_sub_ = new ("shuttle.sub");
+  return lg_sub_;
 endfunction
 
-function automatic shuttle_sv_logger trace_trigger();
-  if (lg_trigger == null) lg_trigger = new ("shuttle.trigger");
-  return lg_trigger;
+function automatic shuttle_sv_logger_ trace_trigger_();
+  if (lg_trigger_ == null) lg_trigger_ = new ("shuttle.trigger");
+  return lg_trigger_;
 endfunction
 
-function automatic shuttle_sv_logger trace_mailbox();
-  if (lg_mailbox == null) lg_mailbox = new ("shuttle.mailbox");
-  return lg_mailbox;
+function automatic shuttle_sv_logger_ trace_mailbox_();
+  if (lg_mailbox_ == null) lg_mailbox_ = new ("shuttle.mailbox");
+  return lg_mailbox_;
 endfunction
 
-function automatic shuttle_sv_logger trace_requester();
-  if (lg_requester == null) lg_requester = new ("shuttle.requester");
-  return lg_requester;
+function automatic shuttle_sv_logger_ trace_requester_();
+  if (lg_requester_ == null) lg_requester_ = new ("shuttle.requester");
+  return lg_requester_;
 endfunction
 
 // The registration kind as a word. Spelled here instead of at the call sites
 // because a SystemVerilog ternary on two string literals returns a vector of the
 // longer one's width, and %s would print the padding before the shorter word.
-function automatic string shuttle_entry_name(bit blocking);
+function automatic string shuttle_entry_name_(bit blocking);
   if (blocking) return "blocking";
   return "nonblocking";
 endfunction

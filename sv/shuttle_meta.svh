@@ -23,15 +23,15 @@ class shuttle_meta;
 endclass
 
 // ── Frame pull: byte stream of the C++ dispatch context → SV dynamic array ──
-// Protocol: shuttle_c_frame_len() gives the length, SV allocates the array, and
-// shuttle_c_frame_payload() fills it in one DPI call (a memcpy on the C++ side
+// Protocol: shuttle_c_frame_len_() gives the length, SV allocates the array, and
+// shuttle_c_frame_payload_() fills it in one DPI call (a memcpy on the C++ side
 // when the array is contiguous) — one crossing per frame instead of one per word.
 // Relies on the single-active-process invariant: callable only inside the
-// shuttle_sv_dispatch[_nb] body.
-function automatic void shuttle_frame_bytes(output byte b[]);
-  int n = shuttle_c_frame_len();
+// shuttle_sv_dispatch_[_nb] body.
+function automatic void shuttle_frame_bytes_(output byte b[]);
+  int n = shuttle_c_frame_len_();
   b = new [n];
-  if (n > 0) shuttle_c_frame_payload(b);
+  if (n > 0) shuttle_c_frame_payload_(b);
 endfunction
 
 `endif  // SHUTTLE_META_SVH

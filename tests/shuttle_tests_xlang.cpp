@@ -28,7 +28,7 @@
 //   which no SV class can declare.
 //   9. case10 covers request/response in the *other* direction: an SV Requester calls a C++
 //   serve() responder. The SV side mints its corr_id through the shared counter
-//   (shuttle_c_take_corr_id), serve() echoes it back, and the reply (published with
+//   (shuttle_c_take_corr_id_), serve() echoes it back, and the reply (published with
 //   NowPolicy::skip) never reaches the blocking C++ observer on the response topic — the skip
 //   shows up in its dropped().
 //  10. case12 covers two blocking SV sinks suspended in their callbacks at the same time, with the
@@ -555,7 +555,7 @@ void shuttle_tests_xlang() {
   });
 
   // case10: request/response the other way — an SV Requester calls this C++ serve() responder. The
-  // SV side allocates its corr_id through shuttle_c_take_corr_id (one counter for both languages),
+  // SV side allocates its corr_id through shuttle_c_take_corr_id_ (one counter for both languages),
   // serve() copies meta.corr_id into the answer, and the SV reply table matches it. The second
   // assertion covers the response-channel delivery rule on the same exchange: a blocking C++
   // observer on the response topic registers like anywhere else, but the reply (published with

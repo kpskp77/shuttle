@@ -48,7 +48,7 @@
 namespace shuttle::detail {
 
 namespace {
-// Per-process most-recent error message (data source for shuttle_c_last_error;
+// Per-process most-recent error message (data source for shuttle_c_last_error_;
 // the single-active-process guarantee makes locking unnecessary).
 std::string g_last_error;
 
@@ -147,7 +147,7 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     return kFacadeOk;
   } catch (const std::exception& e) {
     // The reason travels to SV through the last-error channel and is logged there
-    // by `shuttle_register` on `shuttle.sub`; this path adds no second line.
+    // by `shuttle_register_` on `shuttle.sub`; this path adds no second line.
     set_last_error(e.what());
     return kFacadeError;
   }

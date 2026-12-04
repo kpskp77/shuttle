@@ -58,15 +58,15 @@
 // by_id_ is the id → object map; ids_/objs_ is the reverse cache that keeps a re-published
 // object on one id. A queue with a linear scan, not an associative array, because VCS 2018.09
 // does not accept a handle as an associative-array index.
-class shuttle_ref_table #(type T);
+class shuttle_ref_table_ #(type T);
   static T            by_id_[int unsigned];
   static int unsigned next_ = 1;
   static T            objs_[$];
   static int unsigned ids_[$];
 
-  static function int unsigned id_of(input T obj);
+  static function int unsigned id_of_(input T obj);
     if (obj == null) begin
-      trace_pub().error($sformatf("null handle published (tag \"%s\")", $typename(T)));
+      trace_pub_().error($sformatf("null handle published (tag \"%s\")", $typename(T)));
       return 0;
     end
     foreach (objs_[i])
@@ -80,21 +80,21 @@ class shuttle_ref_table #(type T);
     end
   endfunction
 
-  static function T of_id(input int unsigned id);
-    if (id == 0) return null;  // malformed frame: shuttle_ref_unpack already spoke
+  static function T of_id_(input int unsigned id);
+    if (id == 0) return null;  // malformed frame: shuttle_ref_unpack_ already spoke
     if (by_id_.exists(id)) return by_id_[id];
-    trace_sub().error(
+    trace_sub_().error(
         $sformatf("frame carries unknown object id %0d (tag \"%s\") — freed, or sent by another type",
                   id, $typename(T)));
     return null;
   endfunction
 
   // Quiet probe, for callers that must not trip the loud path.
-  static function bit known(input int unsigned id);
+  static function bit known_(input int unsigned id);
     return by_id_.exists(id);
   endfunction
 
-  static function bit free_obj(input T obj);
+  static function bit free_obj_(input T obj);
     foreach (objs_[i]) begin
       if (objs_[i] == obj) begin
         by_id_.delete(ids_[i]);
@@ -112,17 +112,17 @@ endclass
 // field uses, so the bytes are the C++ Reader/Writer's big-endian u32 with no second byte
 // layout to keep in sync. A malformed frame (cannot happen through the broker) is reported
 // once here and yields id 0, which no table entry ever has.
-function automatic void shuttle_ref_pack(input int unsigned id, output byte payload[]);
+function automatic void shuttle_ref_pack_(input int unsigned id, output byte payload[]);
   byte q[$];
   shuttle_u32::pack_obj(q, id);
-  shuttle_q2a(q, payload);
+  shuttle_q2a_(q, payload);
 endfunction
 
-function automatic int unsigned shuttle_ref_unpack(input byte payload[]);
+function automatic int unsigned shuttle_ref_unpack_(input byte payload[]);
   int          pos = 0;
   int unsigned id;
   if (payload.size() != 4) begin
-    trace_sub().error($sformatf("a reference frame must be 4 bytes, got %0d", payload.size()));
+    trace_sub_().error($sformatf("a reference frame must be 4 bytes, got %0d", payload.size()));
     return 0;
   end
   shuttle_u32::unpack_into(payload, pos, id);
@@ -140,7 +140,7 @@ endfunction
 //   endfunction
 class shuttle_ref_msg #(type T);
   static function T unpack(input byte payload[]);
-    return shuttle_ref_table #(T)::of_id(shuttle_ref_unpack(payload));
+    return shuttle_ref_table_ #(T)::of_id_(shuttle_ref_unpack_(payload));
   endfunction
 endclass
 
@@ -165,17 +165,17 @@ endclass
 class shuttle_ref_codec #(type T);
   static function void pack_obj(ref byte q[$], input T v);
     if (v == null) begin
-      trace_pub().error($sformatf("packing a null reference (tag \"%s\")", $typename(T)));
+      trace_pub_().error($sformatf("packing a null reference (tag \"%s\")", $typename(T)));
       shuttle_u32::pack_obj(q, 0);
       return;
     end
-    shuttle_u32::pack_obj(q, shuttle_ref_table #(T)::id_of(v));
+    shuttle_u32::pack_obj(q, shuttle_ref_table_ #(T)::id_of_(v));
   endfunction
 
   static function void unpack_into(const ref byte b[], ref int pos, output T v);
     int unsigned id;
     shuttle_u32::unpack_into(b, pos, id);
-    v = shuttle_ref_table #(T)::of_id(id);  // null + an error line on an id nobody holds
+    v = shuttle_ref_table_ #(T)::of_id_(id);  // null + an error line on an id nobody holds
   endfunction
 endclass
 
@@ -207,7 +207,7 @@ endclass
 
 // Landing implementation per entry kind: each resolves the id and hands the handle over. Distinct
 // method names, so one receiver class may implement both interfaces and hold an entry of each kind.
-class shuttle_ref_cb #(type T) implements shuttle_sink;
+class shuttle_ref_cb_ #(type T) implements shuttle_sink;
   local shuttle_ref_sink #(T) sink_;
   function new(shuttle_ref_sink #(T) sink);
     sink_ = sink;
@@ -218,7 +218,7 @@ class shuttle_ref_cb #(type T) implements shuttle_sink;
   endtask
 endclass
 
-class shuttle_ref_cb_nb #(type T) implements shuttle_sink_nb;
+class shuttle_ref_cb_nb_ #(type T) implements shuttle_sink_nb;
   local shuttle_ref_sink_nb #(T) sink_;
   function new(shuttle_ref_sink_nb #(T) sink);
     sink_ = sink;
@@ -231,7 +231,7 @@ endclass
 
 // Landing implementation for a registration with a hook: the id is resolved for both calls, so the
 // hook sees the same handle the callback did.
-class shuttle_ref_cb_cleanup #(type T) implements shuttle_cleanup_sink;
+class shuttle_ref_cb_cleanup_ #(type T) implements shuttle_cleanup_sink;
   local shuttle_ref_cleanup_sink #(T) sink_;
   function new(shuttle_ref_cleanup_sink #(T) sink);
     sink_ = sink;
@@ -249,7 +249,7 @@ endclass
 // ── Publisher: the same trio as shuttle_publisher, taking an object handle ──
 class shuttle_ref_publisher #(type T);
   local string topic_;
-  local string tag_;
+  local string type_tag_;
   local T      seen_[$];  // objects this publisher handed out ids for (for free/clear)
 
   // type_tag: defaults to $typename(T) (which includes the declaring scope); pass the mirror's
@@ -257,15 +257,11 @@ class shuttle_ref_publisher #(type T);
   // empty (rejected at the DPI boundary) and never "*" — the wildcard belongs to subscriptions.
   function new(string topic, string type_tag = $typename(T));
     topic_ = topic;
-    tag_   = type_tag;
+    type_tag_ = type_tag;
   endfunction
 
-  local function string tag();
-    return tag_;
-  endfunction
-
-  local function int unsigned remember(input T obj);
-    int unsigned id = shuttle_ref_table #(T)::id_of(obj);
+  local function int unsigned remember_(input T obj);
+    int unsigned id = shuttle_ref_table_ #(T)::id_of_(obj);
     if (id == 0) return 0;
     foreach (seen_[i])
       if (seen_[i] == obj) return id;
@@ -273,11 +269,11 @@ class shuttle_ref_publisher #(type T);
     return id;
   endfunction
 
-  local function shuttle_publication wrap(int pid, string what, bit loud);
+  local function shuttle_publication wrap_(int pid, string what, bit loud);
     if (pid <= 0) begin
       if (loud)
-        trace_pub().error($sformatf("%s publish failed (topic='%s'): %s", what, topic_,
-                                    shuttle_c_last_error()));
+        trace_pub_().error($sformatf("%s publish failed (topic='%s'): %s", what, topic_,
+                                    shuttle_c_last_error_()));
       return null;
     end
     begin
@@ -288,46 +284,46 @@ class shuttle_ref_publisher #(type T);
 
   function shuttle_publication publish_now(T obj, int policy = SHUTTLE_NOW_DEFER);
     byte payload[];
-    int unsigned id = remember(obj);
+    int unsigned id = remember_(obj);
     if (id == 0) return null;
-    shuttle_ref_pack(id, payload);
-    return wrap(shuttle_c_publish_now(topic_, tag(), payload, policy, 0), "now", 1'b0);
+    shuttle_ref_pack_(id, payload);
+    return wrap_(shuttle_c_publish_now_(topic_, type_tag_, payload, policy, 0), "now", 1'b0);
   endfunction
 
   function shuttle_publication publish_serial(T obj, shuttle_trigger trig = null);
     byte payload[];
-    int unsigned id = remember(obj);
+    int unsigned id = remember_(obj);
     int kind;
     longint arg;
     string name;
     if (id == 0) return null;
-    shuttle_ref_pack(id, payload);
-    shuttle_trig_scalars(trig, kind, arg, name);
-    return wrap(shuttle_c_publish_serial(topic_, tag(), payload, kind, arg, name, 0), "serial", 1'b1);
+    shuttle_ref_pack_(id, payload);
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    return wrap_(shuttle_c_publish_serial_(topic_, type_tag_, payload, kind, arg, name, 0), "serial", 1'b1);
   endfunction
 
   function shuttle_publication publish_concurrent(T obj, shuttle_trigger trig = null);
     byte payload[];
-    int unsigned id = remember(obj);
+    int unsigned id = remember_(obj);
     int kind;
     longint arg;
     string name;
     if (id == 0) return null;
-    shuttle_ref_pack(id, payload);
-    shuttle_trig_scalars(trig, kind, arg, name);
-    return wrap(shuttle_c_publish_concurrent(topic_, tag(), payload, kind, arg, name, 0), "concurrent",
+    shuttle_ref_pack_(id, payload);
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    return wrap_(shuttle_c_publish_concurrent_(topic_, type_tag_, payload, kind, arg, name, 0), "concurrent",
                 1'b1);
   endfunction
 
   function void set_retained(bit r);
-    shuttle_c_set_retained(topic_, r);
+    shuttle_c_set_retained_(topic_, r);
   endfunction
 
   // Drop the id bound to obj: call once no in-flight or retained frame carries it. Frames still
   // in flight after this are a loud error at delivery (never a silent alias). `free` (not
   // `release`) because VCS 2018.09 reserves the latter.
   function void free(T obj);
-    void'(shuttle_ref_table #(T)::free_obj(obj));
+    void'(shuttle_ref_table_ #(T)::free_obj_(obj));
     foreach (seen_[i])
       if (seen_[i] == obj) begin
         seen_.delete(i);
@@ -337,7 +333,7 @@ class shuttle_ref_publisher #(type T);
 
   // Drop every id this publisher handed out (teardown).
   function void clear();
-    foreach (seen_[i]) void'(shuttle_ref_table #(T)::free_obj(seen_[i]));
+    foreach (seen_[i]) void'(shuttle_ref_table_ #(T)::free_obj_(seen_[i]));
     seen_.delete();
   endfunction
 endclass
@@ -355,9 +351,9 @@ class shuttle_ref_subscription #(type T);
   static function shuttle_ref_subscription #(T) blocking(string topic, shuttle_ref_sink #(T) sink,
                                                          string type_tag = $typename(T));
     shuttle_ref_subscription #(T) sub = new ();
-    shuttle_ref_cb #(T) cb;
+    shuttle_ref_cb_ #(T) cb;
     if (sink == null) begin
-      trace_sub().error($sformatf("reference subscription without a sink (topic='%s')", topic));
+      trace_sub_().error($sformatf("reference subscription without a sink (topic='%s')", topic));
       return sub;
     end
     cb       = new (sink);
@@ -369,9 +365,9 @@ class shuttle_ref_subscription #(type T);
                                                             shuttle_ref_sink_nb #(T) sink,
                                                             string type_tag = $typename(T));
     shuttle_ref_subscription #(T) sub = new ();
-    shuttle_ref_cb_nb #(T) cb;
+    shuttle_ref_cb_nb_ #(T) cb;
     if (sink == null) begin
-      trace_sub().error($sformatf("reference subscription without a sink (topic='%s')", topic));
+      trace_sub_().error($sformatf("reference subscription without a sink (topic='%s')", topic));
       return sub;
     end
     cb       = new (sink);
@@ -387,9 +383,9 @@ class shuttle_ref_subscription #(type T);
                                                              shuttle_ref_cleanup_sink #(T) sink,
                                                              string type_tag = $typename(T));
     shuttle_ref_subscription #(T) sub = new ();
-    shuttle_ref_cb_cleanup #(T) cb;
+    shuttle_ref_cb_cleanup_ #(T) cb;
     if (sink == null) begin
-      trace_sub().error($sformatf("reference subscription without a sink (topic='%s')", topic));
+      trace_sub_().error($sformatf("reference subscription without a sink (topic='%s')", topic));
       return sub;
     end
     cb = new (sink);
@@ -413,10 +409,10 @@ endclass
 // ── Mailbox: the shuttle_mailbox shape, queueing resolved handles ──────
 // The landing implementation is the nonblocking entry (pushing never blocks); retained
 // frames are replayed into the queue at construction, resolved at that moment.
-class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
+class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
   local weave_pulse          wake_;  // wakeup carrier; a fire is not latched, the queue is the state
-  local T                    q[$];
-  local shuttle_meta         qm[$];
+  local T                    q_[$];
+  local shuttle_meta         qm_[$];
   local int                  capacity_;
   local int                  overflow_;
   local bit                  closed_;
@@ -432,40 +428,40 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
   endfunction
 
   virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    int unsigned id = shuttle_ref_unpack(payload);
+    int unsigned id = shuttle_ref_unpack_(payload);
     if (id == 0) begin
-      unresolved_++;  // malformed frame: shuttle_ref_unpack already spoke
+      unresolved_++;  // malformed frame: shuttle_ref_unpack_ already spoke
       return;
     end
-    if (!shuttle_ref_table #(T)::known(id)) begin
+    if (!shuttle_ref_table_ #(T)::known_(id)) begin
       unresolved_++;
-      trace_mailbox().error(
+      trace_mailbox_().error(
           $sformatf("reference mailbox got an unknown object id %0d (tag \"%s\")", id, $typename(T)));
       return;
     end
     if (closed_) return;
-    if (capacity_ > 0 && q.size() >= capacity_) begin
+    if (capacity_ > 0 && q_.size() >= capacity_) begin
       if (overflow_ == SHUTTLE_OVERFLOW_DROP_NEWEST) begin
         overflowed_++;
         return;
       end
-      void'(q.pop_front());
-      void'(qm.pop_front());
+      void'(q_.pop_front());
+      void'(qm_.pop_front());
       overflowed_++;
     end
-    q.push_back(shuttle_ref_table #(T)::of_id(id));
-    qm.push_back(meta);
+    q_.push_back(shuttle_ref_table_ #(T)::of_id_(id));
+    qm_.push_back(meta);
     received_++;
     wake_.fire();
   endfunction
 
   function bit try_recv(output T value, output shuttle_meta meta);
-    if (q.size() == 0) begin
+    if (q_.size() == 0) begin
       value = null;
       return 0;
     end
-    value = q.pop_front();
-    meta  = qm.pop_front();
+    value = q_.pop_front();
+    meta  = qm_.pop_front();
     return 1;
   endfunction
 
@@ -479,9 +475,9 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
     has_deadline = (timeout_fs > 0);
     if (has_deadline) deadline = weave_sv_now_fs() + timeout_fs;
     forever begin
-      if (q.size() > 0) begin
-        value = q.pop_front();
-        meta  = qm.pop_front();
+      if (q_.size() > 0) begin
+        value = q_.pop_front();
+        meta  = qm_.pop_front();
         ok    = 1;
         return;
       end
@@ -497,7 +493,7 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
   endtask
 
   function int size();
-    return q.size();
+    return q_.size();
   endfunction
 
   function longint received();
@@ -527,7 +523,7 @@ endclass
 
 class shuttle_ref_mailbox #(type T);
   local shuttle_subscription          sub_;
-  local shuttle_ref_mailbox_sink #(T) sink_;
+  local shuttle_ref_mailbox_sink_ #(T) sink_;
 
   function new(string topic, string type_tag = $typename(T), int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);

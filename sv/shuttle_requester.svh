@@ -3,7 +3,7 @@
 
 // ── Requester: the requester's half of request/response ────────────────
 // Counterpart of shuttle::Requester in include/shuttle/requester.hpp. A request
-// goes out with a correlation id allocated by shuttle_c_take_corr_id() — the
+// goes out with a correlation id allocated by shuttle_c_take_corr_id_() — the
 // same sequence the C++ side draws from — every reply carries that id back in
 // shuttle_meta::corr_id, and the requester routes replies to the call that
 // asked for them.
@@ -31,8 +31,8 @@
 // A subscription callback has to be a handlable object, but the reply queue
 // belongs to the parameterized call, so the requester exposes one virtual hook
 // that its own subclass overrides: the sink (non-parameterized) forwards into it.
-class shuttle_reply_target;
-  virtual function void accept_response(input byte payload[], input int unsigned corr_id);
+class shuttle_reply_target_;
+  virtual function void accept_response_(input byte payload[], input int unsigned corr_id);
     // Intentionally empty: shuttle_requester overrides it.
   endfunction
 endclass
@@ -41,13 +41,13 @@ endclass
 // It runs on the responder's stack, so accepting is pure bookkeeping — a frame
 // whose id matches no call is an expected event (cancelled or timed-out call),
 // counted by the requester, never reported.
-class shuttle_response_sink implements shuttle_sink_nb;
-  local shuttle_reply_target link_;
-  function new(shuttle_reply_target link);
+class shuttle_response_sink_ implements shuttle_sink_nb;
+  local shuttle_reply_target_ link_;
+  function new(shuttle_reply_target_ link);
     link_ = link;
   endfunction
   virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    if (link_ != null) link_.accept_response(payload, meta.corr_id);
+    if (link_ != null) link_.accept_response_(payload, meta.corr_id);
   endfunction
 endclass
 
@@ -107,7 +107,7 @@ endclass
 // exactly the interface its factory registers and accepts exactly the handler
 // shape that entry allows. The adapter only unpacks, calls the handler, and asks
 // shuttle_publisher::reply for the corr_id echo.
-class shuttle_serve_sink #(type TReq, type TResp) implements shuttle_sink;
+class shuttle_serve_sink_ #(type TReq, type TResp) implements shuttle_sink;
   local shuttle_responder #(TReq, TResp) handler_;
   local shuttle_publisher #(TResp)       pub_;
   function new(shuttle_responder #(TReq, TResp) handler, shuttle_publisher #(TResp) pub);
@@ -124,14 +124,14 @@ class shuttle_serve_sink #(type TReq, type TResp) implements shuttle_sink;
     // revocation cancelled the responder's own wait (SHUTTLE_WAIT_CANCELLED) and when the
     // callback could not be interrupted at all, so the answer it computed afterwards is dropped
     // here instead of published to a requester that already gave up.
-    if (shuttle_c_frame_revoked() == 0) void'(pub_.reply(resp, meta));
+    if (shuttle_c_frame_revoked_() == 0) void'(pub_.reply(resp, meta));
   endtask
 endclass
 
 // The blocking adapter with a hook: registered through
 // shuttle_subscribe_with_cleanup, which is what makes the registry route
-// shuttle_sv_revoke into `cleanup` for this id.
-class shuttle_serve_cleanup_sink #(type TReq, type TResp) extends shuttle_serve_sink #(TReq, TResp)
+// shuttle_sv_revoke_ into `cleanup` for this id.
+class shuttle_serve_cleanup_sink_ #(type TReq, type TResp) extends shuttle_serve_sink_ #(TReq, TResp)
     implements shuttle_cleanup_sink;
   local shuttle_cleanup_responder #(TReq, TResp) handler_c_;
   function new(shuttle_cleanup_responder #(TReq, TResp) handler, shuttle_publisher #(TResp) pub);
@@ -143,7 +143,7 @@ class shuttle_serve_cleanup_sink #(type TReq, type TResp) extends shuttle_serve_
   endfunction
 endclass
 
-class shuttle_serve_sink_nb #(type TReq, type TResp) implements shuttle_sink_nb;
+class shuttle_serve_sink_nb_ #(type TReq, type TResp) implements shuttle_sink_nb;
   local shuttle_responder_nb #(TReq, TResp) handler_;
   local shuttle_publisher #(TResp)          pub_;
   function new(shuttle_responder_nb #(TReq, TResp) handler, shuttle_publisher #(TResp) pub);
@@ -178,11 +178,11 @@ class shuttle_serve #(type TReq, type TResp);
                                                         shuttle_responder #(TReq, TResp) handler);
     shuttle_serve #(TReq, TResp)      svc = new();
     shuttle_publisher #(TResp)        pub;
-    shuttle_serve_sink #(TReq, TResp) sink;
-    if (!svc.prepare(req_pattern, resp_topic, pub)) return svc;
+    shuttle_serve_sink_ #(TReq, TResp) sink;
+    if (!svc.prepare_(req_pattern, resp_topic, pub)) return svc;
     sink     = new (handler, pub);
     svc.sub_ = shuttle_subscribe(req_pattern, sink, TReq::type_tag);
-    svc.report(req_pattern, resp_topic, 1'b1);
+    svc.report_(req_pattern, resp_topic, 1'b1);
     return svc;
   endfunction
 
@@ -190,11 +190,11 @@ class shuttle_serve #(type TReq, type TResp);
       string req_pattern, string resp_topic, shuttle_cleanup_responder #(TReq, TResp) handler);
     shuttle_serve #(TReq, TResp)              svc = new();
     shuttle_publisher #(TResp)                pub;
-    shuttle_serve_cleanup_sink #(TReq, TResp) sink;
-    if (!svc.prepare(req_pattern, resp_topic, pub)) return svc;
+    shuttle_serve_cleanup_sink_ #(TReq, TResp) sink;
+    if (!svc.prepare_(req_pattern, resp_topic, pub)) return svc;
     sink     = new (handler, pub);
     svc.sub_ = shuttle_subscribe_with_cleanup(req_pattern, sink, TReq::type_tag);
-    svc.report(req_pattern, resp_topic, 1'b1);
+    svc.report_(req_pattern, resp_topic, 1'b1);
     return svc;
   endfunction
 
@@ -202,11 +202,11 @@ class shuttle_serve #(type TReq, type TResp);
                                                            shuttle_responder_nb #(TReq, TResp) handler);
     shuttle_serve #(TReq, TResp)         svc = new();
     shuttle_publisher #(TResp)           pub;
-    shuttle_serve_sink_nb #(TReq, TResp) sink;
-    if (!svc.prepare(req_pattern, resp_topic, pub)) return svc;
+    shuttle_serve_sink_nb_ #(TReq, TResp) sink;
+    if (!svc.prepare_(req_pattern, resp_topic, pub)) return svc;
     sink     = new (handler, pub);
     svc.sub_ = shuttle_subscribe_nb(req_pattern, sink, TReq::type_tag);
-    svc.report(req_pattern, resp_topic, 1'b0);
+    svc.report_(req_pattern, resp_topic, 1'b0);
     return svc;
   endfunction
 
@@ -226,18 +226,18 @@ class shuttle_serve #(type TReq, type TResp);
   // invalid with the reason in error_ and no publisher is created. A response
   // topic is an ordinary topic to the broker: replies go out with
   // NowPolicy::skip, so a blocking entry there is simply never a reply target.
-  local function bit prepare(string req_pattern, string resp_topic,
+  local function bit prepare_(string req_pattern, string resp_topic,
                              output shuttle_publisher #(TResp) pub);
     pub    = null;
     error_ = "";
     if (req_pattern.len() == 0 || resp_topic.len() == 0) begin
       error_ = "shuttle: serve needs two non-empty topic names";
-      trace_requester().debug(error_);
+      trace_requester_().debug(error_);
       return 0;
     end
     if (req_pattern == resp_topic) begin
       error_ = "shuttle: request and response topics must differ";
-      trace_requester().debug($sformatf("serve rejected: request and response topic are both '%s'",
+      trace_requester_().debug($sformatf("serve rejected: request and response topic are both '%s'",
                                         req_pattern));
       return 0;
     end
@@ -247,15 +247,15 @@ class shuttle_serve #(type TReq, type TResp);
 
   // Registration outcome: the registry logs the registration itself
   // (shuttle.sub), so this reports only the service's own reason on failure.
-  local function void report(string req_pattern, string resp_topic, bit blocking_entry);
+  local function void report_(string req_pattern, string resp_topic, bit blocking_entry);
     if (sub_ == null) begin
-      error_ = shuttle_c_last_error();
-      trace_requester().debug($sformatf("serve failed (request pattern '%s'): %s", req_pattern,
+      error_ = shuttle_c_last_error_();
+      trace_requester_().debug($sformatf("serve failed (request pattern '%s'): %s", req_pattern,
                                         error_));
     end else
-      trace_requester().debug($sformatf("responder registered on '%s' -> '%s' (%s entry)",
+      trace_requester_().debug($sformatf("responder registered on '%s' -> '%s' (%s entry)",
                                         req_pattern, resp_topic,
-                                        shuttle_entry_name(blocking_entry)));
+                                        shuttle_entry_name_(blocking_entry)));
   endfunction
 endclass
 
@@ -294,24 +294,24 @@ class shuttle_call #(type TResp);
   // ── internal: called by shuttle_requester ─────────────────────────────
   // Attached after the publish call: the call slot has to exist before the
   // frame goes out, because a nonblocking responder answers inside it.
-  function void attach(shuttle_publication h);
+  function void attach_(shuttle_publication h);
     pub_ = h;
   endfunction
 
   // Delivery path — already routed here by corr_id.
-  function void push(input byte payload[]);
+  function void push_(input byte payload[]);
     items.push_back(TResp::unpack(payload));
     pulse_.fire();
   endfunction
 
-  function TResp take();
+  function TResp take_();
     return items.pop_front();
   endfunction
 
   // Blocks until a reply is queued, the call is cancelled, or the deadline
   // (femtoseconds, 0 = wait forever) passes. The queue is checked first, so a
   // reply that is already there never turns into a timeout.
-  local task automatic wait_nonempty(output bit ok, input bit has_deadline,
+  local task automatic wait_nonempty_(output bit ok, input bit has_deadline,
                                      input longint deadline);
     bit hit;
     ok = 0;
@@ -340,9 +340,9 @@ class shuttle_call #(type TResp);
     longint deadline;
     has_deadline = (timeout_fs > 0);
     deadline     = has_deadline ? (weave_sv_now_fs() + timeout_fs) : 0;
-    wait_nonempty(ok, has_deadline, deadline);
+    wait_nonempty_(ok, has_deadline, deadline);
     if (!ok) return;
-    msg = take();
+    msg = take_();
   endtask
 
   // Up to n replies before one deadline: the whole wait is bounded, not each
@@ -355,9 +355,9 @@ class shuttle_call #(type TResp);
     has_deadline = (timeout_fs > 0);
     deadline     = has_deadline ? (weave_sv_now_fs() + timeout_fs) : 0;
     while (out.size() < n) begin
-      wait_nonempty(ok, has_deadline, deadline);
+      wait_nonempty_(ok, has_deadline, deadline);
       if (!ok) break;
-      out.push_back(take());
+      out.push_back(take_());
     end
   endtask
 
@@ -391,7 +391,7 @@ class shuttle_call #(type TResp);
   // finished explicitly, not by luck.
   function void cancel();
     if (cancelled_) return;
-    trace_requester().debug($sformatf("call corr=%0d cancelled (%0d unread replies discarded)",
+    trace_requester_().debug($sformatf("call corr=%0d cancelled (%0d unread replies discarded)",
                                       corr_id_, items.size()));
     cancelled_ = 1;
     items.delete();
@@ -404,11 +404,11 @@ class shuttle_call #(type TResp);
 endclass
 
 // ── Requester ──────────────────────────────────────────────────────────
-class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target;
+class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   local string                    req_topic_;
   local string                    resp_topic_;
   local shuttle_publisher #(TReq) pub_;
-  local shuttle_response_sink     sink_;
+  local shuttle_response_sink_     sink_;
   local shuttle_subscription      sub_;
   local shuttle_call #(TResp)     calls_[int unsigned];
   local longint                   stale_;
@@ -426,20 +426,20 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target;
     error_      = "";
     if (req_topic.len() == 0 || resp_topic.len() == 0) begin
       error_ = "shuttle: request/response needs two non-empty topic names";
-      trace_requester().debug(error_);
+      trace_requester_().debug(error_);
       return;
     end
     if (req_topic == resp_topic) begin
       error_ = "shuttle: request and response topics must differ";
-      trace_requester().debug($sformatf("requester rejected: request and response topic are both '%s'",
+      trace_requester_().debug($sformatf("requester rejected: request and response topic are both '%s'",
                                         req_topic));
       return;
     end
     sink_ = new (this);
     sub_  = shuttle_subscribe_nb(resp_topic_, sink_, TResp::type_tag);
     if (sub_ == null) begin
-      error_ = shuttle_c_last_error();
-      trace_requester().debug($sformatf("requester failed (response topic '%s'): %s", resp_topic_,
+      error_ = shuttle_c_last_error_();
+      trace_requester_().debug($sformatf("requester failed (response topic '%s'): %s", resp_topic_,
                                         error_));
       return;
     end
@@ -474,54 +474,54 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target;
   endfunction
 
   // ── Demux (delivery path) ─────────────────────────────────────────────
-  virtual function void accept_response(input byte payload[], input int unsigned corr_id);
+  virtual function void accept_response_(input byte payload[], input int unsigned corr_id);
     shuttle_call #(TResp) call;
     if (!calls_.exists(corr_id)) begin
       stale_++;
-      trace_requester().trace($sformatf("reply corr=%0d has no live call, discarding (stale %0d)",
+      trace_requester_().trace($sformatf("reply corr=%0d has no live call, discarding (stale %0d)",
                                         corr_id, stale_));
       return;
     end
     call = calls_[corr_id];
     if (call.cancelled()) begin
       stale_++;
-      trace_requester().trace($sformatf("reply corr=%0d belongs to a cancelled call, discarding (stale %0d)",
+      trace_requester_().trace($sformatf("reply corr=%0d belongs to a cancelled call, discarding (stale %0d)",
                                         corr_id, stale_));
       return;
     end
-    call.push(payload);
+    call.push_(payload);
   endfunction
 
   // Cancelled calls leave the table on the next send, so it stays bounded by the
   // calls still in flight. (SV has no weak references: a call the caller merely
   // forgot is not detectable, so cancel it.)
-  local function void prune();
+  local function void prune_();
     foreach (calls_[id])
       if (calls_[id].cancelled()) calls_.delete(id);
   endfunction
 
-  local function void pack_req(TReq req, output byte payload[]);
+  local function void pack_req_(TReq req, output byte payload[]);
     byte q[$];
     req.pack(q);
-    shuttle_q2a(q, payload);
+    shuttle_q2a_(q, payload);
   endfunction
 
   // Shared front half of send_*: validate, prune, allocate the id, and register
   // the slot before the frame goes out — a nonblocking responder replies inside
   // the publish call and that reply has to find its call.
-  local function shuttle_call #(TResp) begin_call(output int unsigned corr_id);
+  local function shuttle_call #(TResp) begin_call_(output int unsigned corr_id);
     shuttle_call #(TResp) call;
     corr_id = 0;
     if (!valid()) begin
       error_ = "shuttle: empty requester handle";
-      trace_requester().debug(error_);
+      trace_requester_().debug(error_);
       return null;
     end
-    prune();
-    corr_id         = int'(shuttle_c_take_corr_id());
+    prune_();
+    corr_id         = int'(shuttle_c_take_corr_id_());
     call            = new (corr_id);
     calls_[corr_id] = call;
-    trace_requester().trace($sformatf("request corr=%0d on '%s' -> '%s'", corr_id, req_topic_,
+    trace_requester_().trace($sformatf("request corr=%0d on '%s' -> '%s'", corr_id, req_topic_,
                                       resp_topic_));
     return call;
   endfunction
@@ -529,18 +529,18 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target;
   // Shared back half: attach the request frame, or fail the call (null return,
   // reason in last_error()). The request may well have reached its targets
   // already — the failure is about the completion handle, not the delivery.
-  local function shuttle_call #(TResp) finish(shuttle_call #(TResp) call, int pid);
+  local function shuttle_call #(TResp) finish_(shuttle_call #(TResp) call, int pid);
     shuttle_publication h;
     if (pid <= 0) begin
-      error_ = shuttle_c_last_error();
-      trace_requester().debug($sformatf("request corr=%0d was not published: %s", call.corr_id(),
+      error_ = shuttle_c_last_error_();
+      trace_requester_().debug($sformatf("request corr=%0d was not published: %s", call.corr_id(),
                                         error_));
       calls_.delete(call.corr_id());
       return null;
     end
     h = new (pid);
-    call.attach(h);
-    trace_requester().trace($sformatf("call corr=%0d accepted (pub %0d)", call.corr_id(), pid));
+    call.attach_(h);
+    trace_requester_().trace($sformatf("call corr=%0d accepted (pub %0d)", call.corr_id(), pid));
     return call;
   endfunction
 
@@ -550,10 +550,10 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target;
     int unsigned          corr_id;
     shuttle_call #(TResp) call;
     byte                  payload[];
-    call = begin_call(corr_id);
+    call = begin_call_(corr_id);
     if (call == null) return null;
-    pack_req(req, payload);
-    return finish(call, shuttle_c_publish_now(req_topic_, TReq::type_tag, payload, policy, corr_id));
+    pack_req_(req, payload);
+    return finish_(call, shuttle_c_publish_now_(req_topic_, TReq::type_tag, payload, policy, corr_id));
   endfunction
 
   // Send through publish_serial: background chain, replies arrive later (recv /
@@ -565,11 +565,11 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target;
     int                   kind;
     longint               arg;
     string                name;
-    call = begin_call(corr_id);
+    call = begin_call_(corr_id);
     if (call == null) return null;
-    shuttle_trig_scalars(trig, kind, arg, name);
-    pack_req(req, payload);
-    return finish(call, shuttle_c_publish_serial(req_topic_, TReq::type_tag, payload, kind, arg, name,
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    pack_req_(req, payload);
+    return finish_(call, shuttle_c_publish_serial_(req_topic_, TReq::type_tag, payload, kind, arg, name,
                                                 corr_id));
   endfunction
 
@@ -581,12 +581,12 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target;
     int                   kind;
     longint               arg;
     string                name;
-    call = begin_call(corr_id);
+    call = begin_call_(corr_id);
     if (call == null) return null;
-    shuttle_trig_scalars(trig, kind, arg, name);
-    pack_req(req, payload);
-    return finish(
-        call, shuttle_c_publish_concurrent(req_topic_, TReq::type_tag, payload, kind, arg, name,
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    pack_req_(req, payload);
+    return finish_(
+        call, shuttle_c_publish_concurrent_(req_topic_, TReq::type_tag, payload, kind, arg, name,
                                            corr_id));
   endfunction
 endclass

@@ -160,7 +160,7 @@ per-订阅者变体。
 在回调里对本 topic 发布，再 `wait()` 新帧，任何 FIFO 设计都会死锁：`serial` 里内层帧排在本
 帧后面；`concurrent` 下只要目标集里包含发布者自己的注册，结论一样。诊断靠
 `ChainLink::task`：`detail::check_self_blocked` 在挂起**之前**运行于
-`Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub`，`blocked_by` 里任何一条链
+`Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_`，`blocked_by` 里任何一条链
 链接属于调用中的任务，就经 `weave::fatal` 结束仿真。
 
 为什么放在等待处：对本 topic 只发布不等待（中继、转发）是合法用法，而那时链尾确实握在发起
@@ -176,8 +176,8 @@ per-订阅者变体。
 
 - C++ 侧：`Broker::remove_sub` 置 `Subscriber::removed`，`deliver` 在按 kind 分发**之前**查
   这个标志。这一查是必须的，因为快照握着 `shared_ptr`——漏掉它，已退订的回调真的会跑。
-- SV 侧：`shuttle_registry` 用 `retired_[id]` 静默丢弃（只有从未登记过的 id 才在
-  `shuttle.sub` 上写一行 `error`），丢弃时调 `shuttle_c_sub_retired`；`Broker::deliver` 在
+- SV 侧：`shuttle_registry_` 用 `retired_[id]` 静默丢弃（只有从未登记过的 id 才在
+  `shuttle.sub` 上写一行 `error`），丢弃时调 `shuttle_c_sub_retired_`；`Broker::deliver` 在
   export 返回后通过 `take_retired_delivery()` 把这次投递转成 retired。
 
 两个来源互不相交，谁也替代不了谁：C++ 的标志看不见 SV 侧
@@ -240,14 +240,14 @@ on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++
 adapter 能替它决定“什么时候算答完”。两条路都是正经支持，谁也不比谁更像变通。
 
 export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧栈，它不返回，C++ 就拿不回控制权。
-撤销还是进得去，因为 SV 代码真正睡下去的等待点是框架自己的：`shuttle_c_wait_pub` 挂在一个 weave
+撤销还是进得去，因为 SV 代码真正睡下去的等待点是框架自己的：`shuttle_c_wait_pub_` 挂在一个 weave
 `Event` 上，而调用进程是 weave 任务时这次等待带中止腿。取消投递单元就取消了那次等待，入口回答
 `SHUTTLE_WAIT_CANCELLED` 并把取消重挂到调用任务上，于是 SV 回调余下部分在它下一个 C++ 侧等待点
 被中断。卡在 weave 看不见的地方——普通 `#delay`、等一个 SV event——的回调中断不了，撤销只能等它
 返回。
 
 帧的撤销标志仍然在整次派发期间被*发布*（`backend::FrameScope`，读的就是帧自己的
-`revoke_requested`），responder adapter 在应答前问的是同一个事实（`shuttle_c_frame_revoked`），
+`revoke_requested`），responder adapter 在应答前问的是同一个事实（`shuttle_c_frame_revoked_`），
 所以被撤销的请求永远不会被回答：撤销之后才算出来的答案谁也收不到。这次发布的标志属于投递任务而非进程：阻塞入口在 export 里挂起，这样的投递可以同时挂起好几个，恢复顺序由调度器决定而不是后进先出，只留一个格子就会把一个帧的标志交给另一个帧的回调。这次发布不是终态通道，所以
 任何后端都不许自造终态；后端唯一上报的仍然是 retired 通道（在途退订只有 SV 注册表知道）。
 
@@ -386,8 +386,8 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 会一声不响地爆栈。`dispatch_now` 带一个文件作用域的深度计数（`kMaxNowDepth = 8`），把环变
 成 `PublishError`。这个上限是诊断的天花板，不是策略：合法嵌套（请求帧 → 响应者 handler →
 回执帧）到 2–3 层。同步段里单个回调失败不终止该帧——记入 `failures()` 与 `first_error`，循
-环继续，首个异常等所有目标处理完才抛回调用方。SV 侧 `shuttle_c_publish_now` 把异常转成返
-回码加 `shuttle_c_last_error()`。
+环继续，首个异常等所有目标处理完才抛回调用方。SV 侧 `shuttle_c_publish_now_` 把异常转成返
+回码加 `shuttle_c_last_error_()`。
 
 ### 回执走 `publish_now`；blocking 入口永远不是回执的目标
 
@@ -450,13 +450,13 @@ id，乱序回执就会错配（两个在途请求、FIFO 顺序、答案互换�
 `shuttle_requester #(TReq, TResp)` / `shuttle_call #(TResp)` 与 `Requester` / `Call` 逐项对
 应：调用槽先登记、再发帧（nonblocking 响应者在发布调用内就作答），`wait_for` 用一个截止时
 刻约束整段等待，`wait_all` 从请求帧的 `subscriber_count()` 取期望回执数。只有一样东西塞不
-进 SV，于是变成 DPI 入口：`shuttle_c_take_corr_id`（计数器是进程级 C++ 状态，另起一个计数器
+进 SV，于是变成 DPI 入口：`shuttle_c_take_corr_id_`（计数器是进程级 C++ 状态，另起一个计数器
 会让同一响应 topic 上的 SV 调用与 C++ 调用拿到同一个 id）。
 
 不同的地方是语言，不是设计：SV 没有异常，所以构造失败留在 `valid()` 为假加 `last_error()`，
 `send_*` 返回空调用而不抛，`recv` / `wait_*` 对超时与取消都用 `ok == 0` 作答（那边没有
 `TimeoutError` / `CancelledError`）。分发需要一个能持句柄的订阅回调，而队列属于参数化类，所
-以 `shuttle_reply_target` 是个非参数化的基类，请求者覆写它的 `accept_response`。请求直接走发
+以 `shuttle_reply_target_` 是个非参数化的基类，请求者覆写它的 `accept_response`。请求直接走发
 布的 DPI 入口，不经 `shuttle_publisher`——公开三件套故意没有 `corr_id` 参数，
 `shuttle_publisher::reply` 绕开它的原因也在这里。取消是显式的（`cancel()`，或把帧与调用一起收掉的 `revoke()`）：SV 没有
 `weak_ptr`，调用方丢掉的槽不可见，`prune()` 只能清掉已取消的调用，它们的回执计进
@@ -487,8 +487,8 @@ pulse（`weave_pulse`：`fire()` / `wait_pulse()` / `wait_pulse_for()`）——�
 ### 跨语言帧的载荷走反向拉取
 
 C++→SV 投递不把载荷当 DPI 实参传：C++ 侧把编码后的帧停在进程级 `FrameContext` 里（一个
-RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_c_frame_len()` 加
-`shuttle_c_frame_payload(b)` 反向拉取——数组归 SV 所有，所以每帧一次 DPI 调用、C++ 侧一次
+RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_c_frame_len_()` 加
+`shuttle_c_frame_payload_(b)` 反向拉取——数组归 SV 所有，所以每帧一次 DPI 调用、C++ 侧一次
 `memcpy`。起因是 VCS 2018.09 的 `svdpi.h` 没有 `svCreateArray`，C++ 构造不了 open array，
 再加上调用方栈上那些实参的生命期问题。安全前提是单活跃进程契约：export 执行期间没有别的进
 程能覆盖停放中的帧。完整协议——import/export 表、字节布局、作用域规则——是
@@ -537,7 +537,7 @@ SV task 里——正是内置种类刻意避开的形式——只有把“等待
 `after(n)` 返回的触发器里 `wait_edge()` 只写一条静态的 `vif.<signal>`，没有产生者。
 
 所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：
-`build_trigger` 生成调用 `shuttle_sv_trigger_wait(id)` 的 lambda，export 在那个进程里跑
+`build_trigger` 生成调用 `shuttle_sv_trigger_wait_(id)` 的 lambda，export 在那个进程里跑
 `shuttle_trigger::wait_release()`。这么做成立，是因为 weave 本来就给每个 weave task 一个自己的
 SV 进程（`weave_sv_spawn_` fork 进 `weave_task_main_`；每次挂起都走 `weave_sv_wait_`），所以一次
 C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代价是每个在等的帧一次过界，没人在等时
@@ -595,7 +595,7 @@ C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代�
 经 `static_cast<Base&>` 赋值）；派生注册出现时 `Codec<Base>` 必须已经注册；只做透传、不带自
 有字段的中间层要手写 `Codec` 特化，因为字段宏展开不成空。SV 侧 `` `shuttle_base `` 的解包腿
 先把派生句柄拷进基类型的局部变量：VCS 2018.09 拒绝把派生句柄接到 `ref` 形参
-（`Error-[IRPC]`），而这个拷贝是安全的——生成的入口在进 `__codec` 之前已经把句柄所指的对象
+（`Error-[IRPC]`），而这个拷贝是安全的——生成的入口在进 `__codec_` 之前已经把句柄所指的对象
 构造好了。
 
 ### 对象引用以内部 id 过界
@@ -720,8 +720,8 @@ DPI 库自己的 `printf` 根本到不了 `simv -l`——那是宿主进程的�
 处于 `shuttle.` 前缀下，于是 `SIMLOG_LEVEL` 既可整体点名整棵树，也可收窄到单个模块。八个访问器只在
 `include/shuttle/detail/trace.hpp` 里声明——它随包安装，因为 `Mailbox` / `Requester` 整个住在已安装
 的头文件里，而核心不该另存一份名字树；`detail/` 不算 API。SV 包的访问器在 `sv/shuttle_trace.svh`，
-覆盖 SV 里存在的模块——`trace_pub()`、`trace_sub()`、`trace_trigger()`、`trace_mailbox()`、
-`trace_requester()`；`shuttle.broker`、`shuttle.dispatch`、`shuttle.svdpi` 只在 C++ 侧，没有任何
+覆盖 SV 里存在的模块——`trace_pub_()`、`trace_sub_()`、`trace_trigger_()`、`trace_mailbox_()`、
+`trace_requester_()`；`shuttle.broker`、`shuttle.dispatch`、`shuttle.svdpi` 只在 C++ 侧，没有任何
 名字定义两遍。
 
 | logger | 覆盖范围 |
@@ -751,7 +751,7 @@ SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 一个事件只报一次：失败由拥有那条路径的模块报，级别 `error`——失败的 `wait_done`、遭拒的
 `publish_serial`、非法的 `subscribe`、投到了帧用不了的入口的订阅。它之上不再叠一行 `$error`；本来就
 安静的路径才写 `debug`——reject 策略下的 `publish_now`、请求主题与回复主题同名的响应方。同一条规则
-也约束两侧的分工：SV 的订阅由 `shuttle_register` 报（`shuttle.sub`，`error`），所以
+也约束两侧的分工：SV 的订阅由 `shuttle_register_` 报（`shuttle.sub`，`error`），所以
 `src/backend/svdpi/facade.cpp` 里 `ext_sub` 的 catch 只把原因交给 last-error 通道，不再多写一行；
 注册成功由 broker 的 `register_sub` 报（它已经把句柄写成 `sv sid N`），`unsubscribe()` 同样安静，
 交给 `Broker::remove_sub`。测试通过标记不是诊断，仍用 `$display`。
@@ -763,6 +763,16 @@ SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 错误计数一样显眼。`$fatal` 只留在运行无法继续的地方：编解码帧里的字符串长度超出缓冲区时中止解码，
 而不是读越界。spdlog 先查级别再格式化，级别关掉的 C++ 行只花一次级别检查，不分配内存。simlog 不是
 后端 API，后端唯一的门仍是 `src/backend/backend.hpp`。
+
+## SV 包用尾下划线标出非公开的那一半
+
+SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见，包内引用更是一路通行，DPI 边界则连这层
+遮拦都没有——C++ 侧只按名字对符号。所以 SV 这一半照 weave 已经定下的规矩来（`weave_pkg.sv`）：凡是
+不属于公开面的标识符都以一个下划线收尾——类数据成员、包级函数、任务、类、变量、typedef，以及两侧
+同名的 DPI 符号。好处是机械的：读用户代码的人一眼能看出某个名字该不该碰；import/export 不需要
+`c_name` 映射，因为两边的声明本来就写成同一个符号；改名时漏掉一侧会直接链接失败，而不是悄悄绑到
+错的入口。不收下划线的是用户指南里出现的东西：`shuttle_meta` 的字段、`SHUTTLE_*` localparam、
+接口方法名（`invoke`、`invoke_nb`、`cleanup`）、公开类的方法——包括 `shuttle_ref_msg::unpack()`。
 
 ## 公开面的分层
 

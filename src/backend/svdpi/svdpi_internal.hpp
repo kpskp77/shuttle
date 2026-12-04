@@ -52,7 +52,7 @@ inline svScope scope_for(const char* pkg) {
 
 // ── Scope fixing for package-level exports ────────────────────────────────
 // Measured on VCS 2018.09 (minimal repro in ../dpi_probe): after an import
-// returning a string (shuttle_c_last_error) has been called within the same SV
+// returning a string (shuttle_c_last_error_) has been called within the same SV
 // process, subsequent calls to package-level exports fail with
 //   Error-[DPI-DXFNF] DPI export function not found
 // The import call changes the current svScope, making the export invisible in
@@ -76,14 +76,14 @@ private:
 
 // Byte stream of the frame currently being pulled: set before C++ calls the
 // export; SV copies it in one go inside the export body via
-// `shuttle_c_frame_len` (how much to allocate) + `shuttle_c_frame_payload` (an
+// `shuttle_c_frame_len_` (how much to allocate) + `shuttle_c_frame_payload_` (an
 // SV-owned open array the C++ side writes with one memcpy). The array lives on
 // the SV side because VCS 2018.09's svdpi.h has no svCreateArray.
 //
 // One slot is enough for a reason narrower than "the simulation is not
-// multithreaded": the only readers are `shuttle_c_frame_len` /
-// `shuttle_c_frame_payload`, called by `shuttle_frame_bytes` at the top of the
-// `shuttle_sv_dispatch[_nb]` / `shuttle_sv_revoke` body, and this save/restore
+// multithreaded": the only readers are `shuttle_c_frame_len_` /
+// `shuttle_c_frame_payload_`, called by `shuttle_frame_bytes_` at the top of the
+// `shuttle_sv_dispatch_[_nb]` / `shuttle_sv_revoke_` body, and this save/restore
 // is LIFO-correct across it because nothing blocks between the FrameContext
 // construction and that pull. Two delivery tasks may still interleave their
 // frames: task A pulls, suspends inside its sink, task B installs and pulls,
@@ -111,7 +111,7 @@ int frame_len();
 const std::byte* frame_data();
 
 // Wait for an SV-side trigger condition (SHUTTLE_TRIG_SV) to hold: enters the package export
-// `shuttle_sv_trigger_wait`, which runs the trigger object's wait_ready() in this delivery process
+// `shuttle_sv_trigger_wait_`, which runs the trigger object's wait_ready() in this delivery process
 // and returns when the condition holds or the trigger is fired. Called from the trigger lambda in
 // the frame's delivery task, so the suspension is this task's own (every other task keeps running).
 // A released id is an error on the frame (`<trigger>`), not a silent pass.
@@ -129,14 +129,14 @@ void wait_sv_trigger(int trig_id);
 
 // Trigger kinds (SHUTTLE_TRIG_*): how a background frame waits for its release.
 // `sv` is the one kind whose condition lives in SV: the wait is entered in the frame's own delivery
-// process through the exported `shuttle_sv_trigger_wait`, and `trig_arg` carries the SV-side
+// process through the exported `shuttle_sv_trigger_wait_`, and `trig_arg` carries the SV-side
 // registry id instead of a delay/count/name.
 enum class TrigKind : int { none = 0, delay = 1, completion = 2, edge = 3, sv = 4 };
 
 // State of a publication (pub_state); "no such id" is kUnknownPub, not a state.
 enum class PubLifecycle : int { running = 0, done = 1, done_with_failures = 2 };
 
-// Outcome of one blocking wait (shuttle_c_wait_pub; SHUTTLE_WAIT_*):
+// Outcome of one blocking wait (shuttle_c_wait_pub_; SHUTTLE_WAIT_*):
 // done -> ok, deadline won -> timeout, failure present or internal error -> failed.
 enum class WaitStatus : int { ok = 0, timeout = 1, failed = 2, cancelled = 3 };
 
@@ -159,7 +159,7 @@ inline constexpr int kFacadeError = 1;
 // ── External facade (implemented in facade.cpp; namespace stays
 //    shuttle::detail so dpi.cpp can call it as detail::* directly) ────────
 
-// Per-process most-recent error message (data source for shuttle_c_last_error).
+// Per-process most-recent error message (data source for shuttle_c_last_error_).
 // Every internal entry point that reports an error code records its detailed
 // reason here.
 void set_last_error(std::string msg);

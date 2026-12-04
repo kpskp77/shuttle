@@ -187,7 +187,7 @@ Publishing to the same topic inside a callback and then `wait()`ing on the new f
 under any FIFO design — in `serial` the inner frame queues behind the current one, and in
 `concurrent` the same is true whenever the target set includes the publisher's own registration.
 The diagnosis relies on `ChainLink::task`: `detail::check_self_blocked` runs *before* the
-suspension in `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub`, and ends the run
+suspension in `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_`, and ends the run
 through `weave::fatal` when any link in `blocked_by` belongs to the calling task.
 
 Why the wait site: publishing to one's own topic *without* waiting (relay/forward) is legal, and in
@@ -207,8 +207,8 @@ are recorded as the `retired` terminal state (part of `dropped`, never `delivere
 - C++ side: `Broker::remove_sub` sets `Subscriber::removed`; `deliver` checks the flag before the
   kind dispatch. The flag is necessary because the snapshot holds a `shared_ptr` — without the
   check the removed callback would really run.
-- SV side: `shuttle_registry` drops silently via `retired_[id]` (only never-registered ids
-  log an `error` line on `shuttle.sub`) and calls `shuttle_c_sub_retired`; `Broker::deliver` converts the attempt via
+- SV side: `shuttle_registry_` drops silently via `retired_[id]` (only never-registered ids
+  log an `error` line on `shuttle.sub`) and calls `shuttle_c_sub_retired_`; `Broker::deliver` converts the attempt via
   `take_retired_delivery()`.
 
 The two sources are disjoint and neither replaces the other: the C++ flag cannot see SV-side
@@ -287,7 +287,7 @@ is done. Both forms are supported and neither is a workaround.
 
 An export task cannot be unwound from C++ either: it is the C++ caller's frame, and C++ does not
 regain control until it returns. The revocation still reaches SV, because the waits SV code actually
-sleeps in are the framework's: `shuttle_c_wait_pub` suspends on a weave `Event`, whose wait registers
+sleeps in are the framework's: `shuttle_c_wait_pub_` suspends on a weave `Event`, whose wait registers
 an abort leg when the calling process is a weave task. Cancelling the delivery unit cancels that wait;
 the entry answers `SHUTTLE_WAIT_CANCELLED` and re-raises the cancellation on the calling task, so the
 rest of the SV callback is interrupted at its next C++-side wait. A callback parked in something weave
@@ -296,7 +296,7 @@ for its return.
 
 The frame's revocation flag is still *published* for the duration of the dispatch
 (`backend::FrameScope`, reading the frame's own `revoke_requested`), and the responder adapters ask it
-(`shuttle_c_frame_revoked`) before publishing an answer, which is why a revoked request is never
+(`shuttle_c_frame_revoked_`) before publishing an answer, which is why a revoked request is never
 answered: an answer computed after the revocation reaches nobody. The publication is per delivery
 task, not per process: a blocking entry suspends inside the export, several such deliveries can be
 suspended at once, and their resume order is the scheduler's rather than LIFO — a single slot would
@@ -464,8 +464,8 @@ a `PublishError`. The bound is a diagnostic ceiling, not a policy: legitimate ne
 (request frame → responder handler → reply frame) reaches depth 2–3. Within the synchronous
 segment a single callback failure does not abort the frame — it is recorded in `failures()` and
 `first_error`, the loop continues, and the first exception is rethrown to the caller only after
-all targets finished. On the SV side `shuttle_c_publish_now` converts the exception into a return
-code plus `shuttle_c_last_error()`.
+all targets finished. On the SV side `shuttle_c_publish_now_` converts the exception into a return
+code plus `shuttle_c_last_error_()`.
 
 ### Responses travel on `publish_now`; blocking entries are never reply targets
 
@@ -544,7 +544,7 @@ would queue the reply behind the callback that published it; the constructors th
 shape: the call slot is registered before the frame goes out (an nb responder answers inside the
 publish call), `wait_for` bounds the whole wait with one deadline, and `wait_all` reads its
 expected count from the request frame's `subscriber_count()`. One piece cannot live in SV and
-becomes a DPI entry instead — `shuttle_c_take_corr_id` (the [`detail::take_corr_id`] counter is
+becomes a DPI entry instead — `shuttle_c_take_corr_id_` (the [`detail::take_corr_id`] counter is
 process-level C++ state; a second counter would let an SV call and a C++ call on one response
 topic mint the same id).
 
@@ -552,7 +552,7 @@ The differences are the language, not the design: SV has no exceptions, so a fai
 leaves `valid()` false with `last_error()` set, `send_*` returns a null call instead of throwing,
 and `recv`/`wait_*` report `ok == 0` for both timeout and cancellation (`TimeoutError` /
 `CancelledError` do not exist there). The demux needs a handlable subscription callback but the
-queue belongs to a parameterized class, so `shuttle_reply_target` is a non-parameterized base
+queue belongs to a parameterized class, so `shuttle_reply_target_` is a non-parameterized base
 whose `accept_response` the requester overrides. Requests go out through the publish DPI entries
 directly, not through `shuttle_publisher` — the public trio has no `corr_id` parameter, on purpose, and
 that is exactly why `shuttle_publisher::reply` bypasses it too. Cancellation is explicit
@@ -589,7 +589,7 @@ not include `mailbox.hpp`.
 
 C++→SV delivery does not pass the payload as a DPI argument: the C++ side parks the encoded frame
 in a process-level `FrameContext` (an RAII save/restore stack, nesting-safe), and the SV export
-body pulls it with `shuttle_c_frame_len()` + `shuttle_c_frame_payload(b)` — the array is SV-owned, so one DPI call per frame and one `memcpy` on the C++ side. The trigger was VCS
+body pulls it with `shuttle_c_frame_len_()` + `shuttle_c_frame_payload_(b)` — the array is SV-owned, so one DPI call per frame and one `memcpy` on the C++ side. The trigger was VCS
 2018.09's `svdpi.h` lacking `svCreateArray` — C++ cannot construct an open array — plus the
 lifetime problem of caller-stack arguments. The safety premise is the single-active-process
 contract: while the export executes, no other process can overwrite the parked frame. The full
@@ -651,7 +651,7 @@ is no producer.
 
 So the condition is an object in SV (`SHUTTLE_TRIG_SV`), and its wait is entered **on demand, in
 the frame's own delivery process**: `build_trigger` builds a lambda that calls
-`shuttle_sv_trigger_wait(id)`, and the export runs `shuttle_trigger::wait_release()` there. That is
+`shuttle_sv_trigger_wait_(id)`, and the export runs `shuttle_trigger::wait_release()` there. That is
 sound because weave already gives every weave task its own SV process (`weave_sv_spawn_` forks into
 `weave_task_main_`; every suspension goes through `weave_sv_wait_`), so a C++→SV export task parks
 exactly this delivery unit while siblings keep running. The cost is one crossing per waiting frame
@@ -869,7 +869,7 @@ narrows to one module. All eight accessors are declared in one place,
 `include/shuttle/detail/trace.hpp` — installed, because `Mailbox` and `Requester` live entirely in
 installed headers and the core must not keep a second copy of the name tree; `detail/` is not API.
 The SV package's accessors are in `sv/shuttle_trace.svh` and cover the modules that exist in SV —
-`trace_pub()`, `trace_sub()`, `trace_trigger()`, `trace_mailbox()`, `trace_requester()`;
+`trace_pub_()`, `trace_sub_()`, `trace_trigger_()`, `trace_mailbox_()`, `trace_requester_()`;
 `shuttle.broker`, `shuttle.dispatch` and `shuttle.svdpi` are C++-only, and no name is defined
 twice.
 
@@ -904,7 +904,7 @@ One voice per event: a failure is reported once, by the module that owns the fai
 subscription that reached an entry the frame cannot use. Nothing prints `$error` on top of it,
 and the silent paths log at `debug`: `publish_now` under the reject policy, a responder whose
 request topic already equals its response topic. The same rule binds the two halves together: an
-SV subscribe is reported by `shuttle_register` (`shuttle.sub`, `error`), so `ext_sub`'s catch
+SV subscribe is reported by `shuttle_register_` (`shuttle.sub`, `error`), so `ext_sub`'s catch
 block in `src/backend/svdpi/facade.cpp` only hands the reason to the last-error channel and adds
 no line; the successful registration is reported by the broker's `register_sub` (which spells it
 `sv sid N`) and `unsubscribe()` stays quiet in favour of `Broker::remove_sub`. Test pass markers
@@ -920,6 +920,20 @@ where the run cannot continue at all: a codec frame whose string length exceeds 
 corrupt payload aborts the decode instead of reading past it). spdlog checks the level before
 formatting, so a disabled C++ line costs one level check and no allocation. simlog is not a
 backend API, so `src/backend/backend.hpp` stays the only backend door.
+
+## The SV package spells its private half with a trailing underscore
+
+SV has no visibility modifiers worth the name: a `local` member still shows up in a derived class and
+in a package-wide reference, and the DPI boundary erases even that — the C++ side matches symbols
+by name alone. So the SV half follows the convention weave already settled (`weave_pkg.sv`):
+anything that is not part of the public surface ends in one underscore — class data members,
+package-level functions, tasks, classes, variables, typedefs, and the DPI symbols on both sides.
+The payoff is mechanical: a reader of user code can tell at a glance whether a name is theirs to
+touch, an import/export needs no `c_name` mapping because the two declarations spell the same
+symbol, and a rename that forgets one half fails to link instead of silently binding to the wrong
+entry. What stays unsuffixed is what the user guide shows: `shuttle_meta`'s fields, the `SHUTTLE_*`
+localparams, the interface method names (`invoke`, `invoke_nb`, `cleanup`), and the public class
+methods — including `shuttle_ref_msg::unpack()`.
 
 ## Layering of the public surface
 
