@@ -65,10 +65,10 @@ class shuttle_trigger;
   // trigger object instead of the frame, and two counts are two objects.
   static function shuttle_trigger after_edge(weave_edge e);
     shuttle_trigger t = new();
-    if (e == null || e.id < 0)
+    if (e == null || !e.valid())
       trace_trigger().error("after_edge needs a weave_edge (declare one with new(\"name\") first)");
     t.kind = SHUTTLE_TRIG_EDGE;
-    t.edge_name = (e == null) ? "" : e.name;
+    t.edge_name = (e == null) ? "" : e.name();
     return t;
   endfunction
   // The class form (sv/shuttle_edge.svh): a `*_watch_class` wrapper holds the interface handle and

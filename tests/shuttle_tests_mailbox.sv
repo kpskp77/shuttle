@@ -15,7 +15,7 @@ module shuttle_tests_mailbox;
   import shuttle_tests_fixtures::*;
   import shuttle_tests_runner::*;
 
-  // ── Mailbox: subscription + queue, pure SV (weave_pkg's event primitives only) ──────────────────
+  // ── Mailbox: subscription + queue, pure SV (weave's weave_pulse only) ──────────────────
   task automatic case_mailbox();
     automatic shuttle_mailbox     box    = new("sv.t.mbox", XMsg::type_tag);
     automatic shuttle_publisher #(XMsg) pub    = new("sv.t.mbox");
@@ -47,7 +47,7 @@ module shuttle_tests_mailbox;
     check(ok == 0, "mbox.timeout");
     h = pub.publish_serial(m);
     h.wait_done();
-    box.recv(ok, payload, meta, 1_000_000);  // 1us
+    box.recv(ok, payload, meta, weave_us(1));
     check(ok == 1, "mbox.serial_fills");
 
     // bounded mailbox: drop_newest keeps the queue at capacity and counts the losses

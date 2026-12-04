@@ -2,7 +2,7 @@
 // shuttle_demo_mailbox.sv — a subscription with a queue attached ("wait for the next frame")
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
-// Pure SV (no DPI entry): shuttle_subscribe_nb + weave_pkg's event primitives. The callback only
+// Pure SV (no DPI entry): shuttle_subscribe_nb + weave's weave_pulse. The callback only
 // copies the frame into the queue, so publish_now fills it synchronously — the same contract as
 // the C++ shuttle::mailbox<UartTx> in shuttle_demo_mailbox.cpp.
 // ============================================================================
@@ -10,6 +10,7 @@
 module shuttle_demo_mailbox;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
+  import weave_pkg::*;  // weave_us / weave_sv_now_fs: durations and stamps in femtoseconds
   import shuttle_demo_msgs::*;
 
   task automatic run();
@@ -37,7 +38,7 @@ module shuttle_demo_mailbox;
              mbox.received());
 
     // Nothing is pending: recv with a deadline reports ok == 0 instead of hanging, and no frame is lost.
-    mbox.recv(got_ok, payload, meta, 1_000_000);  // 1us
+    mbox.recv(got_ok, payload, meta, weave_us(1));
     if (got_ok != 0) $error("mailbox: recv on an empty mailbox must time out");
 
     // Bounded mailbox: drop_newest keeps the queue at capacity and counts the refusals,

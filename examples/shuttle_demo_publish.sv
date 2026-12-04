@@ -8,6 +8,7 @@
 module shuttle_demo_publish;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
+  import weave_pkg::*;  // weave_us / weave_sv_now_fs: durations and stamps in femtoseconds
   import shuttle_demo_msgs::*;
 
   // ── Subscriber: multiple interface-class implementations, no single-inheritance slot spent ────────────────────
@@ -62,14 +63,14 @@ module shuttle_demo_publish;
     end
     if (mon.last.addr !== 32'h10)
       $error("publish_now did not deliver synchronously");
-    // publish_now never suspends, so stamp equals the publish instant (1ns = 1_000_000 fs)
-    if (mon.last_stamp != longint'($time) * 1_000_000)
+    // publish_now never suspends, so stamp equals the publish instant
+    if (mon.last_stamp != weave_sv_now_fs())
       $error("stamp must equal the publish instant (got %0d)", mon.last_stamp);
 
     // ── `publish_serial`: background single-process, in-order callbacks; returns the handle immediately ─────────────────────────
     tx.addr = 32'h11; tx.data = 32'h5A;
     h = pub.publish_serial(tx);
-    // Wait when you need completion semantics: suspends this process via weave_sv_wait; callable directly from a native process
+    // Wait when you need completion semantics: suspends this process on the frame's own weave pulse; callable directly from a native process
     h.wait_done();
 
     // ── `publish_concurrent`: background, one process per subscriber, concurrent callbacks + deferred trigger ────────────────────

@@ -105,8 +105,14 @@ no locks, no atomics, no threads anywhere in the broker.
   never reply targets (counted in `skipped()`/`dropped()`); reply watchers use `nb()` and tell
   replies apart by `Meta::corr_id`. `dispatch_now` keeps the `kMaxNowDepth` reentrancy bound.
 - `SHUTTLE_TRIG_EDGE` passes an edge name, never an event id; waits go through `Edge::wait()` /
-  `Pulse::wait()`, never raw `weave_sv_wait`. No `shuttle_event` / `shuttle_c_event_*` /
+  `Pulse::wait()` in C++ and `weave_edge` / `weave_pulse` in SV, never a weave identifier
+  carrying weave's trailing-underscore convention. No `shuttle_event` / `shuttle_c_event_*` /
   `SHUTTLE_TRIG_EVENT` resurrection.
+- SV code reads time only through `weave_sv_now_fs()` and builds durations only with
+  `weave_ns` / `weave_us` / `weave_ms` / `weave_s` (plus `weave_ps` / `weave_fs`): no `time`,
+  `realtime`, `$time` or `$realtime` in `sv/`, and every shifted/blocking bound is a
+  `longint ..._fs` argument (`0` = wait forever). A `#delay` in SV code keeps its own unit
+  suffix (`#(10ns)`), because a bare number is read in the module's timeunit.
 - An SV-side trigger (`SHUTTLE_TRIG_SV`: a constructed `shuttle_trigger`, a subclass overriding
   `wait_ready()`, a generated edge trigger) keeps its condition in SV: only
   the registry id crosses in `trig_arg`, the wait is entered on demand through the export

@@ -414,7 +414,7 @@ endclass
 // The landing implementation is the nonblocking entry (pushing never blocks); retained
 // frames are replayed into the queue at construction, resolved at that moment.
 class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
-  local int                  ev_;
+  local weave_pulse          wake_;  // wakeup carrier; a fire is not latched, the queue is the state
   local T                    q[$];
   local shuttle_meta         qm[$];
   local int                  capacity_;
@@ -428,7 +428,7 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
     capacity_ = capacity;
     overflow_ = overflow;
     closed_   = 0;
-    ev_       = weave_sv_create_event();
+    wake_     = new ();
   endfunction
 
   virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
@@ -456,7 +456,7 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
     q.push_back(shuttle_ref_table #(T)::of_id(id));
     qm.push_back(meta);
     received_++;
-    weave_sv_trigger(ev_);
+    wake_.fire();
   endfunction
 
   function bit try_recv(output T value, output shuttle_meta meta);
@@ -469,15 +469,15 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
     return 1;
   endfunction
 
-  task automatic recv(output bit ok, output T value, output shuttle_meta meta, input time timeout = 0);
-    int     status;
+  task automatic recv(output bit ok, output T value, output shuttle_meta meta,
+                      input longint timeout_fs = 0);
+    bit     hit;
     bit     has_deadline;
-    time    deadline;
-    longint ticks;
+    longint deadline;
     ok           = 0;
     value        = null;
-    has_deadline = (timeout > 0);
-    if (has_deadline) deadline = $time + timeout;
+    has_deadline = (timeout_fs > 0);
+    if (has_deadline) deadline = weave_sv_now_fs() + timeout_fs;
     forever begin
       if (q.size() > 0) begin
         value = q.pop_front();
@@ -486,13 +486,13 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
         return;
       end
       if (closed_) return;
+      // The deadline is checked here, not from the wait's `hit`: a pulse latches nothing.
       if (has_deadline) begin
-        if ($time >= deadline) return;
-        ticks = longint'(deadline - $time);
+        if (weave_sv_now_fs() >= deadline) return;
+        wake_.wait_pulse_for(deadline - weave_sv_now_fs(), hit);
       end else begin
-        ticks = -1;
+        wake_.wait_pulse();
       end
-      weave_sv_wait(ev_, ticks, -1, status);
     end
   endtask
 
@@ -519,7 +519,9 @@ class shuttle_ref_mailbox_sink #(type T) implements shuttle_sink_nb;
   function void close();
     if (closed_) return;
     closed_ = 1;
-    weave_sv_trigger(ev_);
+    // Closed, not fired: weave_pulse::close() never suspends, so this verb stays a
+    // nonblocking function and the event goes away with the queue it woke.
+    wake_.close();
   endfunction
 endclass
 
@@ -542,8 +544,8 @@ class shuttle_ref_mailbox #(type T);
   endfunction
 
   task automatic recv(output bit ok, output T value, output shuttle_meta meta,
-                      input time timeout = 0);
-    sink_.recv(ok, value, meta, timeout);
+                      input longint timeout_fs = 0);
+    sink_.recv(ok, value, meta, timeout_fs);
   endtask
 
   function int size();

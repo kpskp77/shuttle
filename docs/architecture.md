@@ -575,8 +575,10 @@ Bounded mailboxes must pick `drop_oldest` / `drop_newest` / `reject` at construc
 delivered to this subscriber") are two different ledgers; `reject` reuses the normal `Failure`
 channel rather than inventing a new one. Closing is idempotent (unsubscribe + wake waiters), and
 the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_mailbox`) is pure
-SV over `shuttle_subscribe_nb` and weave's `weave_sv_wait` / `weave_sv_trigger` — no new DPI
-entries; SV has no exceptions, so only `drop_oldest` / `drop_newest` exist there.
+SV over `shuttle_subscribe_nb` and weave's public SV pulse (`weave_pulse`: `fire()` /
+`wait_pulse()` / `wait_pulse_for()`) — no new DPI entries; SV has no exceptions, so only
+`drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
+SV time* section of [backends.md](backends.md)).
 
 The mailbox is a timing primitive, not an RPC primitive: a single-responder exchange without a
 correlation id can be built on it (and the demo shows exactly that), but `Requester` is its
@@ -602,8 +604,9 @@ the other way round.
 Shuttle holds no event objects and offers no by-id restoration — the earlier
 `shuttle_event` + `shuttle_c_event_*` + `SHUTTLE_TRIG_EVENT` shadow event system was deleted and
 must not return: an id crossing DPI forces someone to own an "id → event" table, losing early
-failure and single ownership. Waits go through `Edge::wait()` / `Pulse::wait()` rather than raw
-`weave_sv_wait`, inheriting weave's suspension bookkeeping (cancellation injection, the wait
+failure and single ownership. Waits go through `Edge::wait()` / `Pulse::wait()` rather than weave's private exports
+(`weave_sv_wait_` and its siblings), and SV mirrors that with `weave_edge` / `weave_pulse`,
+inheriting weave's suspension bookkeeping (cancellation injection, the wait
 graph, and "no current task while suspended" — the last one is what makes the self-wait diagnosis
 above sound). Edge semantics are edge, not latch: a `fire()` before the wait registers is lost (use
 `after(weave::Event&)` for latching). VCS 2018.09 reserves `edge`, so the SV field is `edge_name`.
@@ -649,8 +652,8 @@ is no producer.
 So the condition is an object in SV (`SHUTTLE_TRIG_SV`), and its wait is entered **on demand, in
 the frame's own delivery process**: `build_trigger` builds a lambda that calls
 `shuttle_sv_trigger_wait(id)`, and the export runs `shuttle_trigger::wait_release()` there. That is
-sound because weave already gives every weave task its own SV process (`weave_sv_spawn` forks into
-`weave_task_main`; every suspension goes through `weave_sv_wait`), so a C++→SV export task parks
+sound because weave already gives every weave task its own SV process (`weave_sv_spawn_` forks into
+`weave_task_main_`; every suspension goes through `weave_sv_wait_`), so a C++→SV export task parks
 exactly this delivery unit while siblings keep running. The cost is one crossing per waiting frame
 and nothing at all when nobody waits.
 

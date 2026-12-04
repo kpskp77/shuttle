@@ -474,7 +474,7 @@ module shuttle_tests_publish;
     m.addr = 1;
     h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
     check(rec.count == 1, "stamp.delivered");
-    check(rec.last_stamp == longint'($time) * 1_000_000, "stamp.matches_sim_time");
+    check(rec.last_stamp == weave_sv_now_fs(), "stamp.matches_sim_time");
   endtask
 
 endmodule

@@ -23,6 +23,7 @@
 module shuttle_demo_ref;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
+  import weave_pkg::*;  // weave_us / weave_sv_now_fs: durations and stamps in femtoseconds
 
   // The object: a plain class, no reflection, free to hold anything the encoding cannot.
   class Sample;
@@ -138,7 +139,7 @@ module shuttle_demo_ref;
       ask.mode = 32'd9;
       call     = rq.send_now(ask);
       if (call == null) $error("reference demo: the reference request was not published");
-      call.recv(ok, answer, 1_000_000);  // 1us
+      call.recv(ok, answer, weave_us(1));
       if (ok != 1 || answer == null || answer.mode != 32'd9)
         $error("reference demo: the reference request got no answer");
       if (answer.seq != int'(obj.seq + obj.hist.size()))

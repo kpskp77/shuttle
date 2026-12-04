@@ -286,6 +286,30 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
 `pub_wait`（内部供 `SHUTTLE_TRIG_PUB` 触发器使用，不作为 DPI import 暴露）改为在
 weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
 
+### SV 侧的等待与时间都走 weave，单位是飞秒
+
+`shuttle_pkg` 不读仿真时钟。绝对时间是 `weave_sv_now_fs()`，时长用 `weave_ns` / `weave_us` /
+`weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都数飞秒——正是
+`Meta::stamp` 一直在用的单位，也是 `shuttle_c_wait_pub` 的 `timeout_fs` 一直在收的单位。
+`time` 实参做不到这件事：它跨作用域时只是一个裸的 tick 数，按**调用方**的 timeunit 解释，
+所以 `timeunit 1ns` 的 testbench 传 `1_000_000` 给这个 `timeunit 1ps` 的包，要的是一毫秒，
+截止时间那一刻起两个单位就混在一起算了。因此所有会被移来的界——`shuttle_mailbox::recv`、
+`shuttle_ref_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all`——都是
+`longint timeout_fs`，0 表示一直等；SV 代码里的 `#delay` 仍然带自己的单位后缀。
+
+三个唤醒载体（邮箱队列、引用邮箱队列、一次 call 的回复槽）都是 `weave_pulse`，即
+`weave::Pulse` 在 SV 侧公开的那一半：投递侧 `fire()`，等待侧 `wait_pulse()` 或
+`wait_pulse_for(fs, hit)`。它不闩锁——没有等待者的 fire 直接消失——而这正是这三种设计要的：
+状态是队列本身，或 call 的 `cancelled` 标志，等待循环每次被唤醒后重查一次，截止时间拿
+`weave_sv_now_fs()` 比。所以 `hit` 回答的是"等待提前结束"，不是"来了一帧"：一次 push 和截止
+可能落在同一个时间槽，旧的 status 标志分不出这两者。
+
+`close()` 与 `cancel()` 直接 close 掉 pulse。`weave_pulse::close()` 从不挂起——它释放此刻挂着的
+等待者，当场销毁 id，或者把 id 交给最后离开的那个等待者——所以这两个动词仍然是不阻塞的函数
+（`cancel()` 还会从 `revoke()` 里被调用），event 随它唤醒的那份状态一起归还，不必拖到运行结束。
+投递侧保留自己的动词：close 之后到的 push 或回复照样进队列，因为已经 close 的 pulse 上 `fire()`
+是空操作，状态在队列里而不是在 event 上。
+
 ### SV 侧触发条件
 
 `SHUTTLE_TRIG_SV` 是唯一一种“条件由用户在 SV 里写”的种类：发布路径

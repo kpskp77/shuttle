@@ -62,11 +62,11 @@ module shuttle_tests_requester;
   class SvRqGate implements shuttle_responder #(XRqReq, XRqResp);
     shuttle_publication gate;     // a frame that is still in flight when the request is revoked
     int                 entered = 0;
-    time                left_at = 0;
+    longint             left_at = 0;
     virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
       entered++;
       gate.wait_done();           // a real weave wait: cancellable, unlike #(N)
-      left_at   = $time;
+      left_at   = weave_sv_now_fs();
       resp      = new();
       resp.data = req.op;
     endtask
@@ -101,7 +101,7 @@ module shuttle_tests_requester;
     automatic XRqReq                               req  = new ();
     automatic shuttle_call #(XRqResp)              call;
     automatic XRqResp                              all[$];
-    automatic time                                 t0;
+    automatic longint                              t0;
 
     check(slow_svc.valid() && slow_rq.valid(), "svrq.rev_slow_valid");
     check(gt_svc.valid() && gt_rq.valid() && hsub != null, "svrq.rev_gate_valid");
@@ -119,7 +119,7 @@ module shuttle_tests_requester;
     check(call.publication().finished() == 1 && call.publication().subscriber_count() == 1,
           "svrq.rev_slow_finished");
     check(call.publication().first_error() == "", "svrq.rev_slow_no_failure");
-    call.wait_all(all, 1_000_000);
+    call.wait_all(all, weave_us(1));
     check(all.size() == 0, "svrq.rev_slow_no_reply");
 
     // (2) suspended in a C++ wait: that wait is cancelled, so the responder returns long before the
@@ -131,14 +131,14 @@ module shuttle_tests_requester;
     check(call != null, "svrq.rev_gate_call");
     for (int i = 0; i < 1_000 && gt.entered == 0; i++) #(1ns);
     check(gt.entered == 1, "svrq.rev_gate_entered");
-    t0 = $time;
+    t0 = weave_sv_now_fs();
     check(call.publication().revoke() != 0, "svrq.rev_gate_accepted");
     call.publication().wait_done();
-    check(gt.left_at < t0 + 1_000, "svrq.rev_gate_wait_cancelled");  // 1us == 1000 ticks
+    check(gt.left_at < t0 + weave_us(1), "svrq.rev_gate_wait_cancelled");
     check(gt.gate.done() == 0, "svrq.rev_gate_still_in_flight");
     check(call.publication().revoked() == 1, "svrq.rev_gate_counted");
     check(call.publication().first_error() == "", "svrq.rev_gate_no_failure");
-    call.wait_all(all, 1_000_000);
+    call.wait_all(all, weave_us(1));
     check(all.size() == 0, "svrq.rev_gate_no_reply");
     gt.gate.wait_done();            // the held frame still completes normally
     check(gt.gate.revoked() == 0, "svrq.rev_gate_not_revoked");
@@ -229,7 +229,7 @@ module shuttle_tests_requester;
     call.publication().wait_done();
     check(call.publication().revoked() == 1, "svrq.crev_counted");
     check(call.publication().first_error() == "", "svrq.crev_no_failure");
-    call.wait_all(all, 1_000_000);
+    call.wait_all(all, weave_us(1));
     check(all.size() == 0, "svrq.crev_no_reply");
     check(call.revoke() == 0, "svrq.crev_idempotent");
     check(cl.hook_count == 1, "svrq.crev_hook_once");
@@ -247,7 +247,7 @@ module shuttle_tests_requester;
     call.publication().wait_done();
     check(call.publication().revoked() == 1, "svrq.crev_slow_counted");
     check(call.publication().first_error() == "", "svrq.crev_slow_no_failure");
-    call.wait_all(all, 1_000_000);
+    call.wait_all(all, weave_us(1));
     check(all.size() == 0, "svrq.crev_slow_no_reply");
   endtask
 
@@ -292,7 +292,7 @@ module shuttle_tests_requester;
     automatic shuttle_requester #(XRqReq, XRqResp) brq = new ("sv.rq.block.req",
                                                               "sv.rq.block.resp");
     automatic bit                                  ok;
-    automatic time                                 t0;
+    automatic longint                              t0;
 
     check(rq.valid(), "svrq.valid");
     check(svc.valid() && svc.subscription().id() != 0, "svrq.responder_registered");
@@ -300,16 +300,16 @@ module shuttle_tests_requester;
     req.op = 21;
 
     // send_now + an nb responder: the round trip happens on this stack, no simulation time spent
-    t0   = $time;
+    t0   = weave_sv_now_fs();
     call = rq.send_now(req);
     check(call != null, "svrq.send_now_call");
     if (call != null) begin
       check(call.corr_id() != 0, "svrq.corr_id_allocated");
       check(call.queued() == 1, "svrq.inline_reply");
-      check($time == t0, "svrq.no_sim_time");
+      check(weave_sv_now_fs() == t0, "svrq.no_sim_time");
       check(call.publication().subscriber_count() == 1 && call.publication().done() != 0,
             "svrq.request_done");
-      call.recv(ok, resp, 1_000_000);
+      call.recv(ok, resp, weave_us(1));
       check(ok == 1, "svrq.recv_ok");
       if (resp != null) check(resp.data == 42, "svrq.reply_value");
       check(call.queued() == 0, "svrq.reply_taken");
@@ -321,7 +321,7 @@ module shuttle_tests_requester;
     check(call != null, "svrq.send_serial_call");
     if (call != null) begin
       check(call.queued() == 0, "svrq.serial_not_inline");
-      call.wait_all(all, 1_000_000);
+      call.wait_all(all, weave_us(1));
       check(all.size() == 1, "svrq.serial_reply_count");
       if (all.size() == 1) check(all[0].data == 42, "svrq.serial_reply_value");
     end
@@ -331,15 +331,15 @@ module shuttle_tests_requester;
     slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking("sv.rq.block.req", "sv.rq.block.resp",
                                                           slow);
     check(slow_svc.valid() && brq.valid(), "svrq.block_valid");
-    t0   = $time;
+    t0   = weave_sv_now_fs();
     call = brq.send_serial(req);
     check(call != null, "svrq.block_call");
     if (call != null) begin
       check(call.queued() == 0, "svrq.block_not_inline");
-      call.wait_all(all, 1_000_000);
+      call.wait_all(all, weave_us(1));
       check(all.size() == 1, "svrq.block_reply_count");
       if (all.size() == 1) check(all[0].data == 21 + 1000, "svrq.block_reply_value");
-      check($time == t0 + 1, "svrq.block_suspended");  // 1 tick == 1ns in this module
+      check(weave_sv_now_fs() == t0 + weave_ns(1), "svrq.block_suspended");  // the responder slept 1ns
     end
 
     // a cancelled call stops accepting replies: the answer that still arrives is counted as stale,
@@ -352,7 +352,7 @@ module shuttle_tests_requester;
       check(call.cancelled() != 0, "svrq.cancelled");
       check(rq.stale_responses() == 1, "svrq.stale_counted");
       check(call.queued() == 0, "svrq.cancelled_queue_dropped");
-      call.recv(ok, resp, 1_000_000);
+      call.recv(ok, resp, weave_us(1));
       check(ok == 0, "svrq.cancelled_recv_not_ok");
     end
 
@@ -419,7 +419,7 @@ module shuttle_tests_requester;
     call   = rq.send_concurrent(req);
     check(call != null, "svrq.conc_call");
     if (call != null) begin
-      call.wait_all(all, 1_000_000);
+      call.wait_all(all, weave_us(1));
       check(all.size() == 1, "svrq.conc_reply_count");
       if (all.size() == 1) check(all[0].data == 42, "svrq.conc_reply_value");
     end
@@ -441,11 +441,11 @@ module shuttle_tests_requester;
     check(call != null, "svrq.wf_call");
     if (call != null) begin
       // one reply is all the single responder produces: wait_for(1) returns it
-      call.wait_for(1, out1, 1_000_000);
+      call.wait_for(1, out1, weave_us(1));
       check(out1.size() == 1, "svrq.wf_first");
       if (out1.size() == 1) check(out1[0].data == 42, "svrq.wf_first_value");
       // asking for a second reply times out (the deadline bounds the whole wait) without hanging
-      call.wait_for(1, out2, 1_000_000);
+      call.wait_for(1, out2, weave_us(1));
       check(out2.size() == 0, "svrq.wf_second_timeout");
     end
   endtask

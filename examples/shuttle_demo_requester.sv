@@ -12,6 +12,7 @@
 module shuttle_demo_requester;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
+  import weave_pkg::*;  // weave_us / weave_sv_now_fs: durations and stamps in femtoseconds
   import shuttle_demo_msgs::*;
 
   // ── Responder: answers in a nonblocking entry; shuttle_serve owns the response publisher and
@@ -83,14 +84,14 @@ module shuttle_demo_requester;
     call = rq.send_now(tx);
     if (call == null || call.queued() != 1)
       $error("requester: the nonblocking responder must answer inside send_now");
-    call.recv(got_ok, answer, 1_000_000);  // 1us
+    call.recv(got_ok, answer, weave_us(1));
     if (got_ok != 1 || answer == null || answer.data != 32'h1001)
       $error("requester: wrong answer");
 
     // serial flavor: the request travels the background chain, so the call waits on its own event;
     // wait_all expects one answer per target of the request frame
     call = rq.send_serial(tx);
-    call.wait_all(each, 1_000_000);  // 1us
+    call.wait_all(each, weave_us(1));  // 1us
     if (each.size() != 1 || each[0].data != 32'h1001) $error("requester: serial answer");
     $display("[rpc] corr_id=%0d answer=0x%08h", call.corr_id(), each[0].data);
 
@@ -106,7 +107,7 @@ module shuttle_demo_requester;
       if (!srq.valid()) $error("requester: %0s", srq.last_error());
       call = srq.send_serial(tx);
       if (call == null) $error("requester: the slow request was not published");
-      call.wait_all(each, 1_000_000);  // 1us
+      call.wait_all(each, weave_us(1));  // 1us
       if (each.size() != 1 || each[0].data != 32'h1002) $error("requester: slow answer");
       $display("[rpc] blocking answer=0x%08h after the responder's wait", each[0].data);
       slow.subscription().unsubscribe();
@@ -125,7 +126,7 @@ module shuttle_demo_requester;
       automatic shuttle_requester #(UartTx, UartTx) crq = new ("uart0.rpc.conc.req",
                                                               "uart0.rpc.conc.resp");
       call = crq.send_concurrent(tx);
-      call.wait_all(each, 1_000_000);
+      call.wait_all(each, weave_us(1));
       if (each.size() != 2) $error("requester: send_concurrent must reach both responders");
       $display("[rpc] send_concurrent: %0d replies", each.size());
       svc2.subscription().unsubscribe();
@@ -136,10 +137,10 @@ module shuttle_demo_requester;
     begin
       automatic UartTx some[$];
       call = rq.send_serial(tx);
-      call.wait_for(1, some, 1_000_000);
+      call.wait_for(1, some, weave_us(1));
       if (some.size() != 1 || some[0].data != 32'h1001)
         $error("requester: wait_for must return the first reply");
-      call.wait_for(1, some, 1_000_000);  // already drained → times out
+      call.wait_for(1, some, weave_us(1));  // already drained → times out
       if (some.size() != 0) $error("requester: wait_for must time out once drained");
       $display("[rpc] wait_for returned 1 reply, then timed out");
     end
@@ -162,7 +163,7 @@ module shuttle_demo_requester;
       if (call.cancelled() != 1) $error("requester: revoke() must also cancel the call");
       call.publication().wait_done();
       if (call.publication().revoked() != 1) $error("requester: the target must settle revoked");
-      call.wait_all(each, 1_000_000);
+      call.wait_all(each, weave_us(1));
       if (each.size() != 0) $error("requester: a revoked call must not receive replies");
       $display("[rpc] Call::revoke() cancelled the call and revoked the frame");
       stk_svc.subscription().unsubscribe();

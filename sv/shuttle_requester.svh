@@ -262,14 +262,14 @@ endclass
 // ── Call: one outstanding request and the replies belonging to it ──────
 class shuttle_call #(type TResp);
   local int unsigned   corr_id_;
-  local int            ev_;      // weave event: a reply arrived / the call was cancelled
+  local weave_pulse    pulse_;   // wakeup carrier: a reply arrived / the call was cancelled
   local TResp          items[$]; // replies not taken yet
   local bit            cancelled_;
   local shuttle_publication pub_;
 
   function new(int unsigned corr_id);
     corr_id_   = corr_id;
-    ev_        = weave_sv_create_event();
+    pulse_     = new ();
     cancelled_ = 0;
   endfunction
 
@@ -301,7 +301,7 @@ class shuttle_call #(type TResp);
   // Delivery path — already routed here by corr_id.
   function void push(input byte payload[]);
     items.push_back(TResp::unpack(payload));
-    weave_sv_trigger(ev_);
+    pulse_.fire();
   endfunction
 
   function TResp take();
@@ -309,11 +309,11 @@ class shuttle_call #(type TResp);
   endfunction
 
   // Blocks until a reply is queued, the call is cancelled, or the deadline
-  // passes; has_deadline == 0 waits forever. The queue is checked first, so a
+  // (femtoseconds, 0 = wait forever) passes. The queue is checked first, so a
   // reply that is already there never turns into a timeout.
-  local task automatic wait_nonempty(output bit ok, input bit has_deadline, input time deadline);
-    int     status;
-    longint ticks;
+  local task automatic wait_nonempty(output bit ok, input bit has_deadline,
+                                     input longint deadline);
+    bit hit;
     ok = 0;
     forever begin
       if (items.size() > 0) begin
@@ -321,23 +321,25 @@ class shuttle_call #(type TResp);
         return;
       end
       if (cancelled_) return;
+      // The deadline is checked here, not from the wait's `hit`: a pulse latches
+      // nothing, so the queue above is the only state, and a reply and the
+      // timeout may land in the same time slot.
       if (has_deadline) begin
-        if ($time >= deadline) return;
-        ticks = longint'(deadline - $time);  // package timeunit is 1ps: 1 tick == 1ps
+        if (weave_sv_now_fs() >= deadline) return;
+        pulse_.wait_pulse_for(deadline - weave_sv_now_fs(), hit);
       end else begin
-        ticks = -1;
+        pulse_.wait_pulse();
       end
-      weave_sv_wait(ev_, ticks, -1, status);
     end
   endtask
 
   // Next reply. ok == 0 means the deadline passed or the call was cancelled
-  // (SV has no TimeoutError to throw); timeout == 0 waits forever.
-  task automatic recv(output bit ok, output TResp msg, input time timeout = 0);
-    bit  has_deadline;
-    time deadline;
-    has_deadline = (timeout > 0);
-    deadline     = has_deadline ? ($time + timeout) : 0;
+  // (SV has no TimeoutError to throw); timeout_fs == 0 waits forever.
+  task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
+    bit     has_deadline;
+    longint deadline;
+    has_deadline = (timeout_fs > 0);
+    deadline     = has_deadline ? (weave_sv_now_fs() + timeout_fs) : 0;
     wait_nonempty(ok, has_deadline, deadline);
     if (!ok) return;
     msg = take();
@@ -345,13 +347,13 @@ class shuttle_call #(type TResp);
 
   // Up to n replies before one deadline: the whole wait is bounded, not each
   // reply — same contract as Call::wait_for on the C++ side.
-  task automatic wait_for(input int n, output TResp out[$], input time timeout = 0);
-    bit  ok;
-    bit  has_deadline;
-    time deadline;
+  task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
+    bit     ok;
+    bit     has_deadline;
+    longint deadline;
     out.delete();
-    has_deadline = (timeout > 0);
-    deadline     = has_deadline ? ($time + timeout) : 0;
+    has_deadline = (timeout_fs > 0);
+    deadline     = has_deadline ? (weave_sv_now_fs() + timeout_fs) : 0;
     while (out.size() < n) begin
       wait_nonempty(ok, has_deadline, deadline);
       if (!ok) break;
@@ -363,10 +365,10 @@ class shuttle_call #(type TResp);
   // convention), so the count is the request frame's target set, fixed when it
   // was published — a responder that never answers shows up as a timeout here,
   // not as an endless wait.
-  task automatic wait_all(output TResp out[$], input time timeout = 0);
+  task automatic wait_all(output TResp out[$], input longint timeout_fs = 0);
     int expected;
     expected = (pub_ != null) ? pub_.subscriber_count() : 0;
-    wait_for(expected, out, timeout);
+    wait_for(expected, out, timeout_fs);
   endtask
 
   // Revoke the request frame and stop accepting replies: the composition a
@@ -393,7 +395,11 @@ class shuttle_call #(type TResp);
                                       corr_id_, items.size()));
     cancelled_ = 1;
     items.delete();
-    weave_sv_trigger(ev_);
+    // Closed, not fired: weave_pulse::close() never suspends, so cancel() stays a
+    // nonblocking function (revoke() calls it) while the event goes away with the call.
+    // A reply that still arrives queues as before: fire() on a closed pulse is a no-op,
+    // and the queue the requester reads is the state.
+    pulse_.close();
   endfunction
 endclass
 

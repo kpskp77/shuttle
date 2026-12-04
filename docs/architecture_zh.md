@@ -475,9 +475,10 @@ id，乱序回执就会错配（两个在途请求、FIFO 顺序、答案互换�
 在构造时就被拒绝，因为阻塞投递者等于锁死发布者。`overflowed()`（"已入队、随后被丢"）与
 `Subscription::dropped()`（"从未投递到该订阅者"）是两本账；`reject` 复用常规的 `Failure`
 通道，不另发明记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱
-（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 与 weave 的
-`weave_sv_wait` / `weave_sv_trigger`——没有新的 DPI 入口；SV 没有异常，所以只有
-`drop_oldest` / `drop_newest`。
+（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 与 weave 公开的 SV
+pulse（`weave_pulse`：`fire()` / `wait_pulse()` / `wait_pulse_for()`）——没有新的 DPI 入口；SV
+没有异常，所以只有 `drop_oldest` / `drop_newest`，而所有界都是飞秒（见
+[backends.md](backends.md) 的 *SV waits and SV time* 一节）。
 
 邮箱是时序原语，不是 RPC 原语：无关联号的单响应者交换可以在它上面搭（示例正是这么做的），
 但 `Requester` 是它的*兄弟*，不是它的用户——requester 直接复用同样的订阅原语，并不 include
@@ -499,8 +500,9 @@ RAII 保存/恢复栈，能安全嵌套），SV export 函数体再用 `shuttle_
 在 weave 自己的名字表里 find-or-insert，两侧因此共享同一个 id。shuttle 不持有事件对象，也没
 有按 id 恢复的入口——早年的 `shuttle_event` + `shuttle_c_event_*` + `SHUTTLE_TRIG_EDGE` 那
 套影子事件系统已经删掉，不许复活：id 一旦跨 DPI，就得有人持有"id → 事件"的映射表，早失败
-和所有权单一这两样也跟着丢掉。等待走 `Edge::wait()` / `Pulse::wait()`，不直接用
-`weave_sv_wait`，为的是继承 weave 的挂起记账（取消注入、等待图、"挂起时没有当前任务"——最后
+和所有权单一这两样也跟着丢掉。等待走 `Edge::wait()` / `Pulse::wait()`，不碰 weave 的私有导出
+（`weave_sv_wait_` 及其同族），SV 侧对应的是 `weave_edge` / `weave_pulse`，为的是继承
+weave 的挂起记账（取消注入、等待图、"挂起时没有当前任务"——最后
 这条正是上面自等待诊断成立的前提）。边沿语义就是边沿，不是闩锁：`fire()` 早于等待登记就丢
 了（要闩锁用 `after(weave::Event&)`）。VCS 2018.09 保留 `edge`，所以 SV 侧字段名是
 `edge_name`。
@@ -537,7 +539,7 @@ SV task 里——正是内置种类刻意避开的形式——只有把“等待
 所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：
 `build_trigger` 生成调用 `shuttle_sv_trigger_wait(id)` 的 lambda，export 在那个进程里跑
 `shuttle_trigger::wait_release()`。这么做成立，是因为 weave 本来就给每个 weave task 一个自己的
-SV 进程（`weave_sv_spawn` fork 进 `weave_task_main`；每次挂起都走 `weave_sv_wait`），所以一次
+SV 进程（`weave_sv_spawn_` fork 进 `weave_task_main_`；每次挂起都走 `weave_sv_wait_`），所以一次
 C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代价是每个在等的帧一次过界，没人在等时
 不付任何东西。
 
