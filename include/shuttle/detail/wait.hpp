@@ -16,24 +16,18 @@
 // detail/abi.hpp — installed for the public headers to share, not a user entry
 // point (users call Publisher / subscribe / Mailbox / Requester).
 //
-// weave::timeout (not a hand-rolled create_task + wait_for) on purpose: it takes
-// the waiter down when *this* task is cancelled or the deadline passes, so a
-// cancelled recv cannot leave a task behind that wakes up in some later cycle.
-// The one thing it does not give us is a per-call task name (it names its child
-// "timeout_body"); callers are told apart by their own frame, not by this task.
+// The wait itself is Event::wait(duration), a bounded leaf wait — not a timeout
+// task. It answers false when the bound expired, re-checks a flag that is
+// already set without suspending (so a set() that raced in after the caller's
+// predicate check is never lost), and takes part in cancellation like every
+// other suspension (CancelledError, never false). Nothing outlives the call, so
+// a cancelled recv cannot leave a task behind that wakes up in some later cycle.
 
 #include <optional>
 #include <weave/event.hpp>
-#include <weave/sync.hpp>
 #include <weave/time.hpp>
 
 namespace shuttle::detail {
-
-// now() + timeout, as an absolute deadline (the form that survives being carried
-// across several waits).
-inline weave::time_point deadline_after(weave::duration timeout) {
-  return weave::now() + timeout;
-}
 
 // Blocks until `ev` is set. `deadline` nullopt = wait forever.
 // Returns true if the event was set, false if the deadline passed first (in
@@ -43,16 +37,10 @@ inline bool wait_wake(weave::Event& ev, std::optional<weave::time_point> deadlin
     ev.wait();
     return true;
   }
-  // `time_since_epoch() - now()` rather than `time_point - now()`: the operand
-  // order matters to the type system, and the elapsed duration is what we want.
-  const weave::duration limit = deadline->time_since_epoch() - weave::now();
-  if (limit.count() <= 0) return false;
-  try {
-    weave::timeout([&ev] { ev.wait(); }, limit);
-    return true;
-  } catch (const weave::TimeoutError&) {
-    return false;
-  }
+  // Time points subtract to the remaining duration; a non-positive remainder is
+  // still a no-suspend level query, so an expired deadline re-checks the flag
+  // instead of assuming the race was lost.
+  return ev.wait(*deadline - weave::now());
 }
 
 }  // namespace shuttle::detail

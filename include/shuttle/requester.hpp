@@ -212,7 +212,7 @@ public:
   // slot stays alive, so a later reply is still accepted).
   std::optional<TResp> recv(weave::duration timeout) {
     if (!state_) return std::nullopt;
-    if (!detail::wait_call(state_, detail::deadline_after(timeout))) {
+    if (!detail::wait_call(state_, weave::now() + timeout)) {
       detail::trace_requester()->trace("call corr={} received no reply before the deadline",
                                        corr_id_);
       return std::nullopt;
@@ -225,7 +225,7 @@ public:
   std::vector<TResp> wait_for(std::size_t n, weave::duration timeout) {
     std::vector<TResp> out;
     if (!state_) return out;
-    const std::optional<weave::time_point> deadline = detail::deadline_after(timeout);
+    const std::optional<weave::time_point> deadline = weave::now() + timeout;
     while (out.size() < n) {
       if (state_->cancelled) break;
       if (!detail::wait_call(state_, deadline)) break;

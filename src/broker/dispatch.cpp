@@ -700,7 +700,7 @@ bool wait_pub_timed(const std::shared_ptr<PubState>& pub, weave::duration timeou
   check_self_blocked(pub);
   // The frame may complete between the check above and the wait: wait_wake
   // re-reads the level, so that race costs one wake-up, never a wrong answer.
-  const bool done = wait_wake(pub->done_ev, deadline_after(timeout));
+  const bool done = wait_wake(pub->done_ev, weave::now() + timeout);
   trace_dispatch()->trace("pub {} on '{}': timed wait {} ({} fs)", pub->id, pub->topic_view,
                           done ? "completed" : "timed out", timeout.count());
   return done;

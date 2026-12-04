@@ -269,16 +269,16 @@ DPI export 名是静态的——不可能"每个订阅者一个 export 函数"�
 3. 否则注册一个 `pub_on_complete` 钩子来 set 一个私有 `weave::Event`，并让调用进程
    在 `Event::wait()` 上挂起——weave 允许不带任务身份的叶子等待，而这正是一个普通
    SV 进程的身份。
-4. 正的 `timeout_fs` 另起一个 `shuttle-pub-deadline` 任务睡到期限再 set 同一事件——
-   超时是一次取消，所以它需要自己的任务——两条腿谁先到，另一条就取消。
-5. 最终 `pub_state` 映射成 `SHUTTLE_WAIT_*` 状态：仍在跑 = 期限赢了（`TIMEOUT`）；
+4. 正的 `timeout_fs` 就给同一次叶子等待加上期限（`Event::wait(weave::duration)`）：
+   期限到而事件未 set 时 weave 回答 `false`，事件已 set 时回答 `true`——没有要另起的
+   期限任务，也没有谁输谁被取消，先前已 set、或同一 tick 内 set 的标志不会被漏掉。
+5. 等待的回答映射成 `SHUTTLE_WAIT_*` 状态：`false` = 期限已到（`TIMEOUT`），否则
    `done_with_failures` = `FAILED`（订阅者失败文本来自 `shuttle_c_pub_error`，内部错误
    来自 `shuttle_c_last_error()`）。
 6. 这次事件等待也是撤销打进 SV 的入口：调用方本身是 weave 任务时（投递里跑的 SV 回调
    就是），`Event::wait()` 会挂上中止腿，取消投递单元就取消了这次等待。该入口抓住这个
-   `CancelledError`，先收拾期限任务，再把取消重挂到调用任务上——SV 回调抓不到 C++
-   异常，重挂才是让回调余下部分在它下一个 C++ 侧等待点被中断的手段——并回答
-   `SHUTTLE_WAIT_CANCELLED`。
+   `CancelledError`，把取消重挂到调用任务上——SV 回调抓不到 C++ 异常，重挂才是让回调
+   余下部分在它下一个 C++ 侧等待点被中断的手段——并回答 `SHUTTLE_WAIT_CANCELLED`。
 
 完成钩子存在是因为 `pub_complete` 先跑 `on_complete` 钩子再 set done 事件，所以醒来
 的等待方永远看不到"已完成但 SV 进程尚未收到信号"的中间态。门面里另一条

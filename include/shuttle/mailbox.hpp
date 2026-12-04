@@ -169,7 +169,7 @@ MailboxItem<T> mailbox_recv(MailboxState<T>& st) {
 template <typename T>
 std::optional<MailboxItem<T>> mailbox_recv(const std::shared_ptr<MailboxState<T>>& st_holder,
                                            weave::duration timeout) {
-  const std::optional<weave::time_point> deadline = deadline_after(timeout);
+  const std::optional<weave::time_point> deadline = weave::now() + timeout;
   while (st_holder->items.empty()) {
     if (st_holder->closed)
       throw MailboxClosed("shuttle: receiving from a closed mailbox (queue drained)");

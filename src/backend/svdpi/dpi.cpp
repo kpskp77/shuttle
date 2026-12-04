@@ -280,32 +280,26 @@ void shuttle_c_wait_pub(int pub_id, long long timeout_fs, int* status) {
     auto wake = std::make_shared<weave::Event>();
     shuttle::detail::pub_on_complete(pub_id, [wake] { wake->set(); });
 
-    // The deadline leg needs a task of its own (a timeout is a cancellation of
-    // something), and it must not outlive this wait: whoever loses is taken down.
-    weave::Task deadline;
-    if (timeout_fs > 0) {
-      deadline = weave::create_task("shuttle-pub-deadline", [wake, timeout_fs] {
-        weave::sleep(weave::duration(timeout_fs));
-        wake->set();
-      });
-    }
-    // The cancellation leg and the deadline leg both take the other one down:
-    // a wait that ends by cancellation must not leave the deadline task alive.
+    // The bound is a leaf wait: Event::wait(duration) answers false when the deadline expired
+    // and true when the frame completed, so no deadline task and no cancellation bookkeeping
+    // are needed. A revocation still arrives here as weave::CancelledError.
+    bool completed = true;
     try {
-      wake->wait();
+      if (timeout_fs > 0)
+        completed = wake->wait(weave::duration(timeout_fs));
+      else
+        wake->wait();
     } catch (const weave::CancelledError&) {
-      if (deadline.valid()) deadline.cancel();
       rearm_cancellation();
       *status = code_of(WaitStatus::cancelled);
       return;
     }
-    if (deadline.valid()) deadline.cancel();
-
-    const int fin = shuttle::detail::pub_state(pub_id);
-    if (fin == code_of(PubLifecycle::running)) {  // the deadline leg won
+    if (!completed) {  // nothing suspends between the expired wait and this line
       *status = code_of(WaitStatus::timeout);
       return;
     }
+
+    const int fin = shuttle::detail::pub_state(pub_id);
     *status = (fin == code_of(PubLifecycle::done_with_failures)) ? code_of(WaitStatus::failed)
                                                                  : code_of(WaitStatus::ok);
   } catch (const weave::CancelledError&) {

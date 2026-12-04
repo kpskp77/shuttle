@@ -782,7 +782,7 @@ shuttle.hpp              伞头
 ```
 
 安装出来的 `include/shuttle/detail/` 里带 `abi.hpp`（模板需要的稳定第二层）、`wait.hpp`
-（`detail::deadline_after` / `detail::wait_wake`——mailbox、requester 与
+（`detail::wait_wake`——mailbox、requester 与
 `Publication::wait` 三处"等事件、可能带超时"的竞速共用它），以及反射支持。`xmake.lua` 的
 头文件 glob 必须保持 `include/(shuttle/**.hpp)`：glob 收窄会把 `detail/abi.hpp` 从安装包里
 悄悄漏掉，用户一 include `publisher.hpp` 就编不过。

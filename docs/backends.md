@@ -344,21 +344,22 @@ public C++ API:
    `weave::Event`, and suspends the calling SV process on
    `Event::wait()` — a leaf wait that weave allows without a task identity,
    which is exactly what a plain SV process is.
-4. A positive `timeout_fs` arms a separate `shuttle-pub-deadline` task that
-   sleeps for the deadline and then sets the same event — a timeout is a
-   cancellation, so it needs a task of its own — and whichever leg wins, the
-   loser is cancelled.
-5. The final `pub_state` maps to the `SHUTTLE_WAIT_*` status: still running
-   means the deadline won (`TIMEOUT`), `done_with_failures` means `FAILED`
+4. A positive `timeout_fs` bounds that same leaf wait
+   (`Event::wait(weave::duration)`): weave answers `false` when the deadline
+   expired and `true` when the event was set, so there is no deadline task to
+   arm and no loser to cancel, and a flag already set — or set in the same tick
+   — is never missed.
+5. The wait's answer maps to the `SHUTTLE_WAIT_*` status: `false` means the
+   deadline expired (`TIMEOUT`), otherwise `done_with_failures` means `FAILED`
    (the subscriber failure text comes from `shuttle_c_pub_error`, an internal
    error from `shuttle_c_last_error()`).
 6. The event wait is also where a revocation reaches SV: when the caller is
    itself a weave task (an SV callback inside a delivery), `Event::wait()`
    registers an abort leg, so cancelling the delivery unit cancels this wait.
-   The entry catches that `CancelledError`, cleans up the deadline task,
-   re-raises the cancellation on the calling task — the SV callback cannot
-   catch a C++ exception, so the re-raise is what interrupts the rest of it at
-   its next C++-side wait — and answers `SHUTTLE_WAIT_CANCELLED`.
+   The entry catches that `CancelledError`, re-raises the cancellation on the
+   calling task — the SV callback cannot catch a C++ exception, so the re-raise
+   is what interrupts the rest of it at its next C++-side wait — and answers
+   `SHUTTLE_WAIT_CANCELLED`.
 
 The completion hook exists because `pub_complete` runs its `on_complete` hooks
 before setting the done event, so a woken waiter never observes an

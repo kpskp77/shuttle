@@ -938,7 +938,7 @@ shuttle.hpp              umbrella
 ```
 
 The installed `include/shuttle/detail/` carries `abi.hpp` (the stable second layer the templates
-need), `wait.hpp` (`detail::deadline_after` / `detail::wait_wake`, shared by the three
+need), `wait.hpp` (`detail::wait_wake`, shared by the three
 event-or-timeout races in mailbox / requester / `Publication::wait`), and the reflection support.
 `xmake.lua`'s header glob must stay `include/(shuttle/**.hpp)`: a narrower glob silently drops
 `detail/abi.hpp` from installed packages and user code including `publisher.hpp` fails to compile.
