@@ -8,8 +8,8 @@
 // the header of this file).
 task automatic shuttle_sv_dispatch(input int sub_id, input string topic_name,
                                    input string type_tag, input longint topic_seq,
-                                   input longint time_fs, input int unsigned corr_id);
-  shuttle_meta m = new(topic_name, type_tag, topic_seq, time_fs, corr_id);
+                                   input longint stamp, input int unsigned corr_id);
+  shuttle_meta m = new(topic_name, type_tag, topic_seq, stamp, corr_id);
   byte payload[];
   shuttle_frame_bytes(payload);
   shuttle_registry::dispatch(sub_id, payload, m);
@@ -20,9 +20,9 @@ endtask
 // payload is obtained via the frame-pull protocol.
 function automatic void shuttle_sv_dispatch_nb(input int sub_id, input string topic_name,
                                                input string type_tag, input longint topic_seq,
-                                               input longint time_fs,
+                                               input longint stamp,
                                                input int unsigned corr_id);
-  shuttle_meta m = new(topic_name, type_tag, topic_seq, time_fs, corr_id);
+  shuttle_meta m = new(topic_name, type_tag, topic_seq, stamp, corr_id);
   byte payload[];
   shuttle_frame_bytes(payload);
   shuttle_registry::dispatch_nb(sub_id, payload, m);
@@ -34,8 +34,8 @@ endfunction
 // consume time. The payload still travels the frame-pull channel.
 function automatic void shuttle_sv_revoke(input int sub_id, input string topic_name,
                                           input string type_tag, input longint topic_seq,
-                                          input longint time_fs, input int unsigned corr_id);
-  shuttle_meta m = new(topic_name, type_tag, topic_seq, time_fs, corr_id);
+                                          input longint stamp, input int unsigned corr_id);
+  shuttle_meta m = new(topic_name, type_tag, topic_seq, stamp, corr_id);
   byte payload[];
   shuttle_frame_bytes(payload);
   shuttle_registry::dispatch_cleanup(sub_id, payload, m);

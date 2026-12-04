@@ -975,20 +975,19 @@ void shuttle_tests_publish() {
     expect_eq(static_cast<long long>(hb.revoked()), 1, "beta counts its target revoked");
   });
 
-  // case33: Meta::time_fs carries the simulation time at publish (weave::now()), visible to a
+  // case33: Meta::stamp carries the simulation time at publish (weave::now()), visible to a
   // nonblocking entry on the publisher's own stack
   run_case(__func__, "case33", [] {
-    shuttle::Publisher<PubMsg> pub("pub.time.fs");
-    std::int64_t seen = -1;
+    shuttle::Publisher<PubMsg> pub("pub.stamp");
+    weave::time_point seen{};
     auto sub = shuttle::subscribe<PubMsg>(
-        "pub.time.fs",
-        shuttle::nb([&](const PubMsg&, const shuttle::Meta& meta) { seen = meta.time_fs; }));
+        "pub.stamp",
+        shuttle::nb([&](const PubMsg&, const shuttle::Meta& meta) { seen = meta.stamp; }));
     weave::sleep(10_us);
     auto h = pub.publish_now(PubMsg{1});
     expect(h.done(), "the synchronous frame completed");
-    expect_eq(static_cast<long long>(seen), static_cast<long long>(weave::now().count()),
-              "meta.time_fs is the simulation time at publish");
-    expect(seen > 0, "the frame was stamped with a positive time");
+    expect(seen == weave::now(), "meta.stamp is the simulation time at publish");
+    expect(seen.time_since_epoch().count() > 0, "the frame was stamped with a positive time");
   });
 
   // case34: revoking a frame that is suspended in its trigger wait — the wait is interrupted, the

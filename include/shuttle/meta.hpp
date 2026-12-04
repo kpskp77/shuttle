@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <weave/time.hpp>
 
 namespace shuttle {
 
@@ -23,9 +24,11 @@ struct Meta {
                               // correlated exchange. It rides in the frame header, so the payload
                               // type needs no extra field and any encodable type works, third-party
                               // ones included. `Requester` allocates it, `serve` echoes it
-  std::int64_t time_fs;       // simulation time at publish (femtoseconds), from weave::now(); ask
-                              // the clock with weave::now() yourself -- shuttle has no clock of its
-                              // own, so a frame's stamp and the caller's reading cannot disagree
+  // Simulation time at publish: compare it with weave::now() directly, or subtract the two for the
+  // elapsed weave::duration. shuttle has no clock of its own, so a frame's stamp and the caller's
+  // reading cannot disagree. The wire carries the femtosecond count (SV spells it `longint
+  // stamp`), so both sides stamp the same instant.
+  weave::time_point stamp;
 };
 
 }  // namespace shuttle

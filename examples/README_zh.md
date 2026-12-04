@@ -21,7 +21,7 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 
 | 文件 | 语言 | 覆盖的 API 面 |
 |---|---|---|
-| `shuttle_demo_publish.cpp` | C++ | publisher + typed 订阅（blocking 与 `nb`）、三种发布方式、retained topic、通配符模式、`subscribe_bytes`、introspection（`topic_info`/`topics`）、`capability()`、`Meta::time_fs`、发布计数（`finished`/`skipped`/`deferred`）、多 publisher |
+| `shuttle_demo_publish.cpp` | C++ | publisher + typed 订阅（blocking 与 `nb`）、三种发布方式、retained topic、通配符模式、`subscribe_bytes`、introspection（`topic_info`/`topics`）、`capability()`、`Meta::stamp`、发布计数（`finished`/`skipped`/`deferred`）、多 publisher |
 | `shuttle_demo_anytype.cpp` | C++ | 不带类型过滤的注册：通配 pattern 上的 `subscribe_bytes` 同时是两个不同消息类型的目标，同一 pattern 上的 `subscribe<UartTx>` 只收一种；字节回调只有 `Meta::type_tag` 能告诉它帧的类型 |
 | `shuttle_demo_nested.cpp` | C++ | 嵌套消息类型（一个反射结构体内含两个同类型反射结构体） |
 | `shuttle_demo_inherit.cpp` | C++ | 继承消息类型（`SHUTTLE_REFLECT_DERIVED`，每层把基类子对象委派给基类 codec） |

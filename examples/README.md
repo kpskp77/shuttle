@@ -22,7 +22,7 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 
 | File | Language | API surface exercised |
 |---|---|---|
-| `shuttle_demo_publish.cpp` | C++ | publisher + typed subscribe (blocking and `nb`), all three publish flavors, retained topics, wildcard patterns, `subscribe_bytes`, introspection (`topic_info`/`topics`), `capability()`, `Meta::time_fs`, publication counters (`finished`/`skipped`/`deferred`), multi-publisher |
+| `shuttle_demo_publish.cpp` | C++ | publisher + typed subscribe (blocking and `nb`), all three publish flavors, retained topics, wildcard patterns, `subscribe_bytes`, introspection (`topic_info`/`topics`), `capability()`, `Meta::stamp`, publication counters (`finished`/`skipped`/`deferred`), multi-publisher |
 | `shuttle_demo_anytype.cpp` | C++ | type-agnostic registration: `subscribe_bytes` on a wildcard pattern is a target of two different message types, a typed `subscribe<UartTx>` on the same pattern is a target of one, `Meta::type_tag` as the only type signal a byte callback gets |
 | `shuttle_demo_nested.cpp` | C++ | nested message types (a reflected struct holding two of another reflected struct) |
 | `shuttle_demo_inherit.cpp` | C++ | inherited message types (`SHUTTLE_REFLECT_DERIVED`, each level delegating its base subobject) |

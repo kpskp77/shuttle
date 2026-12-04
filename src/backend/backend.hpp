@@ -38,17 +38,17 @@ bool available();
 // process) context; the backend runs the user callback inside the external
 // process. `handle` is the backend-side number the subscriber received at
 // registration; the broker only passes it through without interpreting it.
-// `topic_seq` / `time_fs` / `corr_id` are the frame header's fields, forwarded
+// `topic_seq` / `stamp` / `corr_id` are the frame header's fields, forwarded
 // verbatim so that Meta is identical in both languages.
 void dispatch(int handle, std::string_view topic_name, std::string_view type_tag,
-              std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+              std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
               const std::vector<std::byte>& payload);
 
 // Delivery for `publish_now`: called in the publisher's process context and
 // **must not block at all** (an import function's call chain cannot invoke an
 // export task; see AGENTS.md invariant 3).
 void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_tag,
-                 std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+                 std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
                  const std::vector<std::byte>& payload);
 
 // Revocation of one delivery that is running in the external process: drop the
@@ -57,7 +57,7 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
 // have returned already) — the broker calls it synchronously from the revoking
 // process, before it cancels the delivery task.
 void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
-            std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+            std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
             const std::vector<std::byte>& payload);
 
 // Unsubscribe feedback channel: when the backend finds during dispatch that

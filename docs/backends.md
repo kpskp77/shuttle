@@ -160,7 +160,7 @@ Exports — provided by `shuttle_pkg.sv`, called back by the C++ broker
 
 | Symbol | Kind | Signature | Purpose |
 | --- | --- | --- | --- |
-| `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint time_fs, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry` to the subscriber's `shuttle_sink::invoke`. |
+| `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry` to the subscriber's `shuttle_sink::invoke`. |
 | `shuttle_sv_dispatch_nb` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, lands in `shuttle_sink_nb::invoke_nb`. |
 | `shuttle_sv_revoke` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
 | `shuttle_sv_trigger_wait` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
@@ -187,9 +187,11 @@ so the two sides cannot drift.
 
 The frame meta (`shuttle::Meta` / `shuttle_meta`) has five fields in the same
 logical content on both sides: `topic_name`, `type_tag`, `topic_seq`,
-`corr_id`, `time_fs`. Only `corr_id` is written by the publisher (0 =
-uncorrelated); the broker fills the rest, and `time_fs` comes from
-`weave::now()`, not from the backend.
+`corr_id`, `stamp`. Only `corr_id` is written by the publisher (0 =
+uncorrelated); the broker fills the rest, and `stamp` comes from
+`weave::now()`, not from the backend. On the C++ side the field is a
+`weave::time_point`; the boundary converts it to the femtosecond count that SV
+spells `longint`.
 
 ### Payload byte layout
 
@@ -443,7 +445,7 @@ the frame that needs it, so there is no producer process and no per-edge DPI. Th
   `frame_revoked()` is likewise constantly `false` — no delivery in this build
   can belong to a revoked frame.
 - Simulation time never passes through the backend, and shuttle owns no clock:
-  `Meta::time_fs` and all timeout arithmetic read `weave::now()` directly
+  `Meta::stamp` and all timeout arithmetic read `weave::now()` directly
   (under systemc, weave's own port reads `sc_time_stamp()`), so no backend can
   disagree about what time it is.
 
@@ -478,9 +480,9 @@ provides the seven entries declared in `src/backend/backend.hpp`:
 | Entry | Contract |
 | --- | --- |
 | `available()` | Whether this build has an external (SV) subscriber channel. |
-| `dispatch(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | Blocking delivery of `serial`/`concurrent`, called in a weave task context; `handle` is the backend-side number the subscriber received at registration, passed through without interpretation; the meta fields are forwarded verbatim so `Meta` is identical in both languages. |
+| `dispatch(handle, topic_name, type_tag, topic_seq, stamp, corr_id, payload)` | Blocking delivery of `serial`/`concurrent`, called in a weave task context; `handle` is the backend-side number the subscriber received at registration, passed through without interpretation; the meta fields are forwarded verbatim so `Meta` is identical in both languages. |
 | `dispatch_nb(...)` | Delivery for `publish_now`, called in the publisher's process context; must not block at all. |
-| `revoke(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | Runs the cleanup hook of a delivery that is in flight (revocation of an external subscriber). Called in the revoking process, never in the cancelled one; must not block or consume time. |
+| `revoke(handle, topic_name, type_tag, topic_seq, stamp, corr_id, payload)` | Runs the cleanup hook of a delivery that is in flight (revocation of an external subscriber). Called in the revoking process, never in the cancelled one; must not block or consume time. |
 | `note_retired_delivery()` / `take_retired_delivery()` | The unsubscribe feedback channel: the backend sets a flag when a dispatch finds its target already unsubscribed; the broker collects it after the call to record the delivery as retired. |
 | `FrameScope(const bool* revoked)` / `frame_revoked()` | The revocation fact, published by the broker rather than reported by the backend: `Broker::deliver` constructs a `FrameScope` over the frame's `revoke_requested` around `dispatch` / `dispatch_nb`, and the backend exposes it through `frame_revoked()`. The scope is keyed by the delivery task (`weave::current_task()`), not held in one process-wide slot: several blocking entries can be suspended at the same time and resume in neither LIFO nor FIFO order, so each task reads the flag of its own frame. Scoped values nest within a task, so a delivery triggered from inside a callback restores the outer one on return. One reader: the SV responder adapters (withhold an answer). It never settles a target — the broker does that from its own slot, which is what makes the outcome the same for a callback weave could and could not interrupt. |
 

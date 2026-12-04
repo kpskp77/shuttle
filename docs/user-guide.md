@@ -207,7 +207,7 @@ content on both sides:
 | `type_tag` | the message type tag |
 | `topic_seq` | per-topic counter from 1, assigned by the broker, continuous across both languages and all publishers — `(topic_name, topic_seq)` is the frame's identity |
 | `corr_id` | correlation id, allocated by a `Requester` and echoed by responders; 0 = uncorrelated. Rides in the header; payloads need no extra field |
-| `time_fs` | simulation time at publish (femtoseconds), from `weave::now()` |
+| `stamp` | simulation time at publish, from `weave::now()`. C++ types it as a `weave::time_point` (compare with `weave::now()` or subtract them directly); SV carries the same instant as a `longint` femtosecond count |
 
 ### Retained topics
 

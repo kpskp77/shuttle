@@ -170,7 +170,7 @@ payload 和 `Meta`，只对撤销那一刻处于 active 的目标触发；所以
 | `type_tag` | 消息类型 tag |
 | `topic_seq` | 每个 topic 一个从 1 起的计数器，由 broker 分配，两种语言、所有 publisher 共用一条序列——`(topic_name, topic_seq)` 就是帧的身份 |
 | `corr_id` | 关联 id，由 `Requester` 分配、应答方回显；0 = 无关联。放在帧头里，payload 不需要加字段 |
-| `time_fs` | 发布时的仿真时间（飞秒），取自 `weave::now()` |
+| `stamp` | 发布时的仿真时间，取自 `weave::now()`。C++ 侧类型是 `weave::time_point`（可直接与 `weave::now()` 比较或相减）；SV 侧是同一时刻的 `longint` 飞秒计数 |
 
 ### retained topic
 

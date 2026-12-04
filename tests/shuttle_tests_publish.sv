@@ -454,27 +454,27 @@ module shuttle_tests_publish;
     check(rec.last_corr == 42, "reply.corr_id_inherited");
   endtask
 
-  // ── Meta::time_fs: the frame carries the simulation time at publish (femtoseconds) ───
+  // ── Meta::stamp: the frame carries the simulation time at publish (femtoseconds) ───
   class TimeRec implements shuttle_sink_nb;
-    int     count        = 0;
-    longint last_time_fs = -1;
+    int     count      = 0;
+    longint last_stamp = -1;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       count++;
-      last_time_fs = meta.time_fs;
+      last_stamp = meta.stamp;
     endfunction
   endclass
 
-  task automatic case_time_fs();
+  task automatic case_stamp();
     automatic TimeRec               rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.timefs", rec, "XMsg");
-    automatic shuttle_publisher #(XMsg) pub = new("sv.t.timefs");
+    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.stamp", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.stamp");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
     #(10ns);
     m.addr = 1;
     h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
-    check(rec.count == 1, "time_fs.delivered");
-    check(rec.last_time_fs == longint'($time) * 1_000_000, "time_fs.matches_sim_time");
+    check(rec.count == 1, "stamp.delivered");
+    check(rec.last_stamp == longint'($time) * 1_000_000, "stamp.matches_sim_time");
   endtask
 
 endmodule

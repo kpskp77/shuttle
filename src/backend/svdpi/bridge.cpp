@@ -24,11 +24,11 @@
 // ── C prototypes of the SV-side exports (defined in shuttle_pkg.sv) ──────
 extern "C" {
 void shuttle_sv_dispatch(int sv_sid, const char* topic_name, const char* type_tag,
-                         long long topic_seq, long long time_fs, unsigned int corr_id);
+                         long long topic_seq, long long stamp, unsigned int corr_id);
 void shuttle_sv_dispatch_nb(int sv_sid, const char* topic_name, const char* type_tag,
-                            long long topic_seq, long long time_fs, unsigned int corr_id);
+                            long long topic_seq, long long stamp, unsigned int corr_id);
 void shuttle_sv_revoke(int sv_sid, const char* topic_name, const char* type_tag,
-                       long long topic_seq, long long time_fs, unsigned int corr_id);
+                       long long topic_seq, long long stamp, unsigned int corr_id);
 // Blocks the calling SV process (the frame's delivery task) until an SV-side trigger condition
 // holds or is fired; status 1 = the trigger id was released, i.e. the SV trigger object is gone.
 void shuttle_sv_trigger_wait(int trig_id, int* status);
@@ -62,7 +62,7 @@ bool available() {
 }
 
 void dispatch(int handle, std::string_view topic_name, std::string_view type_tag,
-              std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+              std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
               const std::vector<std::byte>& payload) {
   SvScopeGuard scope;
   FrameContext ctx(payload);
@@ -72,11 +72,11 @@ void dispatch(int handle, std::string_view topic_name, std::string_view type_tag
   const std::string topic{topic_name};
   const std::string tag{type_tag};
   shuttle_sv_dispatch(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
-                      static_cast<long long>(time_fs), corr_id);
+                      static_cast<long long>(stamp), corr_id);
 }
 
 void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_tag,
-                 std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+                 std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
                  const std::vector<std::byte>& payload) {
   SvScopeGuard scope;
   FrameContext ctx(payload);
@@ -85,11 +85,11 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
   const std::string topic{topic_name};
   const std::string tag{type_tag};
   shuttle_sv_dispatch_nb(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
-                         static_cast<long long>(time_fs), corr_id);
+                         static_cast<long long>(stamp), corr_id);
 }
 
 void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
-            std::uint64_t topic_seq, std::int64_t time_fs, std::uint32_t corr_id,
+            std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
             const std::vector<std::byte>& payload) {
   SvScopeGuard scope;
   // Same frame channel as dispatch: the SV export pulls the payload inside its
@@ -98,7 +98,7 @@ void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
   const std::string topic{topic_name};
   const std::string tag{type_tag};
   shuttle_sv_revoke(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
-                    static_cast<long long>(time_fs), corr_id);
+                    static_cast<long long>(stamp), corr_id);
 }
 
 void wait_sv_trigger(int trig_id) {

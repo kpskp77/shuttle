@@ -192,7 +192,8 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
         sub->on_cleanup(env->payload.get(), env->meta);
       } else if (sub->kind == SubKind::external && sub->has_cleanup && env) {
         backend::revoke(sub->handle, env->meta.topic_name, env->meta.type_tag, env->meta.topic_seq,
-                        env->meta.time_fs, env->meta.corr_id, envelope_bytes(*env));
+                        env->meta.stamp.time_since_epoch().count(), env->meta.corr_id,
+                        envelope_bytes(*env));
       }
     } catch (const std::exception&) {
       pub->slots[idx].cleanup_failed = true;

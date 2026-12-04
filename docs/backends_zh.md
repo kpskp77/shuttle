@@ -130,7 +130,7 @@ Export——由 `shuttle_pkg.sv` 提供，C++ broker 回调（原型在 bridge.c
 
 | 符号 | 类别 | 签名 | 用途 |
 | --- | --- | --- | --- |
-| `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint time_fs, int unsigned corr_id)` | 投递的 blocking 入口：跑在后台仿真进程里，可消耗仿真时间。经帧拉取协议取载荷，再经 `shuttle_registry` 分发到订阅者的 `shuttle_sink::invoke`。 |
+| `shuttle_sv_dispatch` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | 投递的 blocking 入口：跑在后台仿真进程里，可消耗仿真时间。经帧拉取协议取载荷，再经 `shuttle_registry` 分发到订阅者的 `shuttle_sink::invoke`。 |
 | `shuttle_sv_dispatch_nb` | function | 同参数 | nonblocking 入口：跑在发布者进程上下文，必须零延迟，落到 `shuttle_sink_nb::invoke_nb`。 |
 | `shuttle_sv_revoke` | function | 同参数 | 被撤销投递的清理钩子：由撤销方进程（永远不是被取消方）的 C++ 调用，落到 `shuttle_cleanup_sink::cleanup`，携带的正是回调收到的那一帧。是 function 不是 task：钩子不许消耗时间。 |
 | `shuttle_sv_trigger_wait` | task | `(int trig_id, output int status)` | 等一个 SV 侧触发条件（`SHUTTLE_TRIG_SV`）：C++ 从该帧的投递 task 调用，export 在 SV 注册表里查 id 并在该进程里跑 `shuttle_trigger::wait_release()`。`status` = 1 表示帧创建之后这个 id 被释放了（该帧记一次 `<trigger>` 失败），所以这个入口是带输出参数的 task，而不是异常通道。 |
@@ -155,8 +155,9 @@ meta 字段作为独立 DPI 实参过界、不打包成字节，所以 C++ 日�
 | 发布计数（`shuttle_c_pub_stat`） | 0 = target、1 = finished、2 = skipped-by-policy、3 = deferred、4 = retired、5 = revoked。 |
 
 帧 meta（`shuttle::Meta` / `shuttle_meta`）两侧逻辑内容同为五字段：`topic_name`、
-`type_tag`、`topic_seq`、`corr_id`、`time_fs`。只有 `corr_id` 由发布方写入（0 = 非关
-联交换）；其余由 broker 填，`time_fs` 来自 `weave::now()` 而非后端。
+`type_tag`、`topic_seq`、`corr_id`、`stamp`。只有 `corr_id` 由发布方写入（0 = 非关
+联交换）；其余由 broker 填，`stamp` 来自 `weave::now()` 而非后端。C++ 侧该字段
+是 `weave::time_point`，交界处转成 SV 用 `longint` 拼写的飞秒计数。
 
 ### 载荷字节布局
 
@@ -349,7 +350,7 @@ C++ 路径上，就是为了这一点。
 - `note_retired_delivery()` 是空操作、`take_retired_delivery()` 恒 `false`：没有 SV
   注册表来报告在途退订。`frame_revoked()` 同样恒 `false`——这个构建里没有投递属于被撤销
   的帧。
-- 仿真时间从不走后端，shuttle 也不持有自己的时钟：`Meta::time_fs` 与所有超时算术直
+- 仿真时间从不走后端，shuttle 也不持有自己的时钟：`Meta::stamp` 与所有超时算术直
   接读 `weave::now()`（systemc 下 weave 自己的端口读 `sc_time_stamp()`），所以任何后
   端对"现在几点"都不会有不同答案。
 
@@ -379,9 +380,9 @@ broker 层，记在 architecture.md，不在此处。
 | 条目 | 契约 |
 | --- | --- |
 | `available()` | 该构建是否有外部（SV）订阅者通道。 |
-| `dispatch(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | `serial`/`concurrent` 的 blocking 投递，在 weave 任务上下文调用；`handle` 是订阅者注册时拿到的后端侧数字，不经解释透传；meta 字段原样转发，保证 `Meta` 在两种语言里一致。 |
+| `dispatch(handle, topic_name, type_tag, topic_seq, stamp, corr_id, payload)` | `serial`/`concurrent` 的 blocking 投递，在 weave 任务上下文调用；`handle` 是订阅者注册时拿到的后端侧数字，不经解释透传；meta 字段原样转发，保证 `Meta` 在两种语言里一致。 |
 | `dispatch_nb(...)` | `publish_now` 的投递，在发布者进程上下文调用；完全不许阻塞。 |
-| `revoke(handle, topic_name, type_tag, topic_seq, time_fs, corr_id, payload)` | 给在途投递跑清理钩子（外部订阅者的撤销）。在撤销方进程调用，永不在被取消方；不许阻塞、不许消耗时间。 |
+| `revoke(handle, topic_name, type_tag, topic_seq, stamp, corr_id, payload)` | 给在途投递跑清理钩子（外部订阅者的撤销）。在撤销方进程调用，永不在被取消方；不许阻塞、不许消耗时间。 |
 | `note_retired_delivery()` / `take_retired_delivery()` | 在途退订的反馈通道：后端在派发命中已退订目标时置标志；broker 在调用结束后收取，把该投递记为 retired。 |
 | `FrameScope(const bool* revoked)` / `frame_revoked()` | 撤销这个事实由 broker 发布，不由后端上报：`Broker::deliver` 在 `dispatch` / `dispatch_nb` 周围对着该帧的 `revoke_requested` 构造一个 `FrameScope`，后端通过 `frame_revoked()` 露出的就是它。作用域按投递任务（`weave::current_task()`）分槽，不是进程级的一个格子：同时挂起多个阻塞入口时，它们恢复的顺序既非后进先出也非先进先出，各任务读到的必须是自己那一帧的标志。同一任务内的作用域仍然嵌套，从回调里触发的投递返回后恢复外层。一个读者：SV responder adapter（扣下回执）。它从不结算目标——结算来自 broker 自己的槽位，这才让能被打断和打不断的回调得到同一个结果。 |
 

@@ -51,7 +51,7 @@
 
 - broker 核心不认识 DPI，也不认识 SystemC。它与外部只经 `src/backend/backend.hpp` 里那 5
   个入口的 `detail::backend` 门面打交道（`available` / `dispatch` / `dispatch_nb` /
-  `note_retired_delivery` / `take_retired_delivery`）。时间**不在**门面里：`Meta::time_fs`
+  `note_retired_delivery` / `take_retired_delivery`）。时间**不在**门面里：`Meta::stamp`
   和所有超时算术直接读 `weave::now()`。
 - `src/backend/<backend>/` 各目录互不 include，也没有 `SHUTTLE_BACKEND_*` 宏。换后端就是
   换目录（选谁由 `xmake.lua` 的 `add_files("src/backend/<backend>/**.cpp")` 决定）。后端
@@ -768,7 +768,7 @@ SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 
 ```
 shuttle/types.hpp        Capability / SubKind / NowPolicy / OverflowPolicy / errors
-shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, time_fs, corr_id}
+shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
 shuttle/codec.hpp        Writer / Reader（大端）+ SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any 工厂
 shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-only）

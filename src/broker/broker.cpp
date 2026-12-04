@@ -224,11 +224,12 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       const backend::FrameScope frame_scope(pub ? &pub->revoke_requested : nullptr);
       if (use_nb)
         backend::dispatch_nb(sub->handle, env.meta.topic_name, env.meta.type_tag,
-                             env.meta.topic_seq, env.meta.time_fs, env.meta.corr_id,
-                             envelope_bytes(env));
+                             env.meta.topic_seq, env.meta.stamp.time_since_epoch().count(),
+                             env.meta.corr_id, envelope_bytes(env));
       else
         backend::dispatch(sub->handle, env.meta.topic_name, env.meta.type_tag, env.meta.topic_seq,
-                          env.meta.time_fs, env.meta.corr_id, envelope_bytes(env));
+                          env.meta.stamp.time_since_epoch().count(), env.meta.corr_id,
+                          envelope_bytes(env));
       // The SV registry has already dropped this sink: this in-flight
       // delivery is retired, not delivered.
       if (backend::take_retired_delivery()) {
@@ -319,7 +320,7 @@ std::shared_ptr<const Envelope> finish_envelope(Topic& t, std::shared_ptr<const 
   env->meta.topic_name = t.name_view;
   env->meta.type_tag = t.binding->tag;
   env->meta.topic_seq = ++t.seq;
-  env->meta.time_fs = weave::now().count();
+  env->meta.stamp = weave::now();
   env->meta.corr_id = corr_id;
   ++t.published;
   if (t.retained_on) t.retained_env = env;

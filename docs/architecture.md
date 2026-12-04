@@ -59,7 +59,7 @@ Consequences that are used everywhere below:
 - The broker core knows nothing about DPI or SystemC. It reaches the outside only through the
   5-entry `detail::backend` facade in `src/backend/backend.hpp` (`available` / `dispatch` /
   `dispatch_nb` / `revoke` / the two delivery-feedback channels). Time is **not** in that
-  facade: `Meta::time_fs` and all timeout arithmetic read `weave::now()` directly.
+  facade: `Meta::stamp` and all timeout arithmetic read `weave::now()` directly.
 - `src/backend/<backend>/` directories never include each other; there are no
   `SHUTTLE_BACKEND_*` macros. Switching backend = switching directory (selected by
   `add_files("src/backend/<backend>/**.cpp")` in `xmake.lua`). svdpi is the sole exception to
@@ -924,7 +924,7 @@ Dependencies point downwards; `shuttle.hpp` is the umbrella and defines what is 
 
 ```
 shuttle/types.hpp        Capability / SubKind / NowPolicy / OverflowPolicy / errors
-shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, time_fs, corr_id}
+shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
 shuttle/codec.hpp        Writer / Reader (big-endian) + SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
 shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)

@@ -81,7 +81,7 @@ module shuttle_tests;
     m_publish.case_revoke_all();
     m_publish.case_revoke_now_defer();
     m_publish.case_reply();
-    m_publish.case_time_fs();
+    m_publish.case_stamp();
     m_trigger.case_event();
     m_trigger.case_edge_trigger();
     m_trigger.case_edge_watch();

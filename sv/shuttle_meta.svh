@@ -6,16 +6,18 @@ class shuttle_meta;
   string  topic_name;
   string  type_tag;
   longint topic_seq;
-  longint time_fs;
+  // Simulation time at publish, in femtoseconds (C++ Meta::stamp is a
+  // weave::time_point of the same instant).
+  longint stamp;
   // Correlation id of this frame, assigned by the publisher (0 = uncorrelated).
   // Echo it when publishing a response to a request (see `shuttle_publisher::publish_*`).
   int unsigned corr_id;
-  function new(string topic_name, string type_tag, longint topic_seq, longint time_fs,
+  function new(string topic_name, string type_tag, longint topic_seq, longint stamp,
                int unsigned corr_id = 0);
     this.topic_name = topic_name;
     this.type_tag   = type_tag;
     this.topic_seq  = topic_seq;
-    this.time_fs    = time_fs;
+    this.stamp      = stamp;
     this.corr_id    = corr_id;
   endfunction
 endclass

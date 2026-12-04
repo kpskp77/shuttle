@@ -106,24 +106,24 @@ void shuttle_demo_publish() {
   if (last.addr != 0x15)
     throw std::logic_error("shuttle_demo_publish: multi-publisher did not deliver");
 
-  // ── Meta::time_fs, capability(), the publication counters, and the topic list ──
+  // ── Meta::stamp, capability(), the publication counters, and the topic list ──
   // Isolated on a fresh topic so the counts stay deterministic.
   {
-    std::int64_t seen_time = 0;
+    weave::time_point seen_time{};
     auto blk = shuttle::subscribe<UartTx>("meta.probe", [](const UartTx&, const shuttle::Meta&) {});
     auto nb_sub = shuttle::subscribe<UartTx>(
         "meta.probe",
-        shuttle::nb([&](const UartTx&, const shuttle::Meta& m) { seen_time = m.time_fs; }));
+        shuttle::nb([&](const UartTx&, const shuttle::Meta& m) { seen_time = m.stamp; }));
     if (blk.capability() != shuttle::Capability::blocking ||
         nb_sub.capability() != shuttle::Capability::nonblocking)
       throw std::logic_error("shuttle_demo_publish: capability() must report the registered entry");
 
     shuttle::Publisher<UartTx> mpub("meta.probe");
-    const auto t0 = weave::now().count();
+    const weave::time_point t0 = weave::now();
     mpub.publish_now(UartTx{0x30, 0x03}, shuttle::NowPolicy::skip);
-    // publish_now never suspends, so time_fs equals the instant the frame was recorded.
+    // publish_now never suspends, so stamp equals the instant the frame was recorded.
     if (seen_time != t0)
-      throw std::logic_error("shuttle_demo_publish: time_fs must equal the publish instant");
+      throw std::logic_error("shuttle_demo_publish: stamp must equal the publish instant");
 
     // finished() counts every terminal target; defer hands the blocking entry to the background
     // chain, skip counts it in skipped() instead of delivering it.

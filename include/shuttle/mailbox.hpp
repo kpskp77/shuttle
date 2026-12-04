@@ -75,7 +75,7 @@
 namespace shuttle {
 
 // One queued frame: a copy of the payload plus the metadata of the publication
-// that carried it (topic / type_tag / seq / time_fs).
+// that carried it (topic / type_tag / seq / stamp).
 template <typename T>
 struct MailboxItem {
   T value;
