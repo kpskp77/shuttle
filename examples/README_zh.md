@@ -22,6 +22,7 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 | 文件 | 语言 | 覆盖的 API 面 |
 |---|---|---|
 | `shuttle_demo_publish.cpp` | C++ | publisher + typed 订阅（blocking 与 `nb`）、三种发布方式、retained topic、通配符模式、`subscribe_bytes`、introspection（`topic_info`/`topics`）、`capability()`、`Meta::time_fs`、发布计数（`finished`/`skipped`/`deferred`）、多 publisher |
+| `shuttle_demo_anytype.cpp` | C++ | 不带类型过滤的注册：通配 pattern 上的 `subscribe_bytes` 同时是两个不同消息类型的目标，同一 pattern 上的 `subscribe<UartTx>` 只收一种；字节回调只有 `Meta::type_tag` 能告诉它帧的类型 |
 | `shuttle_demo_nested.cpp` | C++ | 嵌套消息类型（一个反射结构体内含两个同类型反射结构体） |
 | `shuttle_demo_inherit.cpp` | C++ | 继承消息类型（`SHUTTLE_REFLECT_DERIVED`，每层把基类子对象委派给基类 codec） |
 | `shuttle_demo_namespace.cpp` | C++ | 声明在命名空间里的消息类型：经全局非限定别名反射，`type_tag` 与 SV 类对得上 |
@@ -34,13 +35,15 @@ SV 发布。systemc 后端只跑 C++ 演示，入口是 `tests/shuttle_tests_mai
 | `shuttle_demo.cpp` | C++（顶层） | 按顺序调用各对象文件，C++ 侧唯一的 `WEAVE_TEST` |
 | `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`：`after_delay` / `after_pub` / `after_edge`（weave_edge）、`shuttle_posedge_watch_class` 生成的 watcher（`after(n)` 产出等 n 个上升沿的触发器）、发布时刻快照语义 |
 | `shuttle_demo_revoke.sv` | SV | 撤销：`shuttle_publication::revoke()` 配 `shuttle_subscribe_with_cleanup`/`shuttle_cleanup_sink`、`revoke_requested()`/`revoked()`/`first_error()`、批量 `shuttle_revoke_topic` / `shuttle_revoke_all` |
-| `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`、一个类挂两个入口、`publish_now`/`publish_serial`/`publish_concurrent`、邮箱（纯 SV）、多 publisher、嵌套消息类型、继承消息类（`` `shuttle_base ``）、命名空间消息类、对象引用（`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` 共用一个对象，经 C++ 转发方回环后解回同一个句柄）、经 `shuttle_ref_codec` 在请求/应答里携带引用（`shuttle_requester`/`shuttle_serve` 原样使用）、纯 SV 请求者（`shuttle_requester`/`shuttle_call` 对接 nonblocking 响应者的 `shuttle_publisher::reply`）、退订；并经 `weave_run` 启动 C++ 演示 |
+| `shuttle_demo_anytype.sv` | SV | `"*"` 标签：一个 `shuttle_subscribe_nb(topic, sink, "*")` 收到两种类型的帧并按 `meta.type_tag` 分派；同一 pattern 上带 `UartTx::type_tag` 的注册只收到一种 |
+| `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`、一个类挂两个入口、`publish_now`/`publish_serial`/`publish_concurrent`、邮箱（纯 SV）、多 publisher、不带类型过滤的 `"*"` 注册、嵌套消息类型、继承消息类（`` `shuttle_base ``）、命名空间消息类、对象引用（`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` 共用一个对象，经 C++ 转发方回环后解回同一个句柄）、经 `shuttle_ref_codec` 在请求/应答里携带引用（`shuttle_requester`/`shuttle_serve` 原样使用）、纯 SV 请求者（`shuttle_requester`/`shuttle_call` 对接 nonblocking 响应者的 `shuttle_publisher::reply`）、退订；并经 `weave_run` 启动 C++ 演示 |
 
 C++ 侧与之一一对应：`shuttle_demo_msgs.hpp`（线路层类型）、每个演示一个对象文件
-（`shuttle_demo_publish.cpp`、`_nested.cpp`、`_inherit.cpp`、`_namespace.cpp`、`_ref.cpp`、
+（`shuttle_demo_publish.cpp`、`_anytype.cpp`、`_nested.cpp`、`_inherit.cpp`、`_namespace.cpp`、`_ref.cpp`、
 `_mailbox.cpp`、`_requester.cpp`、`_trigger.cpp`、`_revoke.cpp`），`shuttle_demo.cpp` 作为
 C++ 侧唯一的 `WEAVE_TEST` 按顺序调用它们。
 SV 侧一个对象一个文件：`shuttle_demo_msgs.sv`（线路层消息类），之后是 `shuttle_demo_publish.sv`、
+`shuttle_demo_anytype.sv`、
 `shuttle_demo_nested.sv`、`shuttle_demo_inherit.sv`、`shuttle_demo_namespace.sv`、
 `shuttle_demo_ref.sv`、`shuttle_demo_mailbox.sv`、`shuttle_demo_requester.sv`、
 `shuttle_demo_trigger.sv`、`shuttle_demo_revoke.sv`。每个模块自带它所演示的类，可单独运行；
@@ -64,6 +67,17 @@ SV 与 C++ 回调的交错是调度出来的、不固定——每块内的 `[mon
 `seq` 是按 topic 编号的 `topic_seq`，跨语言单调：跳号即丢帧。`subs=6` 数的是快照时刻
 `uart0.tx` 上活着的每次注册，包括同一个 SV 类的两个入口（两次注册，与 C++ 一致）；
 `delivered` 由这些注册与它们各自在场的帧数决定。
+
+### 任意类型（`shuttle_demo_anytype.cpp` + `shuttle_demo_anytype.sv`）
+
+```
+[anytype] wildcard saw 2 frame(s): UartTx, UartBurst (25 bytes); typed UartTx saw 1
+[anytype] sv wildcard saw 2 frame(s): UartTx, UartBurst; typed UartTx saw 1
+```
+
+每种语言各一个注册同时是两个类型的目标，因为它不带类型过滤（SV 侧写成 `"*"`）；同一 pattern 上
+带 tag 的注册只收到一帧——另一类型根本不进它的目标集，因此也不会计入 skipped 或 dropped。
+`25 bytes` 是两个编码后载荷之和（8 + 17）：字节订阅者拿到的就是发布出去的那段字节，不做解码。
 
 ### `shuttle_demo_mailbox.cpp`
 

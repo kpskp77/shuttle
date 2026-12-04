@@ -23,6 +23,7 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 | File | Language | API surface exercised |
 |---|---|---|
 | `shuttle_demo_publish.cpp` | C++ | publisher + typed subscribe (blocking and `nb`), all three publish flavors, retained topics, wildcard patterns, `subscribe_bytes`, introspection (`topic_info`/`topics`), `capability()`, `Meta::time_fs`, publication counters (`finished`/`skipped`/`deferred`), multi-publisher |
+| `shuttle_demo_anytype.cpp` | C++ | type-agnostic registration: `subscribe_bytes` on a wildcard pattern is a target of two different message types, a typed `subscribe<UartTx>` on the same pattern is a target of one, `Meta::type_tag` as the only type signal a byte callback gets |
 | `shuttle_demo_nested.cpp` | C++ | nested message types (a reflected struct holding two of another reflected struct) |
 | `shuttle_demo_inherit.cpp` | C++ | inherited message types (`SHUTTLE_REFLECT_DERIVED`, each level delegating its base subobject) |
 | `shuttle_demo_namespace.cpp` | C++ | a message type declared inside a namespace, reflected through a global unqualified alias so its `type_tag` matches the SV class |
@@ -35,15 +36,16 @@ The systemc backend runs only the C++ demos, entered through `tests/shuttle_test
 | `shuttle_demo.cpp` | C++ (top) | the ordered call of the subject files and the only `WEAVE_TEST` of the C++ half |
 | `shuttle_demo_trigger.sv` | SV | `shuttle_trigger`: `after_delay` / `after_pub` / `after_edge` (weave_edge), a `shuttle_posedge_watch_class` watcher (`after(n)` → a trigger waiting n posedges), snapshot-at-publish semantics |
 | `shuttle_demo_revoke.sv` | SV | revocation: `shuttle_publication::revoke()` with `shuttle_subscribe_with_cleanup`/`shuttle_cleanup_sink`, `revoke_requested()`/`revoked()`/`first_error()`, batch `shuttle_revoke_topic` / `shuttle_revoke_all` |
-| `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`, both entries on one class, `publish_now`/`publish_serial`/`publish_concurrent`, mailbox (pure SV), multi-publisher, nested message types, inherited message classes (`` `shuttle_base ``), a namespaced message class, object references (`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` over one object, echoed through the C++ interposer, resolved back to the same handle), a request/response pair carrying a reference through `shuttle_ref_codec` (`shuttle_requester`/`shuttle_serve` unchanged), a pure-SV requester with `shuttle_requester`/`shuttle_call` against a nonblocking responder (`shuttle_publisher::reply`), unsubscribe; also launches the C++ demos via `weave_run` |
+| `shuttle_demo_anytype.sv` | SV | the `"*"` tag: one `shuttle_subscribe_nb(topic, sink, "*")` receives frames of two types and dispatches on `meta.type_tag`; a `UartTx::type_tag` registration on the same pattern receives one |
+| `shuttle_demo.sv` | SV | `shuttle_publisher`/`shuttle_subscription`/`shuttle_subscribe_nb`, both entries on one class, `publish_now`/`publish_serial`/`publish_concurrent`, mailbox (pure SV), multi-publisher, a `"*"` registration with no type filter, nested message types, inherited message classes (`` `shuttle_base ``), a namespaced message class, object references (`shuttle_ref_publisher`/`shuttle_ref_mailbox`/`shuttle_ref_subscription` over one object, echoed through the C++ interposer, resolved back to the same handle), a request/response pair carrying a reference through `shuttle_ref_codec` (`shuttle_requester`/`shuttle_serve` unchanged), a pure-SV requester with `shuttle_requester`/`shuttle_call` against a nonblocking responder (`shuttle_publisher::reply`), unsubscribe; also launches the C++ demos via `weave_run` |
 
 The C++ side mirrors that shape: `shuttle_demo_msgs.hpp` (the message types), one subject file per
-demonstration (`shuttle_demo_publish.cpp`, `_nested.cpp`, `_inherit.cpp`, `_namespace.cpp`,
+demonstration (`shuttle_demo_publish.cpp`, `_anytype.cpp`, `_nested.cpp`, `_inherit.cpp`, `_namespace.cpp`,
 `_ref.cpp`, `_mailbox.cpp`, `_requester.cpp`, `_trigger.cpp`, `_revoke.cpp`), and
 `shuttle_demo.cpp` as the only `WEAVE_TEST`, calling the subject functions in order.
 
 The SV side is one file per subject: `shuttle_demo_msgs.sv` (the message classes), then
-`shuttle_demo_publish.sv`, `shuttle_demo_nested.sv`, `shuttle_demo_inherit.sv`,
+`shuttle_demo_publish.sv`, `shuttle_demo_anytype.sv`, `shuttle_demo_nested.sv`, `shuttle_demo_inherit.sv`,
 `shuttle_demo_namespace.sv`, `shuttle_demo_ref.sv`, `shuttle_demo_mailbox.sv`,
 `shuttle_demo_requester.sv`, `shuttle_demo_trigger.sv`, `shuttle_demo_revoke.sv`. Each module holds
 the classes it demonstrates and runs standalone; `shuttle_demo.sv` holds only the instantiation, the
@@ -69,6 +71,18 @@ run. What must hold:
 `subs=6` counts every registration on `uart0.tx` alive at the snapshot, including both SV entries
 of one class (two registrations, as in C++); `delivered` follows from those registrations and the
 frames each of them was alive for.
+
+### Any type (`shuttle_demo_anytype.cpp` + `shuttle_demo_anytype.sv`)
+
+```
+[anytype] wildcard saw 2 frame(s): UartTx, UartBurst (25 bytes); typed UartTx saw 1
+[anytype] sv wildcard saw 2 frame(s): UartTx, UartBurst; typed UartTx saw 1
+```
+
+One registration per language is a target of both types because it carries no type filter (`"*"` in
+SV), and the typed registration on the same pattern sees a single frame — the other type never
+enters its target set, so it is not counted as skipped or dropped either. `25 bytes` is the two
+encoded payloads (8 + 17): a byte subscriber receives the frame as published, undecoded.
 
 ### `shuttle_demo_mailbox.cpp`
 

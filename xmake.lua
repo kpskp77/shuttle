@@ -64,6 +64,7 @@ target("shuttle_examples_svdpi_vcs", function()
     local sv = {
       "examples/shuttle_demo_msgs.sv",
       "examples/shuttle_demo_publish.sv",
+      "examples/shuttle_demo_anytype.sv",
       "examples/shuttle_demo_nested.sv",
       "examples/shuttle_demo_inherit.sv",
       "examples/shuttle_demo_namespace.sv",
