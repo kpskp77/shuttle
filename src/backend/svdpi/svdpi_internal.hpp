@@ -202,6 +202,15 @@ bool pub_revoking(int pub_id);
 std::size_t revoke_topic(std::string_view pattern);
 std::size_t revoke_all();
 
+// Batch completion barriers: the active set is snapshotted at the call. The
+// counted form returns the snapshot size; the timed form answers false when the
+// deadline expires first. Both diagnose a snapshot that contains a frame the
+// calling task is itself delivering (weave::fatal).
+std::size_t wait_topic(std::string_view pattern);
+bool wait_topic(std::string_view pattern, weave::duration timeout);
+std::size_t wait_all();
+bool wait_all(weave::duration timeout);
+
 // Publication completion tracking (pub_id assigned at publish time)
 bool pub_done(int pub_id);
 

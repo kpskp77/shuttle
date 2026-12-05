@@ -117,6 +117,16 @@ public:
   std::size_t revoke_matching(std::string_view pattern, bool all);
   void track_active(const std::shared_ptr<PubState>& pub);
 
+  // Wait for the active frames matching a topic pattern (all == true: every
+  // active frame). The set is snapshotted at the call; frames published after
+  // that point are not waited for. The counted form returns the snapshot size;
+  // the timed form returns false when the deadline expires before every frame
+  // in the snapshot completes. Both diagnose a batch that includes a frame the
+  // calling task is itself delivering (weave::fatal, like check_self_blocked).
+  std::size_t wait_matching(std::string_view pattern, bool all);
+  bool wait_matching(std::string_view pattern, bool all, weave::duration timeout);
+  void check_batch_self_wait(std::string_view pattern, bool all);
+
   // Subscription registration, retained replay, and unsubscription.
   void retained_catchup(const std::shared_ptr<Subscriber>& sub);
   std::shared_ptr<Subscriber> register_sub(std::string pattern, SubKind kind, Capability cap,

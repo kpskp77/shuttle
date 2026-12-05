@@ -200,4 +200,25 @@ private:
 std::size_t revoke_topic(std::string_view pattern);
 std::size_t revoke_all();
 
+// ── Batch waiting ─────────────────────────────────────────────────────────
+// Wait for the active frames matching a topic pattern (NATS wildcards, same
+// syntax as a subscription pattern) / every active frame. The set is
+// snapshotted at the call: frames published after it are not waited for, so
+// this is the completion-side twin of revoke_topic / revoke_all, not a
+// quiescence loop. The counted form returns the snapshot size (0 = nothing was
+// active); the timed form returns false when the deadline expires before every
+// frame in the snapshot completes. A frame that was revoked still completes and
+// therefore satisfies the wait; failures are not aggregated (use the frame's
+// handle for result()/failures()).
+//
+// The snapshot never excludes the caller's own frame. Calling either form while
+// this task is delivering a frame that the snapshot covers (a subscriber
+// callback calling wait_all, or wait_topic matching its own topic) can never
+// complete; it ends the run through weave::fatal, like the frame-level
+// self-wait diagnosis. A callback may still wait for an unrelated topic.
+std::size_t wait_topic(std::string_view pattern);
+std::size_t wait_all();
+bool wait_topic(std::string_view pattern, weave::duration timeout);
+bool wait_all(weave::duration timeout);
+
 }  // namespace shuttle

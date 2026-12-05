@@ -28,11 +28,11 @@ test-vcs:
 # fatal-path payloads (a self-blocked wait ends the run through weave::fatal): the judgement is
 # inverted — the run must die with the "weave: fatal:" headline instead of printing a pass marker
 test-fatal-sc:
-    xmake f --backend=systemc -y && xmake run shuttle_tests_fatal_sc_run
+    xmake f --backend=systemc -y && xmake run shuttle_tests_fatal_sc_run && xmake run shuttle_tests_fatal_sc_batch_serial_run && xmake run shuttle_tests_fatal_sc_batch_now_run && xmake run shuttle_tests_fatal_sc_batch_topic_run
 
-# both halves on VCS: the C++ wait through weave_run, then the SV wait through shuttle_c_wait_pub_
+# both halves on VCS: the C++ waits through weave_run, the SV waits through the DPI tasks
 test-fatal-vcs:
-    xmake f --backend=svdpi -y && xmake run shuttle_tests_fatal_cpp_vcs && xmake run shuttle_tests_fatal_sv_vcs
+    xmake f --backend=svdpi -y && xmake run shuttle_tests_fatal_cpp_vcs && xmake run shuttle_tests_fatal_sv_vcs && xmake run shuttle_tests_fatal_cpp_batch_serial_vcs && xmake run shuttle_tests_fatal_cpp_batch_now_vcs && xmake run shuttle_tests_fatal_cpp_batch_topic_vcs && xmake run shuttle_tests_fatal_sv_batch_vcs
 
 # run the whole test suite (cross-language and fatal paths included)
 test-all: test-sc test-fatal-sc test-vcs test-fatal-vcs

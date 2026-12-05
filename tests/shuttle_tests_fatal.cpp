@@ -30,6 +30,8 @@ struct FatalMsg {
 SHUTTLE_REFLECT(FatalMsg, v)
 
 WEAVE_TEST(fatal_selfwait) {
+  const char* which = std::getenv("SHUTTLE_FATAL_CASE");
+  if (which && std::string(which) == "batch") return;
   const char* chain = std::getenv("SHUTTLE_FATAL_CHAIN");
   const bool concurrent = chain && std::string(chain) == "concurrent";
   std::printf("[fatal-selfwait] chain=%s: a callback publishes on its own topic and waits for it\n",
@@ -55,4 +57,52 @@ WEAVE_TEST(fatal_selfwait) {
   auto outer = concurrent ? pub.publish_concurrent(FatalMsg{1}) : pub.publish_serial(FatalMsg{1});
   outer.wait();
   throw std::logic_error("case1: the self-blocked wait returned instead of ending the run");
+}
+
+// Batch-wait self-check: a batch wait is a snapshot barrier, so inside a
+// delivery callback it necessarily includes the frame being delivered. The
+// synchronous publish_now section (sync_owner) and a background delivery unit
+// (units) are the two delivery-stack sources; SHUTTLE_FATAL_WAIT=now selects
+// the first with wait_all(), `topic` selects a wait_topic() matching the
+// callback's own topic, and anything else uses wait_all() on the second.
+WEAVE_TEST(fatal_batchwait) {
+  const char* which = std::getenv("SHUTTLE_FATAL_CASE");
+  if (!which || std::string(which) != "batch") return;
+  const char* wait = std::getenv("SHUTTLE_FATAL_WAIT");
+  const bool now = wait && std::string(wait) == "now";
+  const bool own_topic = wait && std::string(wait) == "topic";
+  const char* topic = now         ? "fatal.batch.now"
+                      : own_topic ? "fatal.batch.topic"
+                                  : "fatal.batch.serial";
+  std::printf("[fatal-batchwait] %s: a batch wait inside the frame's own callback\n",
+              now         ? "publish_now"
+              : own_topic ? "wait_topic"
+                          : "publish_serial");
+  std::fflush(stdout);
+
+  shuttle::Publisher<FatalMsg> pub(topic);
+  if (now) {
+    auto sub = shuttle::subscribe<FatalMsg>(
+        topic, shuttle::nb([&](const FatalMsg&, const shuttle::Meta&) {
+          (void)shuttle::wait_all();
+          std::printf("[fatal-batchwait] the wait returned: the diagnosis is catchable again\n");
+          std::fflush(stdout);
+        }));
+    pub.publish_now(FatalMsg{1});
+  } else if (own_topic) {
+    auto sub = shuttle::subscribe<FatalMsg>(topic, [&](const FatalMsg&, const shuttle::Meta&) {
+      (void)shuttle::wait_topic("fatal.batch.*");
+      std::printf("[fatal-batchwait] the wait returned: the diagnosis is catchable again\n");
+      std::fflush(stdout);
+    });
+    pub.publish_serial(FatalMsg{1}).wait();
+  } else {
+    auto sub = shuttle::subscribe<FatalMsg>(topic, [&](const FatalMsg&, const shuttle::Meta&) {
+      (void)shuttle::wait_all();
+      std::printf("[fatal-batchwait] the wait returned: the diagnosis is catchable again\n");
+      std::fflush(stdout);
+    });
+    pub.publish_serial(FatalMsg{1}).wait();
+  }
+  throw std::logic_error("case2: the batch self-wait returned instead of ending the run");
 }

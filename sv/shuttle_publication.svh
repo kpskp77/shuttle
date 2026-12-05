@@ -102,4 +102,37 @@ function automatic int shuttle_revoke_all();
   return shuttle_c_revoke_all_();
 endfunction
 
+// ── Batch waiting (corresponds to shuttle::wait_topic / wait_all) ─────────
+// Wait for the in-flight publications matching `pattern` (NATS wildcards) /
+// every in-flight publication, snapshotted when the task starts: frames
+// published after that point are not waited for. A revoked frame still
+// completes and satisfies the wait; failures are not aggregated. timeout_fs=0
+// waits forever.
+task automatic shuttle_wait_topic(string pattern, longint timeout_fs = 0);
+  int status;
+  shuttle_c_wait_topic_(pattern, timeout_fs, status);
+  if (status == SHUTTLE_WAIT_TIMEOUT)
+    trace_pub_().error($sformatf("wait_topic '%s' timed out", pattern));
+  else if (status == SHUTTLE_WAIT_FAILED)
+    trace_pub_().error($sformatf("wait_topic '%s' failed: %s", pattern,
+                                 shuttle_c_last_error_()));
+  else if (status == SHUTTLE_WAIT_CANCELLED)
+    trace_pub_().trace($sformatf("wait_topic '%s' was cancelled", pattern));
+  else
+    trace_pub_().trace($sformatf("wait_topic '%s' completed", pattern));
+endtask
+
+task automatic shuttle_wait_all(longint timeout_fs = 0);
+  int status;
+  shuttle_c_wait_all_(timeout_fs, status);
+  if (status == SHUTTLE_WAIT_TIMEOUT)
+    trace_pub_().error("wait_all timed out");
+  else if (status == SHUTTLE_WAIT_FAILED)
+    trace_pub_().error($sformatf("wait_all failed: %s", shuttle_c_last_error_()));
+  else if (status == SHUTTLE_WAIT_CANCELLED)
+    trace_pub_().trace("wait_all was cancelled");
+  else
+    trace_pub_().trace("wait_all completed");
+endtask
+
 `endif  // SHUTTLE_PUBLICATION_SVH

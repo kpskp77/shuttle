@@ -171,4 +171,20 @@ std::size_t revoke_all() {
   return detail::Broker::get().revoke_matching({}, /*all=*/true);
 }
 
+std::size_t wait_topic(std::string_view pattern) {
+  return detail::Broker::get().wait_matching(pattern, /*all=*/false);
+}
+
+std::size_t wait_all() {
+  return detail::Broker::get().wait_matching({}, /*all=*/true);
+}
+
+bool wait_topic(std::string_view pattern, weave::duration timeout) {
+  return detail::Broker::get().wait_matching(pattern, /*all=*/false, timeout);
+}
+
+bool wait_all(weave::duration timeout) {
+  return detail::Broker::get().wait_matching({}, /*all=*/true, timeout);
+}
+
 }  // namespace shuttle

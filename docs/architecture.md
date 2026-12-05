@@ -198,6 +198,40 @@ ends the simulation on both backends (`$fatal` / `SC_REPORT_FATAL`). What stays 
 cycle between two *unrelated* tasks — chain ownership only proves "waiting for oneself", not an
 arbitrary wait graph.
 
+### Batch waits are snapshots, and they never exclude the caller
+
+`wait_topic(pattern)` / `wait_all()` are the waiting half of the same active-set snapshot
+`revoke_topic` / `revoke_all` use. They copy `Broker::active_pubs` at the call, wait for every frame
+in that copy, and return; a frame published after the snapshot is not theirs to wait for. The
+counted form returns the snapshot size, the timed form returns false when its deadline expires, and
+a revoked frame still satisfies the wait — revocation changes a frame's outcome, not whether it is
+finished. A failure is not aggregated: this is a completion barrier, not `result_all()`; read
+`failures()` on the handles you kept.
+
+The snapshot rule has a consequence that cannot be papered over: `wait_all()` called from inside a
+delivery callback includes the frame that callback is delivering, and that frame cannot finish until
+the callback returns. `wait_topic(pattern)` has the same problem exactly when the pattern matches
+the frame being delivered; waiting for an unrelated topic is legal and useful. The choice is to make
+the impossible call fatal, not to subtract the caller's frame: an `all` that silently excludes the
+one frame the caller is standing in is no longer all, and a `catch` would merely turn the diagnosis
+into a silent hang. The report therefore goes through the same `weave::fatal` entry as the self-wait
+above.
+
+The check has two sources because a frame has two ways to be on the calling task's stack. A
+serial/concurrent frame owns `PubState::units` (one delivery task, or one per target); a
+`publish_now` frame has no unit during its synchronous segment, so `PubState::sync_owner` records the
+task id around that segment and is restored before the call returns. `check_batch_self_wait` reads
+both; `wait_matching` then runs `check_self_blocked` on every frame in the snapshot, covering a frame
+queued behind a chain the caller holds. `sync_owner == 0` covers an SV zero-delay callback with no
+weave task; an ordinary `initial` block is not inside a synchronous segment, so it does not match.
+
+This is deliberately not a global delivery stack. A callback can suspend at a weave blocking point,
+so a stack shared by all tasks would keep a frame attributed to a task that is no longer delivering
+it; with two unrelated tasks waiting on each other's frames, that produces a false positive. The
+per-frame fields are also cheaper: no `current_task()` call is added to `deliver`, only to the batch
+wait itself. The boundary is the same as the self-wait above — a cycle between unrelated tasks
+remains undiagnosed.
+
 ### Unsubscribe takes effect immediately; in-flight deliveries retire
 
 A snapshot guarantees *who was selected*, not *that they will be called*. Both retirement sources

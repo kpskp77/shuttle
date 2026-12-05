@@ -14,6 +14,13 @@ import "DPI-C" context function int shuttle_c_publish_concurrent_(
     string trig_name, int unsigned corr_id = 0);
 import "DPI-C" context task shuttle_c_wait_pub_(
     int pub_id, longint timeout_fs, output int status);
+// Batch completion barriers: wait for the active frames matching a pattern /
+// every active frame, snapshotted when the task starts. timeout_fs=0 waits
+// forever. The status uses the same codes as shuttle_c_wait_pub_; failures of
+// individual frames are not aggregated here.
+import "DPI-C" context task shuttle_c_wait_topic_(
+    string pattern, longint timeout_fs, output int status);
+import "DPI-C" context task shuttle_c_wait_all_(longint timeout_fs, output int status);
 import "DPI-C" context function int shuttle_c_pub_done_(int pub_id);
 // Publication counter query: kind 0=expected 1=finished 2=skipped-by-policy
 // 3=deferred 4=retired 5=revoked

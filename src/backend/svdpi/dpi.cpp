@@ -414,6 +414,56 @@ int shuttle_c_revoke_all_() {
   return static_cast<int>(shuttle::detail::revoke_all());
 }
 
+// DPI task: wait for the active frames matching a pattern / every active frame.
+// The snapshot is fixed when the task is entered; frame failures do not surface
+// here (this is a completion barrier, not a result aggregator), and a revoked
+// frame still satisfies its part of the wait. timeout_fs<=0 means wait forever.
+void shuttle_c_wait_topic_(const char* pattern, long long timeout_fs, int* status) {
+  int sink = 0;
+  if (!status) status = &sink;
+  try {
+    if (timeout_fs <= 0)
+      (void)shuttle::detail::wait_topic(pattern ? pattern : "");
+    else if (!shuttle::detail::wait_topic(pattern ? pattern : "", weave::duration(timeout_fs))) {
+      *status = code_of(WaitStatus::timeout);
+      return;
+    }
+    *status = code_of(WaitStatus::ok);
+  } catch (const weave::CancelledError&) {
+    rearm_cancellation();
+    *status = code_of(WaitStatus::cancelled);
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    *status = code_of(WaitStatus::failed);
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    *status = code_of(WaitStatus::failed);
+  }
+}
+
+void shuttle_c_wait_all_(long long timeout_fs, int* status) {
+  int sink = 0;
+  if (!status) status = &sink;
+  try {
+    if (timeout_fs <= 0)
+      (void)shuttle::detail::wait_all();
+    else if (!shuttle::detail::wait_all(weave::duration(timeout_fs))) {
+      *status = code_of(WaitStatus::timeout);
+      return;
+    }
+    *status = code_of(WaitStatus::ok);
+  } catch (const weave::CancelledError&) {
+    rearm_cancellation();
+    *status = code_of(WaitStatus::cancelled);
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    *status = code_of(WaitStatus::failed);
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    *status = code_of(WaitStatus::failed);
+  }
+}
+
 // Request/response: allocate the next correlation id. SV has no counterpart to
 // the Requester's counter, so the allocation point stays C++-side and both
 // languages draw from one sequence — an SV corr_id can never collide with a C++

@@ -207,6 +207,12 @@ struct PubState {
   Topic* topic = nullptr;  // owning topic (map nodes are stable), null for zero-target frames
   std::vector<std::shared_ptr<Subscriber>> target_subs;
   std::vector<TargetSlot> slots;
+  // The task currently running this frame's synchronous publish_now section, or
+  // -1 when the frame is not in that section. 0 means "no weave task" (an SV
+  // zero-delay callback). A batch wait must not include a frame it is itself
+  // delivering; this field and `units` are the two delivery-stack sources the
+  // diagnosis checks.
+  int sync_owner = -1;
   std::vector<weave::Task> units;
   // publish_now(defer): the background serial frame that owns the deferred
   // targets. Revoking this handle forwards the revocation there.

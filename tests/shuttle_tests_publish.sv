@@ -512,6 +512,44 @@ module shuttle_tests_publish;
     check(ra.blk_count == 0 && rb.blk_count == 0, "rev_all.callbacks_never_ran");
   endtask
 
+  // ── wait_topic: a completion barrier over the active snapshot ─────────────────
+  task automatic case_wait_topic();
+    automatic Rec                 ra = new();
+    automatic Rec                 rb = new();
+    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.wait.a", ra, "XMsg");
+    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.wait.b", rb, "XMsg");
+    automatic shuttle_publisher #(XMsg) pa = new("sv.t.wait.a");
+    automatic shuttle_publisher #(XMsg) pb = new("sv.t.wait.b");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      ha, hb;
+    m.addr = 1;
+    ha = pa.publish_serial(m);
+    hb = pb.publish_serial(m);
+    shuttle_wait_topic("sv.t.wait.*");
+    check(ra.blk_count == 1 && rb.blk_count == 1, "wait_topic.both_arrived");
+    check(ha.done() != 0 && hb.done() != 0, "wait_topic.both_done");
+    shuttle_wait_topic("sv.t.wait.none");  // empty snapshot returns immediately
+    check(1, "wait_topic.empty_snapshot");
+  endtask
+
+  // ── wait_all: every active frame, across topics ───────────────────────────────
+  task automatic case_wait_all();
+    automatic Rec                 ra = new();
+    automatic Rec                 rb = new();
+    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.wait.all.a", ra, "XMsg");
+    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.wait.all.b", rb, "XMsg");
+    automatic shuttle_publisher #(XMsg) pa = new("sv.t.wait.all.a");
+    automatic shuttle_publisher #(XMsg) pb = new("sv.t.wait.all.b");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      ha, hb;
+    m.addr = 2;
+    ha = pa.publish_serial(m);
+    hb = pb.publish_serial(m);
+    shuttle_wait_all();
+    check(ra.blk_count == 1 && rb.blk_count == 1, "wait_all.both_arrived");
+    check(ha.done() != 0 && hb.done() != 0, "wait_all.both_done");
+  endtask
+
   // ── reply(): the responder shorthand — a frame that inherits the request's corr_id ───
   class CorrRec implements shuttle_sink_nb;
     int          count     = 0;

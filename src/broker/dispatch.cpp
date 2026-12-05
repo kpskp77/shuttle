@@ -236,6 +236,40 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
   return true;
 }
 
+namespace {
+
+// Sets PubState::sync_owner for the duration of publish_now's synchronous
+// section and restores the previous value (nested publish_now calls share the
+// same task id). The synchronous section runs on the publisher's stack, so the
+// current task is exactly the task a batch wait inside a callback would be
+// waiting for itself.
+struct SyncOwnerGuard {
+  PubState& pub;
+  int previous;
+  explicit SyncOwnerGuard(PubState& p, int owner) : pub(p), previous(p.sync_owner) {
+    pub.sync_owner = owner;
+  }
+  ~SyncOwnerGuard() { pub.sync_owner = previous; }
+  SyncOwnerGuard(const SyncOwnerGuard&) = delete;
+  SyncOwnerGuard& operator=(const SyncOwnerGuard&) = delete;
+};
+
+// Snapshot of the active frames matching `pattern` (all == true: every frame).
+// Both bulk operations copy first: publishing, completion and cleanup hooks can
+// mutate `active_pubs` while the caller is working through the snapshot.
+std::vector<std::shared_ptr<PubState>> matching_active(
+    const std::map<int, std::shared_ptr<PubState>>& active_pubs, std::string_view pattern,
+    bool all) {
+  std::vector<std::shared_ptr<PubState>> snapshot;
+  snapshot.reserve(active_pubs.size());
+  for (const auto& [id, pub] : active_pubs) {
+    if (all || Broker::match(pattern, pub->topic_view)) snapshot.push_back(pub);
+  }
+  return snapshot;
+}
+
+}  // namespace
+
 // Batch revocation over the active set. The snapshot is taken first: cleanup
 // hooks may publish or revoke, and mutating `active_pubs` while iterating it
 // would be a use-after-free. `all` is the only caller-provided switch; a
@@ -243,11 +277,7 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
 // malformed pattern throws before any frame is touched.
 std::size_t Broker::revoke_matching(std::string_view pattern, bool all) {
   if (!all) check_pattern(pattern);
-  std::vector<std::shared_ptr<PubState>> snapshot;
-  snapshot.reserve(active_pubs.size());
-  for (const auto& [id, pub] : active_pubs) {
-    if (all || match(pattern, pub->topic_view)) snapshot.push_back(pub);
-  }
+  std::vector<std::shared_ptr<PubState>> snapshot = matching_active(active_pubs, pattern, all);
   std::size_t revoked = 0;
   for (const auto& pub : snapshot) {
     if (revoke_pub(pub)) ++revoked;
@@ -259,6 +289,84 @@ std::size_t Broker::revoke_matching(std::string_view pattern, bool all) {
 
 void Broker::track_active(const std::shared_ptr<PubState>& pub) {
   if (!pub->done_flag) active_pubs[pub->id] = pub;
+}
+
+// A batch wait is a completion barrier over a snapshot; it can never exclude the
+// caller's own delivery. If the waiting task is currently inside a frame's
+// synchronous publish_now section (`sync_owner`) or owns one of its delivery
+// units, that frame cannot complete until the wait returns, so the call is
+// diagnosed exactly like check_self_blocked. Frames are matched by the concrete
+// topic name, so a wait_topic only rejects a pattern that covers the frame the
+// caller is delivering; a callback may still wait for an unrelated topic.
+void Broker::check_batch_self_wait(std::string_view pattern, bool all) {
+  const std::optional<weave::Task> me = weave::current_task();
+  const int me_id = me ? me->id() : 0;
+  for (const auto& [id, pub] : active_pubs) {
+    if (!pub || pub->done_flag) continue;
+    if (!all && !match(pattern, pub->topic_view)) continue;
+    bool owns = pub->sync_owner == me_id;
+    if (!owns) {
+      for (const weave::Task& unit : pub->units) {
+        if (unit.valid() && unit.id() == me_id) {
+          owns = true;
+          break;
+        }
+      }
+    }
+    if (!owns) continue;
+    const std::string why =
+        "shuttle: publication " + std::to_string(pub->id) + " on topic '" +
+        std::string(pub->topic_view) +
+        "' can never complete: it is being delivered by the task that is now waiting for it "
+        "(a batch wait includes the caller's own frame)";
+    weave::fatal(why);
+  }
+}
+
+// Wait for a snapshot of the matching active frames. The snapshot is copied
+// before any suspension, so frames published while this call waits are not part
+// of it; completion of a frame in the snapshot is enough even when it completes
+// because it was revoked. All self-wait diagnoses run before the first wait:
+// a batch must not suspend on some frames and only then discover that another
+// frame in the same snapshot can never complete.
+std::size_t Broker::wait_matching(std::string_view pattern, bool all) {
+  if (!all) check_pattern(pattern);
+  check_batch_self_wait(pattern, all);
+  const std::vector<std::shared_ptr<PubState>> snapshot =
+      matching_active(active_pubs, pattern, all);
+  for (const auto& pub : snapshot) {
+    if (!pub->done_flag) check_self_blocked(pub);
+  }
+  for (const auto& pub : snapshot) {
+    if (pub->done_flag) continue;
+    trace_dispatch()->trace("pub {} on '{}': batch wait", pub->id, pub->topic_view);
+    pub->done_ev.wait();
+  }
+  trace_dispatch()->debug("wait {}: {} active publication(s)",
+                          all ? std::string_view("<all>") : pattern, snapshot.size());
+  return snapshot.size();
+}
+
+bool Broker::wait_matching(std::string_view pattern, bool all, weave::duration timeout) {
+  if (!all) check_pattern(pattern);
+  check_batch_self_wait(pattern, all);
+  const std::vector<std::shared_ptr<PubState>> snapshot =
+      matching_active(active_pubs, pattern, all);
+  for (const auto& pub : snapshot) {
+    if (!pub->done_flag) check_self_blocked(pub);
+  }
+  const weave::time_point deadline = weave::now() + timeout;
+  for (const auto& pub : snapshot) {
+    if (pub->done_flag) continue;
+    if (!wait_wake(pub->done_ev, deadline)) {
+      trace_dispatch()->trace("wait {}: timed out after {} active publication(s)",
+                              all ? std::string_view("<all>") : pattern, snapshot.size());
+      return false;
+    }
+  }
+  trace_dispatch()->debug("wait {}: {} active publication(s) completed",
+                          all ? std::string_view("<all>") : pattern, snapshot.size());
+  return true;
 }
 
 void Broker::wait_trigger(const Trigger& trig) {
@@ -645,30 +753,34 @@ std::shared_ptr<PubState> dispatch_now(Broker& b, std::shared_ptr<const Envelope
   // first exception is rethrown to the publisher only after the defer chain
   // has started.
   std::exception_ptr first_exc;
-  for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
-    // Revoked by a callback earlier in this loop: already settled, never run.
-    if (pub->slots[idx].end != TargetEnd::none) continue;
-    const auto& sub = pub->target_subs[idx];
-    pub->slots[idx].active = true;
-    try {
-      const Delivery result = b.deliver(sub, *env, t, pub, idx);
-      leave_target(pub, idx);
-      b.settle_target(pub, idx, end_of(result));
-    } catch (const weave::CancelledError&) {
-      leave_target(pub, idx);
-      b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::cancelled_exc()));
-      b.settle_target(pub, idx, backfill_end(pub, idx));
-      if (!first_exc) first_exc = pub->failures.back().error;
-    } catch (const std::exception&) {
-      leave_target(pub, idx);
-      b.record_failure(pub, Broker::failure_of(Broker::describe(sub), std::current_exception()));
-      b.settle_target(pub, idx, TargetEnd::failed);
-      if (!first_exc) first_exc = pub->failures.back().error;
-    } catch (...) {
-      leave_target(pub, idx);
-      b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::unknown_exc()));
-      b.settle_target(pub, idx, TargetEnd::failed);
-      if (!first_exc) first_exc = pub->failures.back().error;
+  {
+    const std::optional<weave::Task> me = weave::current_task();
+    const SyncOwnerGuard sync_owner(*pub, me ? me->id() : 0);
+    for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
+      // Revoked by a callback earlier in this loop: already settled, never run.
+      if (pub->slots[idx].end != TargetEnd::none) continue;
+      const auto& sub = pub->target_subs[idx];
+      pub->slots[idx].active = true;
+      try {
+        const Delivery result = b.deliver(sub, *env, t, pub, idx);
+        leave_target(pub, idx);
+        b.settle_target(pub, idx, end_of(result));
+      } catch (const weave::CancelledError&) {
+        leave_target(pub, idx);
+        b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::cancelled_exc()));
+        b.settle_target(pub, idx, backfill_end(pub, idx));
+        if (!first_exc) first_exc = pub->failures.back().error;
+      } catch (const std::exception&) {
+        leave_target(pub, idx);
+        b.record_failure(pub, Broker::failure_of(Broker::describe(sub), std::current_exception()));
+        b.settle_target(pub, idx, TargetEnd::failed);
+        if (!first_exc) first_exc = pub->failures.back().error;
+      } catch (...) {
+        leave_target(pub, idx);
+        b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::unknown_exc()));
+        b.settle_target(pub, idx, TargetEnd::failed);
+        if (!first_exc) first_exc = pub->failures.back().error;
+      }
     }
   }
   if (policy == NowPolicy::skip) {

@@ -80,7 +80,8 @@ C++ 的 tag 跟着注册类型走，所以只有字节动词（`subscribe_bytes`
 **自等待陷阱。** 在回调里向自己的 topic 发布，再对新帧 `wait()`——这样写本身就是死
 锁：新帧排在当前帧后面，而当前帧正在等新帧。shuttle 会在等待点诊断出这种情况，经
 `weave::fatal` 终止运行。只发布不等待（转发）没有问题；要等待就换一个 topic，或者用
-`Mailbox`。
+`Mailbox`。下面的批量等待守同一条规则：回调里的 `wait_all()` 总会包含正在投递的帧，
+`wait_topic()` 则在 pattern 命中该帧时如此。
 
 ### NowPolicy
 
@@ -300,6 +301,21 @@ h2.skipped(); h2.deferred(); h2.retired();
 for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 ```
 
+### 一次等多个帧
+
+```cpp
+std::size_t n = shuttle::wait_topic("uart0.*");  // 调用时在途的帧
+shuttle::wait_all();                              // 所有在途帧
+if (!shuttle::wait_all(1_ms)) { /* 到期 */ }
+```
+
+两者都在调用时对 `Broker::active_pubs` 取快照，只等这份快照——之后发布的帧不算在内。
+`wait_topic` 返回快照大小，带超时的形式在到期时返回 false。被撤销的帧照样会结束，因此也满足
+等待。失败不聚合：要读失败，仍从自己保留的句柄上取 `failures()`。
+
+在投递回调里调 `wait_all()` 永远等不到：快照必然包含这个回调正在投递的帧。它会经
+`weave::fatal` 结束运行。`wait_topic()` 只在 pattern 命中该帧时如此；等无关 topic 合法。
+
 ### 撤销一帧
 
 ```cpp
@@ -465,7 +481,16 @@ shuttle_trigger::after_pub(h);           // 另一个 Publication 完成
 weave_edge clk_edge = new("clk");        // weave 边沿，按名字（VCS 2018.09 不接受行内 new()）
 shuttle_trigger::after_edge(clk_edge);
 w.after(3);                              // 接口边沿等三次（见下）
+
+shuttle_wait_topic("uart0.*");           // 调用时在途的帧
+shuttle_wait_all();                      // 所有在途帧
+shuttle_wait_all(1_000_000);             // 超时单位飞秒；0 = 一直等
 ```
+
+批量等待与 `shuttle_revoke_topic` / `shuttle_revoke_all` 取同一张在途快照，之后发布的帧不在
+其中。结果通过 trace 报告，不返回失败列表；带超时的调用到期时会记录超时。投递回调里的
+`shuttle_wait_all()` 是致命的，理由和 C++ 一样——它包含正在投递的帧；
+`shuttle_wait_topic()` 只在 pattern 命中该帧时致命。
 
 接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。所以宏围绕一条边沿表达式写两个类：
 一个持有 vif 的接口包装对象，和它发出来的触发器：

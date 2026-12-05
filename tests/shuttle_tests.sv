@@ -79,6 +79,8 @@ module shuttle_tests;
     m_publish.case_revoke_active();
     m_publish.case_revoke_topic();
     m_publish.case_revoke_all();
+    m_publish.case_wait_topic();
+    m_publish.case_wait_all();
     m_publish.case_revoke_now_defer();
     m_publish.case_revoke_now_self();
     m_publish.case_revoke_self_in_callback();

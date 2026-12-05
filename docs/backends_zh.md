@@ -119,6 +119,8 @@ Import——由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`shuttle_pkg.
 | `shuttle_c_pub_revoking_` | function | `(int pub_id) → int` | 这次发布是否接受过撤销（锁存，与结果计数无关）。 |
 | `shuttle_c_revoke_topic_` | function | `(string pattern) → int` | 撤销所有在途发布中 `topic_name` 具体名匹配该 NATS 模式的帧；返回本次新推进到撤销中的帧数（第二次调用返回 0）。 |
 | `shuttle_c_revoke_all_` | function | `() → int` | 对每一帧在途发布做同一件事。 |
+| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等待在途发布中 `topic_name` 具体名匹配该 NATS 模式的快照；`timeout_fs <= 0` 表示一直等，`status` 是 `SHUTTLE_WAIT_*` 码。快照在第一次挂起之前取好，之后发布的帧不归它等；被撤销的帧仍算结束。在投递中调用、且当前帧的主题命中该模式时，调用是致命的。 |
+| `shuttle_c_wait_all_` | task | `(longint timeout_fs, output int status)` | 对同一张快照里的每一帧在途发布做同一件事；状态码与致命规则相同。在任何投递回调里，快照都包含正在投递的帧，因此该调用总是致命的。 |
 | `shuttle_c_subscribe_with_cleanup_` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力隐含为 blocking（只有 blocking 入口能带钩子，理由见 `docs/architecture.md` 的"撤销是帧在途时做的决定，不是一条新的投递路径"）。成功返回 0。 |
 | `shuttle_c_pub_error_` | function | `(int pub_id) → string` | 首个失败订阅者的错误信息（空 = 无失败）。 |
 | `shuttle_c_sub_retired_` | function | `(int sv_sid)` | SV 注册表在派发时命中已退订目标后回呼；让 C++ 把这次投递记为 retired 而非 delivered。 |

@@ -40,6 +40,13 @@ no locks, no atomics, no threads anywhere in the broker.
   `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_` — never at enqueue. It ends the
   run through `weave::fatal`; no exception type for it exists or is added (`catch` would only turn
   the diagnosis into a silent hang).
+- Batch waits (`wait_topic` / `wait_all` / `shuttle_c_wait_topic_` / `shuttle_c_wait_all_`) take
+  the `Broker::active_pubs` snapshot at the call, wait only for that set, and never exclude the
+  caller's own frame. `wait_all` in a delivery and `wait_topic` whose pattern matches the frame
+  being delivered end through `weave::fatal` from `check_batch_self_wait`, before any suspension;
+  an unrelated topic is allowed. The diagnosis reads `PubState::units` and `sync_owner` (set only
+  around `publish_now`'s synchronous segment), never a global delivery stack and never a
+  `current_task()` call in `deliver`.
 - Unsubscribe-during-flight is terminal state `retired` from both sources: C++
   (`Subscriber::removed`, checked in `deliver` before the kind dispatch) and SV (registry
   `retired_[id]` → `shuttle_c_sub_retired_` → `take_retired_delivery()`). It counts into `dropped`,

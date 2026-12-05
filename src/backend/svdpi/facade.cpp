@@ -246,6 +246,22 @@ std::size_t revoke_all() {
   return Broker::get().revoke_matching({}, /*all=*/true);
 }
 
+std::size_t wait_topic(std::string_view pattern) {
+  return Broker::get().wait_matching(pattern, /*all=*/false);
+}
+
+bool wait_topic(std::string_view pattern, weave::duration timeout) {
+  return Broker::get().wait_matching(pattern, /*all=*/false, timeout);
+}
+
+std::size_t wait_all() {
+  return Broker::get().wait_matching({}, /*all=*/true);
+}
+
+bool wait_all(weave::duration timeout) {
+  return Broker::get().wait_matching({}, /*all=*/true, timeout);
+}
+
 int pub_state(int pub_id) {
   const std::shared_ptr<PubState> pub = pub_of(pub_id);
   if (!pub) return kUnknownPub;

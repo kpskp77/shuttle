@@ -102,7 +102,9 @@ frame of the same topic may overtake each other.
 `wait()`ing on the new frame deadlocks by construction (the inner frame queues
 behind the frame that waits for it). Shuttle diagnoses this at the wait site
 and ends the run through `weave::fatal`. Publishing without waiting (relay) is
-legal; use a different topic or a `Mailbox`.
+legal; use a different topic or a `Mailbox`. The batch waits below obey the
+same rule: `wait_all()` from any delivery callback always includes the frame
+being delivered, and `wait_topic()` does when its pattern names that frame.
 
 ### NowPolicy
 
@@ -353,6 +355,25 @@ h2.skipped(); h2.deferred(); h2.retired();
 for (const auto& f : h2.failures()) { /* f.subscriber, f.error */ }
 ```
 
+### Waiting for more than one frame
+
+```cpp
+std::size_t n = shuttle::wait_topic("uart0.*");  // active frames at this call
+shuttle::wait_all();                              // every active frame
+if (!shuttle::wait_all(1_ms)) { /* deadline expired */ }
+```
+
+Both take a snapshot of `Broker::active_pubs` at the call and wait only for that
+set — frames published afterwards are not included. `wait_topic` returns the
+snapshot size; the timed forms return false on timeout. A revoked frame still
+finishes, so it satisfies the wait. Failures are not aggregated: read
+`failures()` on the handles you kept.
+
+`wait_all()` inside a delivery callback can never return, because the snapshot
+includes the frame the callback is delivering; it ends the run through
+`weave::fatal`. `wait_topic()` does the same only when the pattern matches that
+frame — waiting for an unrelated topic is legal.
+
 ### Revoking a frame
 
 ```cpp
@@ -523,7 +544,18 @@ shuttle_trigger::after_pub(h);           // another publication completes
 weave_edge clk_edge = new("clk");        // weave edge, by name (VCS 2018.09: no inline new())
 shuttle_trigger::after_edge(clk_edge);
 w.after(3);                              // an interface edge, three times (see below)
+
+shuttle_wait_topic("uart0.*");           // active frames at this call
+shuttle_wait_all();                      // every active frame
+shuttle_wait_all(1_000_000);             // timeout in femtoseconds; 0 = forever
 ```
+
+The batch waits take the same active-set snapshot as `shuttle_revoke_topic` /
+`shuttle_revoke_all`; frames published afterwards are not included. They return
+status through the trace, not a failure list; a timed call that expires logs the
+timeout. Inside a delivery callback `shuttle_wait_all()` is fatal for the same
+reason as C++ — it includes the frame being delivered — while
+`shuttle_wait_topic()` is fatal only when the pattern names that frame.
 
 An interface signal's edge is written where the signal lives, and a class or a package has no
 `always`. So a macro writes two classes around one edge expression — an interface wrapper that holds

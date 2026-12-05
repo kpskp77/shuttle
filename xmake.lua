@@ -131,6 +131,63 @@ if get_config("backend") == "systemc" then
       })
     end)
   end)
+
+  -- Batch self-wait: wait_all() inside a background delivery unit and inside a
+  -- synchronous publish_now callback are the two delivery-stack sources the
+  -- diagnosis has to cover.
+  target("shuttle_tests_fatal_sc_batch_serial_run", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_sc")
+    on_run(function(target)
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "serial")
+      os.execv("bash", {
+        path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "publish_serial",
+        target:dep("shuttle_tests_fatal_sc"):targetfile(),
+      })
+    end)
+  end)
+
+  target("shuttle_tests_fatal_sc_batch_now_run", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_sc")
+    on_run(function(target)
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "now")
+      os.execv("bash", {
+        path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "publish_now",
+        target:dep("shuttle_tests_fatal_sc"):targetfile(),
+      })
+    end)
+  end)
+
+  target("shuttle_tests_fatal_sc_batch_topic_run", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_sc")
+    on_run(function(target)
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "topic")
+      os.execv("bash", {
+        path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "fatal.batch.topic",
+        target:dep("shuttle_tests_fatal_sc"):targetfile(),
+      })
+    end)
+  end)
 else
   target("shuttle_tests_svdpi", function()
     set_kind("shared")
@@ -214,6 +271,71 @@ else
     end)
   end)
 
+  -- Batch self-wait, C++ half: publish_serial's delivery unit and publish_now's
+  -- synchronous section are the two sources checked by check_batch_self_wait.
+  target("shuttle_tests_fatal_cpp_batch_serial_vcs", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_svdpi")
+    on_run(function(target)
+      local root = os.projectdir()
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "serial")
+      os.execv("bash", {
+        path.join(root, "tests/run-eda.sh"),
+        "--expect-fatal",
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "publish_serial",
+        target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
+        path.join(root, "tests/shuttle_tests_fatal_cpp.sv"),
+      })
+    end)
+  end)
+
+  target("shuttle_tests_fatal_cpp_batch_now_vcs", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_svdpi")
+    on_run(function(target)
+      local root = os.projectdir()
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "now")
+      os.execv("bash", {
+        path.join(root, "tests/run-eda.sh"),
+        "--expect-fatal",
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "publish_now",
+        target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
+        path.join(root, "tests/shuttle_tests_fatal_cpp.sv"),
+      })
+    end)
+  end)
+
+  target("shuttle_tests_fatal_cpp_batch_topic_vcs", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_svdpi")
+    on_run(function(target)
+      local root = os.projectdir()
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "topic")
+      os.execv("bash", {
+        path.join(root, "tests/run-eda.sh"),
+        "--expect-fatal",
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "fatal.batch.topic",
+        target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
+        path.join(root, "tests/shuttle_tests_fatal_cpp.sv"),
+      })
+    end)
+  end)
+
   -- Fatal path, SV half: the SV process itself waits on a frame its own callback published.
   target("shuttle_tests_fatal_sv_vcs", function()
     set_kind("phony")
@@ -229,6 +351,28 @@ else
         target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
         path.join(root, "tests/shuttle_tests_fixtures.sv"),
         path.join(root, "tests/shuttle_tests_fatal_sv.sv"),
+      })
+    end)
+  end)
+
+  -- Batch self-wait, SV half: shuttle_wait_all() inside the callback includes
+  -- the frame being delivered to that callback.
+  target("shuttle_tests_fatal_sv_batch_vcs", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_svdpi")
+    on_run(function(target)
+      local root = os.projectdir()
+      os.execv("bash", {
+        path.join(root, "tests/run-eda.sh"),
+        "--expect-fatal",
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "fatal.sv.batch",
+        target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
+        path.join(root, "tests/shuttle_tests_fixtures.sv"),
+        path.join(root, "tests/shuttle_tests_fatal_sv_batch.sv"),
       })
     end)
   end)

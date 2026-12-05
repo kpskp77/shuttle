@@ -1139,5 +1139,109 @@ void shuttle_tests_publish() {
            "the chain is usable after the self-revocation");
   });
 
+  // case37: wait_topic is a completion barrier over the active snapshot; a frame
+  // published after the snapshot is not waited for, and a frame that completes
+  // normally satisfies the wait
+  run_case(__func__, "case37", [] {
+    shuttle::Publisher<PubMsg> pub("pub.wait.snap");
+    weave::Event gate_a;
+    weave::Event gate_b;
+    std::size_t a_done = 0;
+    std::size_t b_done = 0;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.wait.snap", [&](const PubMsg& m, const shuttle::Meta&) {
+          if (m.v == 1) {
+            gate_a.wait();
+            ++a_done;
+          } else {
+            gate_b.wait();
+            ++b_done;
+          }
+        });
+    const auto a = pub.publish_serial(PubMsg{1});
+    shuttle::Publication b;
+    auto bg = weave::create_task("wait-snapshot-publisher", [&] {
+      weave::sleep(10_us);
+      b = pub.publish_serial(PubMsg{2});
+      gate_a.set();  // release the first frame only after the second is active
+    });
+    expect_eq(static_cast<long long>(shuttle::wait_topic("pub.wait.snap")), 1,
+              "wait_topic returns the snapshot size");
+    expect_eq(static_cast<long long>(a_done), 1, "the snapshotted frame completed");
+    expect(b.valid() && !b.done(),
+           "a frame published while waiting is outside the wait_topic snapshot");
+    gate_b.set();
+    b.wait();
+    bg.await();
+    expect_eq(static_cast<long long>(b_done), 1, "the later frame completes on its own");
+    expect_eq(static_cast<long long>(shuttle::wait_topic("pub.wait.none")), 0,
+              "an empty active set completes immediately");
+  });
+
+  // case38: wait_all covers every active frame across topics; a timed wait gives
+  // up without cancelling or revoking the frame
+  run_case(__func__, "case38", [] {
+    shuttle::Publisher<PubMsg> pub_a("pub.wait.all.a");
+    shuttle::Publisher<PubMsg> pub_b("pub.wait.all.b");
+    std::size_t done = 0;
+    auto sub_a = shuttle::subscribe<PubMsg>("pub.wait.all.a",
+                                            [&](const PubMsg&, const shuttle::Meta&) { ++done; });
+    auto sub_b =
+        shuttle::subscribe<PubMsg>("pub.wait.all.b", [&](const PubMsg&, const shuttle::Meta&) {
+          weave::sleep(100_us);
+          ++done;
+        });
+    const auto a = pub_a.publish_serial(PubMsg{1});
+    const auto b = pub_b.publish_serial(PubMsg{2});
+    expect_eq(static_cast<long long>(shuttle::wait_all()), 2,
+              "wait_all snapshots both active frames");
+    expect(a.done() && b.done(), "both frames completed");
+    expect_eq(static_cast<long long>(done), 2, "both callbacks ran");
+
+    weave::Event gate;
+    std::size_t slow_done = 0;
+    shuttle::Publisher<PubMsg> pub_slow("pub.wait.all.slow");
+    auto sub_slow =
+        shuttle::subscribe<PubMsg>("pub.wait.all.slow", [&](const PubMsg&, const shuttle::Meta&) {
+          gate.wait();
+          ++slow_done;
+        });
+    auto slow = pub_slow.publish_serial(PubMsg{3});
+    // The slow frame is on a different topic from `done` above; wait_all sees it
+    // and must time out without touching it.
+    expect(!shuttle::wait_all(1_us), "a timed wait_all reports the expired deadline");
+    gate.set();
+    slow.wait();
+    expect(slow.done(), "a timed-out batch wait does not cancel or revoke the frame");
+    expect_eq(static_cast<long long>(slow_done), 1, "the late frame still completed");
+    (void)sub_a;
+    (void)sub_b;
+    (void)sub_slow;
+  });
+
+  // case39: a batch wait inside a callback is legal when the snapshot does not
+  // contain the frame being delivered; only the caller's own topic is rejected
+  run_case(__func__, "case39", [] {
+    shuttle::Publisher<PubMsg> pub_other("pub.wait.unrelated");
+    shuttle::Publisher<PubMsg> pub_self("pub.wait.self");
+    weave::Event gate;
+    auto other_sub = shuttle::subscribe<PubMsg>(
+        "pub.wait.unrelated", [&](const PubMsg&, const shuttle::Meta&) { gate.wait(); });
+    auto other = pub_other.publish_serial(PubMsg{1});
+    std::size_t seen = 0;
+    auto self_sub =
+        shuttle::subscribe<PubMsg>("pub.wait.self", [&](const PubMsg&, const shuttle::Meta&) {
+          gate.set();  // let the unrelated frame finish while this callback waits
+          seen = shuttle::wait_topic("pub.wait.unrelated");
+        });
+    auto self = pub_self.publish_serial(PubMsg{2});
+    self.wait();
+    other.wait();
+    expect_eq(static_cast<long long>(seen), 1,
+              "a callback may batch-wait for a topic other than its own");
+    (void)other_sub;
+    (void)self_sub;
+  });
+
   report(__func__);
 }
