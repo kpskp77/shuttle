@@ -156,8 +156,7 @@ there is no exit path that can skip it.
 Delayed frames must not hold the tail at publish time. An `after(Event)` delay is unbounded;
 holding the tail would pin every later frame on the topic (including frames with no trigger at
 all) and `publish_serial(...).wait()` deadlocks permanently — worst when the trigger is satisfied
-by a callback of a *later* frame on the same topic. `tests/shuttle_tests_trigger.cpp` case8/case9 pin
-both laws; case10/case11 pin the per-subscriber variant.
+by a callback of a *later* frame on the same topic.
 
 The price of the serial chain is head-of-line blocking across subscribers: one subscriber's
 callback must fully finish before the next starts. That is an accepted trade-off; the escape hatch
@@ -313,9 +312,8 @@ of the region it is in. That follows from weave's model rather than from a broke
 broker states it instead of papering over it — the shapes, the shield boundary that keeps a span
 atomic, and the settlement each one gets are listed in the [user guide](user-guide.md). What the
 broker does guarantee is that the outcome stays countable and honest: the hook runs once per target
-active at revocation time, and a target the revocation reached before it finished is never reported as
-`delivered` (cases
-29, 30 and 31 pin the shield, the refusal and the per-target shape).
+active at revocation time, and a target the revocation reached before it finished is never reported
+as `delivered`.
 
 Scope of a revocation call is a snapshot, never a policy:
 
@@ -533,10 +531,10 @@ The counter is a process-level plain `static` (sound under the single-active-pro
 two `Requester` instances sharing a response topic do not collide. The reply table holds
 `weak_ptr`s; the `Call` holds the only strong reference, so dropping the handle (or `cancel()`)
 releases the slot and late replies land in `stale_responses()` — countable, never silently
-misdelivered. Without the id, out-of-order replies misassign (two in-flight requests, FIFO order,
-swapped answers are undetectable when values coincide — pinned by `shuttle_tests_requester::case2`), a
-3-target request cannot answer "how many replies remain", a late reply from a timed-out request
-poisons the next one, and SV responders have no integer to echo back.
+misdelivered. Without the id, out-of-order replies misassign (two in-flight requests, FIFO
+order, swapped answers are undetectable when values coincide), a 3-target request cannot answer
+"how many replies remain", a late reply from a timed-out request poisons the next one, and SV
+responders have no integer to echo back.
 
 `wait_all()`'s expected reply count is a convention, not knowledge: the framework defaults to
 "each target of the request frame replies exactly once" (`publication().subscriber_count()`);
@@ -699,8 +697,8 @@ no backend change and no new DPI entry.
 The two alternatives fail for separate reasons. Baking `fire()` into `Trigger` would put every
 condition behind a construction-time racer chain, which changes what `after(d)` does (one shared
 sleep instead of a sleep per waiting unit), and it would have to turn `after(Pulse&)` /
-`after(sv::Edge&)` into latches — their "an edge that happens before the wait is lost" contract is
-pinned by tests on both sides. Making `fire()` cancel the condition task is not just a cost
+`after(sv::Edge&)` into latches — which breaks their "an edge that happens before the wait is
+lost" contract. Making `fire()` cancel the condition task is not just a cost
 question: a cancellation is the *revocation* signal inside a delivery unit, so `wait()` would have
 to swallow either the fire or the frame's own cancellation, and the two are the same
 `weave::CancelledError` with no public discriminator. weave's rule is that cancellation is never

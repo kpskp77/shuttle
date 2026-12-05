@@ -238,8 +238,7 @@ Dependencies point downwards only.
   label (`run_case(__func__, "caseN", ...)`); assertions go through the shared `expect()` /
   `expect_eq()` outlet in `tests/shuttle_tests_runner.hpp`, which throws the bare failure text —
   the `"caseN: "` prefix belongs to the pre-registration `throw` in `tests/shuttle_tests_fatal.cpp`
-  only. The suites are pinned by name in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` (and
-  a few cases by name in `docs/architecture.md`), so renaming a case can be a doc change too.
+  only. The suites are registered by name in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv`.
 - One suite = one subject file per language: `tests/shuttle_tests_<suite>.cpp` exposing
   `void shuttle_tests_<suite>()` and `tests/shuttle_tests_<suite>.sv` as one module with its own case
   tasks and classes; shared fixtures go to `tests/shuttle_tests_fixtures.sv`. Only
@@ -271,6 +270,11 @@ stylua <changed .lua>                   # .stylua.toml
 ## Docs and commits
 
 - Follow the [documentation schema](https://gist.githubusercontent.com/kpskp77/66866026b906531fa9682c851af83a0f/raw/352e036650bbc31d774a7e62f27ad6c5b3c6bff4/documentation-schema.md): four layers, one question per file, one fact one home.
+- Docs and code comments never cite test case numbers or test files as evidence for a claim: the
+  doc states the law, the case's opening comment names the law it pins. A case may be renamed, split,
+  merged or deleted without leaving a stale reference behind. Paths to a suite or a runner are
+  operational (how to run, where a new case goes), a citation of a case is not — in `README.md`,
+  `examples/README.md`, `docs/*.md`, `src/`, `include/` and `sv/` alike.
 - `README.md`, `docs/*.md` and `examples/README.md` exist as English + `_zh` twins; `AGENTS.md`
   stays single-language. Change one, update the twin in the same commit.
 - Commits are Conventional Commits: `type(scope): subject`, one line. Types: `feat`, `fix`,

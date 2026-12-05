@@ -135,8 +135,6 @@ if (prev) pub->blocked_by.push_back(prev);       // 链尾为空 = 之前没有�
 延迟帧不许在发布那一瞬间就占住链尾。`after(Event)` 这类延迟没有上界；占住链尾会连同 topic
 后续的每一帧（包括根本没有触发器的帧）一起扣下，`publish_serial(...).wait()` 因此永久死
 锁——最坏的情况是触发器要由*排在后面的同 topic 帧的回调*来满足，那就成了真死锁。
-`tests/shuttle_tests_trigger.cpp` 的 case8/case9 各自覆盖一条定律，case10/case11 覆盖
-per-订阅者变体。
 
 串行链的代价是跨订阅者的队头阻塞：一个订阅者的回调必须整个跑完，下一个才开始。这是明码标
 价的取舍；要绕开它只有一个出口，`publish_concurrent`——只保留每订阅者 FIFO，放弃跨订阅者
@@ -263,7 +261,7 @@ export task 同样没法从 C++ 侧展开：它就是 C++ 调用方的那一帧�
 broker 的缺陷，broker 把这件事讲清楚，而不是一带而过——有哪几种形态、shield 这条让一段逻辑保持原子的
 边界、每种形态的结算方式，都列在[用户指南](user-guide_zh.md)里。broker 保证的是结果始终可数、
 不撒谎：钩子对撤销时 active 的每个目标只跑一次，而撤销在它完成之前就够到的目标，永远不会被记成
-`delivered`（case 29、30、31 分别覆盖 shield、拒绝和逐目标三种形态）。
+`delivered`。
 
 一次撤销的作用域是快照，不是策略：
 
@@ -445,9 +443,9 @@ class 承载：`shuttle_responder` 是带 `output TResp resp` 的 `task`（SV �
 计数器是进程级的普通 `static`（单活跃进程模型下成立），所以两个共用同一响应 topic 的
 `Requester` 实例不会撞号。回执表存 `weak_ptr`；`Call` 持唯一强引用，丢掉句柄（或
 `cancel()`）就释放槽位，迟到的回执落进 `stale_responses()`——可数，永不静默错投。没有这个
-id，乱序回执就会错配（两个在途请求、FIFO 顺序、答案互换而数值恰好又相同时根本查不出来——
-`shuttle_tests_requester::case2` 覆盖这一条）；三目标请求也回答不了"还剩几帧回执"；超时请求
-的迟到回执会污染下一个请求；SV 响应方还没有整数可回显。
+id，乱序回执就会错配（两个在途请求、FIFO 顺序、答案互换而数值恰好又相同时根本查不出来）；
+三目标请求也回答不了"还剩几帧回执"；超时请求的迟到回执会污染下一个请求；SV 响应方还没有
+整数可回显。
 
 `wait_all()` 的期望回执数是一条约定，不是知识：框架默认"请求帧的每个目标恰好回一帧"
 （`publication().subscriber_count()`）；有不该应答的旁观订阅者时用 `wait_for(n)` / `recv`。
@@ -579,8 +577,8 @@ C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代�
 
 另外两条路各有各的不成立之处。把 `fire()` 做进 `Trigger`，等于让每个条件背后都多一层构造期的
 竞争链，这会改变 `after(d)` 的行为（从每个等待单元一个 sleep 变成共用一个 sleep），还得把
-`after(Pulse&)` / `after(sv::Edge&)` 改成闩锁——它们“等待注册之前发生的边沿会丢失”的契约由两侧
-测试固定。让 `fire()` 去 cancel 那个条件 task 则不只是代价问题：取消在投递单元内部是*撤销*
+`after(Pulse&)` / `after(sv::Edge&)` 改成闩锁——那会破坏它们“等待注册之前发生的边沿会丢失”的
+契约。让 `fire()` 去 cancel 那个条件 task 则不只是代价问题：取消在投递单元内部是*撤销*
 的信号，所以 `wait()` 必须吞掉“fire”或“本帧被撤销”两者之一，而它们是同一个
 `weave::CancelledError`，公开 API 无法区分。weave 的规矩是取消不得被吞（吞掉的 task 会以 DONE
 终结，破坏 `TaskGroup` / `wait_for` 的判定），而且 `Task::await()` 只拿*等待者*自己的 abort
