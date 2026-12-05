@@ -316,6 +316,20 @@ if (!shuttle::wait_all(1_ms)) { /* 到期 */ }
 在投递回调里调 `wait_all()` 永远等不到：快照必然包含这个回调正在投递的帧。它会经
 `weave::fatal` 结束运行。`wait_topic()` 只在 pattern 命中该帧时如此；等无关 topic 合法。
 
+### 等到一个 topic 安静下来
+
+```cpp
+shuttle::quiesce_topic("uart0.*");   // 匹配的帧都不在途
+shuttle::quiesce_all();              // 没有任何在途帧
+if (!shuttle::quiesce_all(1_ms)) { /* 到期时仍未安静 */ }
+```
+
+quiesce 不是快照等待。每一轮重新取快照并等完，调用挂起期间发布的帧由下一轮接住；只有某一轮
+看到匹配集合为空才返回。因此持续发布的系统可以让无超时的 quiesce 一直等下去；带超时形式在
+截止时仍有匹配帧在途则返回 false。两种形式都不取消、不撤销任何帧。自等待规则与批量等待
+相同：投递回调里的 `quiesce_all()`，或 pattern 覆盖当前投递帧的 `quiesce_topic()`，是致命的；
+quiesce 一个无关 topic 合法。
+
 ### 撤销一帧
 
 ```cpp
@@ -485,12 +499,17 @@ w.after(3);                              // 接口边沿等三次（见下）
 shuttle_wait_topic("uart0.*");           // 调用时在途的帧
 shuttle_wait_all();                      // 所有在途帧
 shuttle_wait_all(1_000_000);             // 超时单位飞秒；0 = 一直等
+
+shuttle_quiesce_topic("uart0.*");        // 等到没有匹配的帧
+shuttle_quiesce_all();                   // 等到没有在途帧
+shuttle_quiesce_all(1_000_000);          // 超时单位飞秒；0 = 一直等
 ```
 
 批量等待与 `shuttle_revoke_topic` / `shuttle_revoke_all` 取同一张在途快照，之后发布的帧不在
 其中。结果通过 trace 报告，不返回失败列表；带超时的调用到期时会记录超时。投递回调里的
 `shuttle_wait_all()` 是致命的，理由和 C++ 一样——它包含正在投递的帧；
-`shuttle_wait_topic()` 只在 pattern 命中该帧时致命。
+`shuttle_wait_topic()` 只在 pattern 命中该帧时致命。quiesce 任务守同一条自等待规则，并且会
+接住等待期间新发布的帧；带超时的 quiesce 到期同样记 timeout。
 
 接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。所以宏围绕一条边沿表达式写两个类：
 一个持有 vif 的接口包装对象，和它发出来的触发器：

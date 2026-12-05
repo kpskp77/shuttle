@@ -135,4 +135,35 @@ task automatic shuttle_wait_all(longint timeout_fs = 0);
     trace_pub_().trace("wait_all completed");
 endtask
 
+// ── Quiescence (corresponds to shuttle::quiesce_topic / quiesce_all) ──────
+// Wait until no active publication matches `pattern` / no active publication
+// remains. Unlike the waits above, frames published while this task is
+// suspended are picked up by the next pass. timeout_fs=0 waits forever.
+task automatic shuttle_quiesce_topic(string pattern, longint timeout_fs = 0);
+  int status;
+  shuttle_c_quiesce_topic_(pattern, timeout_fs, status);
+  if (status == SHUTTLE_WAIT_TIMEOUT)
+    trace_pub_().error($sformatf("quiesce_topic '%s' timed out", pattern));
+  else if (status == SHUTTLE_WAIT_FAILED)
+    trace_pub_().error($sformatf("quiesce_topic '%s' failed: %s", pattern,
+                                 shuttle_c_last_error_()));
+  else if (status == SHUTTLE_WAIT_CANCELLED)
+    trace_pub_().trace($sformatf("quiesce_topic '%s' was cancelled", pattern));
+  else
+    trace_pub_().trace($sformatf("quiesce_topic '%s' completed", pattern));
+endtask
+
+task automatic shuttle_quiesce_all(longint timeout_fs = 0);
+  int status;
+  shuttle_c_quiesce_all_(timeout_fs, status);
+  if (status == SHUTTLE_WAIT_TIMEOUT)
+    trace_pub_().error("quiesce_all timed out");
+  else if (status == SHUTTLE_WAIT_FAILED)
+    trace_pub_().error($sformatf("quiesce_all failed: %s", shuttle_c_last_error_()));
+  else if (status == SHUTTLE_WAIT_CANCELLED)
+    trace_pub_().trace("quiesce_all was cancelled");
+  else
+    trace_pub_().trace("quiesce_all completed");
+endtask
+
 `endif  // SHUTTLE_PUBLICATION_SVH

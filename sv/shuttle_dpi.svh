@@ -21,6 +21,12 @@ import "DPI-C" context task shuttle_c_wait_pub_(
 import "DPI-C" context task shuttle_c_wait_topic_(
     string pattern, longint timeout_fs, output int status);
 import "DPI-C" context task shuttle_c_wait_all_(longint timeout_fs, output int status);
+// Quiescence: wait until no matching active frame remains. Not a snapshot:
+// frames published while the task is suspended are picked up by the next pass.
+// timeout_fs=0 waits forever; status uses the same codes as the waits above.
+import "DPI-C" context task shuttle_c_quiesce_topic_(
+    string pattern, longint timeout_fs, output int status);
+import "DPI-C" context task shuttle_c_quiesce_all_(longint timeout_fs, output int status);
 import "DPI-C" context function int shuttle_c_pub_done_(int pub_id);
 // Publication counter query: kind 0=expected 1=finished 2=skipped-by-policy
 // 3=deferred 4=retired 5=revoked

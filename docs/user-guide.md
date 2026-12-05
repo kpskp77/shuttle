@@ -374,6 +374,24 @@ includes the frame the callback is delivering; it ends the run through
 `weave::fatal`. `wait_topic()` does the same only when the pattern matches that
 frame — waiting for an unrelated topic is legal.
 
+### Waiting until a topic is quiet
+
+```cpp
+shuttle::quiesce_topic("uart0.*");   // no matching frame left active
+shuttle::quiesce_all();              // no active frame at all
+if (!shuttle::quiesce_all(1_ms)) { /* still busy at the deadline */ }
+```
+
+A quiesce is not a snapshot wait. Each pass takes a fresh snapshot and waits for
+it; a frame published while the call is suspended is picked up by the next pass,
+and the call returns only when a pass sees the matching active set empty. A
+system that keeps publishing can therefore keep an untimed quiesce waiting
+forever; the timed form returns false when the deadline expires with a matching
+frame still active. Neither form cancels or revokes anything. The self-wait rule
+is the batch-wait one: `quiesce_all()` in a delivery callback, or
+`quiesce_topic()` whose pattern covers the frame being delivered, is fatal;
+quiescing an unrelated topic is legal.
+
 ### Revoking a frame
 
 ```cpp
@@ -548,6 +566,10 @@ w.after(3);                              // an interface edge, three times (see 
 shuttle_wait_topic("uart0.*");           // active frames at this call
 shuttle_wait_all();                      // every active frame
 shuttle_wait_all(1_000_000);             // timeout in femtoseconds; 0 = forever
+
+shuttle_quiesce_topic("uart0.*");        // wait until none matches
+shuttle_quiesce_all();                   // wait until nothing is active
+shuttle_quiesce_all(1_000_000);          // timeout in femtoseconds; 0 = forever
 ```
 
 The batch waits take the same active-set snapshot as `shuttle_revoke_topic` /
@@ -555,7 +577,9 @@ The batch waits take the same active-set snapshot as `shuttle_revoke_topic` /
 status through the trace, not a failure list; a timed call that expires logs the
 timeout. Inside a delivery callback `shuttle_wait_all()` is fatal for the same
 reason as C++ — it includes the frame being delivered — while
-`shuttle_wait_topic()` is fatal only when the pattern names that frame.
+`shuttle_wait_topic()` is fatal only when the pattern names that frame. The
+quiesce tasks have the same rule and additionally pick up frames published while
+they wait; a timed quiesce that expires logs the timeout.
 
 An interface signal's edge is written where the signal lives, and a class or a package has no
 `always`. So a macro writes two classes around one edge expression — an interface wrapper that holds

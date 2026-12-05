@@ -464,6 +464,55 @@ void shuttle_c_wait_all_(long long timeout_fs, int* status) {
   }
 }
 
+// DPI task: wait until the matching active set is empty. Unlike the batch waits
+// above this is not a snapshot: a frame published while the task is suspended
+// is picked up by the next pass. timeout_fs<=0 means wait forever.
+void shuttle_c_quiesce_topic_(const char* pattern, long long timeout_fs, int* status) {
+  int sink = 0;
+  if (!status) status = &sink;
+  try {
+    if (timeout_fs <= 0)
+      shuttle::detail::quiesce_topic(pattern ? pattern : "");
+    else if (!shuttle::detail::quiesce_topic(pattern ? pattern : "", weave::duration(timeout_fs))) {
+      *status = code_of(WaitStatus::timeout);
+      return;
+    }
+    *status = code_of(WaitStatus::ok);
+  } catch (const weave::CancelledError&) {
+    rearm_cancellation();
+    *status = code_of(WaitStatus::cancelled);
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    *status = code_of(WaitStatus::failed);
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    *status = code_of(WaitStatus::failed);
+  }
+}
+
+void shuttle_c_quiesce_all_(long long timeout_fs, int* status) {
+  int sink = 0;
+  if (!status) status = &sink;
+  try {
+    if (timeout_fs <= 0)
+      shuttle::detail::quiesce_all();
+    else if (!shuttle::detail::quiesce_all(weave::duration(timeout_fs))) {
+      *status = code_of(WaitStatus::timeout);
+      return;
+    }
+    *status = code_of(WaitStatus::ok);
+  } catch (const weave::CancelledError&) {
+    rearm_cancellation();
+    *status = code_of(WaitStatus::cancelled);
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    *status = code_of(WaitStatus::failed);
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    *status = code_of(WaitStatus::failed);
+  }
+}
+
 // Request/response: allocate the next correlation id. SV has no counterpart to
 // the Requester's counter, so the allocation point stays C++-side and both
 // languages draw from one sequence — an SV corr_id can never collide with a C++

@@ -24,6 +24,19 @@ module shuttle_tests_publish;
     endtask
   endclass
 
+  // ── Blocking subscriber with a configurable delay, for quiescence tests ──
+  class DelayRec implements shuttle_sink;
+    int  count = 0;
+    time delay_ns;
+    function new(time d = 5ns);
+      delay_ns = d;
+    endfunction
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      count++;
+      #(delay_ns);
+    endtask
+  endclass
+
   // ── Subscriber with only a nonblocking entry (invoke_nb): `serial`/`concurrent` must still deliver (via the nonblocking entry) ──
   class NbRec implements shuttle_sink_nb;
     int  count = 0;
@@ -548,6 +561,31 @@ module shuttle_tests_publish;
     shuttle_wait_all();
     check(ra.blk_count == 1 && rb.blk_count == 1, "wait_all.both_arrived");
     check(ha.done() != 0 && hb.done() != 0, "wait_all.both_done");
+  endtask
+
+  // ── quiesce_topic / quiesce_all: wait until the active set is empty ──────────
+  task automatic case_quiesce();
+    automatic DelayRec            ra = new(5ns);
+    automatic DelayRec            rb = new(20ns);
+    automatic shuttle_subscription         sa = shuttle_subscribe("sv.q.a", ra, "XMsg");
+    automatic shuttle_subscription         sb = shuttle_subscribe("sv.q.b", rb, "XMsg");
+    automatic shuttle_publisher #(XMsg) pa = new("sv.q.a");
+    automatic shuttle_publisher #(XMsg) pb = new("sv.q.b");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      ha, hb;
+    m.addr = 7;
+    ha = pa.publish_serial(m);
+    fork
+      begin
+        #(1ns);
+        hb = pb.publish_serial(m);  // published while the quiesce is waiting
+      end
+    join_none
+    shuttle_quiesce_topic("sv.q.*");
+    check(ra.count == 1 && rb.count == 1, "quiesce_topic.both_arrived");
+    check(ha.done() != 0 && hb != null && hb.done() != 0, "quiesce_topic.both_done");
+    shuttle_quiesce_all();
+    check(1, "quiesce_all.empty");
   endtask
 
   // ── reply(): the responder shorthand — a frame that inherits the request's corr_id ───

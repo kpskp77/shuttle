@@ -262,6 +262,22 @@ bool wait_all(weave::duration timeout) {
   return Broker::get().wait_matching({}, /*all=*/true, timeout);
 }
 
+void quiesce_topic(std::string_view pattern) {
+  Broker::get().quiesce_matching(pattern, /*all=*/false);
+}
+
+bool quiesce_topic(std::string_view pattern, weave::duration timeout) {
+  return Broker::get().quiesce_matching(pattern, /*all=*/false, timeout);
+}
+
+void quiesce_all() {
+  Broker::get().quiesce_matching({}, /*all=*/true);
+}
+
+bool quiesce_all(weave::duration timeout) {
+  return Broker::get().quiesce_matching({}, /*all=*/true, timeout);
+}
+
 int pub_state(int pub_id) {
   const std::shared_ptr<PubState> pub = pub_of(pub_id);
   if (!pub) return kUnknownPub;

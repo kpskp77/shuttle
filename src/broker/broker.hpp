@@ -127,6 +127,14 @@ public:
   bool wait_matching(std::string_view pattern, bool all, weave::duration timeout);
   void check_batch_self_wait(std::string_view pattern, bool all);
 
+  // Wait until the active set matching a topic pattern (all == true: every
+  // active frame) is empty. Each pass snapshots the set and waits for that
+  // snapshot; frames published during the wait are picked up by the next pass.
+  // The timed form returns false if the deadline expires before a pass observes
+  // an empty set. Both diagnose a caller-owned frame like wait_matching.
+  void quiesce_matching(std::string_view pattern, bool all);
+  bool quiesce_matching(std::string_view pattern, bool all, weave::duration timeout);
+
   // Subscription registration, retained replay, and unsubscription.
   void retained_catchup(const std::shared_ptr<Subscriber>& sub);
   std::shared_ptr<Subscriber> register_sub(std::string pattern, SubKind kind, Capability cap,

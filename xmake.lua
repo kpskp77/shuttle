@@ -188,6 +188,24 @@ if get_config("backend") == "systemc" then
       })
     end)
   end)
+
+  target("shuttle_tests_fatal_sc_batch_quiesce_run", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_sc")
+    on_run(function(target)
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "quiesce")
+      os.execv("bash", {
+        path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "fatal.batch.quiesce",
+        target:dep("shuttle_tests_fatal_sc"):targetfile(),
+      })
+    end)
+  end)
 else
   target("shuttle_tests_svdpi", function()
     set_kind("shared")
@@ -330,6 +348,27 @@ else
         "batch wait includes the caller's own frame",
         "--expect",
         "fatal.batch.topic",
+        target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
+        path.join(root, "tests/shuttle_tests_fatal_cpp.sv"),
+      })
+    end)
+  end)
+
+  target("shuttle_tests_fatal_cpp_batch_quiesce_vcs", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_tests_fatal_svdpi")
+    on_run(function(target)
+      local root = os.projectdir()
+      os.setenv("SHUTTLE_FATAL_CASE", "batch")
+      os.setenv("SHUTTLE_FATAL_WAIT", "quiesce")
+      os.execv("bash", {
+        path.join(root, "tests/run-eda.sh"),
+        "--expect-fatal",
+        "--expect",
+        "batch wait includes the caller's own frame",
+        "--expect",
+        "fatal.batch.quiesce",
         target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
         path.join(root, "tests/shuttle_tests_fatal_cpp.sv"),
       })

@@ -221,4 +221,25 @@ std::size_t wait_all();
 bool wait_topic(std::string_view pattern, weave::duration timeout);
 bool wait_all(weave::duration timeout);
 
+// ── Quiescence ────────────────────────────────────────────────────────────
+// Wait until no active frame matches a topic pattern / no active frame exists
+// at all. Unlike the batch waits above, a quiesce is not a snapshot: frames
+// published while it waits are picked up by the next pass, so it returns only
+// when the matching active set is empty. This is the completion-side twin of a
+// drain, not of revoke_*: it does not cancel, revoke or retain anything.
+//
+// A continuously publishing system can keep a quiesce waiting forever; use the
+// timed form when that is a possibility. The timed form returns true when the
+// set became empty before the deadline, false when the deadline expired while a
+// matching frame was still active. The untimed form returns nothing.
+//
+// The same self-wait diagnosis as the batch waits applies: quiesce_all and a
+// quiesce_topic matching the frame this task is delivering can never return,
+// and end the run through weave::fatal. A callback may quiesce an unrelated
+// topic.
+void quiesce_topic(std::string_view pattern);
+void quiesce_all();
+bool quiesce_topic(std::string_view pattern, weave::duration timeout);
+bool quiesce_all(weave::duration timeout);
+
 }  // namespace shuttle

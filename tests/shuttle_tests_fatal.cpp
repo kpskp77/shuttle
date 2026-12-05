@@ -64,19 +64,23 @@ WEAVE_TEST(fatal_selfwait) {
 // synchronous publish_now section (sync_owner) and a background delivery unit
 // (units) are the two delivery-stack sources; SHUTTLE_FATAL_WAIT=now selects
 // the first with wait_all(), `topic` selects a wait_topic() matching the
-// callback's own topic, and anything else uses wait_all() on the second.
+// callback's own topic, `quiesce` selects quiesce_all(), and anything else uses
+// wait_all() on the second.
 WEAVE_TEST(fatal_batchwait) {
   const char* which = std::getenv("SHUTTLE_FATAL_CASE");
   if (!which || std::string(which) != "batch") return;
   const char* wait = std::getenv("SHUTTLE_FATAL_WAIT");
   const bool now = wait && std::string(wait) == "now";
   const bool own_topic = wait && std::string(wait) == "topic";
+  const bool quiesce = wait && std::string(wait) == "quiesce";
   const char* topic = now         ? "fatal.batch.now"
                       : own_topic ? "fatal.batch.topic"
+                      : quiesce   ? "fatal.batch.quiesce"
                                   : "fatal.batch.serial";
   std::printf("[fatal-batchwait] %s: a batch wait inside the frame's own callback\n",
               now         ? "publish_now"
               : own_topic ? "wait_topic"
+              : quiesce   ? "quiesce_all"
                           : "publish_serial");
   std::fflush(stdout);
 
@@ -92,6 +96,13 @@ WEAVE_TEST(fatal_batchwait) {
   } else if (own_topic) {
     auto sub = shuttle::subscribe<FatalMsg>(topic, [&](const FatalMsg&, const shuttle::Meta&) {
       (void)shuttle::wait_topic("fatal.batch.*");
+      std::printf("[fatal-batchwait] the wait returned: the diagnosis is catchable again\n");
+      std::fflush(stdout);
+    });
+    pub.publish_serial(FatalMsg{1}).wait();
+  } else if (quiesce) {
+    auto sub = shuttle::subscribe<FatalMsg>(topic, [&](const FatalMsg&, const shuttle::Meta&) {
+      shuttle::quiesce_all();
       std::printf("[fatal-batchwait] the wait returned: the diagnosis is catchable again\n");
       std::fflush(stdout);
     });

@@ -369,6 +369,66 @@ bool Broker::wait_matching(std::string_view pattern, bool all, weave::duration t
   return true;
 }
 
+// Quiescence is a loop over snapshots, not a single snapshot wait: a frame
+// published while this task is suspended is not in the current snapshot, so the
+// next pass has to observe the active set again. The loop stops only when a
+// pass finds nothing active; in this cooperative model no publication can slip
+// between that check and the return because there is no suspension point
+// between them. Each pass re-validates the self-blocked chain relation, since a
+// completed frame may release the tail a later pass then waits on.
+void Broker::quiesce_matching(std::string_view pattern, bool all) {
+  if (!all) check_pattern(pattern);
+  check_batch_self_wait(pattern, all);
+  for (;;) {
+    const std::vector<std::shared_ptr<PubState>> snapshot =
+        matching_active(active_pubs, pattern, all);
+    if (snapshot.empty()) {
+      trace_dispatch()->debug("quiesce {}: quiet", all ? std::string_view("<all>") : pattern);
+      return;
+    }
+    for (const auto& pub : snapshot) {
+      if (!pub->done_flag) check_self_blocked(pub);
+    }
+    for (const auto& pub : snapshot) {
+      if (pub->done_flag) continue;
+      trace_dispatch()->trace("pub {} on '{}': quiesce wait", pub->id, pub->topic_view);
+      pub->done_ev.wait();
+    }
+  }
+}
+
+bool Broker::quiesce_matching(std::string_view pattern, bool all, weave::duration timeout) {
+  if (!all) check_pattern(pattern);
+  check_batch_self_wait(pattern, all);
+  const weave::time_point deadline = weave::now() + timeout;
+  for (;;) {
+    const std::vector<std::shared_ptr<PubState>> snapshot =
+        matching_active(active_pubs, pattern, all);
+    if (snapshot.empty()) {
+      trace_dispatch()->debug("quiesce {}: quiet", all ? std::string_view("<all>") : pattern);
+      return true;
+    }
+    for (const auto& pub : snapshot) {
+      if (!pub->done_flag) check_self_blocked(pub);
+    }
+    for (const auto& pub : snapshot) {
+      if (pub->done_flag) continue;
+      if (!wait_wake(pub->done_ev, deadline)) {
+        // The deadline may expire in the same instant the last frame
+        // completes; distinguish that from a genuinely busy set.
+        if (matching_active(active_pubs, pattern, all).empty()) {
+          trace_dispatch()->debug("quiesce {}: quiet at the deadline",
+                                  all ? std::string_view("<all>") : pattern);
+          return true;
+        }
+        trace_dispatch()->trace("quiesce {}: timed out after {} active publication(s)",
+                                all ? std::string_view("<all>") : pattern, snapshot.size());
+        return false;
+      }
+    }
+  }
+}
+
 void Broker::wait_trigger(const Trigger& trig) {
   if (!trig.immediate()) trig.wait();
 }

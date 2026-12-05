@@ -187,4 +187,20 @@ bool wait_all(weave::duration timeout) {
   return detail::Broker::get().wait_matching({}, /*all=*/true, timeout);
 }
 
+void quiesce_topic(std::string_view pattern) {
+  detail::Broker::get().quiesce_matching(pattern, /*all=*/false);
+}
+
+void quiesce_all() {
+  detail::Broker::get().quiesce_matching({}, /*all=*/true);
+}
+
+bool quiesce_topic(std::string_view pattern, weave::duration timeout) {
+  return detail::Broker::get().quiesce_matching(pattern, /*all=*/false, timeout);
+}
+
+bool quiesce_all(weave::duration timeout) {
+  return detail::Broker::get().quiesce_matching({}, /*all=*/true, timeout);
+}
+
 }  // namespace shuttle

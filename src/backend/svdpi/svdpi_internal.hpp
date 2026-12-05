@@ -211,6 +211,14 @@ bool wait_topic(std::string_view pattern, weave::duration timeout);
 std::size_t wait_all();
 bool wait_all(weave::duration timeout);
 
+// Quiescence: wait until no matching active frame remains, including frames
+// published while the caller is suspended. The timed form returns false on the
+// deadline; both diagnose a caller-owned frame (weave::fatal).
+void quiesce_topic(std::string_view pattern);
+bool quiesce_topic(std::string_view pattern, weave::duration timeout);
+void quiesce_all();
+bool quiesce_all(weave::duration timeout);
+
 // Publication completion tracking (pub_id assigned at publish time)
 bool pub_done(int pub_id);
 

@@ -232,6 +232,29 @@ per-frame fields are also cheaper: no `current_task()` call is added to `deliver
 wait itself. The boundary is the same as the self-wait above — a cycle between unrelated tasks
 remains undiagnosed.
 
+### Quiescence is a loop over snapshots, not a bigger snapshot
+
+`quiesce_topic(pattern)` / `quiesce_all()` wait for the active set to become empty. They cannot be
+one snapshot: a frame published while the caller is suspended is not in that snapshot, and a
+snapshot wait that returned after its own frames would leave that later frame running. Each pass
+therefore takes a fresh snapshot and waits for it; the next pass observes whatever arrived in the
+meantime. The loop stops only when a pass sees an empty matching set. In this cooperative model no
+publication can slip between that observation and the return, because there is no suspension point
+between them — no active-set change event or global generation counter is needed.
+
+This also means a quiesce has no useful count: the number of frames it observed depends on how long
+the system kept publishing. The untimed form returns nothing; the timed form returns true when a
+pass saw the set empty before the deadline and false when the deadline expired while a matching
+frame was still active. A system that keeps publishing can keep the untimed form waiting forever;
+the timed form still returns false at its deadline. That is the intended meaning of quiescence,
+not a lost wakeup.
+
+The self-wait diagnosis is the batch-wait one: `quiesce_all()` in a delivery callback, and
+`quiesce_topic()` whose pattern covers the frame being delivered, can never see an empty set and end
+the run through `weave::fatal` before the first suspension. A callback may quiesce an unrelated
+topic; each pass still runs `check_self_blocked` against its snapshot, since a completed frame can
+release a chain that a later pass would otherwise wait on.
+
 ### Unsubscribe takes effect immediately; in-flight deliveries retire
 
 A snapshot guarantees *who was selected*, not *that they will be called*. Both retirement sources

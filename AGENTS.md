@@ -47,6 +47,12 @@ no locks, no atomics, no threads anywhere in the broker.
   an unrelated topic is allowed. The diagnosis reads `PubState::units` and `sync_owner` (set only
   around `publish_now`'s synchronous segment), never a global delivery stack and never a
   `current_task()` call in `deliver`.
+- Quiescence (`quiesce_topic` / `quiesce_all` / `shuttle_c_quiesce_topic_` / `shuttle_c_quiesce_all_`)
+  loops over fresh active-set snapshots until a pass sees an empty matching set; it never waits on
+  one snapshot, and the empty check and return have no suspension point between them. The timed form
+  returns false when the deadline expires with a matching frame still active; the untimed form
+  returns nothing. Reuse `check_batch_self_wait` and `check_self_blocked` on every pass; a delivery
+  callback calling `quiesce_all`, or `quiesce_topic` covering its own frame, is fatal.
 - Unsubscribe-during-flight is terminal state `retired` from both sources: C++
   (`Subscriber::removed`, checked in `deliver` before the kind dispatch) and SV (registry
   `retired_[id]` → `shuttle_c_sub_retired_` → `take_retired_delivery()`). It counts into `dropped`,

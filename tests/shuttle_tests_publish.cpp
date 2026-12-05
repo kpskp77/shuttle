@@ -1243,5 +1243,72 @@ void shuttle_tests_publish() {
     (void)self_sub;
   });
 
+  // case40: a quiesce is not a snapshot; a frame published while it waits is
+  // picked up by the next pass and the call returns only when the topic is quiet
+  run_case(__func__, "case40", [] {
+    shuttle::Publisher<PubMsg> pub("pub.quiesce.chain");
+    weave::Event gate_a;
+    weave::Event gate_b;
+    std::size_t a_done = 0;
+    std::size_t b_done = 0;
+    shuttle::Publication b_handle;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.quiesce.chain", [&](const PubMsg& m, const shuttle::Meta&) {
+          if (m.v == 1) {
+            gate_a.wait();
+            ++a_done;
+          } else {
+            gate_b.wait();
+            ++b_done;
+          }
+        });
+    auto a = pub.publish_serial(PubMsg{1});
+    auto bg = weave::create_task("quiesce-publisher", [&] {
+      weave::sleep(10_us);
+      b_handle = pub.publish_serial(PubMsg{2});  // joins the chain behind frame 1
+      b_handle.wait();
+    });
+    auto releaser = weave::create_task("quiesce-releaser", [&] {
+      weave::sleep(20_us);
+      gate_a.set();
+      weave::sleep(30_us);
+      gate_b.set();
+    });
+    shuttle::quiesce_topic("pub.quiesce.chain");
+    expect_eq(static_cast<long long>(a_done), 1, "the first frame completed");
+    expect(b_handle.valid() && b_handle.done(), "the frame published during the quiesce completed");
+    expect_eq(static_cast<long long>(b_done), 1,
+              "quiesce waits for a frame published after its first snapshot");
+    expect(a.done(), "the original frame is still done");
+    bg.await();
+    releaser.await();
+    shuttle::quiesce_all();  // nothing remains active
+    expect(shuttle::quiesce_all(1_us), "an empty active set quiesces immediately");
+    (void)sub;
+  });
+
+  // case41: a timed quiesce reports the deadline without cancelling or revoking
+  // the frame; the untimed form completes once the frame is released
+  run_case(__func__, "case41", [] {
+    shuttle::Publisher<PubMsg> pub("pub.quiesce.timed");
+    weave::Event gate;
+    std::size_t done = 0;
+    auto sub =
+        shuttle::subscribe<PubMsg>("pub.quiesce.timed", [&](const PubMsg&, const shuttle::Meta&) {
+          gate.wait();
+          ++done;
+        });
+    auto h = pub.publish_serial(PubMsg{1});
+    expect(!shuttle::quiesce_topic("pub.quiesce.timed", 1_us),
+           "a timed quiesce reports the expired deadline");
+    expect(!h.done(), "a timed-out quiesce does not cancel or revoke the frame");
+    gate.set();
+    shuttle::quiesce_topic("pub.quiesce.timed");
+    expect(h.done(), "the untimed quiesce returns after the frame completes");
+    expect_eq(static_cast<long long>(done), 1, "the callback ran exactly once");
+    expect(shuttle::quiesce_all(1_us), "quiesce_all sees an empty active set");
+    (void)sub;
+  });
+
   report(__func__);
 }
