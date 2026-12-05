@@ -112,7 +112,7 @@ SHUTTLE DEMO PASSED
 ```
 
 `seq` is the per-topic `topic_seq`: monotone within a topic across both languages, so a gap means a
-missed frame. What the examples exercise per file: [examples/README.md](examples/README.md).
+missed frame.
 
 ## Diagnosing the first failure
 

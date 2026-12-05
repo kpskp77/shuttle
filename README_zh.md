@@ -108,8 +108,7 @@ broker 计数收尾：
 SHUTTLE DEMO PASSED
 ```
 
-`seq` 是按 topic 编号的 `topic_seq`：跨语言单调，出现跳号即丢帧。每个示例文件练什么：
-[examples/README.md](examples/README.md)。
+`seq` 是按 topic 编号的 `topic_seq`：跨语言单调，出现跳号即丢帧。
 
 ## 第一个失败的诊断
 

@@ -10,8 +10,6 @@
 // This is the C++ half of the demo; examples/shuttle_demo_mailbox.sv shows the SV API
 // (shuttle_mailbox, pure SV — no DPI entry).
 //
-// Expected output (values) is documented in examples/README.md.
-//
 // Subject file of the C++ half of the uart demo (SV mirror: examples/shuttle_demo_<subject>.sv):
 // exposes void shuttle_demo_<subject>(), called in order by examples/shuttle_demo.cpp.
 

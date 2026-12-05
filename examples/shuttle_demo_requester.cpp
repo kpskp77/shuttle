@@ -15,8 +15,6 @@
 // Same public headers as any user; built for both backends (systemc locally,
 // svdpi inside the simulator).
 //
-// Expected output (values) is documented in examples/README.md.
-//
 // Subject file of the C++ half of the uart demo (SV mirror: examples/shuttle_demo_<subject>.sv):
 // exposes void shuttle_demo_<subject>(), called in order by examples/shuttle_demo.cpp.
 

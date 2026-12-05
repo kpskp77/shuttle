@@ -11,8 +11,6 @@
 //     tests/shuttle_tests_main.cpp), run locally;
 //   · svdpi backend:   compiled into libshuttle_examples_svdpi.so, loaded by the simulator via
 //                      -sv_lib and started by weave_pkg::weave_run from examples/shuttle_demo.sv.
-//
-// Expected output (values) is documented in examples/README.md.
 
 #include <weave/test.hpp>
 

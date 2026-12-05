@@ -218,7 +218,7 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 | New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle_dpi.svh` + the tables in `docs/backends.md` (+ `_zh`) |
 | New backend | `src/backend/<name>/` defining the seven functions of `backend.hpp` plus `FrameScope` + the `add_files` line in `xmake.lua` + a chapter in `docs/backends.md` |
 | New SV-only API (no DPI) | `sv/shuttle_<name>.svh` + an `` `include `` line in `sv/shuttle_pkg.sv` + the API list in `docs/backends.md` |
-| New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) + a row in `examples/README.md` |
+| New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) |
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |
 | Test body that must end the run | `WEAVE_TEST` body in `tests/shuttle_tests_fatal.cpp` (+ the SV top when the SV entry is what dies) + its `xmake.lua` payload target/phoney run + the `justfile` recipe in `test-all` |
 | New rule / guarantee | this file (imperative, diff-checkable); its *why* goes to `docs/architecture.md` |
@@ -288,8 +288,8 @@ stylua <changed .lua>                   # .stylua.toml
   doc states the law, the case's opening comment names the law it pins. A case may be renamed, split,
   merged or deleted without leaving a stale reference behind. Paths to a suite or a runner are
   operational (how to run, where a new case goes), a citation of a case is not — in `README.md`,
-  `examples/README.md`, `docs/*.md`, `src/`, `include/` and `sv/` alike.
-- `README.md`, `docs/*.md` and `examples/README.md` exist as English + `_zh` twins; `AGENTS.md`
+  `docs/*.md`, `src/`, `include/` and `sv/` alike.
+- `README.md` and `docs/*.md` exist as English + `_zh` twins; `AGENTS.md`
   stays single-language. Change one, update the twin in the same commit.
 - Write a `_zh` twin from the facts, not from the English sentences: list the facts first, draft
   the Chinese from that list, then use the English only to check that none was lost. If a
