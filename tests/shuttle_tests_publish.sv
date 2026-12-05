@@ -403,6 +403,92 @@ module shuttle_tests_publish;
     check(h.finished() == 1, "rev_now.finished");
   endtask
 
+  // ── a nonblocking callback revokes the frame it is part of: publish_now tracks the frame in
+  //    the broker's active set before its target loop, so a bulk revocation issued from inside a
+  //    callback reaches its own frame — the revoking target settles revoked and the target
+  //    behind it never runs ──────────────────────────────────────────────────────────────
+  class SelfRevNbRec implements shuttle_sink_nb;
+    int    count = 0;
+    int    swept = -1;
+    string topic;
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      count++;
+      swept = shuttle_revoke_topic(topic);
+    endfunction
+  endclass
+
+  task automatic case_revoke_now_self();
+    automatic SelfRevNbRec          ra = new();
+    automatic Rec                   rb = new();
+    automatic shuttle_subscription          sa, sb;
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.selfnow");
+    automatic XMsg                  m   = new();
+    automatic shuttle_publication       h;
+    ra.topic = "sv.t.rev.selfnow";
+    sa       = shuttle_subscribe_nb("sv.t.rev.selfnow", ra, "XMsg");
+    sb       = shuttle_subscribe_nb("sv.t.rev.selfnow", rb, "XMsg");
+    m.addr   = 32'h5A;
+    h        = pub.publish_now(m);
+    check(ra.swept == 1, "rev_now_self.own_frame_found");
+    check(ra.count == 1, "rev_now_self.revoking_callback_ran");
+    check(rb.nb_count == 0, "rev_now_self.later_target_never_ran");
+    check(h.done() != 0, "rev_now_self.terminal_on_return");
+    check(h.revoke_requested() != 0, "rev_now_self.flag");
+    check(h.revoked() == 2, "rev_now_self.both_targets_revoked");
+    check(h.finished() == h.subscriber_count(), "rev_now_self.finished");
+    check(h.first_error() == "", "rev_now_self.no_failure");
+    sa.unsubscribe();
+    sb.unsubscribe();
+  endtask
+
+  // ── a blocking callback revokes the frame it is delivering: its own cleanup hook runs inside
+  //    the revocation, the plain SV delay after it keeps running (weave cannot interrupt it) yet
+  //    the target settles revoked all the same, and the target behind it never starts ──────
+  class SelfRevCleanRec implements shuttle_cleanup_sink;
+    int    count      = 0;
+    int    hook_count = 0;
+    int    swept      = -1;
+    string topic;
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      count++;
+      swept = shuttle_revoke_topic(topic);  // the frame this callback is part of
+      #(1ns);  // no cooperation needed: the target is settled revoked all the same
+    endtask
+    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+      hook_count++;
+    endfunction
+  endclass
+
+  task automatic case_revoke_self_in_callback();
+    automatic SelfRevCleanRec       ra = new();
+    automatic Rec                   rb = new();
+    automatic shuttle_subscription          sa, sb;
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.selfbg");
+    automatic XMsg                  m   = new();
+    automatic shuttle_publication       h, later;
+    ra.topic = "sv.t.rev.selfbg";
+    sa       = shuttle_subscribe_with_cleanup("sv.t.rev.selfbg", ra, "XMsg");
+    sb       = shuttle_subscribe("sv.t.rev.selfbg", rb, "XMsg");
+    m.addr   = 32'h33;
+    h        = pub.publish_serial(m);
+    h.wait_done();
+    check(ra.swept == 1, "rev_selfbg.own_frame_found");
+    check(ra.count == 1, "rev_selfbg.revoking_callback_ran");
+    check(ra.hook_count == 1, "rev_selfbg.hook_on_its_own_target");
+    check(rb.blk_count == 0, "rev_selfbg.target_behind_never_ran");
+    check(h.revoke_requested() != 0, "rev_selfbg.flag");
+    check(h.revoked() == 2, "rev_selfbg.both_targets_revoked");
+    check(h.finished() == h.subscriber_count(), "rev_selfbg.finished");
+    check(h.first_error() == "", "rev_selfbg.no_failure");
+    // The cancelled delivery released the topic chain: the topic still serves later frames.
+    sa.unsubscribe();
+    m.addr  = 32'h44;
+    later   = pub.publish_serial(m);
+    later.wait_done();
+    check(rb.blk_count == 1 && rb.last.addr == 32'h44, "rev_selfbg.chain_continues");
+    sb.unsubscribe();
+  endtask
+
   // ── revoke_all reaches every in-flight frame across topics ─────────────────────
   task automatic case_revoke_all();
     automatic Rec                 ra = new();

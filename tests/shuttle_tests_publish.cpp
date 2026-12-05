@@ -1032,5 +1032,112 @@ void shuttle_tests_publish() {
            "the chain is still usable after the revocation");
   });
 
+  // case35: a nonblocking callback revokes the frame it is part of. publish_now runs on the
+  // publisher's stack and tracks its frame in the broker's active set before the target loop, so
+  // a bulk revocation issued from inside a callback reaches its own frame: the revoking target
+  // settles revoked (never delivered) and the target behind it never runs, though it keeps its
+  // subscription. The publisher never sees a second call — publish_now returning is the whole
+  // revocation.
+  run_case(__func__, "case35", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.selfnow");
+    std::vector<std::uint32_t> seen;
+    std::size_t swept = 0;
+    auto first = shuttle::subscribe<PubMsg>("pub.rev.selfnow",
+                                            shuttle::nb([&](const PubMsg& m, const shuttle::Meta&) {
+                                              seen.push_back(m.v + 100);
+                                              swept = shuttle::revoke_topic("pub.rev.selfnow");
+                                            }));
+    auto second = shuttle::subscribe<PubMsg>(
+        "pub.rev.selfnow",
+        shuttle::nb([&](const PubMsg& m, const shuttle::Meta&) { seen.push_back(m.v + 200); }));
+    auto h = pub.publish_now(PubMsg{1});
+    expect_eq(static_cast<long long>(swept), 1,
+              "a bulk revocation called from a callback finds the frame it is part of");
+    expect(seen.size() == 1 && seen[0] == 101, "the target behind the revoking one never ran");
+    expect(h.done(), "the synchronous frame is terminal when publish_now returns");
+    expect(h.revoke_requested(), "the frame remembers the self-revocation");
+    expect_eq(static_cast<long long>(h.revoked()), 2,
+              "the revoking target and the skipped one both settle revoked");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "finished reaches the target count");
+    expect(h.failures().empty(), "a self-revocation is not a failure");
+    expect_eq(static_cast<long long>(first.received()), 0,
+              "the revoking target is not counted delivered");
+    expect_eq(static_cast<long long>(second.received()), 0,
+              "the skipped target is not counted delivered");
+    expect_eq(static_cast<long long>(first.revoked()), 1, "the revoking subscriber counts revoked");
+    expect_eq(static_cast<long long>(second.revoked()), 1, "the skipped subscriber counts revoked");
+    const auto info = shuttle::broker::topic_info("pub.rev.selfnow");
+    expect(info.has_value(), "the topic is introspectable after the revocation");
+    expect_eq(static_cast<long long>(info->revoked), 2, "topic-level revoked counts both targets");
+  });
+
+  // case36: a background callback revokes the frame it is delivering, through the handle of its
+  // own frame (publish_serial returns it before the delivery unit runs). The cleanup hook of the
+  // revoking target runs synchronously inside that revoke() call, the unit is cancelled at the
+  // blocking point the callback reaches next, and the target behind it never runs.
+  run_case(__func__, "case36", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.selfbg");
+    weave::Event gate;  // never set: the self-cancellation is what ends the callback
+    shuttle::Publication self;
+    std::vector<std::uint32_t> seen;
+    bool entered = false;
+    bool accepted = false;
+    bool hook_ran_in_revoke = false;
+    int hook_calls = 0;
+    int cancelled = 0;
+    int completed = 0;
+    auto first = shuttle::subscribe_with_cleanup<PubMsg>(
+        "pub.rev.selfbg",
+        [&](const PubMsg& m, const shuttle::Meta&) {
+          seen.push_back(m.v);
+          entered = true;
+          accepted = self.revoke();  // the very frame this callback belongs to
+          hook_ran_in_revoke = (hook_calls == 1);
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;
+          }
+          ++completed;
+        },
+        [&](const PubMsg&, const shuttle::Meta&) { ++hook_calls; });
+    auto second = shuttle::subscribe<PubMsg>(
+        "pub.rev.selfbg",
+        [&](const PubMsg& m, const shuttle::Meta&) { seen.push_back(m.v + 100); });
+    self = pub.publish_serial(PubMsg{1});
+    while (!entered) weave::sleep(1_us);  // hand over scheduling: the unit enters the callback
+    self.wait();
+    expect(accepted, "the callback's handle reaches the frame it is part of");
+    expect_eq(hook_calls, 1, "the cleanup hook runs once for the revoking target");
+    expect(hook_ran_in_revoke, "the hook ran before revoke() returned, not after a cancel");
+    expect_eq(cancelled, 1, "the unit is cancelled at the callback's blocking point");
+    expect_eq(completed, 0, "the callback never ran past the cancellation");
+    expect(seen.size() == 1 && seen[0] == 1, "the target behind the revoking one never ran");
+    expect(self.revoke_requested(), "the frame remembers the self-revocation");
+    expect_eq(static_cast<long long>(self.revoked()), 2,
+              "the revoking target and the skipped one both settle revoked");
+    expect_eq(static_cast<long long>(self.finished()),
+              static_cast<long long>(self.subscriber_count()), "finished reaches the target count");
+    expect(self.failures().empty(), "a self-revocation is not a failure");
+    expect_eq(static_cast<long long>(first.received()), 0,
+              "the revoking target is not counted delivered");
+    expect_eq(static_cast<long long>(first.revoked()), 1, "the revoking subscriber counts revoked");
+    expect_eq(static_cast<long long>(second.revoked()), 1, "the skipped subscriber counts revoked");
+    expect(!self.revoke(), "a frame revoked from its own callback cannot be revoked twice");
+    // The cancelled unit released the topic chain: the topic still serves later frames.
+    first.unsubscribe();
+    second.unsubscribe();
+    std::vector<std::uint32_t> later_seen;
+    auto later_sub = shuttle::subscribe<PubMsg>(
+        "pub.rev.selfbg",
+        [&](const PubMsg& m, const shuttle::Meta&) { later_seen.push_back(m.v); });
+    auto later = pub.publish_serial(PubMsg{2});
+    later.wait();
+    expect(later_seen.size() == 1 && later_seen[0] == 2,
+           "the chain is usable after the self-revocation");
+  });
+
   report(__func__);
 }

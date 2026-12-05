@@ -80,6 +80,8 @@ module shuttle_tests;
     m_publish.case_revoke_topic();
     m_publish.case_revoke_all();
     m_publish.case_revoke_now_defer();
+    m_publish.case_revoke_now_self();
+    m_publish.case_revoke_self_in_callback();
     m_publish.case_reply();
     m_publish.case_stamp();
     m_trigger.case_event();
