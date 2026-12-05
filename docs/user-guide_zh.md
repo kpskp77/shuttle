@@ -80,8 +80,8 @@ C++ 的 tag 跟着注册类型走，所以只有字节动词（`subscribe_bytes`
 **自等待陷阱。** 在回调里向自己的 topic 发布，再对新帧 `wait()`——这样写本身就是死
 锁：新帧排在当前帧后面，而当前帧正在等新帧。shuttle 会在等待点诊断出这种情况，经
 `weave::fatal` 终止运行。只发布不等待（转发）没有问题；要等待就换一个 topic，或者用
-`Mailbox`。下面的批量等待守同一条规则：回调里的 `wait_all()` 总会包含正在投递的帧，
-`wait_topic()` 则在 pattern 命中该帧时如此。
+`Mailbox`。下面的批量等待也遵守这条规则：回调里的 `wait_all()` 总会包含正在投递的帧；
+`wait_topic()` 只有在 pattern 命中该帧时才会出问题。
 
 ### NowPolicy
 
@@ -309,12 +309,12 @@ shuttle::wait_all();                              // 所有在途帧
 if (!shuttle::wait_all(1_ms)) { /* 到期 */ }
 ```
 
-两者都在调用时对 `Broker::active_pubs` 取快照，只等这份快照——之后发布的帧不算在内。
-`wait_topic` 返回快照大小，带超时的形式在到期时返回 false。被撤销的帧照样会结束，因此也满足
+两者都在调用时对 `Broker::active_pubs` 取快照，只等这份快照——之后发布的帧不在其中。
+`wait_topic` 返回快照里的帧数，带超时形式在到期时返回 false。被撤销的帧仍然会完成，因此也满足
 等待。失败不聚合：要读失败，仍从自己保留的句柄上取 `failures()`。
 
-在投递回调里调 `wait_all()` 永远等不到：快照必然包含这个回调正在投递的帧。它会经
-`weave::fatal` 结束运行。`wait_topic()` 只在 pattern 命中该帧时如此；等无关 topic 合法。
+在投递回调里调 `wait_all()` 永远等不完：快照必然包含这个回调正在投递的帧。它会经
+`weave::fatal` 结束运行。`wait_topic()` 只在 pattern 命中该帧时才会如此；等无关 topic 合法。
 
 ### 等到一个 topic 安静下来
 
@@ -324,11 +324,11 @@ shuttle::quiesce_all();              // 没有任何在途帧
 if (!shuttle::quiesce_all(1_ms)) { /* 到期时仍未安静 */ }
 ```
 
-quiesce 不是快照等待。每一轮重新取快照并等完，调用挂起期间发布的帧由下一轮接住；只有某一轮
-看到匹配集合为空才返回。因此持续发布的系统可以让无超时的 quiesce 一直等下去；带超时形式在
-截止时仍有匹配帧在途则返回 false。两种形式都不取消、不撤销任何帧。自等待规则与批量等待
-相同：投递回调里的 `quiesce_all()`，或 pattern 覆盖当前投递帧的 `quiesce_topic()`，是致命的；
-quiesce 一个无关 topic 合法。
+quiesce 不是快照等待。每一轮重新取快照并等完，下一轮会再检查调用挂起期间发布的帧；只有
+某一轮看到匹配集合为空才返回。因此持续发布的系统可以让无超时的 quiesce 一直等下去；带超时
+形式在截止时仍有匹配帧在途，则返回 false。两种形式都不取消、不撤销任何帧。自等待规则与批量
+等待相同：投递回调里的 `quiesce_all()`，或 `quiesce_topic()` 的 pattern 覆盖当前投递帧时，
+都是致命的；quiesce 一个无关 topic 则合法。
 
 ### 撤销一帧
 
@@ -508,8 +508,8 @@ shuttle_quiesce_all(1_000_000);          // 超时单位飞秒；0 = 一直等
 批量等待与 `shuttle_revoke_topic` / `shuttle_revoke_all` 取同一张在途快照，之后发布的帧不在
 其中。结果通过 trace 报告，不返回失败列表；带超时的调用到期时会记录超时。投递回调里的
 `shuttle_wait_all()` 是致命的，理由和 C++ 一样——它包含正在投递的帧；
-`shuttle_wait_topic()` 只在 pattern 命中该帧时致命。quiesce 任务守同一条自等待规则，并且会
-接住等待期间新发布的帧；带超时的 quiesce 到期同样记 timeout。
+`shuttle_wait_topic()` 只在 pattern 命中该帧时致命。quiesce 任务遵循同一条自等待规则，并且也会把
+等待期间新发布的帧算进来；带超时的 quiesce 到期同样记录 timeout。
 
 接口信号的边沿只能写在信号所在的地方，而类或包里没有 `always`。所以宏围绕一条边沿表达式写两个类：
 一个持有 vif 的接口包装对象，和它发出来的触发器：
