@@ -76,7 +76,7 @@ module shuttle_demo_publish;
     // ── `publish_concurrent`: background, one process per subscriber, concurrent callbacks + deferred trigger ────────────────────
     // The subscriber callbacks start only after 100ns = 1e8 fs; the subscriber set and message are locked in at the moment of the call
     tx.addr = 32'h12; tx.data = 32'h3C;
-    h = pub.publish_concurrent(tx, shuttle_trigger::after_delay(100_000_000));
+    h = pub.publish_concurrent(tx, shuttle_trigger::after_delay(weave_ns(100)));
     h.wait_done();
     if (h.first_error() != "")
       $error("subscriber failure(s) present: %s", h.first_error());
