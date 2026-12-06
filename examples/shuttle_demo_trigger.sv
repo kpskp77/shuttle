@@ -58,7 +58,7 @@ module shuttle_demo_trigger;
 
     // ── after_delay: nothing before the deadline ──────────────────────────────────────────────
     m.addr = 1; m.data = 10;
-    h = pub.publish_serial(m, shuttle_trigger::after_delay(100_000_000));  // 100ns = 1e8 fs
+    h = pub.publish_serial(m, shuttle_trigger::after_delay(weave_ns(100)));  // 100ns = 1e8 fs
     if (rec.count != 0 || h.done() != 0)
       $error("trigger: after_delay must hold the frame before the deadline");
     h.wait_done();
@@ -69,7 +69,7 @@ module shuttle_demo_trigger;
     begin
       automatic shuttle_publication first, second;
       m.addr = 2; m.data = 20;
-      first  = pub.publish_serial(m, shuttle_trigger::after_delay(100_000_000));  // due at 100ns
+      first  = pub.publish_serial(m, shuttle_trigger::after_delay(weave_ns(100)));  // due at 100ns
       m.addr = 3; m.data = 30;
       second = pub.publish_serial(m, shuttle_trigger::after_pub(first));          // follows `first`
       if (rec.count != 1 || second.done() != 0)
