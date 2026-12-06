@@ -619,12 +619,16 @@ shuttle_revoke_topic("uart0.*");  shuttle_revoke_all();
 ```systemverilog
 shuttle_mailbox mb = new("dev.resp", Resp::type_tag, 16,
                          SHUTTLE_OVERFLOW_DROP_OLDEST);
-bit ok; byte payload[]; shuttle_meta meta;
-mb.recv(ok, payload, meta);              // 阻塞；超时是第四个实参（单位 fs）
-mb.recv(ok, payload, meta, 1_000_000);   // 1 µs，写成飞秒；0 = 一直等
-if (mb.try_recv(payload, meta)) ...;     // 非阻塞
+bit ok; shuttle_mailbox_item item;
+mb.recv(ok, item);                 // 阻塞；第三个实参是 timeout_fs（0 = 一直等）
+mb.recv(ok, item, weave_us(1));    // 1 µs 的界，用 weave_us 拼
+if (mb.try_recv(item)) use(item.value, item.meta);   // 非阻塞
 mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ```
+
+每收一帧交出一个 `shuttle_mailbox_item`：`value` 是编码后的载荷字节，`meta` 是这一帧的
+元数据。它对应 C++ 的 `MailboxItem<T>`——C++ 在 `value` 里放解好的 `T`，SV 的字节 mailbox
+只保留原始字节。要直接拿到类型化对象，用 `shuttle_ref_mailbox #(T)`。
 
 第二个实参同样必填：`"*"` 收所有类型，`Resp::type_tag` 只收 `Resp`，空 tag 直接报错。
 

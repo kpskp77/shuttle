@@ -20,12 +20,18 @@
 // The type_tag is required, exactly as on the subscription entry points: a tag
 // filters by type, "*" accepts every frame under the pattern, and an empty tag
 // is rejected at the DPI boundary.
-class shuttle_mailbox_item_;
-  byte         data_[];
-  shuttle_meta meta_;
+//
+// try_recv / recv hand back one shuttle_mailbox_item: the encoded payload bytes plus the
+// publication metadata. It is the SV mirror of shuttle::MailboxItem<T> — the payload field
+// is `value` on both sides, and only its type differs: C++ holds the decoded T, this
+// untyped mailbox holds the raw encoded bytes (the typed mirror is shuttle_ref_mailbox
+// #(T), whose recv outputs the handle itself).
+class shuttle_mailbox_item;
+  byte         value[];
+  shuttle_meta meta;
   function new(input byte d[], input shuttle_meta m);
-    data_ = d;  // dynamic array assignment copies
-    meta_ = m;
+    value = d;  // dynamic array assignment copies
+    meta = m;
   endfunction
 endclass
 
@@ -34,7 +40,7 @@ endclass
 // legal export function body.
 class shuttle_mailbox_sink_ implements shuttle_sink_nb;
   local weave_pulse     wake_;  // wakeup carrier; a fire is not latched, the queue is the state
-  local shuttle_mailbox_item_ q_[$];
+  local shuttle_mailbox_item q_[$];
   local int             capacity_;
   local int             overflow_;
   local string          pattern_;  // diagnostics only: the pattern this queue subscribes to
@@ -71,22 +77,19 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
           pattern_, capacity_, overflowed_));
     end
     begin
-      shuttle_mailbox_item_ it = new(payload, meta);
+      shuttle_mailbox_item it = new(payload, meta);
       q_.push_back(it);
     end
     received_++;
     wake_.fire();  // schedules the waiters present now, never runs them inline
   endfunction
 
-  function bit try_recv(output byte payload[], output shuttle_meta meta);
-    shuttle_mailbox_item_ it;
+  function bit try_recv(output shuttle_mailbox_item item);
     if (q_.size() == 0) begin
-      payload = {};
+      item = null;
       return 0;
     end
-    it      = q_.pop_front();
-    payload = it.data_;
-    meta    = it.meta_;
+    item = q_.pop_front();
     return 1;
   endfunction
 
@@ -95,22 +98,19 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
   // closed and drained. ok == 0 reports the two latter cases. The bound is
   // femtoseconds (weave_ns/weave_us/...), the simulation-wide unit, so a caller
   // in any timescale reads the same number.
-  task automatic recv(output bit ok, output byte payload[], output shuttle_meta meta,
+  task automatic recv(output bit ok, output shuttle_mailbox_item item,
                       input longint timeout_fs = 0);
-    bit             hit;
-    bit             has_deadline;
-    longint         deadline;
-    shuttle_mailbox_item_ it;
+    bit     hit;
+    bit     has_deadline;
+    longint deadline;
     ok           = 0;
-    payload      = {};
+    item         = null;
     has_deadline = (timeout_fs > 0);
     if (has_deadline) deadline = weave_sv_now_fs() + timeout_fs;
     forever begin
       if (q_.size() > 0) begin
-        it      = q_.pop_front();
-        payload = it.data_;
-        meta    = it.meta_;
-        ok      = 1;
+        item = q_.pop_front();
+        ok   = 1;
         return;
       end
       if (closed_) return;  // drained and closed: nothing will ever arrive
@@ -169,13 +169,13 @@ class shuttle_mailbox;
     return sub_ != null;
   endfunction
 
-  function bit try_recv(output byte payload[], output shuttle_meta meta);
-    return sink_.try_recv(payload, meta);
+  function bit try_recv(output shuttle_mailbox_item item);
+    return sink_.try_recv(item);
   endfunction
 
-  task automatic recv(output bit ok, output byte payload[], output shuttle_meta meta,
+  task automatic recv(output bit ok, output shuttle_mailbox_item item,
                       input longint timeout_fs = 0);
-    sink_.recv(ok, payload, meta, timeout_fs);
+    sink_.recv(ok, item, timeout_fs);
   endtask
 
   function int size();

@@ -20,8 +20,7 @@ module shuttle_tests_mailbox;
     automatic shuttle_mailbox     box    = new("sv.t.mbox", XMsg::type_tag);
     automatic shuttle_publisher #(XMsg) pub    = new("sv.t.mbox");
     automatic XMsg                m      = new();
-    automatic byte                payload[];
-    automatic shuttle_meta        meta;
+    automatic shuttle_mailbox_item item;
     automatic bit                 ok;
     automatic XMsg                got;
     automatic shuttle_publication      h;
@@ -35,19 +34,21 @@ module shuttle_tests_mailbox;
     check(h.subscriber_count() == 1, "mbox.is_target");  // a mailbox is an ordinary subscriber
     check(box.size() == 1, "mbox.now_fills_synchronously");
 
-    check(box.try_recv(payload, meta) != 0, "mbox.try_recv_ok");
-    got = XMsg::unpack(payload);
+    check(box.try_recv(item) != 0, "mbox.try_recv_ok");
+    got = XMsg::unpack(item.value);
     check(got.addr == 32'h701 && got.data == 32'h702, "mbox.payload");
-    check(meta.topic_name == "sv.t.mbox", "mbox.meta_topic");
-    check(box.try_recv(payload, meta) == 0, "mbox.try_recv_empty");
+    check(item.meta.topic_name == "sv.t.mbox", "mbox.meta_topic");
+    check(box.try_recv(item) == 0, "mbox.try_recv_empty");
+    check(item == null, "mbox.try_recv_empty_item");
     check(box.received() == 1, "mbox.received_count");
 
     // blocking receive with a timeout: nothing published → ok == 0, and no frame is lost
-    box.recv(ok, payload, meta, 10_000_000);  // 10ns
+    box.recv(ok, item, 10_000_000);  // 10ns
     check(ok == 0, "mbox.timeout");
+    check(item == null, "mbox.timeout_item");
     h = pub.publish_serial(m);
     h.wait_done();
-    box.recv(ok, payload, meta, weave_us(1));
+    box.recv(ok, item, weave_us(1));
     check(ok == 1, "mbox.serial_fills");
 
     // bounded mailbox: drop_newest keeps the queue at capacity and counts the losses
@@ -63,9 +64,10 @@ module shuttle_tests_mailbox;
     // close: the queued frame is still readable, then recv reports ok == 0 without hanging
     box.close();
     check(box.closed() != 0, "mbox.closed_flag");
-    box.recv(ok, payload, meta, 0);
+    box.recv(ok, item, 0);
     check(ok == 0, "mbox.recv_after_close");
-    check(box.try_recv(payload, meta) == 0, "mbox.try_recv_after_close");
+    check(item == null, "mbox.recv_after_close_item");
+    check(box.try_recv(item) == 0, "mbox.try_recv_after_close");
   endtask
 
 endmodule

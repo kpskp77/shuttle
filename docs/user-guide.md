@@ -700,12 +700,17 @@ service that answered from inside a `#delay` is still counted `revoked` with its
 ```systemverilog
 shuttle_mailbox mb = new("dev.resp", Resp::type_tag, 16,
                          SHUTTLE_OVERFLOW_DROP_OLDEST);
-bit ok; byte payload[]; shuttle_meta meta;
-mb.recv(ok, payload, meta);              // blocks; timeout is the fourth argument (fs)
-mb.recv(ok, payload, meta, 1_000_000);   // 1 µs in femtoseconds; 0 = wait forever
-if (mb.try_recv(payload, meta)) ...;     // nonblocking
+bit ok; shuttle_mailbox_item item;
+mb.recv(ok, item);                 // blocks; timeout_fs is the third argument (0 = forever)
+mb.recv(ok, item, weave_us(1));    // 1 µs bound, built with weave_us
+if (mb.try_recv(item)) use(item.value, item.meta);   // nonblocking
 mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 ```
+
+`shuttle_mailbox_item` is the SV mirror of `MailboxItem<T>`: `value` is the encoded
+payload (`byte[]`) and `meta` is the publication metadata. The plain mailbox is
+untyped, so the payload stays bytes; `shuttle_ref_mailbox #(T)` hands back the typed
+handle instead.
 
 The second argument is required here too: `"*"` accepts every type,
 `Resp::type_tag` accepts only `Resp` frames, and an empty tag is refused.

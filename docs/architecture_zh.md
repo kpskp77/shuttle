@@ -531,7 +531,9 @@ id，乱序回执就会错配（两个在途请求、FIFO 顺序、答案互换�
 （`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 与 weave 公开的 SV
 pulse（`weave_pulse`：`fire()` / `wait_pulse()` / `wait_pulse_for()`）——没有新的 DPI 入口；SV
 没有异常，所以只有 `drop_oldest` / `drop_newest`，而所有界都是飞秒（见
-[backends.md](backends.md) 的 *SV waits and SV time* 一节）。
+[backends.md](backends.md) 的 *SV waits and SV time* 一节）。一次收信交出一个
+`shuttle_mailbox_item`（编码后的载荷字节 + `shuttle_meta`），它对应 `MailboxItem<T>`；SV 的类型化
+对等物是 `shuttle_ref_mailbox #(T)`，收信直接给出句柄。
 
 邮箱是时序原语，不是 RPC 原语：无关联号的单响应者交换可以在它上面搭（示例正是这么做的），
 但 `Requester` 是它的*兄弟*，不是它的用户——requester 直接复用同样的订阅原语，并不 include

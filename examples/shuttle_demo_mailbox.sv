@@ -19,8 +19,7 @@ module shuttle_demo_mailbox;
     automatic shuttle_mailbox              cap  = new("mbox.cap", UartTx::type_tag, 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
     automatic shuttle_publisher #(UartTx)  cpub = new("mbox.cap");
     automatic UartTx                       tx   = new();
-    automatic byte                         payload[];
-    automatic shuttle_meta                 meta;
+    automatic shuttle_mailbox_item         item;
     automatic UartTx                       got;
     automatic shuttle_publication               hm;
     automatic bit                          got_ok;
@@ -31,14 +30,14 @@ module shuttle_demo_mailbox;
     hm = mpub.publish_now(tx, SHUTTLE_NOW_SKIP);
     if (hm.subscriber_count() != 1 || mbox.size() != 1)
       $error("mailbox: publish_now did not fill the queue synchronously");
-    if (!mbox.try_recv(payload, meta))
+    if (!mbox.try_recv(item))
       $error("mailbox: try_recv found nothing");
-    got = UartTx::unpack(payload);
-    $display("[mbox] addr=0x%08h data=0x%08h topic=%0s received=%0d", got.addr, got.data, meta.topic_name,
-             mbox.received());
+    got = UartTx::unpack(item.value);
+    $display("[mbox] addr=0x%08h data=0x%08h topic=%0s received=%0d", got.addr, got.data,
+             item.meta.topic_name, mbox.received());
 
     // Nothing is pending: recv with a deadline reports ok == 0 instead of hanging, and no frame is lost.
-    mbox.recv(got_ok, payload, meta, weave_us(1));
+    mbox.recv(got_ok, item, weave_us(1));
     if (got_ok != 0) $error("mailbox: recv on an empty mailbox must time out");
 
     // Bounded mailbox: drop_newest keeps the queue at capacity and counts the refusals,
@@ -54,10 +53,10 @@ module shuttle_demo_mailbox;
     // close(): queued frames stay readable (drop_newest kept the first two), then recv reports
     // ok == 0 once the queue is drained — no exception channel in SV, the output flag is the signal.
     cap.close();
-    if (cap.try_recv(payload, meta)) got = UartTx::unpack(payload);
+    if (cap.try_recv(item)) got = UartTx::unpack(item.value);
     if (got.addr != 32'h31) $error("mailbox: queued frame must survive close()");
-    cap.recv(got_ok, payload, meta, 0);  // second queued frame is still delivered
-    cap.recv(got_ok, payload, meta, 0);  // now drained and closed
+    cap.recv(got_ok, item, 0);  // second queued frame is still delivered
+    cap.recv(got_ok, item, 0);  // now drained and closed
     if (got_ok != 0) $error("mailbox: recv after close must report ok == 0");
   endtask
 

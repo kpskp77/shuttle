@@ -640,7 +640,9 @@ the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_
 SV over `shuttle_subscribe_nb` and weave's public SV pulse (`weave_pulse`: `fire()` /
 `wait_pulse()` / `wait_pulse_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
-SV time* section of [backends.md](backends.md)).
+SV time* section of [backends.md](backends.md)). A receive hands back one `shuttle_mailbox_item`
+(encoded payload bytes + `shuttle_meta`), the SV mirror of `MailboxItem<T>`; the typed SV
+counterpart is `shuttle_ref_mailbox #(T)`, whose receive outputs the handle itself.
 
 The mailbox is a timing primitive, not an RPC primitive: a single-responder exchange without a
 correlation id can be built on it (and the demo shows exactly that), but `Requester` is its
