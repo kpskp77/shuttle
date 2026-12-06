@@ -72,7 +72,7 @@ svdpi 后端是唯一带外部订阅者通道的构建，由四块关注点严�
 | `src/backend/svdpi/facade.cpp` | 外部门面：`ext_*`（字节帧发布、外部订阅者注册）与 `pub_*`（按 `pub_id` 的查询/等待）。只做 broker 编排；不认识 DPI。 |
 | `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`，以及 `FrameScope` 与帧拉取通道。 |
 | `src/backend/svdpi/svdpi_internal.hpp` | 目录私有头：`SvScopeGuard`、`FrameContext`、`g_frame`、协议常量、`ext_*`/`pub_*` 声明。 |
-| `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 宏（各写一个持 vif 的接口包装对象，它的 `after(n)` 返回生成的 `<CLASS>_trigger`——一个带次数的 `shuttle_trigger` 子类）、`shuttle_mailbox` / `shuttle_mailbox_item`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
+| `sv/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 宏（各写一个持 vif 的接口包装对象，它的 `after(n)` 返回生成的 `_<CLASS>_trigger_`——一个带次数的 `shuttle_trigger` 子类）、`shuttle_mailbox` / `shuttle_mailbox_item`、`shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`）。 |
 
 声明与定义按"谁调用谁"切开：SV 调进 `dpi.cpp`，后者再调 `facade.cpp` 的
 `shuttle::detail::*` 函数；broker 经 `src/backend/backend.hpp` 的七入口契约调用 `bridge.cpp`；
@@ -350,7 +350,7 @@ C++ 路径上，就是为了这一点。
   方法（`w.after(n)`），而不是给静态工厂加重载。
 - 类只有在它的声明被读到之后才是类型：把它写在引用它的方法下面报
   `Error-[SE] Syntax error ... Token 'X_trigger' not recognized as a type`。所以边沿宏先写
-  `<CLASS>_trigger`、再写包装对象，并且第二个名字用 token 粘贴（`` `` ``，LRM-2001）而不是嵌套
+  `_<CLASS>_trigger_`、再写包装对象，并且第二个名字用 token 粘贴（`` `` ``，LRM-2001）而不是嵌套
   类——嵌套类不是每个这个年份的工具都接受。
 - 包里的类引用接口类型的前提是接口先于包编译；满足这一点后 `virtual IF` 成员在包里可用
   （已验证）。`*_watch_class` 的包装对象能在包或 agent 里用、不必退回 module 作用域的

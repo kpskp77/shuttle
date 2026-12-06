@@ -15,7 +15,7 @@
 //     `shuttle_reflect_end
 //   endclass
 //
-// BEGIN opens a single dual-mode `__codec_` (packing switch) and emits the
+// BEGIN opens a single dual-mode `_codec_` (packing switch) and emits the
 // message-class convention shuttle_publisher #(T) expects (type_tag / pack / unpack)
 // plus the codec-surface entry points used when this class is a nested field
 // of another message (pack_obj / unpack_into). Each FIELD is one (field,
@@ -29,7 +29,7 @@
 // dead branch. Multi-line macro bodies: every line but the last ends with a
 // backslash (VCS 2018 note in sv/shuttle_codec.svh).
 //
-// __codec_ formals are a fixed convention shared by the three macros:
+// _codec_ formals are a fixed convention shared by the three macros:
 //   q       ref byte q[$]        pack target (unused while unpacking)
 //   b       const ref byte b[]   frame source (unused while packing)
 //   pos     ref int pos          unpack cursor (monotonic)
@@ -45,12 +45,12 @@
   static function automatic void pack_obj(ref byte q[$], input T o); \
     byte b_[]; \
     int pos_ = 0; \
-    T::__codec_(q, b_, pos_, o, 1'b1); \
+    T::_codec_(q, b_, pos_, o, 1'b1); \
   endfunction \
   static function automatic void unpack_into(const ref byte b[], ref int pos, ref T o); \
     byte q_[$]; \
     if (o == null) o = new(); \
-    T::__codec_(q_, b, pos, o, 1'b0); \
+    T::_codec_(q_, b, pos, o, 1'b0); \
   endfunction \
   static function automatic T unpack(const ref byte b[]); \
     T o = new(); \
@@ -58,7 +58,7 @@
     T::unpack_into(b, pos, o); \
     return o; \
   endfunction \
-  static function automatic void __codec_(ref byte q[$], const ref byte b[], ref int pos, ref T o, \
+  static function automatic void _codec_(ref byte q[$], const ref byte b[], ref int pos, ref T o, \
                                          input bit packing);
 
 `define shuttle_field(f, k) \
@@ -74,7 +74,7 @@
 // static surface (pack_obj / unpack_into), i.e. T must use this three-piece reflection too.
 // The unpack side goes through a T-typed handle copy because VCS 2018 ref formals demand an
 // exact type match (a derived handle is rejected); generated entry points construct `o` before
-// __codec_ runs, so writing through the handle copy lands on the same object.
+// _codec_ runs, so writing through the handle copy lands on the same object.
 // Usage:
 //   class Base; ... `shuttle_reflect_begin(Base) ... `shuttle_reflect_end  endclass
 //   class Derived extends Base;

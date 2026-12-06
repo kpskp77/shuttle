@@ -90,7 +90,7 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
 | `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
-`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `<CLASS>_trigger`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox` / `shuttle_mailbox_item`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
+`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox` / `shuttle_mailbox_item`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -441,7 +441,7 @@ on the C++ path.
   overload of a static one.
 - A class is a type only once its declaration has been read: naming it in a method
   declared above it fails with `Error-[SE] Syntax error ... Token 'X_trigger' not
-  recognized as a type`. The watch macros therefore emit `<CLASS>_trigger` before the
+  recognized as a type`. The watch macros therefore emit `_<CLASS>_trigger_` before the
   wrapper, and use token pasting (`` `` ``, LRM-2001) for the second name instead of
   a nested class — not every tool of this vintage accepts one.
 - A class in a package may name an interface type only if the interface is

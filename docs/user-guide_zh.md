@@ -531,7 +531,7 @@ uart_pos_watch w2 = new(vif2);           // 第二个接口实例：自己的包
 触发器和一个注册 id。
 
 不用宏时这两个类各几行：包装对象持 `virtual uart_if vif`，`after(n)` 负责造触发器；生成的类
-`<CLASS>_trigger` 继承 `shuttle_trigger`，持同一个 vif 和次数，自己注册，并用
+`_<CLASS>_trigger_` 继承 `shuttle_trigger`，持同一个 vif 和次数，自己注册，并用
 `repeat (count_) @(posedge vif_.clk)` 重载 `wait_ready()`。除了这一条表达式，它不点任何具体接口的
 名字，所以包里给不出的只有那条边沿表达式本身。还要加门控（`@(posedge vif_.clk iff
 vif_.ready)`）或组合几个信号的，写一个重载 `wait_ready()` 的 `shuttle_trigger` 子类，见下一节。
