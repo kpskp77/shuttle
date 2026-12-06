@@ -709,8 +709,8 @@ mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 
 `shuttle_mailbox_item` is the SV mirror of `MailboxItem<T>`: `value` is the encoded
 payload (`byte[]`) and `meta` is the publication metadata. The plain mailbox is
-untyped, so the payload stays bytes; `shuttle_ref_mailbox #(T)` hands back the typed
-handle instead.
+untyped, so the payload stays bytes; `shuttle_ref_mailbox #(T)` hands back a
+`shuttle_ref_mailbox_item #(T)` instead, whose `value` is the resolved handle.
 
 The second argument is required here too: `"*"` accepts every type,
 `Resp::type_tag` accepts only `Resp` frames, and an empty tag is refused.
@@ -781,7 +781,8 @@ owning side resolves the id.
 The standalone facades are `shuttle_ref_publisher #(T)`,
 `shuttle_ref_subscription #(T)` (`::blocking` / `::with_cleanup` /
 `::nonblocking` factories over `shuttle_ref_sink` / `shuttle_ref_cleanup_sink` /
-`shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)`; each takes an optional `type_tag` that
+`shuttle_ref_sink_nb`), and `shuttle_ref_mailbox #(T)` (`recv` / `try_recv` hand back a
+`shuttle_ref_mailbox_item #(T)`); each takes an optional `type_tag` that
 defaults to `$typename(T)`. A value message embeds a reference next to its data through
 `typedef shuttle_ref_codec #(T) alias;` plus `` `shuttle_field(f, alias) ``.
 Lifetime verbs are `free(obj)` and `clear()` only; ids are monotonic and never

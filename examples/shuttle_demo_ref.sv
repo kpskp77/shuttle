@@ -97,8 +97,7 @@ module shuttle_demo_ref;
     automatic shuttle_subscription               hello = shuttle_subscribe_nb("ref.demo.ready",
                                                                               ready, "RefId");
     automatic Sample                             obj = new (3);
-    automatic Sample                             got;
-    automatic shuttle_meta                       meta;
+    automatic shuttle_ref_mailbox_item #(Sample) item;
     automatic shuttle_publication                h;
     automatic shuttle_ref_publisher #(Sample)    fin = new ("ref.demo.done", "RefId");
 
@@ -112,9 +111,10 @@ module shuttle_demo_ref;
     if (h != null) h.wait_done();
 
     for (int i = 0; i < 5000 && box.size() == 0; i++) #(10us);
-    if (!box.try_recv(got, meta)) $error("reference demo: the echoed reference never came back");
-    if (got != obj) $error("reference demo: the echo resolved to another object");
-    if (got != null && got.hist.size() != 1) $error("reference demo: the object lost its state");
+    if (!box.try_recv(item)) $error("reference demo: the echoed reference never came back");
+    if (item.value != obj) $error("reference demo: the echo resolved to another object");
+    if (item.value != null && item.value.hist.size() != 1)
+      $error("reference demo: the object lost its state");
     if (watch.count != 1 || watch.last != obj)
       $error("reference demo: the callback entry saw another object");
     if (box.unresolved() != 0) $error("reference demo: unknown id after the round trip");

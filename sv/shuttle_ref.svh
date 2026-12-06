@@ -16,8 +16,8 @@
 //   shuttle_ref_publisher #(FObj) pub = new("demo.obj");
 //   shuttle_publication h = pub.publish_serial(obj);      // same trio as shuttle_publisher
 //   shuttle_ref_mailbox #(FObj) box = new("demo.obj");    // same shape as shuttle_mailbox
-//   automatic FObj got = null;
-//   if (box.try_recv(got, meta)) ...                      // got === obj
+//   automatic shuttle_ref_mailbox_item #(FObj) item;
+//   if (box.try_recv(item)) ...                           // item.value === obj
 //
 // The id table below is internal — users never see an id. Only the owning side resolves;
 // a peer that just forwards the frame treats the payload as data.
@@ -407,18 +407,30 @@ class shuttle_ref_subscription #(type T);
 endclass
 
 // ── Mailbox: the shuttle_mailbox shape, queueing resolved handles ──────
+// One frame lands as one item: the resolved handle plus the frame's metadata, mirroring
+// C++ MailboxItem<T> and shuttle_mailbox_item on the untyped side.
+class shuttle_ref_mailbox_item #(type T);
+  T            value;
+  shuttle_meta meta;
+
+  function new(T value, shuttle_meta meta);
+    this.value = value;
+    this.meta  = meta;
+  endfunction
+endclass
+
 // The landing implementation is the nonblocking entry (pushing never blocks); retained
 // frames are replayed into the queue at construction, resolved at that moment.
 class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
-  local weave_pulse          wake_;  // wakeup carrier; a fire is not latched, the queue is the state
-  local T                    q_[$];
-  local shuttle_meta         qm_[$];
-  local int                  capacity_;
-  local int                  overflow_;
-  local bit                  closed_;
-  local longint              received_;
-  local longint              overflowed_;
-  local longint              unresolved_;
+  typedef shuttle_ref_mailbox_item #(T) ref_item_t;
+  local weave_pulse                   wake_;  // wakeup carrier; a fire is not latched, the queue is the state
+  local shuttle_ref_mailbox_item #(T) q_[$];
+  local int                           capacity_;
+  local int                           overflow_;
+  local bit                           closed_;
+  local longint                       received_;
+  local longint                       overflowed_;
+  local longint                       unresolved_;
 
   function new(int capacity, int overflow);
     capacity_ = capacity;
@@ -429,6 +441,7 @@ class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
 
   virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
     int unsigned id = shuttle_ref_unpack_(payload);
+    ref_item_t   item;
     if (id == 0) begin
       unresolved_++;  // malformed frame: shuttle_ref_unpack_ already spoke
       return;
@@ -446,39 +459,36 @@ class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
         return;
       end
       void'(q_.pop_front());
-      void'(qm_.pop_front());
       overflowed_++;
     end
-    q_.push_back(shuttle_ref_table_ #(T)::of_id_(id));
-    qm_.push_back(meta);
+    item = new (shuttle_ref_table_ #(T)::of_id_(id), meta);
+    q_.push_back(item);
     received_++;
     wake_.fire();
   endfunction
 
-  function bit try_recv(output T value, output shuttle_meta meta);
+  function bit try_recv(output shuttle_ref_mailbox_item #(T) item);
     if (q_.size() == 0) begin
-      value = null;
+      item = null;
       return 0;
     end
-    value = q_.pop_front();
-    meta  = qm_.pop_front();
+    item = q_.pop_front();
     return 1;
   endfunction
 
-  task automatic recv(output bit ok, output T value, output shuttle_meta meta,
+  task automatic recv(output bit ok, output shuttle_ref_mailbox_item #(T) item,
                       input longint timeout_fs = 0);
     bit     hit;
     bit     has_deadline;
     longint deadline;
     ok           = 0;
-    value        = null;
+    item         = null;
     has_deadline = (timeout_fs > 0);
     if (has_deadline) deadline = weave_sv_now_fs() + timeout_fs;
     forever begin
       if (q_.size() > 0) begin
-        value = q_.pop_front();
-        meta  = qm_.pop_front();
-        ok    = 1;
+        item = q_.pop_front();
+        ok   = 1;
         return;
       end
       if (closed_) return;
@@ -535,13 +545,13 @@ class shuttle_ref_mailbox #(type T);
     return sub_ != null;
   endfunction
 
-  function bit try_recv(output T value, output shuttle_meta meta);
-    return sink_.try_recv(value, meta);
+  function bit try_recv(output shuttle_ref_mailbox_item #(T) item);
+    return sink_.try_recv(item);
   endfunction
 
-  task automatic recv(output bit ok, output T value, output shuttle_meta meta,
+  task automatic recv(output bit ok, output shuttle_ref_mailbox_item #(T) item,
                       input longint timeout_fs = 0);
-    sink_.recv(ok, value, meta, timeout_fs);
+    sink_.recv(ok, item, timeout_fs);
   endtask
 
   function int size();

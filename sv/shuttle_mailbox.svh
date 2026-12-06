@@ -25,7 +25,7 @@
 // publication metadata. It is the SV mirror of shuttle::MailboxItem<T> — the payload field
 // is `value` on both sides, and only its type differs: C++ holds the decoded T, this
 // untyped mailbox holds the raw encoded bytes (the typed mirror is shuttle_ref_mailbox
-// #(T), whose recv outputs the handle itself).
+// #(T), which hands back a shuttle_ref_mailbox_item #(T) holding the resolved handle).
 class shuttle_mailbox_item;
   byte         value[];
   shuttle_meta meta;

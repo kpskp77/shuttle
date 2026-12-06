@@ -628,7 +628,8 @@ mb.size(); mb.received(); mb.overflowed(); mb.closed(); mb.close();
 
 每收一帧交出一个 `shuttle_mailbox_item`：`value` 是编码后的载荷字节，`meta` 是这一帧的
 元数据。它对应 C++ 的 `MailboxItem<T>`——C++ 在 `value` 里放解好的 `T`，SV 的字节 mailbox
-只保留原始字节。要直接拿到类型化对象，用 `shuttle_ref_mailbox #(T)`。
+只保留原始字节。要直接拿到类型化对象，用 `shuttle_ref_mailbox #(T)`：它的 `recv` / `try_recv`
+交出一个 `shuttle_ref_mailbox_item #(T)`，`value` 就是解析后的句柄。
 
 第二个实参同样必填：`"*"` 收所有类型，`Resp::type_tag` 只收 `Resp`，空 tag 直接报错。
 
@@ -691,7 +692,8 @@ topic 一样工作——名字 ∩ 类型匹配、retained 重放、trigger、�
 
 独立的封装有 `shuttle_ref_publisher #(T)`、`shuttle_ref_subscription #(T)`
 （`::blocking` / `::with_cleanup` / `::nonblocking` 工厂，配 `shuttle_ref_sink` /
-`shuttle_ref_cleanup_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`；它们的
+`shuttle_ref_cleanup_sink` / `shuttle_ref_sink_nb`）和 `shuttle_ref_mailbox #(T)`（`recv` /
+`try_recv` 交出 `shuttle_ref_mailbox_item #(T)`）；它们的
 `type_tag` 都可以省略，默认取 `$typename(T)`。值消息里要捎带引用，用
 `typedef shuttle_ref_codec #(T) alias;` 加 `` `shuttle_field(f, alias) ``。生命周期动词
 只有 `free(obj)` 和 `clear()`；id 单调递增，绝不复用。

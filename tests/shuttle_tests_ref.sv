@@ -71,18 +71,18 @@ module shuttle_tests_ref;
   task automatic case_ref_basic();
     automatic shuttle_ref_publisher #(FObj) pub = new ("ref.basic");
     automatic shuttle_ref_mailbox #(FObj) box = new ("ref.basic");
-    automatic shuttle_meta meta;
+    automatic shuttle_ref_mailbox_item #(FObj) item;
     automatic FObj obj = null;
-    automatic FObj got = null;
     automatic shuttle_publication h = null;
     obj = new (7, "seven");
     h   = pub.publish_serial(obj);
     check(h != null, "ref.basic_published");
     if (h != null) h.wait_done();
     check(box.size() == 1, "ref.basic_frame");
-    check(box.try_recv(got, meta), "ref.basic_recv");
-    check(got == obj, "ref.same_handle");
-    check(got.v == 7 && got.s == "seven", "ref.fields");
+    check(box.try_recv(item), "ref.basic_recv");
+    check(item.value == obj, "ref.same_handle");
+    check(item.value.v == 7 && item.value.s == "seven", "ref.fields");
+    check(box.try_recv(item) == 0 && item == null, "ref.basic_drained_item");
     pub.free(obj);
   endtask
 
@@ -110,9 +110,8 @@ module shuttle_tests_ref;
   task automatic case_ref_modes();
     automatic shuttle_ref_publisher #(FObj) pub = new ("ref.modes");
     automatic shuttle_ref_mailbox #(FObj) box = new ("ref.modes");
-    automatic shuttle_meta meta;
+    automatic shuttle_ref_mailbox_item #(FObj) item;
     automatic FObj obj = null;
-    automatic FObj got = null;
     automatic shuttle_publication h = null;
     obj = new (3, "");
     // publish_now reaches the mailbox's nonblocking entry inline; publish_concurrent goes
@@ -121,8 +120,8 @@ module shuttle_tests_ref;
     h = pub.publish_concurrent(obj);
     if (h != null) h.wait_done();
     check(box.size() == 2, "ref.modes_frames");
-    check(box.try_recv(got, meta) && got == obj, "ref.modes_same_handle");
-    check(box.try_recv(got, meta) && got == obj, "ref.modes_same_handle_2");
+    check(box.try_recv(item) && item.value == obj, "ref.modes_same_handle");
+    check(box.try_recv(item) && item.value == obj, "ref.modes_same_handle_2");
     pub.free(obj);
   endtask
 
@@ -243,9 +242,8 @@ module shuttle_tests_ref;
   task automatic case_ref_retained();
     automatic shuttle_ref_publisher #(FObj) pub = new ("ref.retained");
     automatic shuttle_ref_mailbox #(FObj) box = null;
-    automatic shuttle_meta meta;
+    automatic shuttle_ref_mailbox_item #(FObj) item;
     automatic FObj obj = null;
-    automatic FObj got = null;
     automatic shuttle_publication h = null;
     obj = new (9, "nine");
     obj.hist.push_back(1);
@@ -256,18 +254,17 @@ module shuttle_tests_ref;
     // the reference, and the table lookup happens at replay time.
     box = new ("ref.retained");
     check(box.size() == 1, "ref.retained_replayed");
-    check(box.try_recv(got, meta), "ref.retained_recv");
-    check(got == obj && got.hist.size() == 1, "ref.retained_same_handle");
+    check(box.try_recv(item), "ref.retained_recv");
+    check(item.value == obj && item.value.hist.size() == 1, "ref.retained_same_handle");
     pub.free(obj);
   endtask
 
   task automatic case_ref_lifetime();
     automatic shuttle_ref_publisher #(FObj) pub = new ("ref.lifetime");
     automatic shuttle_ref_mailbox #(FObj) box = new ("ref.lifetime");
-    automatic shuttle_meta meta;
+    automatic shuttle_ref_mailbox_item #(FObj) item;
     automatic FObj obj = null;
     automatic FObj other = null;
-    automatic FObj got = null;
     automatic shuttle_publication h = null;
     obj = new (1, "one");
     other = new (2, "two");
@@ -281,15 +278,15 @@ module shuttle_tests_ref;
     h = pub.publish_serial(other);
     if (h != null) h.wait_done();
     check(box.size() == 3, "ref.lifetime_frames");
-    check(box.try_recv(got, meta) && got == obj, "ref.lifetime_first");
-    check(box.try_recv(got, meta) && got == obj, "ref.lifetime_after_free");
-    check(box.try_recv(got, meta) && got == other, "ref.lifetime_other");
+    check(box.try_recv(item) && item.value == obj, "ref.lifetime_first");
+    check(box.try_recv(item) && item.value == obj, "ref.lifetime_after_free");
+    check(box.try_recv(item) && item.value == other, "ref.lifetime_other");
     check(box.unresolved() == 0, "ref.lifetime_no_unresolved");
     // clear() drops every binding this publisher handed out; the next publish rebinds.
     pub.clear();
     h = pub.publish_serial(other);
     if (h != null) h.wait_done();
-    check(box.try_recv(got, meta) && got == other, "ref.lifetime_after_clear");
+    check(box.try_recv(item) && item.value == other, "ref.lifetime_after_clear");
     pub.clear();
   endtask
 
@@ -354,9 +351,8 @@ module shuttle_tests_ref;
     // $typename(FObj) == "shuttle_tests_ref.FObj".
     automatic shuttle_ref_publisher #(FObj) pub = new ("ref.echo.req", "FObj");
     automatic shuttle_ref_mailbox #(FObj) box = new ("ref.echo.resp", "FObj");
-    automatic shuttle_meta meta;
+    automatic shuttle_ref_mailbox_item #(FObj) item;
     automatic FObj obj = null;
-    automatic FObj got = null;
     automatic shuttle_publication h = null;
     automatic integer i = 0;
     xlang_barrier("case11");
@@ -368,9 +364,9 @@ module shuttle_tests_ref;
       i++;
     end
     check(box.size() == 1, "ref.xlang_echo_frame");
-    check(box.try_recv(got, meta), "ref.xlang_recv");
-    check(got == obj, "ref.xlang_same_handle");
-    check(got.v == 11 && got.s == "eleven", "ref.xlang_fields");
+    check(box.try_recv(item), "ref.xlang_recv");
+    check(item.value == obj, "ref.xlang_same_handle");
+    check(item.value.v == 11 && item.value.s == "eleven", "ref.xlang_fields");
     pub.free(obj);
     g_xlang_done++;
   endtask

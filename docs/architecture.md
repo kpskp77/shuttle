@@ -642,7 +642,8 @@ SV over `shuttle_subscribe_nb` and weave's public SV pulse (`weave_pulse`: `fire
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
 SV time* section of [backends.md](backends.md)). A receive hands back one `shuttle_mailbox_item`
 (encoded payload bytes + `shuttle_meta`), the SV mirror of `MailboxItem<T>`; the typed SV
-counterpart is `shuttle_ref_mailbox #(T)`, whose receive outputs the handle itself.
+counterpart is `shuttle_ref_mailbox #(T)`, whose receive hands back one `shuttle_ref_mailbox_item
+#(T)` — the resolved handle plus the same metadata.
 
 The mailbox is a timing primitive, not an RPC primitive: a single-responder exchange without a
 correlation id can be built on it (and the demo shows exactly that), but `Requester` is its
@@ -812,6 +813,7 @@ never appears in user code:
 | `shuttle_ref_publisher #(T)::publish_now/serial/concurrent(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
 | `set_retained(bit)` | the same |
 | `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`, `try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
+| `shuttle_ref_mailbox_item #(T)` (`value` = handle, `meta`) | `shuttle_mailbox_item` / `MailboxItem<T>` |
 | `shuttle_ref_subscription #(T)::blocking/with_cleanup/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_with_cleanup` / `shuttle_subscribe_nb` |
 | `shuttle_ref_sink #(T)::invoke_ref(value, meta)` (task) | `shuttle_sink::invoke` (unpacked for you) |
 | `shuttle_ref_sink_nb #(T)::invoke_ref_nb(value, meta)` (function) | `shuttle_sink_nb::invoke_nb` |

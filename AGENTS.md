@@ -144,14 +144,15 @@ no locks, no atomics, no threads anywhere in the broker.
   accounting uses `overflowed()` vs `Subscription::dropped()` as the two existing channels. The SV
   mailbox is pure SV (`shuttle_subscribe_nb` + weave events) — no DPI entry for it.
 - Object references cross the boundary as a 4-byte internal id: the only user-facing surface is
-  `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_subscription` (+ the
-  `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` callbacks and the
-  `::blocking` / `::nonblocking` / `::with_cleanup` factories), tagged `$typename(T)`; the id table is
-  internal, ids are monotonic and never reused, and `free(obj)` / `clear()` are the only lifetime
-  verbs — no user-facing `alloc`, no id→object lookup, no id-table access, no DPI entry, no broker
-  state. A reference inside a value message rides the ordinary codec surface
-  (`shuttle_ref_codec #(T)` behind a typedef, used with `` `shuttle_field ``): no
-  `shuttle_ref_requester` / `shuttle_ref_serve` exists, and none is added.
+  `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_mailbox_item` /
+  `shuttle_ref_subscription` (+ the `shuttle_ref_sink` / `shuttle_ref_sink_nb` /
+  `shuttle_ref_cleanup_sink` callbacks and the `::blocking` / `::nonblocking` / `::with_cleanup`
+  factories), tagged `$typename(T)`; the id table is internal, ids are monotonic and never reused,
+  and `free(obj)` / `clear()` are the only lifetime verbs — no user-facing `alloc`, no id→object
+  lookup, no id-table access, no DPI entry, no broker state. A reference inside a value message
+  rides the ordinary codec surface (`shuttle_ref_codec #(T)` behind a typedef, used with
+  `` `shuttle_field ``): no `shuttle_ref_requester` / `shuttle_ref_serve` exists, and none is
+  added.
 - Diagnostics go through simlog module loggers, all eight declared in
   `include/shuttle/detail/trace.hpp` (`shuttle.broker`, `shuttle.sub`, `shuttle.dispatch`,
   `shuttle.pub`, `shuttle.trigger`, `shuttle.svdpi`, `shuttle.mailbox`, `shuttle.requester`);

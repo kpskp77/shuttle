@@ -533,7 +533,8 @@ pulse（`weave_pulse`：`fire()` / `wait_pulse()` / `wait_pulse_for()`）——�
 没有异常，所以只有 `drop_oldest` / `drop_newest`，而所有界都是飞秒（见
 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。一次收信交出一个
 `shuttle_mailbox_item`（编码后的载荷字节 + `shuttle_meta`），它对应 `MailboxItem<T>`；SV 的类型化
-对等物是 `shuttle_ref_mailbox #(T)`，收信直接给出句柄。
+对等物是 `shuttle_ref_mailbox #(T)`，收信交出一个 `shuttle_ref_mailbox_item #(T)`——解析后的
+句柄，外加同一份元数据。
 
 邮箱是时序原语，不是 RPC 原语：无关联号的单响应者交换可以在它上面搭（示例正是这么做的），
 但 `Requester` 是它的*兄弟*，不是它的用户——requester 直接复用同样的订阅原语，并不 include
@@ -671,6 +672,7 @@ C++→SV 的 export task 只停放这个投递单元，兄弟目标照跑。代�
 | `shuttle_ref_publisher #(T)::publish_now/serial/concurrent(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
 | `set_retained(bit)` | 同上 |
 | `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`、`try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
+| `shuttle_ref_mailbox_item #(T)`（`value` 是句柄，另有 `meta`） | `shuttle_mailbox_item` / `MailboxItem<T>` |
 | `shuttle_ref_subscription #(T)::blocking/with_cleanup/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_with_cleanup` / `shuttle_subscribe_nb` |
 | `shuttle_ref_sink #(T)::invoke_ref(value, meta)`（task） | `shuttle_sink::invoke`（替你解包） |
 | `shuttle_ref_sink_nb #(T)::invoke_ref_nb(value, meta)`（function） | `shuttle_sink_nb::invoke_nb` |
