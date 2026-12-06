@@ -673,7 +673,7 @@ shuttle_serve #(Req, Resp) guarded = shuttle_serve #(Req, Resp)::with_cleanup(
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // 也有 send_now / send_concurrent
 Resp out[$];
-call.wait_all(out, 1_000_000);           // 还有 wait_for(n, out, timeout_fs)、recv(...)
+call.wait_all(out, weave_us(1));         // 还有 wait_for(n, out, timeout_fs)、recv(...)
 call.cancel();                           // 不再接收回执
 call.revoke();                           // 一并撤销请求帧
 call.corr_id(); call.publication(); call.cancelled();

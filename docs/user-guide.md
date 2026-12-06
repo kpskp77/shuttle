@@ -758,7 +758,7 @@ shuttle_serve #(Req, Resp) guarded = shuttle_serve #(Req, Resp)::with_cleanup(
 shuttle_requester #(Req, Resp) client = new("dev.req", "dev.resp");
 shuttle_call #(Resp) call = client.send_serial(req);   // send_now / send_concurrent
 Resp out[$];
-call.wait_all(out, 1_000_000);           // also wait_for(n, out, timeout_fs), recv(...)
+call.wait_all(out, weave_us(1));         // also wait_for(n, out, timeout_fs), recv(...)
 call.cancel();                           // stop accepting replies
 call.revoke();                           // revoke the request frame as well
 call.corr_id(); call.publication(); call.cancelled();
