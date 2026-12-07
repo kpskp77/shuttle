@@ -19,168 +19,134 @@ no locks, no atomics, no threads anywhere in the broker.
 
 ## Guarantees (every change)
 
-- Broker state (`topics` / `subs` / `pubs`) stays lock-free plain data; no `std::mutex`,
+`§Title` names a heading in [architecture.md](docs/architecture.md) that carries the reasoning and
+the mechanism. Read that heading before changing the code it governs; a rule here never restates it,
+and every bullet is checkable against a diff on its own.
+
+**Model**
+
+- Broker state (`topics` / `subs` / `pubs`) stays lock-free plain data: no `std::mutex`,
   `std::atomic`, spinlock or `std::thread` in `src/`.
-- Simulation time is weave's: read `weave::now()`.
-- One registration = one subscriber = one entry, decided by the registering call (`subscribe(fn)`
-  vs `subscribe(nb(fn))`; `shuttle_subscribe` vs `shuttle_subscribe_nb`; bare `serve` handler vs
-  `nb(handler)`).
+- Simulation time is weave's: read `weave::now()`, no shuttle clock and no forwarding wrapper.
+  `§The model everything derives from`
+
+**Delivery**
+
+- One registration = one subscriber = one entry, decided by the registering call: `subscribe(fn)`
+  vs `subscribe(nb(fn))`, `shuttle_subscribe` vs `shuttle_subscribe_nb`, bare `serve` vs
+  `nb(handler)`. `§One registration = one subscriber = one entry`
 - `publish_now`'s synchronous segment invokes nonblocking entries only; blocking targets are
-  partitioned out before the loop (`dispatch_now`). Delivery never picks an entry by any parameter.
-- `defer` reuses `publish_serial`'s serial chain; background order on a topic equals enqueue order.
-  Immediate frames hand off the chain tail inside the publish call; delayed frames hand off only
-  after `wait_trigger` returns, inside the delivery task.
-- Chain-tail handoff goes through `chain_join(topic, key, mine)` in both chains (topic chain and
-  per-subscriber `sub_chains`); capture the tail link at enqueue, never read the chain at
-  completion. A frame joins exactly once, chosen by `queued = trig.immediate()` — an empty tail means
-  "nothing in flight", not "not joined yet". `ChainLink::task` is set once, from the handle
-  `weave::create_task` returns, and never cleared; it is the release signal itself (`await_chain`, no
-  separate event). `Broker::remove_sub` erases the id's tail slot.
-- Self-wait diagnosis (`detail::check_self_blocked`) runs before the suspension in
-  `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_` — never at enqueue. It ends the
-  run through `weave::fatal`; no exception type for it exists or is added (`catch` would only turn
-  the diagnosis into a silent hang).
-- Batch waits (`wait_topic` / `wait_all` / `shuttle_c_wait_topic_` / `shuttle_c_wait_all_`) take
-  the `Broker::active_pubs` snapshot at the call, wait only for that set, and never exclude the
-  caller's own frame. `wait_all` in a delivery and `wait_topic` whose pattern matches the frame
-  being delivered end through `weave::fatal` from `check_batch_self_wait`, before any suspension;
-  an unrelated topic is allowed. The diagnosis reads `PubState::units` and `sync_owner` (set only
-  around `publish_now`'s synchronous segment), never a global delivery stack and never a
-  `current_task()` call in `deliver`.
-- Quiescence (`quiesce_topic` / `quiesce_all` / `shuttle_c_quiesce_topic_` / `shuttle_c_quiesce_all_`)
-  loops over fresh active-set snapshots until a pass sees an empty matching set; it never waits on
-  one snapshot, and the empty check and return have no suspension point between them. The timed form
-  returns false when the deadline expires with a matching frame still active; the untimed form
-  returns nothing. Reuse `check_batch_self_wait` and `check_self_blocked` on every pass; a delivery
-  callback calling `quiesce_all`, or `quiesce_topic` covering its own frame, is fatal.
-- Unsubscribe-during-flight is terminal state `retired` from both sources: C++
-  (`Subscriber::removed`, checked in `deliver` before the kind dispatch) and SV (registry
-  `retired_[id]` → `shuttle_c_sub_retired_` → `take_retired_delivery()`). It counts into `dropped`,
-  never into `delivered`, and produces no `Failure`. No backend-specific terminal states.
-- Revocation is a second terminal-state source for an in-flight frame, not a delivery path:
-  `settle_target(pub, idx, end)` is the only producer, a target settles at most once, and
-  `dropped = retired + skipped + failed + revoked` holds at topic and subscriber level
-  (`Topic::dropped()`, `Subscriber::dropped()`); a frame's `finished` counts settled targets and
-  must reach `target_count`, which is `subscriber_count()` plus the defer section.
-- `Publication::revoke()` is nonblocking and idempotent (false when already terminal or already
-  revoking); a pending or queued target settles `revoked` at once, a running one gets the cleanup
-  hook and then `Task::cancel` on its delivery unit, never "let the active callback finish". A
-  `serial` frame has one unit, so targets behind the active one settle `revoked` through the
-  backfill path. Completion still goes through `target_finished` / `pub_complete`.
-- `revoke_topic(pattern)` matches the concrete topic name of the in-flight snapshot
-  (`PubState::topic_view`, `Broker::active_pubs`, erased in `pub_complete`), never future publishes,
-  retained values, topic sequences or topic lifetimes; the snapshot is copied before revoking. Both
-  bulk forms return the count they newly moved into revoking (0 on a repeat call) and never wait.
+  partitioned out before the loop, and delivery never picks an entry by any parameter.
+  `§Blocking vs nonblocking describes the callback, not the call`
+- Target set = name ∩ type, fixed at snapshot. A type-disjoint subscriber is no target (no
+  `target_count`, no unit, no `dropped`), and a typed subscriber never receives a `raw_ops` frame.
+  `§The target set is name ∩ type, fixed at snapshot; type mismatch is not a target`
+- Replies go through `detail::pub_now` with `NowPolicy::skip`, never `publish_serial`;
+  `dispatch_now` keeps the `kMaxNowDepth` bound.
+  `§Responses travel on publish_now; blocking entries are never reply targets`
+
+**Chain and waits**
+
+- One serial FIFO chain per topic, one per (topic, subscriber) for `publish_concurrent`; background
+  order equals enqueue order, and `defer` reuses that chain — no second scheduling mechanism.
+- Capture the chain tail at enqueue; never read the chain at completion.
+  `§The serial chain hands off the tail at publish time — or at trigger time`
+- Self-wait diagnosis runs before the suspension in `wait()` / `wait(timeout)` /
+  `shuttle_c_wait_pub_`, never at enqueue; it ends the run through `weave::fatal`, and no exception
+  type for it exists or is added.
+  `§Self-waiting is diagnosed at the wait site, not the enqueue site`
+- Batch waits (`wait_topic` / `wait_all` / `shuttle_c_wait_topic_` / `shuttle_c_wait_all_`) wait the
+  `active_pubs` snapshot taken at the call and never exclude the caller's own frame; `wait_all` in a
+  delivery, and `wait_topic` covering the frame being delivered, are fatal before any suspension.
+  `§Batch waits are snapshots, and they never exclude the caller`
+- Quiescence loops over fresh snapshots until a pass sees an empty matching set, with no suspension
+  between that check and the return; the timed form returns false when the deadline expires with a
+  matching frame still active.
+  `§Quiescence is a loop over snapshots, not a bigger snapshot`
+
+**Terminal states**
+
+- Unsubscribe-during-flight is terminal state `retired` from both sources (C++
+  `Subscriber::removed`, checked in `deliver`; SV `retired_[id]` → `shuttle_c_sub_retired_` →
+  `take_retired_delivery()`). It counts into `dropped`, never `delivered`, and raises no `Failure`.
+  `§Unsubscribe takes effect immediately; in-flight deliveries retire`
+- Revocation is a second terminal-state source, not a delivery path: `settle_target(pub, idx, end)`
+  is the only producer, a target settles at most once, and `dropped = retired + skipped + failed +
+  revoked` holds at topic and subscriber level.
+  `§Revocation is a decision taken while the frame is in flight`
+- `Publication::revoke()` is nonblocking and idempotent (false when terminal or already revoking); a
+  running target gets the cleanup hook, then `Task::cancel` — never "let the callback finish".
+- `revoke_topic(pattern)` matches the concrete topic name of in-flight frames only, never future
+  publishes, retained values, sequences or topic lifetimes, and copies the snapshot before revoking.
+  Both bulk forms return the count they newly moved into revoking and never wait.
+- Nothing on the SV side declares a terminal state: no `shuttle_delivery_revoked`, no
+  `note_/take_revoked_delivery`, no user-called DPI entry for one. A revocation reaches an SV
+  callback as a cancelled wait (`SHUTTLE_WAIT_CANCELLED`).
+  `§Revocation only lands where weave can see it`
+- A callback weave cannot reach (a plain SV `#delay`) still counts `revoked` and its answer is
+  dropped; the cleanup hook runs before any cancel, and nothing cancels through `weave::shield`.
 - The cleanup hook is a property of the registration (`subscribe_with_cleanup` /
-  `shuttle_subscribe_with_cleanup`; `serve_with_cleanup` is the same hook on a responder), blocking
-  entries only, invoked only for targets `active` at
-  revocation time, synchronously in the revoking process and before the cancel; it receives the
-  frame payload, must not block, must be idempotent, and its failure is a `Failure` on the frame
-  without stopping the revocation. SV `shuttle_serve::with_cleanup` is that hook on a responder
-  (`shuttle_cleanup_responder`, blocking shape only); a service that answers asynchronously keeps
-  using the manual `shuttle_cleanup_sink` composition, and neither form is preferred.
-- Nothing on the SV side declares a terminal state. A revocation reaches an SV callback as a
-  cancelled wait (`shuttle_c_wait_pub_` → `SHUTTLE_WAIT_CANCELLED`, then the cancellation is
-  re-raised on the calling task); the broker settles the target `revoked` from the slot the
-  revocation marked (`TargetSlot::revoke_seen`), and publishes the frame's `revoke_requested` for
-  the duration of the dispatch (`backend::FrameScope` → `frame_revoked()`) only so the responder
-  adapters can skip the reply. A callback weave cannot reach (a plain SV `#delay`) is still counted
-  `revoked`, and its answer is still dropped. No `shuttle_delivery_revoked`, no
-  `note_/take_revoked_delivery`, no user-called DPI entry for a terminal state.
-  `shuttle_cleanup_sink` is a separate interface class — `shuttle_sink` gains no `cleanup`.
-- Revocation interrupts a delivery unit only at a weave blocking point: never cancel through
-  `weave::shield` (the shielded task runs to completion), a callback inside a region weave cannot
-  see (a foreign blocking call, the tail after its last blocking point) runs on and still settles
-  `revoked` because the revocation was accepted while it was active, and the cleanup hook runs
-  before any cancel — so a hook must tolerate its callback still running.
-- `publish_now`'s synchronous segment is a target list like any other: it is tracked in
-  `Broker::active_pubs` and its remaining targets settle `revoked` when a callback revokes the frame
-  it is part of, so the publisher's own stack is the only place such a revocation can originate
-  (there is no delivery unit to cancel from elsewhere). The handle additionally forwards revocation
-  to `PubState::deferred_pub` and merges its counts back on completion. `Requester::call()` is never
-  cancelled implicitly: `Call::revoke()` / `shuttle_call::revoke()` is the explicit verb and does
-  both halves (`publication().revoke()` + `cancel()`) in one step, returning the frame's answer.
-- Target set = name ∩ type, fixed at snapshot (`match_subs`). Type-disjoint subscribers are not
-  targets: no `target_count`, no delivery unit, no `dropped`. Typed subscribers never receive
-  `raw_ops` frames (`deliver` throws `PublishError`).
-- An empty `filter_tag` matches every tag, but no user-facing entry point accepts one. The SV
-  wildcard spelling is `"*"` (subscription side only: `svdpi` maps it to the empty internal
-  filter) and every `shuttle_c_*` tag argument rejects `""`; a publication names one type, so it
-  rejects both. SV entry points (`shuttle_subscribe`, `shuttle_subscribe_nb`,
-  `shuttle_subscribe_with_cleanup`, `shuttle_mailbox::new`) take `type_tag` as a required
-  argument, and where it may be omitted it defaults to `$typename(T)`, never `""`. Only the byte
-  verbs (`subscribe_bytes`, `mailbox_bytes`) reach an empty filter from C++; the broker spells it
-  `*` in the `shuttle.sub` registration line.
-- `finished` advances per target only in `Broker::target_finished()`; every terminal path goes
-  through it, including the backfill of unattempted targets (unit-level failure, revocation). The
-  one exception is the `publish_now(defer)` merge, which adds the deferred chain's `target_count` in
-  one step when that chain completes, because those targets never get a slot of their own.
-  Zero-target publishes complete immediately (`publish_serial` short-circuits).
-- Wildcards appear in subscription patterns only. Validate names/patterns in `check_topic_name` /
-  `check_pattern` before building any state; `now_preflight` validates before the policy decision.
-  Read-only queries do not validate.
-- Replies go through `detail::pub_now` with `NowPolicy::skip`; never `publish_serial`. A response
-  topic is an ordinary topic to the broker: blocking entries may register on it and are simply
-  never reply targets (counted in `skipped()`/`dropped()`); reply watchers use `nb()` and tell
-  replies apart by `Meta::corr_id`. `dispatch_now` keeps the `kMaxNowDepth` reentrancy bound.
+  `shuttle_subscribe_with_cleanup`; `serve_with_cleanup` on a responder), blocking entries only, and
+  it must not block. `shuttle_sink` gains no `cleanup`.
+- `Requester::call()` is never cancelled implicitly; `Call::revoke()` / `shuttle_call::revoke()` is
+  the explicit verb.
+- `finished` advances per target only in `Broker::target_finished()`, and every terminal path goes
+  through it; the `publish_now(defer)` merge is the one exception, adding that chain's
+  `target_count` in one step. `§Exactly one completion advance point`
+
+**Public surface**
+
+- An empty `filter_tag` matches every tag, but no user-facing entry accepts one: SV spells the
+  wildcard `"*"` on the subscription side, every `shuttle_c_*` tag argument rejects `""`, a
+  publication rejects both, and an omitted type tag defaults to `$typename(T)`, never `""`. Only
+  `subscribe_bytes` / `mailbox_bytes` reach an empty filter from C++.
+- Wildcards appear in subscription patterns only; validate names and patterns before building any
+  state, and leave read-only queries unvalidated.
+  `§Wildcards belong to subscription patterns only`
 - `SHUTTLE_TRIG_EDGE` passes an edge name, never an event id; waits go through `Edge::wait()` /
-  `Pulse::wait()` in C++ and `weave_edge` / `weave_pulse` in SV, never a weave identifier
-  carrying weave's trailing-underscore convention. No `shuttle_event` / `shuttle_c_event_*` /
-  `SHUTTLE_TRIG_EVENT` resurrection.
-- SV code reads time only through `weave_sv_now_fs()` and builds durations only with
-  `weave_ns` / `weave_us` / `weave_ms` / `weave_s` (plus `weave_ps` / `weave_fs`): no `time`,
-  `realtime`, `$time` or `$realtime` in `sv/`, and every shifted/blocking bound is a
-  `longint ..._fs` argument (`0` = wait forever). A `#delay` in SV code keeps its own unit
-  suffix (`#(10ns)`), because a bare number is read in the module's timeunit.
-- An SV-side trigger (`SHUTTLE_TRIG_SV`: a constructed `shuttle_trigger`, a subclass overriding
-  `wait_ready()`, a generated edge trigger) keeps its condition in SV: only
-  the registry id crosses in `trig_arg`, the wait is entered on demand through the export
-  `shuttle_sv_trigger_wait_` in the frame's own delivery process, and `fire()` (deliver) stays
-  distinct from `Publication::revoke()` (settle without delivering). Built-in kinds keep their
-  weave-visible waits (`weave::sleep`, `pub_wait`, `Edge::wait()`); an override's native `@` is
-  never required to be cancellable.
-- `Mailbox` / `Requester` stay header-only with zero broker state; the mailbox entry is
-  nonblocking, bounded mailboxes reject `OverflowPolicy::block` at construction, and overflow
-  accounting uses `overflowed()` vs `Subscription::dropped()` as the two existing channels. The SV
-  mailbox is pure SV (`shuttle_subscribe_nb` + weave events) — no DPI entry for it.
-- Object references cross the boundary as a 4-byte internal id: the only user-facing surface is
-  `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_mailbox_item` /
-  `shuttle_ref_subscription` (+ the `shuttle_ref_sink` / `shuttle_ref_sink_nb` /
-  `shuttle_ref_cleanup_sink` callbacks and the `::blocking` / `::nonblocking` / `::with_cleanup`
-  factories), tagged `$typename(T)`; the id table is internal, ids are monotonic and never reused,
-  and `free(obj)` / `clear()` are the only lifetime verbs — no user-facing `alloc`, no id→object
-  lookup, no id-table access, no DPI entry, no broker state. A reference inside a value message
-  rides the ordinary codec surface (`shuttle_ref_codec #(T)` behind a typedef, used with
-  `` `shuttle_field ``): no `shuttle_ref_requester` / `shuttle_ref_serve` exists, and none is
-  added.
-- Diagnostics go through simlog module loggers, all eight declared in
-  `include/shuttle/detail/trace.hpp` (`shuttle.broker`, `shuttle.sub`, `shuttle.dispatch`,
-  `shuttle.pub`, `shuttle.trigger`, `shuttle.svdpi`, `shuttle.mailbox`, `shuttle.requester`);
-  `sv/shuttle_trace.svh` mirrors the five the SV side writes with the same names (`trace_pub_()`,
-  `trace_sub_()`, `trace_trigger_()`, `trace_mailbox_()`, `trace_requester_()`), so one
-  `SIMLOG_LEVEL` rule addresses
-  both halves — no separate `shuttle.sv.*` subtree, no second definition site. No `printf` /
-  `std::cout` / `std::cerr` / `$display` / `$error` for diagnostics, no
-  second sink: a failure is an `error`-level line on the logger that owns the path (the run script
-  fails a run carrying one), `$fatal` only where the run cannot continue, and test pass markers
-  keep their own `$display`. An SV registration is reported once, by the broker's
-  `register_sub` (`shuttle.sub`, handle spelled `sv sid N`); `shuttle_register_` / `unsubscribe()` in
-  `sv/shuttle_subscription.svh` add no line of their own. `debug` for lifecycle and failure
-  diagnosis, `trace` for hot-path bookkeeping; C++ arguments stay cheap (ids, views), never a
-  pre-built string. In SV the text is `$sformatf`-built at the call site, so a line only goes where
-  it is worth formatting.
-- Exception classes have out-of-line definitions (a key function) — header-only exceptions break
-  cross-DSO `catch` in simv with `undefined symbol`.
-- SV packing is `{>>{...}}` (declaration order, MSB-first per field), matching the C++ `Writer`
-  big-endian byte order; strings carry a 32-bit length prefix. Never `{<<{...}}`.
+  `Pulse::wait()` in C++ and `weave_edge` / `weave_pulse` in SV. No `shuttle_event` /
+  `shuttle_c_event_*` / `SHUTTLE_TRIG_EVENT`.
+  `§Delayed triggers name an edge, they never pass an event id`
+- SV code reads time only through `weave_sv_now_fs()` and builds durations only with `weave_ns` /
+  `weave_us` / `weave_ms` / `weave_s` (`weave_ps` / `weave_fs` too): no `time`, `realtime`, `$time`
+  or `$realtime` in `sv/`, every bound is a `longint ..._fs` argument (`0` = forever), and a
+  `#delay` keeps its own unit suffix (`#(10ns)`).
+- An SV-side trigger (`SHUTTLE_TRIG_SV`) keeps its condition in SV: only the registry id crosses, in
+  `trig_arg`, and the wait is entered on demand in the frame's own delivery process; built-in kinds
+  keep their weave-visible waits, and `fire()` (deliver) stays distinct from `revoke()` (settle).
+  `§An SV-side condition is waited on demand, never pre-armed`
+- `Mailbox` / `Requester` stay header-only with zero broker state; the mailbox entry is nonblocking,
+  bounded mailboxes reject `OverflowPolicy::block` at construction, overflow stays on `overflowed()`
+  vs `Subscription::dropped()`, and the SV mailbox is pure SV with no DPI entry.
+  `§Mailbox is a subscriber plus a queue, not a new delivery mechanism`
+- Object references cross as a 4-byte internal id, tagged `$typename(T)`. Ids are monotonic, never
+  reused, `free(obj)` / `clear()` are the only lifetime verbs, and no `alloc`, id→object lookup,
+  id-table access or DPI entry exists. The surface is exactly `shuttle_ref_publisher` /
+  `shuttle_ref_mailbox` / `shuttle_ref_mailbox_item` / `shuttle_ref_subscription` plus the
+  `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` callbacks and their
+  `::blocking` / `::nonblocking` / `::with_cleanup` factories; no `shuttle_ref_requester` /
+  `shuttle_ref_serve`. `§Object references cross the boundary as an internal id`
+
+**Build and diagnostics**
+
+- Diagnostics go through the eight loggers declared in `include/shuttle/detail/trace.hpp`, and
+  `sv/shuttle_trace.svh` mirrors the five the SV side writes under the same names. No `printf` /
+  `std::cout` / `std::cerr` / `$display` / `$error` for diagnostics and no second sink: a failure is
+  an `error`-level line on the logger that owns the path, `$fatal` only where the run cannot
+  continue. An SV registration is reported once, by the broker's `register_sub`; `debug` for
+  lifecycle, `trace` for hot-path; C++ arguments stay ids and views.
+  `§Diagnostics: one simlog logger per module`
+- Exception classes have out-of-line definitions (a key function): header-only ones break cross-DSO
+  `catch` in simv.
+- SV packing is `{>>{...}}` (declaration order); strings carry a 32-bit length prefix. Never
+  `{<<{...}}`.
 - Call `shuttle_pkg` exports only under `SvScopeGuard`; never call weave's exports directly.
-- `add_headerfiles` in `xmake.lua` stays `include/(shuttle/**.hpp)` — a narrower glob silently
-  drops `detail/abi.hpp` from installed packages.
-- Backend selection is the `src/backend/<backend>/` directory enumeration in `xmake.lua` only: no
+- `add_headerfiles` in `xmake.lua` stays `include/(shuttle/**.hpp)`.
+- Backend selection is the `src/backend/<backend>/` enumeration in `xmake.lua` only — no
   `SHUTTLE_BACKEND_*` macros, no cross-backend includes. A new backend defines the seven functions
   of `src/backend/backend.hpp` (`available`, `dispatch`, `dispatch_nb`, `revoke`,
-  `note_retired_delivery`, `take_retired_delivery`, `frame_revoked`) plus `FrameScope`'s constructor
-  and destructor, and changes nothing else in the broker.
+  `note_retired_delivery`, `take_retired_delivery`, `frame_revoked`) plus `FrameScope`, and changes
+  nothing else.
 
 ## Build and verify (mandatory after changes)
 
