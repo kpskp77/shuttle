@@ -107,6 +107,13 @@ if get_config("backend") == "systemc" then
   -- share a run with the suites (one process, one death). tests/expect_fatal.sh asserts the death
   -- instead of passing it to `just` as a failed run: the log must carry the "weave: fatal:"
   -- headline and never the pass marker.
+  --
+  -- Each run below starts the payload from build/core/ so the SIGABRT dump stays out of the source
+  -- tree: the kernel's core_pattern is a host-wide setting whose common value is the relative
+  -- "core", resolved against the crashing process's working directory, which for a payload is the
+  -- project root. The directory sits under build/ (ignored by git) and the dump stays available for
+  -- a debugger. (A custom script body cannot call a helper defined here — xmake runs it in a sandbox
+  -- without the file's upvalues — so the directory is computed in every on_run.)
   target("shuttle_tests_fatal_sc", function()
     set_kind("binary")
     set_default(false)
@@ -123,8 +130,12 @@ if get_config("backend") == "systemc" then
     set_default(false)
     add_deps("shuttle_tests_fatal_sc")
     on_run(function(target)
+      local dumpdir = path.join(os.projectdir(), "build", "core")
+      os.mkdir(dumpdir)
       os.execv("bash", {
         path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--cwd",
+        dumpdir,
         "--expect",
         "on topic 'fatal.selfwait' can never start",
         target:dep("shuttle_tests_fatal_sc"):targetfile(),
@@ -142,8 +153,12 @@ if get_config("backend") == "systemc" then
     on_run(function(target)
       os.setenv("SHUTTLE_FATAL_CASE", "batch")
       os.setenv("SHUTTLE_FATAL_WAIT", "serial")
+      local dumpdir = path.join(os.projectdir(), "build", "core")
+      os.mkdir(dumpdir)
       os.execv("bash", {
         path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--cwd",
+        dumpdir,
         "--expect",
         "batch wait includes the caller's own frame",
         "--expect",
@@ -160,8 +175,12 @@ if get_config("backend") == "systemc" then
     on_run(function(target)
       os.setenv("SHUTTLE_FATAL_CASE", "batch")
       os.setenv("SHUTTLE_FATAL_WAIT", "now")
+      local dumpdir = path.join(os.projectdir(), "build", "core")
+      os.mkdir(dumpdir)
       os.execv("bash", {
         path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--cwd",
+        dumpdir,
         "--expect",
         "batch wait includes the caller's own frame",
         "--expect",
@@ -178,8 +197,12 @@ if get_config("backend") == "systemc" then
     on_run(function(target)
       os.setenv("SHUTTLE_FATAL_CASE", "batch")
       os.setenv("SHUTTLE_FATAL_WAIT", "topic")
+      local dumpdir = path.join(os.projectdir(), "build", "core")
+      os.mkdir(dumpdir)
       os.execv("bash", {
         path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--cwd",
+        dumpdir,
         "--expect",
         "batch wait includes the caller's own frame",
         "--expect",
@@ -196,8 +219,12 @@ if get_config("backend") == "systemc" then
     on_run(function(target)
       os.setenv("SHUTTLE_FATAL_CASE", "batch")
       os.setenv("SHUTTLE_FATAL_WAIT", "quiesce")
+      local dumpdir = path.join(os.projectdir(), "build", "core")
+      os.mkdir(dumpdir)
       os.execv("bash", {
         path.join(os.projectdir(), "tests/expect_fatal.sh"),
+        "--cwd",
+        dumpdir,
         "--expect",
         "batch wait includes the caller's own frame",
         "--expect",
