@@ -1,7 +1,5 @@
 # 后端与 DPI 边界
 
-本文是分层文档的第三层，介绍 shuttle 的两个仿真后端（svdpi、systemc）以及 C++ ↔ SystemVerilog 的 DPI 边界，回答两个问题：这条边界为什么是现在这样，究竟有哪些东西穿过了它。读者是做集成、移植或评审后端代码的人。本文也是 DPI 边界的权威定义：下面的 import/export 表、协议常量与字节布局本身就是定义。改动必须满足的约束在 [AGENTS.md](https://github.com/kpskp77/shuttle/blob/main/AGENTS.md)（见 "Guarantees" 与 "Pitfalls in this environment (already hit)"）。定位见 [positioning.md](positioning.md)，首次使用见 [getting-started.md](getting-started.md)，broker 内部——投递调度、终态记账、入口选择——见 [architecture.md](architecture.md)。
-
 ## 后端选择 = 换目录，不是宏
 
 `xmake.lua` 用目录枚举选后端，除此之外什么都不做：

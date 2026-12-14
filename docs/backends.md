@@ -1,17 +1,5 @@
 # Backends and the DPI boundary
 
-This document is the layer-3 surface split covering the two simulation backends
-(svdpi, systemc) and the C++ ↔ SystemVerilog DPI boundary of shuttle. It answers
-"why is the boundary shaped this way" and "what exactly crosses it" for people
-integrating, porting, or reviewing the backend code. It is the authority on the
-DPI boundary: the import/export tables, the protocol constants, and the byte
-layout below are the definition. Rules a change must satisfy live in [AGENTS.md](https://github.com/kpskp77/shuttle/blob/main/AGENTS.md)
-(see "Guarantees" and "Pitfalls in this environment (already hit)"), positioning
-lives in [positioning.md](positioning.md), first use in [getting-started.md](getting-started.md),
-and broker internals — delivery
-scheduling, terminal-state accounting, entry selection — live in
-[architecture.md](architecture.md).
-
 ## Backend selection is switching directories, not macros
 
 `xmake.lua` selects the backend by enumerating a directory, and nothing else:

@@ -1,13 +1,5 @@
 # shuttle architecture
 
-For people who need to understand or modify the shuttle implementation — the broker model, the
-three publish paths, and why the code is shaped this way. The operational invariant checklist a
-diff is checked against lives in
-[AGENTS.md](https://github.com/kpskp77/shuttle/blob/main/AGENTS.md); the svdpi/systemc backend
-boundary and the full DPI protocol live in [backends.md](backends.md); positioning lives in
-[positioning.md](positioning.md), concepts and terminology in [concepts.md](concepts.md), and the
-public API in the [C++](api/cpp.md) and [SystemVerilog](api/sv.md) references.
-
 ## The model everything derives from
 
 **A simulation process is a coroutine, not an OS process** (inherited from weave): at any instant
@@ -36,24 +28,28 @@ Consequences that are used everywhere below:
 ## Boundaries and contracts
 
 ```
-                      ┌──────────────────────────── user code ────────────────────────────┐
-                      │  C++: Publisher<T> subscribe<T> Publication Subscription Trigger  │
-                      │  SV : shuttle_publisher #(T) shuttle_subscribe sink(_nb) handle   │
-                      └───────────────┬────────────────────────────────────────┬──────────┘
-                                      │ public headers (include/shuttle/*.hpp) │ SV package (sv/shuttle_pkg.sv)
-        ┌─────────────────────────────▼───────────┐        ┌───────────────────▼───────────┐
-        │  broker core (src/broker/)              │        │ shuttle_pkg.sv                │
-        │  Topic table / wildcards / type binding │        │  registry / sub / handle      │
-        │  three publish schedulings / retained   │<──DPI─>│  trigger / event / publisher  │
-        │  C++ API and handles: src/*.cpp         │        │  frame pull + {>>{}} packing  │
-        └───────┬────────────────────────▲────────┘        └───────────────────────────────┘
-                │ backend-agnostic       │ backend boundary (7-entry detail::backend facade,
-     ┌──────────▼─────────┐   ┌──────────┴─────────┐          src/backend/backend.hpp)
-     │ backend/svdpi/     │   │ backend/systemc/   │
-     │ bridge + DPI face  │   │ no SV bridge:      │
-     │ FrameContext+scope │   │ dispatch* throws   │
-     └──────────┬─────────┘   └────────────────────┘
-                ▼
+┌───────────────────────────────────────── user code ──────────────────────────────────────────┐
+│  C++: Publisher<T>  subscribe<T>  Publication  Subscription  Trigger                         │
+│  SV : shuttle_publisher #(T)  shuttle_subscribe  sink(_nb)  handle                           │
+└───────────────────────┬───────────────────────────────────────────────────┬──────────────────┘
+                        │ include/shuttle/*.hpp                             │ sv/shuttle_pkg.sv
+┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
+│  broker core (src/broker/)                   │         │  shuttle_pkg.sv                     │
+│  Topic table / wildcards / type binding      │         │  registry / sub / handle            │
+│  three publish schedulings / retained        │<──DPI──>│  trigger / event / publisher        │
+│  C++ API and handles: src/*.cpp              │         │  frame pull + {>>{}} packing        │
+└─────────┬─────────────────────────▲──────────┘         └─────────────────────────────────────┘
+          │ backend-agnostic        │ backend boundary (7-entry detail::backend facade,
+          │                         │ src/backend/backend.hpp)
+┌─────────▼──────────┐    ┌─────────┴──────────┐
+│   backend/svdpi/   │    │  backend/systemc/  │
+│ bridge + DPI face  │    │   no SV bridge:    │
+│ FrameContext+scope │    │  dispatch* throws  │
+└─────────┬──────────┘    └─────────┬──────────┘
+          │                         │
+          └─────────────┬───────────┘
+                        │
+                        ▼
         weave (task/event/port; both backends)  ← concurrency, single-active-process contract
 ```
 
