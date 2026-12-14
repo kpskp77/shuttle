@@ -325,8 +325,8 @@ class shuttle_call #(type TResp);
       // nothing, so the queue above is the only state, and a reply and the
       // timeout may land in the same time slot.
       if (has_deadline) begin
-        if (weave_sv_now_fs() >= deadline) return;
-        pulse_.wait_pulse_for(deadline - weave_sv_now_fs(), hit);
+        if (weave_now() >= deadline) return;
+        pulse_.wait_pulse_for(deadline - weave_now(), hit);
       end else begin
         pulse_.wait_pulse();
       end
@@ -339,7 +339,7 @@ class shuttle_call #(type TResp);
     bit     has_deadline;
     longint deadline;
     has_deadline = (timeout_fs > 0);
-    deadline     = has_deadline ? (weave_sv_now_fs() + timeout_fs) : 0;
+    deadline     = has_deadline ? (weave_now() + timeout_fs) : 0;
     wait_nonempty_(ok, has_deadline, deadline);
     if (!ok) return;
     msg = take_();
@@ -353,7 +353,7 @@ class shuttle_call #(type TResp);
     longint deadline;
     out.delete();
     has_deadline = (timeout_fs > 0);
-    deadline     = has_deadline ? (weave_sv_now_fs() + timeout_fs) : 0;
+    deadline     = has_deadline ? (weave_now() + timeout_fs) : 0;
     while (out.size() < n) begin
       wait_nonempty_(ok, has_deadline, deadline);
       if (!ok) break;

@@ -298,7 +298,7 @@ weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
 
 ### SV 侧的等待与时间都走 weave，单位是飞秒
 
-`shuttle_pkg` 不读仿真时钟。绝对时间是 `weave_sv_now_fs()`，时长用 `weave_ns` / `weave_us` /
+`shuttle_pkg` 不读仿真时钟。绝对时间是 `weave_now()`，时长用 `weave_ns` / `weave_us` /
 `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都数飞秒——正是
 `Meta::stamp` 一直在用的单位，也是 `shuttle_c_wait_pub_` 的 `timeout_fs` 一直在收的单位。
 `time` 实参做不到这件事：它跨作用域时只是一个裸的 tick 数，按**调用方**的 timeunit 解释，
@@ -311,7 +311,7 @@ weave 任务上下文内经 `done_ev` / `wait_pub_timed` 应答。
 `weave::Pulse` 在 SV 侧公开的那一半：投递侧 `fire()`，等待侧 `wait_pulse()` 或
 `wait_pulse_for(fs, hit)`。它不闩锁——没有等待者的 fire 直接消失——而这正是这三种设计要的：
 状态是队列本身，或 call 的 `cancelled_` 标志，等待循环每次被唤醒后重查一次，截止时间拿
-`weave_sv_now_fs()` 比。所以 `hit` 回答的是"等待提前结束"，不是"来了一帧"：一次 push 和截止
+`weave_now()` 比。所以 `hit` 回答的是"等待提前结束"，不是"来了一帧"：一次 push 和截止
 可能落在同一个时间槽，旧的 status 标志分不出这两者。
 
 `close()` 与 `cancel()` 直接 close 掉 pulse。`weave_pulse::close()` 从不挂起——它释放此刻挂着的

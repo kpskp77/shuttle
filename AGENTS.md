@@ -107,7 +107,7 @@ and every bullet is checkable against a diff on its own.
   `Pulse::wait()` in C++ and `weave_edge` / `weave_pulse` in SV. No `shuttle_event` /
   `shuttle_c_event_*` / `SHUTTLE_TRIG_EVENT`.
   `§Delayed triggers name an edge, they never pass an event id`
-- SV code reads time only through `weave_sv_now_fs()` and builds durations only with `weave_ns` /
+- SV code reads time only through `weave_now()` and builds durations only with `weave_ns` /
   `weave_us` / `weave_ms` / `weave_s` (`weave_ps` / `weave_fs` too): no `time`, `realtime`, `$time`
   or `$realtime` in `sv/`, every bound is a `longint ..._fs` argument (`0` = forever), and a
   `#delay` keeps its own unit suffix (`#(10ns)`).

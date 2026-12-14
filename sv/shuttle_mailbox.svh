@@ -106,7 +106,7 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
     ok           = 0;
     item         = null;
     has_deadline = (timeout_fs > 0);
-    if (has_deadline) deadline = weave_sv_now_fs() + timeout_fs;
+    if (has_deadline) deadline = weave_now() + timeout_fs;
     forever begin
       if (q_.size() > 0) begin
         item = q_.pop_front();
@@ -118,8 +118,8 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
       // nothing, so the queue above is the only state, and a push and the
       // timeout may land in the same time slot.
       if (has_deadline) begin
-        if (weave_sv_now_fs() >= deadline) return;
-        wake_.wait_pulse_for(deadline - weave_sv_now_fs(), hit);
+        if (weave_now() >= deadline) return;
+        wake_.wait_pulse_for(deadline - weave_now(), hit);
       end else begin
         wake_.wait_pulse();  // no timeout leg: wait forever
       end

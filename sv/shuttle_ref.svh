@@ -484,7 +484,7 @@ class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
     ok           = 0;
     item         = null;
     has_deadline = (timeout_fs > 0);
-    if (has_deadline) deadline = weave_sv_now_fs() + timeout_fs;
+    if (has_deadline) deadline = weave_now() + timeout_fs;
     forever begin
       if (q_.size() > 0) begin
         item = q_.pop_front();
@@ -494,8 +494,8 @@ class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
       if (closed_) return;
       // The deadline is checked here, not from the wait's `hit`: a pulse latches nothing.
       if (has_deadline) begin
-        if (weave_sv_now_fs() >= deadline) return;
-        wake_.wait_pulse_for(deadline - weave_sv_now_fs(), hit);
+        if (weave_now() >= deadline) return;
+        wake_.wait_pulse_for(deadline - weave_now(), hit);
       end else begin
         wake_.wait_pulse();
       end

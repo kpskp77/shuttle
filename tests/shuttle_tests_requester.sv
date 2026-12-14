@@ -66,7 +66,7 @@ module shuttle_tests_requester;
     virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
       entered++;
       gate.wait_done();           // a real weave wait: cancellable, unlike #(N)
-      left_at   = weave_sv_now_fs();
+      left_at   = weave_now();
       resp      = new();
       resp.data = req.op;
     endtask
@@ -131,7 +131,7 @@ module shuttle_tests_requester;
     check(call != null, "svrq.rev_gate_call");
     for (int i = 0; i < 1_000 && gt.entered == 0; i++) #(1ns);
     check(gt.entered == 1, "svrq.rev_gate_entered");
-    t0 = weave_sv_now_fs();
+    t0 = weave_now();
     check(call.publication().revoke() != 0, "svrq.rev_gate_accepted");
     call.publication().wait_done();
     check(gt.left_at < t0 + weave_us(1), "svrq.rev_gate_wait_cancelled");
@@ -300,13 +300,13 @@ module shuttle_tests_requester;
     req.op = 21;
 
     // send_now + an nb responder: the round trip happens on this stack, no simulation time spent
-    t0   = weave_sv_now_fs();
+    t0   = weave_now();
     call = rq.send_now(req);
     check(call != null, "svrq.send_now_call");
     if (call != null) begin
       check(call.corr_id() != 0, "svrq.corr_id_allocated");
       check(call.queued() == 1, "svrq.inline_reply");
-      check(weave_sv_now_fs() == t0, "svrq.no_sim_time");
+      check(weave_now() == t0, "svrq.no_sim_time");
       check(call.publication().subscriber_count() == 1 && call.publication().done() != 0,
             "svrq.request_done");
       call.recv(ok, resp, weave_us(1));
@@ -331,7 +331,7 @@ module shuttle_tests_requester;
     slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking("sv.rq.block.req", "sv.rq.block.resp",
                                                           slow);
     check(slow_svc.valid() && brq.valid(), "svrq.block_valid");
-    t0   = weave_sv_now_fs();
+    t0   = weave_now();
     call = brq.send_serial(req);
     check(call != null, "svrq.block_call");
     if (call != null) begin
@@ -339,7 +339,7 @@ module shuttle_tests_requester;
       call.wait_all(all, weave_us(1));
       check(all.size() == 1, "svrq.block_reply_count");
       if (all.size() == 1) check(all[0].data == 21 + 1000, "svrq.block_reply_value");
-      check(weave_sv_now_fs() == t0 + weave_ns(1), "svrq.block_suspended");  // the responder slept 1ns
+      check(weave_now() == t0 + weave_ns(1), "svrq.block_suspended");  // the responder slept 1ns
     end
 
     // a cancelled call stops accepting replies: the answer that still arrives is counted as stale,

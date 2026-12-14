@@ -380,7 +380,7 @@ weave task context instead.
 
 ### SV waits and SV time are weave's, in femtoseconds
 
-`shuttle_pkg` never reads the simulator clock. Absolute time is `weave_sv_now_fs()`, and a
+`shuttle_pkg` never reads the simulator clock. Absolute time is `weave_now()`, and a
 duration is built with `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` /
 `weave_fs`, so both sides of the boundary count femtoseconds — the unit `Meta::stamp` already
 carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time` argument cannot
@@ -395,7 +395,7 @@ The three wakeup carriers (a mailbox queue, a reference mailbox queue, one call'
 `wait_pulse()` or `wait_pulse_for(fs, hit)` from the waiter. Nothing is latched — a fire with no
 waiter is gone — and that is what these designs want: the queue, or the call's `cancelled_` flag,
 is the state, and the wait loop re-checks it after each wake with the deadline compared against
-`weave_sv_now_fs()`. So `hit` answers "the wait ended early", never "a frame arrived": a push and
+`weave_now()`. So `hit` answers "the wait ended early", never "a frame arrived": a push and
 the deadline can land in the same time slot, and the old status flag could not tell them apart.
 
 `close()` and `cancel()` close the pulse. `weave_pulse::close()` never suspends — it releases the

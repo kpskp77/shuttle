@@ -16,7 +16,7 @@ module shuttle_tests_ref;
   timeunit 1ns; timeprecision 1ps;
 
   import shuttle_pkg::*;
-  import weave_pkg::*;  // weave_sv_now_fs / weave_ns: time never leaves the femtosecond scale
+  import weave_pkg::*;  // weave_now / weave_ns: time never leaves the femtosecond scale
   import shuttle_tests_runner::*;
 
   // The object that crosses by reference: a plain class, no reflection, free to hold anything.
@@ -63,7 +63,7 @@ module shuttle_tests_ref;
     endfunction
     virtual task invoke_ref(input FObj value, input shuttle_meta meta);
       #(100ns);
-      stamp = weave_sv_now_fs();
+      stamp = weave_now();
       n++;
     endtask
   endclass
@@ -377,7 +377,7 @@ module shuttle_tests_ref;
     automatic shuttle_ref_subscription #(FObj) sub = null;
     automatic FObj obj = new (23, "twenty-three");
     automatic shuttle_publication h = null;
-    automatic longint started = weave_sv_now_fs();
+    automatic longint started = weave_now();
     sub = shuttle_ref_subscription #(FObj)::blocking("ref.blocking", slow);
     check(sub.valid(), "ref.blocking_subscribed");
     h = pub.publish_serial(obj);

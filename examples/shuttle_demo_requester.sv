@@ -12,7 +12,7 @@
 module shuttle_demo_requester;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
-  import weave_pkg::*;  // weave_us / weave_sv_now_fs: durations and stamps in femtoseconds
+  import weave_pkg::*;  // weave_us / weave_now: durations and stamps in femtoseconds
   import shuttle_demo_msgs::*;
 
   // ── Responder: answers in a nonblocking entry; shuttle_serve owns the response publisher and

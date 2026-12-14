@@ -23,7 +23,7 @@
 module shuttle_demo_ref;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
-  import weave_pkg::*;  // weave_us / weave_sv_now_fs: durations and stamps in femtoseconds
+  import weave_pkg::*;  // weave_us / weave_now: durations and stamps in femtoseconds
 
   // The object: a plain class, no reflection, free to hold anything the encoding cannot.
   class Sample;
