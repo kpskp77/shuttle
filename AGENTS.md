@@ -173,8 +173,9 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 - The recipes above pass (or the narrower one this change requires).
 - Only the files you changed were formatted (see below).
 - A changed public header compiles standalone under C++17 with `-Wall -Wextra -Werror`.
-- A changed English doc has its twin under `docs/zh/` updated in the same commit, rewritten from
-  the facts rather than translated sentence by sentence.
+- A changed English doc has its Chinese twin updated in the same commit, rewritten from the facts
+  and reread standalone under the Chinese prose rules rather than translated sentence by sentence.
+- A changed doc passes `just docs-build`, whose dead cross-reference check is the link gate.
 - No debug `printf`, no commented-out code, no temporary files left behind.
 
 ## Where new content goes
@@ -193,6 +194,7 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 | New rule / guarantee | this file (imperative, diff-checkable); its *why* goes to `docs/architecture.md` |
 | Positioning | `docs/positioning.md` (+ `docs/zh/positioning.md`) |
 | Quick start, install, first frame | `README.md` (+ `README_zh.md`), `docs/getting-started.md` (+ `docs/zh/getting-started.md`) |
+| New documentation page | `docs/<path>.md` + its twin `docs/zh/<path>.md` + a sidebar entry for both locales in `docs/.vitepress/config.mts` |
 
 Header layering: `types` → `exception` → `meta` → `codec` → `trigger` → `gate` → `publication` →
 `subscription` → `publisher` → `mailbox` → `requester` → `broker`, umbrella `shuttle.hpp` last.
@@ -253,29 +255,43 @@ stylua <changed .lua>                   # .stylua.toml
 
 ## Docs and commits
 
-- Follow schema from [here](https://gist.githubusercontent.com/kpskp77/66866026b906531fa9682c851af83a0f/raw/08371b50b8fca4996f05eece1dc344a34187583f/documentation-schema.md)
 - Docs and code comments never cite test case numbers or test files as evidence for a claim: the
   doc states the law, the case's opening comment names the law it pins. A case may be renamed, split,
   merged or deleted without leaving a stale reference behind. Paths to a suite or a runner are
   operational (how to run, where a new case goes), a citation of a case is not — in `README.md`,
-  `docs/`, `src/`, `include/` and `sv/` alike.
-- `README.md` / `README_zh.md` are twins; every English page under `docs/` has a twin at the
-  mirrored path under `docs/zh/`. `AGENTS.md` stays single-language. Change one, update the twin
-  in the same commit.
-- Write a `_zh` twin from the facts, not from the English sentences: list the facts first, draft
+  `docs/**/*.md`, `src/`, `include/` and `sv/` alike.
+- `docs/` holds the English pages; `docs/zh/` mirrors that tree file for file in Chinese. `README.md`
+  and its Chinese twin `README_zh.md` stay at the repository root and are not site pages. Change one
+  and update its twin in the same commit, at the mirrored path.
+- A docs page carries no language-switch line: the site's locale menu and the `/zh/` path prefix own
+  that navigation. Only the two root READMEs link to each other.
+- Write a Chinese twin from the facts, not from the English sentences: list the facts first, draft
   the Chinese from that list, then use the English only to check that none was lost. If a
   paragraph translated back to English reproduces the source word order, rewrite it.
-- Chinese prose: one clause per sentence; keep subject and predicate close; split long
-  attributive chains; prefer active voice (`被` only when the agent is unknown or irrelevant).
-  Replace nominalizations (`对……进行……`, `进行……处理`) and `使得……` / `通过……来……` with a verb
-  where one exists. Keep identifiers, API names and error text verbatim; translate only the prose
-  around them.
+- Chinese prose carries one main point per sentence: split stacked clauses, long attributive chains
+  (`……的……的……`) and nested conditions into their own sentences. Keep subject and predicate
+  adjacent: no long modifier or parenthetical between them, and no long fronted `……时（例如……）`
+  clause.
+- Prefer active voice (`被` / `由` only when the actor is unknown or irrelevant). Replace
+  nominalizations (`对……进行……`, `进行……处理`) and `使得……` / `通过……来……` with a verb where one
+  exists.
+- Never calque English syntax or word order. Name the Chinese fact and actor directly instead of
+  translating English constructions such as "X that use them" (`用到它们的 X`) or "in an owning
+  task" (`在拥有它的任务里`).
+- Reuse the Chinese term already established in `docs/zh/` for a concept; grep the Chinese tree
+  before coining or reusing a term. Keep identifiers, API names and error text verbatim; translate
+  only the prose around them.
 - Bad: `批量等待取快照，且永不排除调用者；这是完成屏障，不是 result_all()。`
   Good: `批量等待只等调用时的那份快照，调用者自己也在其中。它只负责等完成，不汇总失败；要读失败，仍从发布句柄上取。`
-- Commits are Conventional Commits: `type(scope): subject`, one line. Types: `feat`, `fix`,
-  `docs`, `chore`, `refactor`, `test`, `build`, `perf`. Scopes: `broker`, `dispatch`, `api`,
-  `svdpi`, `systemc`, `sv`, `meta`, `requester`, `mailbox`, `trigger`, `codec`, `xlang`, `test`,
-  `docs`, `build`, `release`.
+- Bad: `在拥有它的任务里，等待期间置位的取消会在这次调用处抛 CancelledError。`
+  Good: `任务有主时，等待期间置位的取消就在这里以 CancelledError 抛出。`
+- Reread each changed Chinese paragraph alone, with the English page closed, and rewrite every
+  sentence that still reads as a translation before finishing.
+- Code, comments, identifiers, test names and commit messages are English.
+- Commits are Conventional Commits: `type(scope): subject`, one line, imperative-ish, no body unless
+  a *why* is genuinely non-obvious. Types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`,
+  `build`, `perf`. Scopes: `broker`, `dispatch`, `api`, `svdpi`, `systemc`, `sv`, `meta`,
+  `requester`, `mailbox`, `trigger`, `codec`, `xlang`, `test`, `docs`, `build`, `release`.
 - One topic per commit. Do not commit unless asked.
 
 ## Pitfalls in this environment (already hit)
