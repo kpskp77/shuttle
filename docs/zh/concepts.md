@@ -14,7 +14,7 @@ shuttle 的所有规则都来自一个前提：**仿真进程是协程，不是�
 
 ### topic、pattern 和 type tag
 
-**topic** 是用点分隔的名字，比如 `uart0.tx`。发布方只能写具体名字。订阅方可以写 NATS 风格的通配 **pattern**：`*` 恰好匹配一段，`>` 匹配后面所有非空段，而且只能放在最后。比如 `uart0.*`、`uart.>`。发布名或声明名里带通配符，会抛 `TopicPatternError`。
+**topic** 是用点分隔的名字，比如 `uart0.tx`。发布方只能写具体名字。订阅方可以写 NATS 风格的通配 **pattern**：两种通配符都必须独占一个完整段。`*` 匹配恰好一段，可以放在任意位置，也可以出现多次；`>` 只能放在最后一段，匹配其后的一个或多个非空段。比如 `uart0.*`、`uart.*.rx`、`uart.>`。发布名或声明名里带通配符，会抛 `TopicPatternError`。
 
 每个 topic 在第一次声明时绑定一个 **type tag**。同一个 topic 换成另一个 tag 再声明，会抛 `TypeMismatchError`。C++ 侧的 tag 就是 `SHUTTLE_REFLECT` 给出的字符串；没写反射的类型退化为 `typeid(T).name()`，结果依赖编译器，只适合纯 C++ 的 topic。SV 侧用 `localparam type_tag` 或 `type_tag` 实参。跨语言投递要求两边一致。
 

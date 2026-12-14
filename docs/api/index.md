@@ -40,8 +40,9 @@ Include the umbrella `<shuttle/shuttle.hpp>`, or one header at a time. The layer
 
 ## Contracts both sides share
 
-- **Topics.** Names use NATS syntax: `*` matches one segment, `>` matches the terminal tail.
-  Wildcards belong to subscription patterns only; publishers pass concrete names.
+- **Topics.** Names use NATS syntax: each wildcard occupies a whole segment; `*` may appear
+  in any segment, while `>` must be the last segment and matches the trailing tail. Wildcards
+  belong to subscription patterns only; publishers pass concrete names.
 - **Type tags.** A target set is the intersection of topic name and type tag, fixed when the
   publish call takes its snapshot. A type-disjoint subscriber is not a target and never affects a
   counter.

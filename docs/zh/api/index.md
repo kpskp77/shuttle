@@ -36,7 +36,7 @@ shuttle 的公开接口分两边：`include/shuttle/` 下的 C++ 头文件，以
 
 ## 两边共用的约定
 
-- **topic。** 名字遵循 NATS 语法：`*` 匹配一段，`>` 匹配末尾的剩余部分。通配符只出现在订阅 pattern 里，发布方写具体名字。
+- **topic。** 名字遵循 NATS 语法：两种通配符都必须独占一段；`*` 可以出现在任意段，`>` 只能放在最后一段，匹配末尾的剩余段。通配符只出现在订阅 pattern 里，发布方写具体名字。
 - **类型标签。** 目标集合取 topic 名和类型标签的交集，在发布时拍快照，之后固定。类型不匹配的订阅者不算目标，也不出现在任何计数器里。
 - **时间。** 仿真时间始终来自 weave。C++ 读 `weave::now()`；SV 读 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` 构造。SV 的超时实参都是 `longint ..._fs`，`0` 表示永不超时。
 - **终态。** 一个目标的投递可能以 `delivered`、`failed`、`retired`、`revoked` 或 `skipped` 结束。topic 和订阅者两级都满足 `dropped = retired + skipped + failed + revoked`。

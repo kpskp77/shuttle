@@ -23,10 +23,11 @@ Shuttle adds no clock and no scheduler of its own — simulation time is always
 ### Topic, pattern, type tag
 
 A **topic** is a dotted name (`uart0.tx`). Publishers use concrete names only.
-A subscription may use a **pattern** with NATS-style wildcards: `*` matches
-exactly one segment, `>` matches any non-empty tail and must be the last
-segment (`uart0.*`, `uart.>`). A wildcard in a publish/declare name throws
-`TopicPatternError`.
+A subscription may use a **pattern** with NATS-style wildcards. Both wildcards
+occupy a whole segment: `*` matches exactly one segment and may appear in any
+segment, more than once; `>` must be the last segment and matches one or more
+trailing segments (`uart0.*`, `uart.*.rx`, `uart.>`). A wildcard in a
+publish/declare name throws `TopicPatternError`.
 
 Each topic binds one **type tag** at first declaration; a publisher or
 subscriber declaring the same topic with a different tag throws
