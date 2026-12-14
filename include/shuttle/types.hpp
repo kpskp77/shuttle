@@ -75,7 +75,7 @@ NonBlocking<std::decay_t<F>> nb(F&& f) {
 // ── Subscription options ────────────────────────────────────────────────
 // The broker keeps no per-subscriber queue: delivery executes synchronously
 // inside a scheduling unit, so for a plain `subscribe` the two fields below are
-// still ignored (see "Known limitations" in docs/architecture.md). A Mailbox
+// still ignored (see "Known limitations" in docs/positioning.md). A Mailbox
 // (include/shuttle/mailbox.hpp) is the one consumer that honours them: it owns
 // the per-subscriber queue, so `max_pending` / `overflow` describe its backlog.
 enum class OverflowPolicy {

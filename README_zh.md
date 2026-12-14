@@ -2,25 +2,23 @@
 
 [English](README.md) | 简体中文
 
-面向 EDA 验证环境的**类型化发布-订阅框架**。C++ 组件、SystemVerilog 组件、以及 C++ ↔
-SV 的跨语言通信，都走同一个 broker、同一套类型系统和同一套投递语义，后端可选 `svdpi`
-或 `systemc`。
+面向 EDA 验证环境的**类型化发布-订阅框架**。C++ 组件、SystemVerilog 组件以及两者之间的通信，共用同一个 broker、同一套类型系统、同一套投递语义；后端可选 `svdpi` 或 `systemc`。
 
 ```mermaid
 flowchart TB
     subgraph SIM["shuttle"]
         direction TB
-        CP["<b>C++ publish</b>"]
-        SP["<b>SV publish</b>"]
+        CP["<b>C++ 发布</b>"]
+        SP["<b>SV 发布</b>"]
         B["<b>broker</b>"]
-        CS["<b>C++ subscribe</b>"]
-        SS["<b>SV subscribe</b>"]
+        CS["<b>C++ 订阅</b>"]
+        SS["<b>SV 订阅</b>"]
     end
 
     CP -->|"publish"| B
-    SP -->|"publish（DPI）"| B
+    SP -->|"publish (DPI)"| B
     B -->|"deliver"| CS
-    B -->|"deliver（DPI）"| SS
+    B -->|"deliver (DPI)"| SS
 
     classDef cpp fill:#e8f1fb,stroke:#4a7dbd,stroke-width:1.5px,color:#10233a
     classDef sv fill:#e9f8ef,stroke:#2f9e63,stroke-width:1.5px,color:#0d3b26
@@ -30,181 +28,91 @@ flowchart TB
     class B core
 ```
 
-所有路径都经过同一个 broker：同语言投递不需要桥，跨语言投递穿过 DPI 边界（svdpi
-后端）。shuttle 不是 RPC 框架、不是总线功能模型、也不是 UVM 的某一层——它只负责一件
-事：一帧该被哪些匹配的订阅者调用、什么时候调用、走哪个入口、以及每个结局如何记账。
-所有并发编排（任务、时间、事件）都委托给
-[weave](https://github.com/kpskp77/weave)。
+所有路径都经过同一个 broker：同语言投递不碰桥，跨语言投递过一次 DPI 边界。shuttle 不是 RPC 框架，不是总线功能模型，也不是 UVM 适配层。它只管一件事：把一帧送到匹配的订阅者手里，并记下每个目标是否被调用、什么时候被调用、从哪个入口进入、最后是什么结局。任务、时间、事件等并发编排全部交给 [weave](https://github.com/kpskp77/weave)。
 
-## 快速上手
+## 安装
 
-最小端到端示例，裁剪自 [`examples/shuttle_demo_publish.cpp`](examples/shuttle_demo_publish.cpp)
-（已与真实示例核对；完整文件另含另外两种发布方式、retained、通配符与 introspection）：
-
-```cpp
-#include <shuttle/shuttle.hpp>
-
-struct UartTx { std::uint32_t addr, data; };
-SHUTTLE_REFLECT(UartTx, addr, data)              // 类型标签 + 编解码
-
-shuttle::Publisher<UartTx> pub("uart0.tx");      // 绑定该 topic 的类型
-auto mon = shuttle::subscribe<UartTx>("uart0.tx",
-    [](const UartTx& tx, const shuttle::Meta& m) { /* blocking 入口：可以等待 */ });
-
-pub.publish_now(UartTx{0x10, 0xA5}, shuttle::NowPolicy::skip);  // 同步段：只调 nb 入口
-auto h = pub.publish_serial(UartTx{0x11, 0x5A});                // 后台，按 topic 先进先出
-h.result();                                                     // 等待并抛出首个失败
-```
-
-```systemverilog
-class monitor implements shuttle_sink;                       // blocking 入口
-  virtual task invoke(input byte payload[], input shuttle_meta meta);
-    UartTx tx = UartTx::unpack(payload);                     // {>>{...}} 打包
-  endtask
-endclass
-
-shuttle_subscription sub = shuttle_subscribe("uart0.tx", mon, UartTx::type_tag);
-shuttle_publisher #(UartTx) pub = new("uart0.tx");
-shuttle_publication h = pub.publish_serial(tx);
-h.wait_done();                                               // 挂起本 SV 进程
-```
-
-消息类型可以嵌套，也可以继承。嵌套把成员自己的 codec 就地展开；继承把每一层的基类子对象交给基类的
-codec 编解码，同一个字段只在声明处写一次：
-
-```cpp
-struct Frame { std::uint32_t seq; };
-struct Pkt : Frame { std::uint32_t data; };
-SHUTTLE_REFLECT(Frame, seq)
-SHUTTLE_REFLECT_DERIVED(Pkt, Frame, data)   // 字节布局 = Frame 编码 + data
-```
-
-```systemverilog
-class Pkt extends Frame;
-  int unsigned data;
-  `shuttle_reflect_begin(Pkt)
-    `shuttle_base(Frame)                     // Frame::pack_obj / unpack_into
-    `shuttle_field(data, shuttle_u32)
-  `shuttle_reflect_end
-endclass
-```
-
-端到端跑一遍（SV 演示从 SV 侧跑同一情景；两侧在同一个 broker 上汇合）：
-
-```bash
-just example-sc    # systemc 后端本地跑；末行 "WEAVE TEST PASSED"
-just example-vcs   # svdpi 后端 + 真实 VCS；以 "SHUTTLE DEMO PASSED" 为判据
-```
-
-预期输出中两侧交错——SV 订阅者收到 SV 发布和 C++ 发布各一帧，C++ 订阅者收到 C++ 发布，
-broker 计数收尾：
-
-```
-[monitor] seq=2 addr=0x00000011 data=0x0000005a   ← SV 订阅者收到 SV 发布
-[monitor] seq=4 addr=0x00000011 data=0x0000005a   ← SV 订阅者收到 C++ 发布
-[async]   seq=4 addr=0x00000011 data=0x0000005a   ← C++ 订阅者收到 C++ 发布
-[raw] topic=uart0.tx payload=8 bytes
-[broker] topic=uart0.tx type=UartTx subs=6 published=8 delivered=20
-SHUTTLE DEMO PASSED
-```
-
-`seq` 是按 topic 编号的 `topic_seq`：跨语言单调，出现跳号即丢帧。
-
-## 第一个失败的诊断
-
-新用户最先踩的是**挂死：回调在等一帧只能由它自己投递的帧**。`serial`/`concurrent`
-按链先进先出，所以在回调里向自己的 topic 发布并 `wait()` 新帧，必然死锁。shuttle 在
-等待处给出诊断：`weave::fatal` 打印诊断与等待图并结束仿真（仿真器侧是 `$fatal`）——
-这一帧永远不会产生等待者要的结果，抛异常只会被 catch 掉，留下一个挂死的仿真。合法的
-近亲用法——回调里只发布不等待（中继）——工作正常，所以检查只能放在等待点。中继到
-别的 topic，或者用 `Mailbox`。
-
-其余问题都能从计数读出：`h.failures()` 列出每个失败目标的 `{subscriber, error}`，
-`shuttle_c_last_error_()` / `shuttle::last_error()` 保存最近一次立即调用的失败，
-`shuttle::broker::topic_info(name)` 给出逐 topic 的
-`published`/`delivered`/`dropped`（含 `retired`/`skipped`/`failed`/`revoked` 分解）。打出通过标记
-但"看着慢"的 run 是半死锁——先比 `finished()` 和 `subscriber_count()` 再下结论。
-
-## 依赖与 xmake 集成
-
-shuttle 及其全部依赖项都在同一个仓库 [`kpskp77/xmake-repo`](https://github.com/kpskp77/xmake-repo)
-里以 xmake 包发布。先注册仓库（全局注册一次，或在 `xmake.lua` 里按项目注册）：
+shuttle 发布在 [`kpskp77/xmake-repo`](https://github.com/kpskp77/xmake-repo)。先注册仓库，再声明包：
 
 ```console
 $ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 ```
 
 ```lua
-add_repositories("eda https://github.com:kpskp77/xmake-repo.git")  -- 也可以写 https:// 地址，不必配 SSH key
-```
-
-然后依赖 weave：`backend` 配置决定它针对哪个内核构建，并顺带把对应的包拉进来：
-
-```lua
 add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })  -- 或 backend = "systemc"
 
 target("my_test")
     set_languages("c++17")
-    set_kind("shared")            -- svdpi：仿真器用 -sv_lib 加载该 target
+    set_kind("shared")            -- svdpi：仿真器用 -sv_lib 加载
     add_files("src/*.cpp")
     add_packages("shuttle")
 ```
 
-要求：xmake ≥ 2.8、C++17 编译器，svdpi 后端另需对应仿真器。
+## 发布第一帧
 
-包不覆盖两件事：
+```cpp
+#include <shuttle/shuttle.hpp>
 
-- **SV 侧。** `sv/shuttle_pkg.sv` 随 shuttle 源码树发布，不在包里（包只装头文件和库）：
-  先编译 `weave_pkg.sv` 与 `simlog_pkg.sv`（两者都取自各自的源码树——包不安装 `sv/`），
-  再编译 `shuttle_pkg.sv`、再编译测试平台，然后 `import shuttle_pkg::*;` 在其中构造
-  publisher/subscriber。命令行另需 `-timescale=1ps/1ps`，理由与 `tests/run-eda.sh` 相同：
-  `weave_pkg` 与 `simlog_pkg` 都不带 `timescale`，而 vcs 不允许带 `timescale` 的模块排在
-  这样的单元之后。SV 消息类必须与 C++ struct 镜像：同名字段、同顺序、同 `type_tag`，用
-  `{>>{...}}` 打包。
-- **运行时库路径。** `libweave`/`libsimlog`（以及 `libspdlog`）是动态库，任何加载
-  `libshuttle.so` 的东西——包括 `simv`——都要能找到它们：用 `xmake run` 启动（它把包
-  目录放进搜索路径），或自行导出这些目录。不要把库拷到 simv 旁边。
+struct UartTx { std::uint32_t addr, data; };
+SHUTTLE_REFLECT(UartTx, addr, data)
+
+shuttle::Publisher<UartTx> pub("uart0.tx");
+auto mon = shuttle::subscribe<UartTx>("uart0.tx",
+    [](const UartTx& tx, const shuttle::Meta&) { /* blocking 入口：可以等待 */ });
+
+auto h = pub.publish_serial(UartTx{0x11, 0x5A});   // 每 topic FIFO，后台执行
+h.result();                                        // 等待完成；失败时重抛第一个失败
+```
+
+SystemVerilog 侧用同样的 topic 和类型标签发布、订阅，两种语言就在同一个 broker 上碰面。[安装与构建](docs/zh/getting-started.md)讲 SV 编译顺序、仿真器加载路径和两个后端。
+
+## 文档
+
+文档是 [`docs/`](docs/) 下的 VitePress 站点，中英文并列。
+
+| | 简体中文 | English |
+| --- | --- | --- |
+| 开始使用 | [安装与构建](docs/zh/getting-started.md) | [Install and build](docs/getting-started.md) |
+| 概念 | [执行模型与术语](docs/zh/concepts.md) | [Execution model and vocabulary](docs/concepts.md) |
+| 常见任务 | [按任务组织的示例](docs/zh/recipes.md) | [Task-shaped examples](docs/recipes.md) |
+| API 总览 | [头文件与共享契约](docs/zh/api/index.md) | [Headers and shared contracts](docs/api/index.md) |
+| C++ API | [完整公开面](docs/zh/api/cpp.md) | [Complete surface](docs/api/cpp.md) |
+| SystemVerilog API | [完整公开面](docs/zh/api/sv.md) | [Complete surface](docs/api/sv.md) |
+| 设计 | [架构](docs/zh/architecture.md) · [后端](docs/zh/backends.md) · [定位](docs/zh/positioning.md) | [Architecture](docs/architecture.md) · [Backends](docs/backends.md) · [Positioning](docs/positioning.md) |
+| 贡献 | [新增后端](docs/zh/contributing/backends.md) | [Adding a backend](docs/contributing/backends.md) |
+
+本地预览：
+
+```bash
+just docs-install && just docs-dev
+```
 
 ## 构建与验证本仓库
 
 ```bash
-just example-sc    # systemc 后端本地跑；末行 "WEAVE TEST PASSED"
-just example-vcs   # svdpi 后端 + 真实 VCS；以 "SHUTTLE DEMO PASSED" 为判据
-just example-all   # 两个后端各跑一遍示例
-just test-all      # 完整测试套件（systemc + VCS）
+just example-sc    # systemc 后端，本地运行；最后一行 "WEAVE TEST PASSED"
+just example-vcs   # svdpi 后端，真实 VCS；以 "SHUTTLE DEMO PASSED" 判过
+just example-all   # 两个后端都跑示例
+just test-all      # 两个后端的完整测试套件
 ```
 
-没有 VCS 的机器上 `tests/run-eda.sh` 打印 `[svdpi-test] skipped` 并以 0 退出，所以
-`just example-vcs`（以及 `just test-vcs`）在那类环境下降级为仅编译通过——这算通过，不算失败。
+没有 VCS 时，`tests/run-eda.sh` 会打印 `[svdpi-test] skipped` 并返回 0，VCS 相关配方退化为只编译，同样算通过。
 
-## 语言标准：C++17 起
+## 语言标准与 ABI
 
-库以 **C++17** 构建（`set_languages("c++17")` 是唯一开关），公开 API 在 C++17 下完整。
-ABI 说明：`Meta::topic_name` / `Meta::type_tag` 是指向 broker 内部存储的
-`std::string_view`——升级 `libshuttle.so` 需要按新头文件重编用户翻译单元（语义不变，
-布局变了）。
+库按 **C++17** 构建，公开 API 在 C++17 下完整。`Meta::topic_name` 与 `Meta::type_tag` 是指向 broker 自有存储的 `std::string_view`；升级 `libshuttle.so` 之后，使用它的翻译单元必须用新头文件重新编译。语义不变，ABI 布局会变。
 
 ## 目录布局
 
 ```
-include/shuttle/    公开 API：shuttle.hpp（伞头）+ publisher/subscription/publication/
-                    mailbox/requester/trigger/codec/meta/types/broker；detail/ = 稳定 ABI 层
-src/                后端无关翻译单元（publication、subscription、introspection、
-                    exception、trigger）——不认识 DPI
-src/broker/         broker 内部：model、路由/校验/绑定、dispatch 调度
-src/backend/        后端边界（backend.hpp，七入口）+ 恰好一个后端目录
-                    （svdpi：桥 + DPI 面 + facade；systemc：退化桥）
+include/shuttle/    公开 C++ API：shuttle.hpp（总头）+ 每主题一个头文件；detail/ = ABI 层
+src/                与后端无关的翻译单元
+src/broker/         broker 内部：模型、路由/校验/绑定、投递调度
+src/backend/        后端边界（backend.hpp，七个条目）+ 一个后端目录
 sv/                 shuttle_pkg.sv——SV 侧包（在 weave_pkg.sv + simlog_pkg.sv 之后编译）
-examples/           覆盖整个公开 API 的逐特性演示，含两种语言与预期输出（一个对象一个文件，
-                    由 shuttle_demo.cpp/.sv 顺序调用）
-tests/              测试套件，两种语言都是每个套件一个对象文件，由 tests/shuttle_tests.cpp / .sv
-                    顺序调用；VCS 运行器 tests/run-eda.sh
-docs/               architecture.md / backends.md 及中文孪生（README_zh.md、docs/*_zh.md）
+examples/           公开 API 的分主题示例，两种语言
+tests/              测试套件，每套在每种语言下各有一个主题文件；另有 VCS 运行脚本
+docs/               VitePress 文档站，英文在根，中文在 zh/
 ```
 
-## 延伸阅读
-
-- [用户指南](docs/user-guide_zh.md)：基本概念、术语与完整公开 API（C++ 与 SV）
-- [设计说明](docs/architecture_zh.md)：broker 模型——快照语义、三种发布路径、终态记账、关键设计决策
-- [后端与 DPI](docs/backends_zh.md)：DPI 协议（import/export 表、字节布局）、systemc 后端、ABI 说明
-- [AGENTS.md](AGENTS.md)：每次改动都要对照的约束清单
+[AGENTS.md](AGENTS.md) 是每次改动都要逐条对照的约束清单。

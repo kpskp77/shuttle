@@ -154,7 +154,7 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // entries) and must be idempotent (a frame may be revoked twice, or revoked
 // after the callback finished). It may also run while the callback keeps
 // running: a shielded span and a region weave cannot see are never interrupted
-// (see `docs/user-guide.md`, "Revoking a frame in flight"). It runs in
+// (see `docs/concepts.md`, "Revoking a frame in flight"). It runs in
 // the *revoking* process: it must not block and must not throw (a throw is
 // recorded as a Failure and the target settles as failed).
 //

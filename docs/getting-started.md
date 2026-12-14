@@ -1,0 +1,81 @@
+# Install and build
+
+## Requirements
+
+- xmake 2.8 or newer.
+- A C++17 compiler. The library builds as C++17 and its public API is complete there.
+- For the `svdpi` backend, a simulator that loads a DPI shared library (this repository uses VCS).
+
+## Add the package
+
+shuttle and its dependencies are published in [`kpskp77/xmake-repo`](https://github.com/kpskp77/xmake-repo).
+Register that repository once, globally or per project:
+
+```console
+$ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
+```
+
+```lua
+-- or, inside xmake.lua
+add_repositories("eda https://github.com:kpskp77/xmake-repo.git")
+```
+
+Then require shuttle. The `backend` config selects the kernel it is built against and pulls the
+matching package in:
+
+```lua
+add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })  -- or backend = "systemc"
+
+target("my_test")
+    set_languages("c++17")
+    set_kind("shared")            -- svdpi: the simulator loads the target with -sv_lib
+    add_files("src/*.cpp")
+    add_packages("shuttle")
+```
+
+## Compile the SystemVerilog side
+
+The package installs headers and the C++ library; `sv/shuttle_pkg.sv` ships with the shuttle source
+tree instead. Compile in this order:
+
+1. `weave_pkg.sv` (from the weave source tree)
+2. `simlog_pkg.sv` (from the simlog source tree)
+3. `shuttle_pkg.sv`
+4. your testbench
+
+Then `import shuttle_pkg::*;` and construct publishers and subscribers. Add `-timescale=1ps/1ps`:
+neither `weave_pkg` nor `simlog_pkg` carries a `timescale`, and VCS rejects a `timescale`-bearing
+module that follows one.
+
+The SV message class must mirror the C++ struct: same fields, same order, same `type_tag`, packed
+with `{>>{...}}`. [Recipes](recipes.md#cross-the-language-boundary) shows the pair.
+
+## Run under the simulator
+
+`libweave`, `libsimlog` and `libspdlog` are shared libraries, so anything loading `libshuttle.so` —
+`simv` included — must find them. Start it through `xmake run`, which puts the package directories
+on the search path, or set the loader path yourself. Do not copy the libraries next to `simv`.
+
+## Verify this checkout
+
+```bash
+just example-sc    # systemc backend, local run; last line "WEAVE TEST PASSED"
+just example-vcs   # svdpi backend under VCS; judged by "SHUTTLE DEMO PASSED"
+just example-all   # examples on both backends
+just test-all      # full test suites, both backends
+```
+
+On a machine without VCS, `tests/run-eda.sh` prints `[svdpi-test] skipped` and exits 0.
+`just example-vcs` and `just test-vcs` then degrade to a compile-only pass; that is still a pass.
+
+## C++ standard and ABI
+
+The only language switch is `set_languages("c++17")`. `Meta::topic_name` and `Meta::type_tag` are
+`std::string_view`s into broker-owned storage: upgrading `libshuttle.so` requires recompiling user
+translation units against the new headers. Semantics do not change; layout does.
+
+## Next
+
+- [Concepts](concepts.md) — the execution model and the vocabulary the rest of the docs use.
+- [Recipes](recipes.md) — a first frame, waits, request/response, mailbox, triggers, revocation.
+- [C++ API](api/cpp.md) and [SystemVerilog API](api/sv.md) — the complete surface.

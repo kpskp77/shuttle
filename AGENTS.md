@@ -2,7 +2,8 @@
 
 Constraints for changes in this repository. Rules only: no rationale, no mechanism descriptions, no
 file maps — those live in [architecture.md](docs/architecture.md) (design decisions),
-[backends.md](docs/backends.md) (backend and DPI protocol), [README](README.md) (positioning),
+[backends.md](docs/backends.md) (backend and DPI protocol), [positioning.md](docs/positioning.md)
+(scope), [getting-started.md](docs/getting-started.md) (first use),
 and in the header comment of the file a rule names.
 
 **Rule = one imperative constraint you can check against a diff.** If a sentence explains *why*, it
@@ -160,6 +161,7 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 
 - Broker core, dispatch, public headers, or DPI surface changed → `just test-all`, both backends.
 - Example-only changes → `just example-all` suffices.
+- Documentation changed → `just docs-build` (the VitePress build fails on a dead cross-reference).
 - Without VCS, `tests/run-eda.sh` printing `[svdpi-test] skipped` and returning 0 counts as a
   compile-only pass.
 - Run simv only through `xmake run`; never add `add_rpathdirs` / `LD_LIBRARY_PATH` hacks for
@@ -171,8 +173,8 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 - The recipes above pass (or the narrower one this change requires).
 - Only the files you changed were formatted (see below).
 - A changed public header compiles standalone under C++17 with `-Wall -Wextra -Werror`.
-- A changed English doc has its `_zh` twin updated in the same commit, rewritten from the
-  facts rather than translated sentence by sentence.
+- A changed English doc has its twin under `docs/zh/` updated in the same commit, rewritten from
+  the facts rather than translated sentence by sentence.
 - No debug `printf`, no commented-out code, no temporary files left behind.
 
 ## Where new content goes
@@ -182,14 +184,15 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 | New public API surface | `include/shuttle/<name>.hpp` + umbrella include from `shuttle.hpp` |
 | New broker state or publish scheduling | `src/broker/` + a chapter in `docs/architecture.md` |
 | New internal data model | `src/broker/model.hpp` only (backend-independent) |
-| New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle_dpi.svh` + the tables in `docs/backends.md` (+ `_zh`) |
-| New backend | `src/backend/<name>/` defining the seven functions of `backend.hpp` plus `FrameScope` + the `add_files` line in `xmake.lua` + a chapter in `docs/backends.md` |
-| New SV-only API (no DPI) | `sv/shuttle_<name>.svh` + an `` `include `` line in `sv/shuttle_pkg.sv` + the API list in `docs/backends.md` |
+| New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle_dpi.svh` + the tables in `docs/backends.md` (+ `docs/zh/backends.md`) |
+| New backend | `src/backend/<name>/` defining the seven functions of `backend.hpp` plus `FrameScope` + the `add_files` line in `xmake.lua` + a chapter in `docs/backends.md` and the port contract in `docs/contributing/backends.md` (+ `docs/zh/`) |
+| New SV-only API (no DPI) | `sv/shuttle_<name>.svh` + an `` `include `` line in `sv/shuttle_pkg.sv` + the API list in `docs/api/index.md` (+ `docs/zh/api/index.md`) |
 | New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) |
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |
 | Test body that must end the run | `WEAVE_TEST` body in `tests/shuttle_tests_fatal.cpp` (+ the SV top when the SV entry is what dies) + its `xmake.lua` payload target/phoney run + the `justfile` recipe in `test-all` |
 | New rule / guarantee | this file (imperative, diff-checkable); its *why* goes to `docs/architecture.md` |
-| Positioning, quick start | `README.md` (+ `README_zh.md`) |
+| Positioning | `docs/positioning.md` (+ `docs/zh/positioning.md`) |
+| Quick start, install, first frame | `README.md` (+ `README_zh.md`), `docs/getting-started.md` (+ `docs/zh/getting-started.md`) |
 
 Header layering: `types` → `exception` → `meta` → `codec` → `trigger` → `gate` → `publication` →
 `subscription` → `publisher` → `mailbox` → `requester` → `broker`, umbrella `shuttle.hpp` last.
@@ -210,7 +213,7 @@ Dependencies point downwards only.
   `invoke_nb` / `cleanup` / `respond`, public class methods).
 - C++ conventions otherwise: `snake_case` functions, `PascalCase` types, `detail::` and `g_*`
   unconstrained. Build as C++17 and keep the public API complete there.
-- Docs and commits in English; `_zh` twins rewrite, never translate (no calques: stacked 的, long
+- Docs and commits in English; twins under `docs/zh/` rewrite, never translate (no calques: stacked 的, long
   attributive chains, 被-passives, 落地/对账/同构/裸抛/形状/钉住/卫兵/撕裂/第一性).
 
 ## Tests
@@ -255,9 +258,10 @@ stylua <changed .lua>                   # .stylua.toml
   doc states the law, the case's opening comment names the law it pins. A case may be renamed, split,
   merged or deleted without leaving a stale reference behind. Paths to a suite or a runner are
   operational (how to run, where a new case goes), a citation of a case is not — in `README.md`,
-  `docs/*.md`, `src/`, `include/` and `sv/` alike.
-- `README.md` and `docs/*.md` exist as English + `_zh` twins; `AGENTS.md`
-  stays single-language. Change one, update the twin in the same commit.
+  `docs/`, `src/`, `include/` and `sv/` alike.
+- `README.md` / `README_zh.md` are twins; every English page under `docs/` has a twin at the
+  mirrored path under `docs/zh/`. `AGENTS.md` stays single-language. Change one, update the twin
+  in the same commit.
 - Write a `_zh` twin from the facts, not from the English sentences: list the facts first, draft
   the Chinese from that list, then use the English only to check that none was lost. If a
   paragraph translated back to English reproduces the source word order, rewrite it.

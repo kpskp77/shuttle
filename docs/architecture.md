@@ -2,10 +2,11 @@
 
 For people who need to understand or modify the shuttle implementation — the broker model, the
 three publish paths, and why the code is shaped this way. The operational invariant checklist a
-diff is checked against lives in [AGENTS.md](../AGENTS.md); the svdpi/systemc backend boundary and
-the full DPI protocol live in [backends.md](backends.md); positioning lives in the
-[README](../README.md), concepts, terminology and the public API in the
-[user guide](user-guide.md).
+diff is checked against lives in
+[AGENTS.md](https://github.com/kpskp77/shuttle/blob/main/AGENTS.md); the svdpi/systemc backend
+boundary and the full DPI protocol live in [backends.md](backends.md); positioning lives in
+[positioning.md](positioning.md), concepts and terminology in [concepts.md](concepts.md), and the
+public API in the [C++](api/cpp.md) and [SystemVerilog](api/sv.md) references.
 
 ## The model everything derives from
 
@@ -78,7 +79,7 @@ Consequences that are used everywhere below:
 ## Terminology
 
 The terms used below — frame, target, entry, delivery, chain, terminal state — are defined in the
-[user guide's terminology table](user-guide.md#terminology), and the decisions assume them. Two
+[concepts terminology table](concepts.md#terminology), and the decisions assume them. Two
 implementation-level terms are local to this document: a **delivery unit** is the background
 executor of deliveries (one weave task per frame for `serial`, one per subscriber for
 `concurrent`), and **bookkeeping** is the per-frame / per-subscriber / per-topic counters for the
@@ -294,7 +295,7 @@ two are not the same number:
   and everything after it is settled `revoked` because it will never start.
 
 Which windows exist, what a revocation can and cannot interrupt, and what the counters mean afterwards
-are the user-facing contract, stated in the [user guide](user-guide.md), "Revoking a frame in flight".
+are the user-facing contract, stated in [concepts](concepts.md#revoking-a-frame-in-flight).
 What matters here is the mechanism that makes it true: `Broker::revoke_pub` settles a target that has
 not started at once, cancels the delivery unit's task for one suspended at a weave blocking point, and
 records on every slot that was active at that moment (`TargetSlot::revoke_seen`) that the revocation
@@ -367,7 +368,7 @@ stays the only one a backend reports (an in-flight unsubscribe is a fact only th
 interrupt is a callback at, or reaching, a weave blocking point; every other shape runs on to the end
 of the region it is in. That follows from weave's model rather than from a broker limitation, and the
 broker states it instead of papering over it — the shapes, the shield boundary that keeps a span
-atomic, and the settlement each one gets are listed in the [user guide](user-guide.md). What the
+atomic, and the settlement each one gets are listed in [concepts](concepts.md). What the
 broker does guarantee is that the outcome stays countable and honest: the hook runs once per target
 active at revocation time, and a target the revocation reached before it finished is never reported
 as `delivered`.
@@ -796,7 +797,7 @@ the generated entry points have already constructed the object the handle refers
 
 ### Object references cross the boundary as an internal id
 
-The user guide states the motivation: a class carrying a queue, a nested handle or an
+The concepts page states the motivation: a class carrying a queue, a nested handle or an
 interface cannot be a value payload, and widening the codec subset is not an option — a handle
 breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection is `sv/shuttle_ref.svh`: the object stays in an SV-side table, the frame
 carries a 4-byte reference, and its type tag is `$typename(T)`. Nothing in the broker learns about
@@ -997,8 +998,8 @@ package-level functions, tasks, classes, variables, typedefs, and the DPI symbol
 The payoff is mechanical: a reader of user code can tell at a glance whether a name is theirs to
 touch, an import/export needs no `c_name` mapping because the two declarations spell the same
 symbol, and a rename that forgets one half fails to link instead of silently binding to the wrong
-entry. What stays unsuffixed is what the user guide shows: `shuttle_meta`'s fields, the `SHUTTLE_*`
-localparams, the interface method names (`invoke`, `invoke_nb`, `cleanup`), and the public class
+entry. What stays unsuffixed is what the concepts page shows: `shuttle_meta`'s fields, the
+`SHUTTLE_*` localparams, the interface method names (`invoke`, `invoke_nb`, `cleanup`), and the public class
 methods — including `shuttle_ref_msg::unpack()`.
 
 ## Layering of the public surface
@@ -1029,36 +1030,3 @@ carry the reflection support: `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` are 
 `codec.hpp`.
 `xmake.lua`'s header glob must stay `include/(shuttle/**.hpp)`: a narrower glob silently drops
 `detail/abi.hpp` from installed packages and user code including `publisher.hpp` fails to compile.
-
-## Scope
-
-Shuttle provides typed publish-subscribe delivery scheduling inside a simulation process, in C++,
-in SystemVerilog, and across the DPI boundary. Deliberately not provided:
-
-- RPC pairing in the base model (the request-response sugar of the mailbox/requester sections is
-  a composition, and request/reply topics are a convention, not broker knowledge);
-- cross-machine communication, persistence and replay;
-- a UVM adaptation layer;
-- backpressure for plain subscriptions (`SubOptions::max_pending` / `OverflowPolicy` are honored
-  only by `Mailbox`);
-- shuttle's own clock — simulation time is weave's (`weave::now()`), and there is deliberately no
-  `shuttle::now_fs()`-style forwarding wrapper (one existed, and was removed).
-
-Known limitations: an SV-side error line does not propagate back to C++ (a protocol consequence; a
-strict error channel would extend `dispatch`'s return value); cross-language payloads are
-value-semantics with a declared-field subset — no variants, pointers, references or handles in the
-encoding, so an object graph crosses as internal object ids (see above), never as a payload;
-`TopicInfo::deferred` (topic-cumulative) and `Publication::deferred()` (per-frame) share a name
-across two granularities.
-
-## Design philosophy for large language models
-
-Shuttle assumes an LLM knows pub-sub messaging and asyncio-style scheduling, but not EDA
-simulation semantics; the framework's job is to make the simulation-specific part — which
-callbacks may consume simulation time, and what "delivery order" can mean when there is exactly
-one CPU — explicit and countable. Generalisation to reach: *never* introduce a second
-communication mechanism when a composition of entry capability + queue + topic convention
-expresses the need; *never* let a terminal state exist that is not visible in the counters; and
-*never* add broker state for a header-only component. Every past violation of these three grew a
-shadow system (a parallel event table, a backend-specific terminal state, a duplicate clock) that
-later had to be deleted.

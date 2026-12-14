@@ -31,7 +31,7 @@
 //   `shuttle_negedge_watch_class(uart_neg_watch, uart_if, clk)
 //
 // Polarity is the macro name, never a runtime parameter. Gating (`@(posedge vif.clk iff vif.ready)`)
-// and multi-signal conditions are a `shuttle_trigger` subclass with `wait_ready()` (user-guide).
+// and multi-signal conditions are a `shuttle_trigger` subclass with `wait_ready()` (see docs/concepts.md).
 //
 // Revocation boundary: a native `@` is a wait weave cannot see (`Task::cancel` cannot unwind it).
 // A revoked frame is settled at once and never delivered — `dispatch` re-checks the target's
