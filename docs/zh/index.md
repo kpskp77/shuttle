@@ -3,7 +3,7 @@ layout: home
 
 hero:
   name: shuttle
-  text: 面向 EDA 仿真的类型化 pub-sub 投递
+  text: 面向 EDA 仿真的类型化 pub-sub 框架
   tagline: C++ 与 SystemVerilog 共用一个 broker，后端可选 SV-DPI 或 SystemC。
   actions:
     - theme: brand

@@ -3,7 +3,7 @@ layout: home
 
 hero:
   name: shuttle
-  text: Typed publish-subscribe delivery for EDA simulation
+  text: Typed publish-subscribe framework for EDA simulation
   tagline: One broker for C++ and SystemVerilog, on top of SV-DPI or SystemC.
   actions:
     - theme: brand
