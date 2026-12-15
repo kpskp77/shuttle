@@ -20,45 +20,16 @@ Shuttle adds no clock and no scheduler of its own — simulation time is always
 
 ## Wait kinds and where a suspension sits
 
-Shuttle uses weave's wait model without adding a kind of its own. Six terms are used precisely:
+Shuttle uses weave's wait model unchanged and adds no wait kind of its own. The definitions of leaf
+waits, composite waits (synchronization and task-lifecycle), task context, in-weave and out-of-weave
+blocking, and ownerless waits live in [weave's concepts page](https://kpskp77.github.io/weave/concepts#wait-kinds-and-where-a-suspension-sits).
 
-- **Leaf wait**: a suspending call whose suspension is one intrinsic wait, with a wake-up
-  condition limited to that event, its optional timeout and cancellation; it owns no protocol or
-  task-lifecycle state. Members: `Event::wait`, `Pulse::wait`, `Edge::wait`, `weave::sleep`,
-  `weave::wait_until`.
-- **Composite wait**: a suspending call whose wake-up condition is built from protocol state or
-  another task's lifecycle rather than one intrinsic wait. It holds that higher-level state and
-  may perform transitions, cancellation or completion dispatch after waking. It has two
-  subclasses:
-  - **Synchronization composite wait**: holds primitive-protocol state and parks through a leaf
-    wait. Shuttle's publication, mailbox, requester and non-task trigger waits are of this kind.
-  - **Task-lifecycle composite wait**: holds task-completion state and may cancel or wait for a
-    task to land. `Task::await`, reached through `after(const Task&)`, is the only one Shuttle
-    exposes; it is fatal without a task context.
-- **Task context**: the calling simulation process is executing a task body, so `current_task()`
-  has a value. The identity belongs to the simulation process and stays set across a nested
-  export/import call made by that body; testbench processes, `sc_main`, non-task `SC_THREAD`s,
-  done callbacks and the harness have no task context.
-- **In-weave blocking**: the process suspends at weave's single blocking point, the backend wait
-  port. Weave owns the wake-up legs and records the suspension: as a task wait node when there
-  is a task context, or as an ownerless waiter when there is none. Only a task context attaches
-  the cancellation leg. Only in-weave blocking is a blocking point; a callback's **blocking
-  entry** class is a separate thing — it may consume simulation time and reaches a blocking point
-  only when it actually waits in weave.
-- **Out-of-weave blocking**: the process is blocked without reaching the backend wait port — a plain
-  SV `#delay` or `@`, a blocking call inside a DPI export, a foreign or third-party blocking
-  call. Weave sees no wait and cannot deliver cancellation there; cancellation can only land at
-  the next in-weave blocking point.
-- **Ownerless wait**: an in-weave wait initiated by a process with no task context. With no
-  cancellable task handle it borrows weave's blocking channel and its optional timeout
-  capability: it has the event wake-up and timeout legs, no cancellation leg, and nothing to
-  cancel. Ownerless describes an instance, not a class of call: every leaf wait and every
-  synchronization composite wait may run ownerless, while a task-lifecycle composite wait is
-  fatal there.
-
-A blocking subscriber entry runs in a background delivery task, so its waits are in a task
-context. A nonblocking callback must never reach a blocking point inside `publish_now`'s
-synchronous section.
+Shuttle's publication, mailbox, requester and non-task trigger waits are synchronization composite
+waits; `Task::await`, reached through `after(const Task&)`, is the only task-lifecycle composite wait
+Shuttle exposes and is fatal without a task context. A blocking subscriber entry runs in a background
+delivery task, so its waits have a task context; a nonblocking callback must never reach a blocking
+point inside `publish_now`'s synchronous section. The API reference maps each shuttle member to its
+wait kind.
 
 ## Core concepts
 
