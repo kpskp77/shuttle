@@ -45,8 +45,8 @@ module shuttle_tests_requester;
     endtask
   endclass
 
-  // ── A blocking responder that stays suspended for a while: the revocation case needs a callback
-  //    still inside its own SV delay (weave cannot interrupt it) when the frame is revoked ──────
+  // ── A blocking responder that waits with out-of-weave blocking for a while: the revocation case needs a callback
+  //    still in out-of-weave blocking in its own SV delay when the frame is revoked ──────
   class SvRqSlow implements shuttle_responder #(XRqReq, XRqResp);
     int entered = 0;
     virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
@@ -57,7 +57,7 @@ module shuttle_tests_requester;
     endtask
   endclass
 
-  // ── A blocking responder suspended in a *C++* wait instead of an SV delay: the revocation is
+  // ── A blocking responder parked at an in-weave blocking point instead of an SV delay: the revocation is
   //    injected at that wait, so the responder returns before the frame it waits for completes ───
   class SvRqGate implements shuttle_responder #(XRqReq, XRqResp);
     shuttle_publication gate;     // a frame that is still in flight when the request is revoked
@@ -65,7 +65,7 @@ module shuttle_tests_requester;
     longint             left_at = 0;
     virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
       entered++;
-      gate.wait_done();           // a real weave wait: cancellable, unlike #(N)
+      gate.wait_done();           // an in-weave blocking point: cancellable, unlike #(N)
       left_at   = weave_now();
       resp      = new();
       resp.data = req.op;
@@ -80,8 +80,8 @@ module shuttle_tests_requester;
   endclass
 
   // ── Revoking a request: the target is counted revoked and no reply is published, and the SV side
-  //    declares nothing — a callback suspended in an SV delay runs on, one suspended in a C++ wait
-  //    is released early (SHUTTLE_WAIT_CANCELLED) and the framework withholds its answer ─────────
+  //    declares nothing — a callback in out-of-weave blocking (an SV delay) runs on, one parked at a
+  //    C++ blocking point is released early (SHUTTLE_WAIT_CANCELLED) and the framework withholds its answer ─────────
   task automatic case_sv_responder_revoked();
     automatic SvRqSlow                             slow  = new ();
     automatic shuttle_serve #(XRqReq, XRqResp)     slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking(
@@ -107,7 +107,7 @@ module shuttle_tests_requester;
     check(gt_svc.valid() && gt_rq.valid() && hsub != null, "svrq.rev_gate_valid");
     req.op = 5;
 
-    // (1) suspended in an SV delay: the callback finishes its wait and returns as if nothing had
+    // (1) in out-of-weave blocking (an SV delay): the callback finishes its wait and returns as if nothing had
     //     happened, and the target is still settled revoked
     call = slow_rq.send_serial(req);
     check(call != null, "svrq.rev_slow_call");
@@ -122,7 +122,7 @@ module shuttle_tests_requester;
     call.wait_all(all, weave_us(1));
     check(all.size() == 0, "svrq.rev_slow_no_reply");
 
-    // (2) suspended in a C++ wait: that wait is cancelled, so the responder returns long before the
+    // (2) parked at a C++ blocking point: that wait is cancelled, so the responder returns long before the
     //     frame it waits for (held for 10us) completes — and still no reply goes out
     hm.addr     = 1;
     gt.gate     = hpub.publish_serial(hm);
@@ -215,7 +215,7 @@ module shuttle_tests_requester;
     cl.gate = hpub.publish_serial(hm);
     check(cl.gate != null && cl.gate.done() == 0, "svrq.crev_gate_in_flight");
 
-    // (1) responder suspended in a C++ wait: revoke() releases it and the hook runs before that
+    // (1) responder parked at a C++ blocking point: revoke() releases it and the hook runs before that
     call = cl_rq.send_serial(req);
     check(call != null && !call.cancelled(), "svrq.crev_call");
     for (int i = 0; i < 1_000 && cl.entered == 0; i++) #(1ns);
@@ -236,7 +236,7 @@ module shuttle_tests_requester;
     cl.gate.wait_done();  // the held frame still completes normally
     check(cl.gate.revoked() == 0, "svrq.crev_gate_not_revoked");
 
-    // (2) responder suspended in an SV delay: nothing can interrupt it, the hook still runs and the
+    // (2) responder in out-of-weave blocking (an SV delay): nothing can interrupt it, the hook still runs and the
     //     answer it computes afterwards is withheld
     call = slow_rq.send_serial(req);
     check(call != null, "svrq.crev_slow_call");
@@ -316,7 +316,7 @@ module shuttle_tests_requester;
     end
 
     // serial flavor: the request travels the background chain, so the reply arrives later and the
-    // requester suspends on the call's own event
+    // requester parks at a blocking point on the call's own event
     call = rq.send_serial(req);
     check(call != null, "svrq.send_serial_call");
     if (call != null) begin
@@ -327,7 +327,7 @@ module shuttle_tests_requester;
     end
 
     // blocking entry: the responder waits 1ns before answering, so the reply is produced on the
-    // background chain, not on this stack, and the call suspends on its own event
+    // background chain, not on this stack, and the call parks at a blocking point on its own event
     slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking("sv.rq.block.req", "sv.rq.block.resp",
                                                           slow);
     check(slow_svc.valid() && brq.valid(), "svrq.block_valid");

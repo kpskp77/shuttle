@@ -13,7 +13,7 @@ belongs in `docs/architecture.md`, not here.
 
 Shuttle is a typed publish-subscribe broker inside an EDA simulation environment; all concurrency
 orchestration is delegated to weave. **A simulation process is a coroutine, not an OS process**:
-exactly one runs at a CPU instant, it suspends only at explicit weave blocking points, and it is
+exactly one runs at a CPU instant, it suspends only at explicit in-weave blocking points, and it is
 never preempted. Every guarantee below follows from that model — when no rule covers your case,
 derive the answer from the model instead of guessing. Never design against preemptive threading:
 no locks, no atomics, no threads anywhere in the broker.
@@ -52,16 +52,17 @@ and every bullet is checkable against a diff on its own.
   order equals enqueue order, and `defer` reuses that chain — no second scheduling mechanism.
 - Capture the chain tail at enqueue; never read the chain at completion.
   `§The serial chain hands off the tail at publish time — or at trigger time`
-- Self-wait diagnosis runs before the suspension in `wait()` / `wait(timeout)` /
+- Self-wait diagnosis runs before the first blocking point in `wait()` / `wait(timeout)` /
   `shuttle_c_wait_pub_`, never at enqueue; it ends the run through `weave::fatal`, and no exception
   type for it exists or is added.
   `§Self-waiting is diagnosed at the wait site, not the enqueue site`
 - Batch waits (`wait_topic` / `wait_all` / `shuttle_c_wait_topic_` / `shuttle_c_wait_all_`) wait the
   `active_pubs` snapshot taken at the call and never exclude the caller's own frame; `wait_all` in a
-  delivery, and `wait_topic` covering the frame being delivered, are fatal before any suspension.
+  delivery, and `wait_topic` covering the frame being delivered, are fatal before the first
+  blocking point.
   `§Batch waits are snapshots, and they never exclude the caller`
-- Quiescence loops over fresh snapshots until a pass sees an empty matching set, with no suspension
-  between that check and the return; the timed form returns false when the deadline expires with a
+- Quiescence loops over fresh snapshots until a pass sees an empty matching set, with no blocking
+  point between that check and the return; the timed form returns false when the deadline expires with a
   matching frame still active.
   `§Quiescence is a loop over snapshots, not a bigger snapshot`
 
@@ -83,9 +84,11 @@ and every bullet is checkable against a diff on its own.
 - Nothing on the SV side declares a terminal state: no `shuttle_delivery_revoked`, no
   `note_/take_revoked_delivery`, no user-called DPI entry for one. A revocation reaches an SV
   callback as a cancelled wait (`SHUTTLE_WAIT_CANCELLED`).
-  `§Revocation only lands where weave can see it`
-- A callback weave cannot reach (a plain SV `#delay`) still counts `revoked` and its answer is
-  dropped; the cleanup hook runs before any cancel, and nothing cancels through `weave::shield`.
+  `§Revocation only interrupts at an in-weave blocking point`
+- A callback cannot be cancelled inside out-of-weave blocking (a plain SV `#delay`) or inside a
+  `weave::shield` span: the target still counts `revoked` and its answer is dropped; the cleanup
+  hook runs before any cancel, and a cancel awaiting a shield proxy interrupts at the await while
+  the span finishes underneath.
 - The cleanup hook is a property of the registration (`subscribe_with_cleanup` /
   `shuttle_subscribe_with_cleanup`; `serve_with_cleanup` on a responder), blocking entries only, and
   it must not block. `shuttle_sink` gains no `cleanup`.
@@ -114,7 +117,7 @@ and every bullet is checkable against a diff on its own.
   `#delay` keeps its own unit suffix (`#(10ns)`).
 - An SV-side trigger (`SHUTTLE_TRIG_SV`) keeps its condition in SV: only the registry id crosses, in
   `trig_arg`, and the wait is entered on demand in the frame's own delivery process; built-in kinds
-  keep their weave-visible waits, and `fire()` (deliver) stays distinct from `revoke()` (settle).
+  keep their in-weave waits, and `fire()` (deliver) stays distinct from `revoke()` (settle).
   `§An SV-side condition is waited on demand, never pre-armed`
 - `Mailbox` / `Requester` stay header-only with zero broker state; the mailbox entry is nonblocking,
   bounded mailboxes reject `OverflowPolicy::block` at construction, overflow stays on `overflowed()`

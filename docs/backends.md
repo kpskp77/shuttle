@@ -128,16 +128,16 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_publish_now_` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | Synchronous publish; returns this frame's `pub_id` (>0) or 0 on failure (see `shuttle_c_last_error_`). The nonblocking part has finished before it returns. |
 | `shuttle_c_publish_serial_` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | Background publish on the topic's serial chain; returns `pub_id` or 0. |
 | `shuttle_c_publish_concurrent_` | function | same as `_serial` | Background publish, one task per subscriber; returns `pub_id` or 0. |
-| `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | Blocks the calling SV process until the publication completes, the deadline passes, the wait is cancelled, or the wait fails; `status` is a `SHUTTLE_WAIT_*` code. `timeout_fs <= 0` means wait forever. A cancellation (`SHUTTLE_WAIT_CANCELLED`) is a revocation of the frame the caller is working on, not a failure: the entry re-raises the cancellation on the calling task, so the rest of the SV callback is interrupted at its next C++-side wait. |
+| `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | Blocks the calling SV process until the publication completes, the deadline passes, the wait is cancelled, or the wait fails; `status` is a `SHUTTLE_WAIT_*` code. `timeout_fs <= 0` means wait forever. A cancellation (`SHUTTLE_WAIT_CANCELLED`) is a revocation of the frame the caller is working on, not a failure: the entry re-raises the cancellation on the calling task, so the rest of the SV callback is interrupted at its next in-weave blocking point. |
 | `shuttle_c_pub_done_` | function | `(int pub_id) → int` | Nonzero when the publication has reached a terminal state. |
 | `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | Publication counter query; `kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked; unknown `pub_id` returns −1. |
 | `shuttle_c_pub_revoke_` | function | `(int pub_id) → int` | Requests revocation of this publication: 1 = accepted, 0 = already terminal or already revoking, −1 = unknown `pub_id`. Nonblocking: it runs the cleanup hooks, cancels the running delivery, settles the targets that will never start, and returns; completion still needs `shuttle_c_wait_pub_` / `done()`. |
 | `shuttle_c_pub_revoking_` | function | `(int pub_id) → int` | Nonzero when a revocation was accepted for this publication (latched, independent of the outcome counters). |
 | `shuttle_c_revoke_topic_` | function | `(string pattern) → int` | Revokes every in-flight publication whose concrete `topic_name` matches the NATS pattern; returns how many this call moved into revoking (0 for a second call). |
 | `shuttle_c_revoke_all_` | function | `() → int` | Same for every in-flight publication. |
-| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | Waits for the snapshot of in-flight publications whose concrete `topic_name` matches the NATS pattern; `timeout_fs <= 0` means forever. `status` is a `SHUTTLE_WAIT_*` code. The snapshot is taken before the first suspension, so later publishes are not waited for; a revoked frame still counts as finished. It is fatal to call this from a delivery whose own frame matches the pattern. |
+| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | Waits for the snapshot of in-flight publications whose concrete `topic_name` matches the NATS pattern; `timeout_fs <= 0` means forever. `status` is a `SHUTTLE_WAIT_*` code. The snapshot is taken before the first blocking point, so later publishes are not waited for; a revoked frame still counts as finished. It is fatal to call this from a delivery whose own frame matches the pattern. |
 | `shuttle_c_wait_all_` | task | `(longint timeout_fs, output int status)` | Waits for every in-flight publication in the same snapshot; same status and fatal rule. From inside any delivery callback the snapshot includes the frame being delivered, so the call is always fatal there. |
-| `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | Waits until no in-flight publication whose concrete `topic_name` matches the NATS pattern remains. Not a snapshot: every pass re-reads the active set, so frames published while the task is suspended are included. `timeout_fs <= 0` means forever; otherwise a deadline with a matching frame still active returns `SHUTTLE_WAIT_TIMEOUT`. It is fatal to call this from a delivery whose own frame matches the pattern. |
+| `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | Waits until no in-flight publication whose concrete `topic_name` matches the NATS pattern remains. Not a snapshot: every pass re-reads the active set, so frames published while the task is parked are included. `timeout_fs <= 0` means forever; otherwise a deadline with a matching frame still active returns `SHUTTLE_WAIT_TIMEOUT`. It is fatal to call this from a delivery whose own frame matches the pattern. |
 | `shuttle_c_quiesce_all_` | task | `(longint timeout_fs, output int status)` | Same for every in-flight publication. From inside any delivery callback the current frame is always active, so the call is always fatal there. |
 | `shuttle_c_subscribe_with_cleanup_` | function | `(string topic, string type_tag, int sv_sid) → int` | Registers an external blocking subscriber whose sink also implements `shuttle_cleanup_sink`; the blocking capability is implied (only a blocking entry can carry a hook — see `docs/architecture.md`, "Revocation is a decision taken while the frame is in flight"). Returns 0 on success. |
 | `shuttle_c_pub_error_` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
@@ -157,8 +157,8 @@ Exports — provided by `shuttle_pkg.sv`, called back by the C++ broker
 | Symbol | Kind | Signature | Purpose |
 | --- | --- | --- | --- |
 | `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry_` to the subscriber's `shuttle_sink::invoke`. |
-| `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, lands in `shuttle_sink_nb::invoke_nb`. |
-| `shuttle_sv_revoke_` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it lands in `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
+| `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, calls `shuttle_sink_nb::invoke_nb`. |
+| `shuttle_sv_revoke_` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
 | `shuttle_sv_trigger_wait_` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
@@ -226,7 +226,7 @@ The consequences:
 - `dispatch`, `dispatch_nb`, `revoke` and `wait_sv_trigger` (bridge.cpp) construct a
   `SvScopeGuard` around the export call — every entry that calls back into SV carries it, so the
   export resolves in `shuttle_pkg` whatever scope the broker was running in.
-- The publish imports may indirectly drive weave (creating tasks, suspending),
+- The publish imports may indirectly drive weave (creating tasks, entering blocking points),
   yet need no scope switch of their own: weave's DPI backend wraps
   every one of its own imports in its scope guard, so its exports resolve in
   whatever scope the caller happens to be in. Shuttle therefore never calls
@@ -272,9 +272,9 @@ integers:
   `::blocking`, `::with_cleanup` or `::nonblocking` — was called. It reaches
   them through three small adapters, `shuttle_serve_sink_` (holds a
   `shuttle_responder`, whose `task respond(..., output TResp resp)` may
-  suspend), `shuttle_serve_cleanup_sink_` (the same, plus the `cleanup` of
+  reach a blocking point), `shuttle_serve_cleanup_sink_` (the same, plus the `cleanup` of
   `shuttle_cleanup_responder`, registered through
-  `shuttle_subscribe_with_cleanup` so the id lands in `sinks_cleanup_` too) and
+  `shuttle_subscribe_with_cleanup` so the id is also recorded in `sinks_cleanup_`) and
   `shuttle_serve_sink_nb_` (holds a `shuttle_responder_nb`, a plain
   `function TResp respond_nb`), so the shape of the user's handler decides the
   entry without the registry knowing about responders at all.
@@ -306,12 +306,14 @@ integers:
   that way (a broker/registry mismatch).
 - Revocation cannot be pushed into an SV process the way it is into a C++
   coroutine: the C++ broker is inside the export call, so it has no continuation
-  to resume. It still reaches SV, through the waits the framework owns: a
-  `shuttle_c_wait_pub_` suspension is a weave `Event` wait with an abort leg, so
+  to resume. It still reaches SV, through the waits the framework owns:
+  `shuttle_c_wait_pub_` is a synchronization composite wait over an `Event::wait()`
+  leaf wait, and the leaf wait carries a cancellation leg in a task context, so
   cancelling the delivery unit cancels that wait and the entry answers
-  `SHUTTLE_WAIT_CANCELLED` (see *wait_done suspends a plain SV process*). A
-  callback suspended where weave cannot see it — a plain `#delay`, an `@` on an
-  SV event — cannot be interrupted, and the revocation waits for its return.
+  `SHUTTLE_WAIT_CANCELLED` (see *wait_done parks a plain SV process in an ownerless wait*). A
+  callback in out-of-weave blocking — a plain `#delay`, an `@` on an SV event —
+  has no in-weave blocking point where cancellation can land, and the revocation
+  waits for its return.
   Either way the terminal state is the broker's decision, not the sink's: the
   hook (`revoke`) tells the callback *what* to stop for, and `deliver` publishes
   the frame's revocation flag (`FrameScope`) for the duration of the dispatch,
@@ -326,24 +328,25 @@ integers:
   immediately — fire-and-forget async interfaces have no later moment to
   surface an error).
 
-### wait_done suspends a plain SV process through a leaf weave wait
+### wait_done parks a plain SV process in an ownerless wait
 
 `shuttle_publication::wait_done()` needs to park an ordinary `initial`/`always`
 process until a publication completes, and the mechanism is entirely weave's
 public C++ API:
 
 1. `shuttle_c_wait_pub_` asks `pub_state(pub_id)`; an already-terminal
-   publication is answered without suspending.
-2. `pub_check_self_blocked(pub_id)` runs before any suspension: a frame whose
+   publication is answered before any blocking point.
+2. `pub_check_self_blocked(pub_id)` runs before the first blocking point: a frame whose
    delivery chain is held by the very process waiting for it can never
    complete, so this ends the run through `weave::fatal` — the diagnosis and the
    wait graph reach the simulator log, and the wait never returns (an exception
    would only be catchable and turn the hang into a silent one).
 3. Otherwise it registers a `pub_on_complete` hook that sets a private
-   `weave::Event`, and suspends the calling SV process on
-   `Event::wait()` — a leaf wait that weave allows without a task identity,
-   which is exactly what a plain SV process is.
-4. A positive `timeout_fs` bounds that same leaf wait
+   `weave::Event`, and parks the calling SV process at
+   `Event::wait()` — a synchronization composite wait whose leaf wait weave
+   allows without a task context (an ownerless wait), which is exactly what a
+   plain SV process is.
+4. A positive `timeout_fs` bounds that same `Event::wait()` leaf wait
    (`Event::wait(weave::duration)`): weave answers `false` when the deadline
    expired and `true` when the event was set, so there is no deadline task to
    arm and no loser to cancel, and a flag already set — or set in the same tick
@@ -353,11 +356,11 @@ public C++ API:
    (the subscriber failure text comes from `shuttle_c_pub_error_`, an internal
    error from `shuttle_c_last_error_()`).
 6. The event wait is also where a revocation reaches SV: when the caller is
-   itself a weave task (an SV callback inside a delivery), `Event::wait()`
-   registers an abort leg, so cancelling the delivery unit cancels this wait.
+   in a task context (an SV callback inside a delivery), `Event::wait()`
+   registers a cancellation leg, so cancelling the delivery unit cancels this wait.
    The entry catches that `CancelledError`, re-raises the cancellation on the
    calling task — the SV callback cannot catch a C++ exception, so the re-raise
-   is what interrupts the rest of it at its next C++-side wait — and answers
+   is what interrupts the rest of it at its next in-weave blocking point — and answers
    `SHUTTLE_WAIT_CANCELLED`.
 
 The completion hook exists because `pub_complete` runs its `on_complete` hooks
@@ -365,7 +368,7 @@ before setting the done event, so a woken waiter never observes an
 intermediate "completed but SV process not yet signalled" state. The separate
 facade entry `pub_wait` (used internally by the `SHUTTLE_TRIG_PUB` trigger, not
 exposed as a DPI import) answers through `done_ev` / `wait_pub_timed` inside a
-weave task context instead.
+task context instead.
 
 ### SV waits and SV time are weave's, in femtoseconds
 
@@ -387,7 +390,7 @@ is the state, and the wait loop re-checks it after each wake with the deadline c
 `weave_now()`. So `hit` answers "the wait ended early", never "a frame arrived": a push and
 the deadline can land in the same time slot, and the old status flag could not tell them apart.
 
-`close()` and `cancel()` close the pulse. `weave_pulse::close()` never suspends — it releases the
+`close()` and `cancel()` close the pulse. `weave_pulse::close()` reaches no blocking point — it releases the
 waiters parked at that moment and destroys the id right there, or hands it to the last one out —
 so both verbs stay nonblocking functions (`cancel()` is also reached from `revoke()`), and the
 event is released with the state it woke instead of lingering for the rest of the run. The

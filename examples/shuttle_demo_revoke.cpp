@@ -5,14 +5,14 @@
 //   · Publication::revoke()          — one frame, from the handle publish_serial returned;
 //   · subscribe_with_cleanup()       — a blocking entry plus an on_cleanup hook the broker runs
 //                                      synchronously inside the revoking process, before the
-//                                      callback is cancelled at its next weave blocking point;
+//                                      callback is cancelled at its next in-weave blocking point;
 //   · shuttle::revoke_topic(pattern) / shuttle::revoke_all()
 //                                    — batch forms over the *in-flight* set (never future frames,
 //                                      retained values or topic sequences), returning how many
 //                                      frames this call newly revoked (0 on a repeat).
 // Revocation is not a delivery path: a revoked target settles `revoked` (counted in finished()),
 // produces no Failure, and its callback never gets to finish — CancelledError is injected at the
-// first weave blocking point it reaches after the decision.
+// first in-weave blocking point it reaches after the decision.
 //
 // Subject file of the C++ half of the uart demo (SV mirror: examples/shuttle_demo_revoke.sv):
 // exposes void shuttle_demo_revoke(), called in order by examples/shuttle_demo.cpp.
@@ -33,7 +33,7 @@ SHUTTLE_REFLECT(RevJob, id)
 
 void shuttle_demo_revoke() {
   // ── One frame: revoke() + subscribe_with_cleanup ──────────────────────
-  // The callback blocks on a weave::Event (a real weave wait, so the cancellation
+  // The callback blocks on a weave::Event (a real in-weave blocking point, so the cancellation
   // is injected there). The cleanup hook runs synchronously inside revoke(), with
   // the exact payload and metadata the callback got; then the unit is cancelled.
   {
@@ -61,7 +61,8 @@ void shuttle_demo_revoke() {
         });
     shuttle::Publisher<RevJob> pub("rev.job");
     auto h = pub.publish_serial(RevJob{7});
-    while (!entered) weave::sleep(1_us);  // the callback is now suspended in gate.wait()
+    while (!entered)
+      weave::sleep(1_us);  // the callback is now parked at the blocking point in gate.wait()
 
     if (!h.revoke())
       throw std::logic_error("shuttle_demo_revoke: an in-flight frame must be revocable");

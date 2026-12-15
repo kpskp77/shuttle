@@ -4,7 +4,7 @@
 
 **A simulation process is a coroutine, not an OS process** (inherited from weave): at any instant
 exactly one process runs C++-side code, it is never preempted, and it suspends only at explicit
-weave blocking points. Every guarantee in this document follows from that model; a reader who holds
+in-weave blocking points. Every guarantee in this document follows from that model; a reader who holds
 it can derive rules that are not written down.
 
 The second half of the model is what shuttle adds on top: **publishing is snapshot plus scheduled
@@ -18,12 +18,12 @@ which callbacks may consume it and where they are allowed to run.
 Consequences that are used everywhere below:
 
 - Broker state (`topics` / `subs` / `pubs`) is plain data with no locks; any check-modify sequence
-  without a suspension point in between is atomic. `shared_ptr` reference counts crossing the
+  without a blocking point in between is atomic. `shared_ptr` reference counts crossing the
   language boundary are safe for the same reason.
 - All "background" delivery runs in weave tasks; the broker introduces no threads. FIFO ordering
   and cross-subscriber parallelism are properties of the weave scheduler, not of broker code.
-- State that must outlive a suspension has to be consistent *before* the suspension point, because
-  from that instant another process may inspect it.
+- State that must outlive a blocking point has to be consistent *before* it, because from that
+  instant another process may inspect it.
 
 ## Boundaries and contracts
 
@@ -131,7 +131,8 @@ parallel, each subscriber's consecutive frames stay strictly FIFO. The two chain
 `serial` frames never enter a per-subscriber chain and vice versa, and no cross-flavor ordering is
 promised.
 
-The handoff itself is non-commutative and must happen inside the same non-suspending segment. Each
+The handoff itself is non-commutative and must happen inside the same segment with no blocking
+point. Each
 frame captures the chain-tail link it is queued behind and installs its own as the new tail:
 
 ```cpp
@@ -183,7 +184,7 @@ Publishing to the same topic inside a callback and then `wait()`ing on the new f
 under any FIFO design — in `serial` the inner frame queues behind the current one, and in
 `concurrent` the same is true whenever the target set includes the publisher's own registration.
 The diagnosis relies on `ChainLink::task`: `detail::check_self_blocked` runs *before* the
-suspension in `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_`, and ends the run
+first blocking point in `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_`, and ends the run
 through `weave::fatal` when any link in `blocked_by` belongs to the calling task.
 
 Why the wait site: publishing to one's own topic *without* waiting (relay/forward) is legal, and in
@@ -222,7 +223,7 @@ both; `wait_matching` then runs `check_self_blocked` on every frame in the snaps
 queued behind a chain the caller holds. `sync_owner == 0` covers an SV zero-delay callback with no
 weave task; an ordinary `initial` block is not inside a synchronous segment, so it does not match.
 
-This is deliberately not a global delivery stack. A callback can suspend at a weave blocking point,
+This is deliberately not a global delivery stack. A callback can park at an in-weave blocking point,
 so a stack shared by all tasks would keep a frame attributed to a task that is no longer delivering
 it; with two unrelated tasks waiting on each other's frames, that produces a false positive. The
 per-frame fields are also cheaper: no `current_task()` call is added to `deliver`, only to the batch
@@ -232,11 +233,11 @@ remains undiagnosed.
 ### Quiescence is a loop over snapshots, not a bigger snapshot
 
 `quiesce_topic(pattern)` / `quiesce_all()` wait for the active set to become empty. They cannot be
-one snapshot: a frame published while the caller is suspended is not in that snapshot, and a
+one snapshot: a frame published while the caller is parked is not in that snapshot, and a
 snapshot wait that returned after its own frames would leave that later frame running. Each pass
 therefore takes a fresh snapshot and waits for it; the next pass observes whatever arrived in the
 meantime. The loop stops only when a pass sees an empty matching set. In this cooperative model no
-publication can slip between that observation and the return, because there is no suspension point
+publication can slip between that observation and the return, because there is no blocking point
 between them — no active-set change event or global generation counter is needed.
 
 This also means a quiesce has no useful count: the number of frames it observed depends on how long
@@ -248,7 +249,7 @@ not a lost wakeup.
 
 The self-wait diagnosis is the batch-wait one: `quiesce_all()` in a delivery callback, and
 `quiesce_topic()` whose pattern covers the frame being delivered, can never see an empty set and end
-the run through `weave::fatal` before the first suspension. A callback may quiesce an unrelated
+the run through `weave::fatal` before the first blocking point. A callback may quiesce an unrelated
 topic; each pass still runs `check_self_blocked` against its snapshot, since a completed frame can
 release a chain that a later pass would otherwise wait on.
 
@@ -293,7 +294,7 @@ two are not the same number:
 Which windows exist, what a revocation can and cannot interrupt, and what the counters mean afterwards
 are the user-facing contract, stated in [concepts](concepts.md#revoking-a-frame-in-flight).
 What matters here is the mechanism that makes it true: `Broker::revoke_pub` settles a target that has
-not started at once, cancels the delivery unit's task for one suspended at a weave blocking point, and
+not started at once, cancels the delivery unit's task for one parked at an in-weave blocking point, and
 records on every slot that was active at that moment (`TargetSlot::revoke_seen`) that the revocation
 came first — whether or not the registration carries a hook. `Broker::deliver` reads that slot fact
 when the callback returns, which is why a target inside a shield, a foreign region or a nonblocking
@@ -316,7 +317,7 @@ has already cleaned up — and its payload is the frame payload (the raw byte st
 `raw_ops` frame, never a null pointer), not the callback's decoded copy.
 
 Only a blocking entry can carry a hook, and that follows from cancellation, not from the registration
-surface. `Task::cancel` stops a callback only at a weave blocking point, so a hook is useful exactly
+surface. `Task::cancel` stops a callback only at an in-weave blocking point, so a hook is useful exactly
 where such a point exists: it has to have run before that point is allowed to throw. A nonblocking
 callback has no such point — cancellation never lands in it, and while it runs no other coroutine can
 (single active process), so a revocation can observe it in flight only from a callback that sits
@@ -341,28 +342,30 @@ is done. Both forms are supported and neither is a workaround.
 
 An export task cannot be unwound from C++ either: it is the C++ caller's frame, and C++ does not
 regain control until it returns. The revocation still reaches SV, because the waits SV code actually
-sleeps in are the framework's: `shuttle_c_wait_pub_` suspends on a weave `Event`, whose wait registers
-an abort leg when the calling process is a weave task. Cancelling the delivery unit cancels that wait;
+sleeps in are the framework's: `shuttle_c_wait_pub_` is a synchronization composite wait that parks
+the calling process through an `Event::wait()` leaf wait, which registers a cancellation leg when
+called from a task context. Cancelling
+the delivery unit cancels that wait;
 the entry answers `SHUTTLE_WAIT_CANCELLED` and re-raises the cancellation on the calling task, so the
-rest of the SV callback is interrupted at its next C++-side wait. A callback parked in something weave
-cannot see — a plain `#delay`, an `@` on an SV event — is not interruptible, and the revocation waits
-for its return.
+rest of the SV callback is interrupted at its next in-weave blocking point. A callback in
+out-of-weave blocking — a plain `#delay`, an `@` on an SV event — is not interruptible, and the
+revocation waits for its return.
 
 The frame's revocation flag is still *published* for the duration of the dispatch
 (`backend::FrameScope`, reading the frame's own `revoke_requested`), and the responder adapters ask it
 (`shuttle_c_frame_revoked_`) before publishing an answer, which is why a revoked request is never
 answered: an answer computed after the revocation reaches nobody. The publication is per delivery
-task, not per process: a blocking entry suspends inside the export, several such deliveries can be
-suspended at once, and their resume order is the scheduler's rather than LIFO — a single slot would
+task, not per process: a blocking entry parks inside the export, several such deliveries can be
+parked at once, and their resume order is the scheduler's rather than LIFO — a single slot would
 hand one callback the flag of another frame. That publication is not a
 terminal-state channel, so no backend may invent a terminal state of its own; the `retired` channel
 stays the only one a backend reports (an in-flight unsubscribe is a fact only the SV registry has).
 
-### Revocation only lands where weave can see it
+### Revocation only interrupts at an in-weave blocking point
 
 `Task::cancel` is cooperative and only one coroutine runs at a time, so the one thing a revocation can
-interrupt is a callback at, or reaching, a weave blocking point; every other shape runs on to the end
-of the region it is in. That follows from weave's model rather than from a broker limitation, and the
+interrupt is a callback at, or reaching, an in-weave blocking point; in out-of-weave blocking it
+runs on to the end of that region. That follows from weave's model rather than from a broker limitation, and the
 broker states it instead of papering over it — the shapes, the shield boundary that keeps a span
 atomic, and the settlement each one gets are listed in [concepts](concepts.md). What the
 broker does guarantee is that the outcome stays countable and honest: the hook runs once per target
@@ -555,7 +558,8 @@ frames reach blocking entries there per the publisher's own policy.
 the other way round: the answer is the handler's *return value* on both sides. C++ spells it
 `TResp fn(req, meta)` and lets the type decide. SV has no overloading on an entry, so the shape is
 carried by two interface classes: `shuttle_responder` is a `task` with an `output TResp resp` (the SV
-way to say "this function returns a value", and the only shape that may suspend before answering),
+way to say "this function returns a value", and the only shape that may reach a blocking point before
+answering),
 `shuttle_responder_nb` is a plain `function TResp respond_nb` that answers on the requester's stack.
 `shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking` pick the adapter, which is why one
 registration still means one entry: `::with_cleanup` is the blocking shape with the cleanup hook
@@ -668,8 +672,8 @@ Shuttle holds no event objects and offers no by-id restoration — the earlier
 must not return: an id crossing DPI forces someone to own an "id → event" table, losing early
 failure and single ownership. Waits go through `Edge::wait()` / `Pulse::wait()` rather than weave's private exports
 (`weave_sv_wait_` and its siblings), and SV mirrors that with `weave_edge` / `weave_pulse`,
-inheriting weave's suspension bookkeeping (cancellation injection, the wait
-graph, and "no current task while suspended" — the last one is what makes the self-wait diagnosis
+inheriting weave's wait bookkeeping (cancellation injection, the wait graph,
+and ownerless waits with no task identity — the last one is what makes the self-wait diagnosis
 above sound). Edge semantics are edge, not latch: a `fire()` before the wait registers is lost (use
 `after(weave::Event&)` for latching). VCS 2018.09 reserves `edge`, so the SV field is `edge_name_`.
 
@@ -715,7 +719,7 @@ So the condition is an object in SV (`SHUTTLE_TRIG_SV`), and its wait is entered
 the frame's own delivery process**: `build_trigger` builds a lambda that calls
 `shuttle_sv_trigger_wait_(id)`, and the export runs `shuttle_trigger::wait_release()` there. That is
 sound because weave already gives every weave task its own SV process (`weave_sv_spawn_` forks into
-`weave_task_main_`; every suspension goes through `weave_sv_wait_`), so a C++→SV export task parks
+`weave_task_main_`; every blocking point goes through `weave_sv_wait_`), so a C++→SV export task parks
 exactly this delivery unit while siblings keep running. The cost is one crossing per waiting frame
 and nothing at all when nobody waits.
 
@@ -735,11 +739,11 @@ cancelled frame.
 
 What this buys, and what it costs: no pre-armed process, no missed pre-armed edge (the condition is
 evaluated when the frame arrives, so a latch-free edge is not the model here), shareable by
-handle, one wait per frame. In exchange, a native `@` in an override is a wait weave cannot see:
+handle, one wait per frame. In exchange, a native `@` in an override is out-of-weave blocking:
 a revocation still settles the target at once and the frame is still never delivered (`dispatch`
 re-checks the terminal state when the wait returns), but that delivery unit's SV process stays
-parked until the condition holds or `fire()` lands. This is the revocation boundary the SV surface
-already has with a bare `#delay`, and it is why the built-in kinds keep their weave-visible waits
+parked until the condition holds or `fire()` is called. This is the revocation boundary the SV surface
+already has with a bare `#delay`, and it is why the built-in kinds keep their in-weave waits
 (`weave::sleep`, `pub_wait`, `Edge::wait()`) instead of moving onto this path.
 
 ### A manual release races the condition, it does not cancel it
@@ -747,8 +751,8 @@ already has with a bare `#delay`, and it is why the built-in kinds keep their we
 The C++ answer to the same question — "start these frames now, condition or not" — is a `Gate`:
 one `weave::Event` latch and `after_any({cond, after(latch)})`, with `fire()` = set the latch.
 Sticky, broadcast and idempotent are then properties of the latch rather than rules the code
-restates, the delivery unit still suspends on an `Event` (so a revocation interrupts it in one hop
-and nothing is swallowed), and the whole thing is a header of twenty lines with no broker state,
+restates, the delivery unit still parks at an `Event::wait()` blocking point (so a revocation interrupts it in
+one hop and nothing is swallowed), and the whole thing is a header of twenty lines with no broker state,
 no backend change and no new DPI entry.
 
 The two alternatives fail for separate reasons. Baking `fire()` into `Trigger` would put every
@@ -760,8 +764,8 @@ question: a cancellation is the *revocation* signal inside a delivery unit, so `
 to swallow either the fire or the frame's own cancellation, and the two are the same
 `weave::CancelledError` with no public discriminator. weave's rule is that cancellation is never
 swallowed — a task that swallows it finishes DONE and breaks `TaskGroup` / `wait_for` judgement —
-and `Task::await()` awaits a child's done event with the *waiter's* abort leg only, so cancelling a
-wrapper leaves the racers of an `after_all` / `after_any` operand running.
+and `Task::await()` awaits a child's done event with the *waiter's* cancellation leg only, so
+cancelling a wrapper leaves the racers of an `after_all` / `after_any` operand running.
 
 The cost is stated rather than hidden: the condition lives as long as the `Gate`, not as long as
 the frames, so revoking every frame of a gate does not retire a condition that never settles. That

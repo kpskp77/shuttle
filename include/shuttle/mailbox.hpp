@@ -193,7 +193,8 @@ public:
 
   [[nodiscard]] bool valid() const { return static_cast<bool>(state_) && sub_.valid(); }
 
-  // ── Receiving (blocking primitives: they need a weave task context) ──
+  // ── Receiving (synchronization composite waits through a weave::Event
+  //    leaf wait: cancellable in a task context, legal ownerless) ──
   // Blocks until a frame arrives; throws MailboxClosed when the mailbox is
   // closed and its queue is drained.
   MailboxItem<T> recv() { return detail::mailbox_recv(*require_state()); }

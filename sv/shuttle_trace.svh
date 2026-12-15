@@ -13,7 +13,7 @@
 // Sharing the name is not a collision: simlog keeps one native logger per name
 // in its registry, so `new ("shuttle.pub")` here and simlog::get("shuttle.pub")
 // on the C++ side hand back the same logger — an SV publisher's line and the
-// C++ publish entry point's line land in one stream, in simulation order.
+// C++ publish entry point's line appear in one stream, in simulation order.
 //
 // Compile order: simlog's sv/simlog_pkg.sv must be compiled before this package
 // (tests/run-eda.sh lists it first; a hand-written vcs command line has to do

@@ -62,7 +62,7 @@ localparam int SHUTTLE_TRIG_SV    = 4;  // trig_arg = SV-side trigger registry i
 localparam int SHUTTLE_WAIT_OK        = 0;
 localparam int SHUTTLE_WAIT_TIMEOUT   = 1;
 localparam int SHUTTLE_WAIT_FAILED    = 2;  // subscriber failure (see first_error/last_error)
-localparam int SHUTTLE_WAIT_CANCELLED = 3;  // frame revoked while the wait was suspended
+localparam int SHUTTLE_WAIT_CANCELLED = 3;  // frame revoked while the wait was parked
 
 // Mailbox overflow policy (mirrors shuttle::OverflowPolicy)
 localparam int SHUTTLE_OVERFLOW_DROP_OLDEST = 0;
@@ -154,7 +154,7 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
   dropped and reported back to C++ as retired, so the frame counts it `retired`, never
   `delivered`, and raises no failure. An id that was never registered is an error.
 - **Cleanup hook.** `shuttle_subscribe_with_cleanup` takes a `shuttle_cleanup_sink`: `cleanup`
-  runs in the revoking process, before the callback task is cancelled at its next weave blocking
+  runs in the revoking process, before the callback task is cancelled at its next in-weave blocking
   point, with the same `payload` and `meta` the callback was handed (valid only for the call's
   duration). It must not block and must be idempotent, and it must release what `invoke`
   acquired. Every target is revocable whether or not it has a hook; the hook only says where
@@ -278,16 +278,19 @@ The table mirrors C++ `Publication`, with SV-appropriate status handling:
 - **`wait_done` status mapping.** Internally it receives `SHUTTLE_WAIT_OK` (all targets complete,
   possibly with failures), `SHUTTLE_WAIT_TIMEOUT`, `SHUTTLE_WAIT_FAILED` (a subscriber failure or
   internal error) or `SHUTTLE_WAIT_CANCELLED` (the frame was revoked while this wait was
-  suspended). A timeout or failure writes an `error`-level line with `first_error()` (or the DPI
+  parked). A timeout or failure writes an `error`-level line with `first_error()` (or the DPI
   error channel when no subscriber text exists). A cancelled wait writes only a `trace` line: it
   is not an error and not a failure, and the broker settles the target as revoked. `wait_done`
   does not throw and does not return a status; if you need to branch, call `done()` after it
   returns and inspect `first_error()` / the counters.
 - **Revocation.** `revoke()` is nonblocking and idempotent, matching C++: not-started targets are
-  dropped, running targets get their cleanup hook and are cancelled at their next weave blocking
-  point. A callback in a region weave cannot see (a plain SV `#delay`, a native `@` wait) still
-  ends `revoked` — the broker settles it from its own state — and any answer it produces is
-  withheld by the `shuttle_serve` adapters. Targets already finished stay `delivered`.
+  dropped, running targets get their cleanup hook and are cancelled at their next in-weave
+  blocking point. In out-of-weave blocking (a plain SV `#delay`, a native `@` wait) the cancel
+  stays armed and lands at the callback's next in-weave blocking point; if the callback returns
+  without another one, it still ends `revoked` — the broker settles it from its own state — and
+  any answer it produces is withheld by the `shuttle_serve` adapters. A `weave::shield` span is
+  never cancelled: the callback awaiting its proxy is interrupted there while the span finishes
+  underneath. Targets already finished stay `delivered`.
 - **Counters.** `finished() = delivered + failed + retired + revoked`, with a revoked target
   counted in `finished()` and `revoked()`. `subscriber_count() + skipped()` is the complete
   name ∩ type target set at snapshot. Topic and subscription counters obey
@@ -320,14 +323,14 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
   return counts (a second call over the same frames returns 0). `shuttle_revoke_topic` uses the
   subscription pattern syntax; a malformed pattern yields 0 and an error line.
 - **Batch waits** snapshot active frames at call time and wait only for that snapshot; a frame
-  published while suspended is not included. Failures are not aggregated — keep the
+  published after the snapshot is taken is not included. Failures are not aggregated — keep the
   `shuttle_publication` handle if you need `first_error()`. A revoked frame still completes and
   satisfies the wait. `shuttle_wait_all` inside a delivery callback is a self-wait fatal (the
   snapshot includes the frame being delivered); `shuttle_wait_topic` is fatal only when its
   pattern covers the currently delivered concrete topic; waiting for an unrelated topic is legal.
   The same rule applies to `shuttle_quiesce_*`.
 - **Quiescence** loops over fresh snapshots until a pass sees an empty matching set; there is no
-  suspension between that check and return. A continuous publisher can keep an untimed quiesce
+  blocking point between that check and return. A continuous publisher can keep an untimed quiesce
   waiting forever; the timed form returns after the deadline with an error line. Quiescence does
   not cancel or revoke frames.
 
@@ -364,7 +367,7 @@ endclass
 | `after_pub(h)` | no (dispatch waits) | Starts when publication `h` completes (success or failure both count as done). `h` must be valid; `id()` is captured. |
 | `after_edge(e)` | no (dispatch waits on the edge) | Starts when the named `weave_edge` fires. Only the edge name crosses the boundary; C++ resolves it in weave's edge table. Edge semantics, not a latch: a fire before the wait is lost until the next fire. One fire: `arg_ = 0` is clamped to 1 by C++; for a counted condition use a watch wrapper's `after(n)`. A null/invalid edge logs an error. |
 | `new()` (no arguments) | no | An **SV-side condition** (`kind_ = SHUTTLE_TRIG_SV` by default), base implementation is a manual release via `fire()`. A subclass may override `wait_ready()`. |
-| `wait_ready()` | yes (in the frame's delivery process) | The whole extension point for an SV-side condition: write the plain wait the design needs (`repeat (3) @(posedge vif.clk);`, `@(vif.valid);`). It runs on demand inside this frame's delivery process; no background checker or per-edge DPI is armed. |
+| `wait_ready()` | yes (in the frame's delivery process); a native `@` / `#delay` in it is out-of-weave blocking, not an in-weave blocking point | The whole extension point for an SV-side condition: write the plain wait the design needs (`repeat (3) @(posedge vif.clk);`, `@(vif.valid);`). It runs on demand inside this frame's delivery process; no background checker or per-edge DPI is armed. |
 | `wait_release()` | yes | Internal/public-for-export: races `wait_ready()` against the manual release and drops the loser. Do not call from user code. |
 | `fire()` | no | Manual release for an SV-side trigger: sets the sticky `fired_` flag and wakes every current and future frame waiting on this object. Idempotent. Calling it on a built-in trigger (delay/pub/edge) logs an error and does nothing. Delivered normally, not revoked. |
 | `fired()` | no | Whether `fire()` has latched this trigger; a late wait returns immediately once true. |
@@ -417,7 +420,7 @@ pub.publish_serial(tx, w.after(3));      // three posedges
 - Polarity is the macro name, never a runtime parameter. Gating
   (`@(posedge vif.clk iff vif.ready)`) and multi-signal conditions are a custom
   `shuttle_trigger` subclass overriding `wait_ready()`.
-- **Revocation boundary for native waits.** A native `@` wait is invisible to weave: a revoked
+- **Revocation boundary for native waits.** A native `@` wait is out-of-weave blocking: a revoked
   frame is settled immediately and never delivered (dispatch re-checks the target's terminal
   state when the wait returns), but that delivery's SV process stays parked until the edge (or
   `fire()`) arrives. This is the same boundary as a bare `#delay` in an SV callback. A C++ waiter
@@ -556,12 +559,12 @@ endclass
 - **Cleanup hook.** `::with_cleanup` registers a blocking entry carrying
   `shuttle_cleanup_responder::cleanup(TReq req, shuttle_meta meta)`; the adapter decodes the
   request before calling it, so the hook receives the same typed request the handler got. It runs
-  in the revoking process before the handler task is cancelled at its next weave blocking point,
-  must not block and must be idempotent. No nonblocking cleanup twin exists.
+  in the revoking process before the handler task is cancelled at its next in-weave blocking
+  point, must not block and must be idempotent. No nonblocking cleanup twin exists.
 - **Revoked requests.** A blocking adapter checks the broker's frame-revoked flag before
   publishing: if the request frame was revoked, the answer computed by the handler is dropped and
-  never published to a requester that already gave up. A nonblocking handler has no suspension
-  point to cancel at, so it always finishes inline. The handler is invoked only through the
+  never published to a requester that already gave up. A nonblocking handler is a function entry
+  with no blocking point at which cancellation could land, so it always finishes inline. The handler is invoked only through the
   service; a revoked frame's target still settles `revoked` from broker state.
 - **Failures.** There are no SV exceptions. Handler failures are recorded by the broker as the
   request target's failure (SV has no exception to propagate); `shuttle_serve` itself reports only
@@ -779,7 +782,7 @@ endclass
 - `blocking` / `nonblocking` / `with_cleanup` choose the entry by the factory name, mirroring
   `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup`. A null sink
   logs an error and returns an invalid handle (`valid() == false`). `with_cleanup` is blocking
-  only; a function entry has no suspension point for a hook.
+  only; a nonblocking function entry never reaches a blocking point for a hook.
 - `type_tag` defaults to `$typename(T)`; pass `"*"` to receive every tag under the topic pattern
   (C++ `subscribe_bytes` counterpart), or the mirror's spelling for a cross-language type. An
   empty tag is rejected at the DPI boundary. `valid()`, `id()` and `unsubscribe()` have the same
@@ -940,10 +943,10 @@ not from an arbitrary SV process. Typed message classes use their own `unpack(pa
   lines cover lifecycle and hot-path events; enable them with
   `SIMLOG_LEVEL="shuttle*=debug"`.
 - **Contract calls that end the run.** A self-wait (`shuttle_wait_all` / `shuttle_quiesce_all`
-  inside a delivery callback, or matching topic) is diagnosed before the first suspension and
+  inside a delivery callback, or matching topic) is diagnosed before the first blocking point and
   ends the run through `weave::fatal`; no SV status represents it. `shuttle_sink_nb::invoke_nb`
-  suspending inside `publish_now` suspends the publisher's process, violating the nonblocking
-  entry contract. A revoked frame's targets settle `revoked` regardless of whether their callback
+  reaching a blocking point inside `publish_now` suspends the publisher's process, violating the
+  nonblocking entry contract. A revoked frame's targets settle `revoked` regardless of whether their callback
   observed the cancellation; `SHUTTLE_WAIT_CANCELLED` is not a failure.
 - **Terminal accounting.** `finished() = delivered + failed + retired + revoked`;
   `dropped = retired + skipped + failed + revoked` at subscription and topic level. A type

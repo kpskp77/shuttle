@@ -180,8 +180,8 @@ int publish_frame_bg(const char* topic, const char* type_tag, const svOpenArrayH
 
 // A wait of the running SV delivery was cancelled because its frame was revoked.
 // Returning into SV swallows that cancellation (no SV code can observe it), so it
-// is re-armed here: the callback's next C++-side wait aborts again, and the
-// delivery unit still ends CANCELLED instead of looking like a completed body.
+// is re-armed here: the callback's next in-weave blocking point throws CancelledError again, and
+// the delivery unit still ends CANCELLED instead of looking like a completed body.
 void rearm_cancellation() {
   if (auto me = weave::current_task()) me->cancel();
 }
@@ -251,11 +251,11 @@ int shuttle_c_publish_concurrent_(const char* topic, const char* type_tag,
 }
 
 // DPI task: block until one publication completes.
-// The suspension is a leaf wait on a weave event: when the importing SV process
-// is itself a weave task (an SV subscriber, a responder), that task is the owner
-// and the wait takes an abort leg — so revoking the frame cancels this wait and
-// arrives here as weave::CancelledError. An ordinary initial/always process owns
-// no task, and its wait simply has nothing to cancel.
+// The wait is a synchronization composite wait over an Event::wait() leaf wait: when the importing
+// SV process is in a task context (an SV subscriber, a responder), that process owns the wait and
+// it takes a cancellation leg — so revoking the frame cancels this wait and arrives here as
+// weave::CancelledError. An ordinary initial/always process has no task context; its wait is
+// ownerless and has nothing to cancel.
 // timeout_fs<=0 means wait forever.
 void shuttle_c_wait_pub_(int pub_id, long long timeout_fs, int* status) {
   int sink = 0;
@@ -267,7 +267,8 @@ void shuttle_c_wait_pub_(int pub_id, long long timeout_fs, int* status) {
       *status = code_of(WaitStatus::failed);
       return;
     }
-    if (st != code_of(PubLifecycle::running)) {  // already completed: answer without suspending
+    if (st !=
+        code_of(PubLifecycle::running)) {  // already completed: answer without a blocking point
       *status = (st == code_of(PubLifecycle::done_with_failures)) ? code_of(WaitStatus::failed)
                                                                   : code_of(WaitStatus::ok);
       return;
@@ -465,7 +466,7 @@ void shuttle_c_wait_all_(long long timeout_fs, int* status) {
 }
 
 // DPI task: wait until the matching active set is empty. Unlike the batch waits
-// above this is not a snapshot: a frame published while the task is suspended
+// above this is not a snapshot: a frame published while the task is parked at a blocking point
 // is picked up by the next pass. timeout_fs<=0 means wait forever.
 void shuttle_c_quiesce_topic_(const char* pattern, long long timeout_fs, int* status) {
   int sink = 0;

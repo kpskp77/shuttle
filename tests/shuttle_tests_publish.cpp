@@ -997,8 +997,8 @@ void shuttle_tests_publish() {
     expect(seen.time_since_epoch().count() > 0, "the frame was stamped with a positive time");
   });
 
-  // case34: revoking a frame that is suspended in its trigger wait — the wait is interrupted, the
-  // target is settled revoked at once (never delivered), and the pending trigger never held the
+  // case34: revoking a frame parked at its trigger wait's blocking point — the wait is interrupted,
+  // the target is settled revoked at once (never delivered), and the pending trigger never held the
   // topic chain, so a trigger-free frame overtakes it and later frames still run
   run_case(__func__, "case34", [] {
     shuttle::Publisher<PubMsg> pub("pub.rev.trigger");
@@ -1014,7 +1014,7 @@ void shuttle_tests_publish() {
     plain.wait();
     expect(seen.size() == 1 && seen[0] == 2,
            "a trigger-pending frame does not hold the topic chain");
-    expect(pending.revoke(), "a frame suspended in its trigger wait can be revoked");
+    expect(pending.revoke(), "a frame parked at its trigger wait's blocking point can be revoked");
     expect(pending.done(), "revocation is terminal immediately, not at trigger time");
     expect(pending.wait(100_us), "waiting on a revoked frame returns at once");
     expect(pending.revoke_requested(), "the revocation is latched");

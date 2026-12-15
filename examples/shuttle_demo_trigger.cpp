@@ -78,7 +78,7 @@ void shuttle_demo_trigger() {
   edge.fire();
 
   // ── after_any: the first sub-trigger to settle releases the frame. The racing tasks are
-  //    spawned at the call site, so this must run in a weave task context (not an nb callback). ──
+  //    spawned at the call site, so this must run in a task context (not an nb callback). ──
   weave::Event first, second;
   auto ha = pub.publish_serial(Alarm{7},
                                shuttle::after_any({shuttle::after(first), shuttle::after(second)}));

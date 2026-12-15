@@ -39,7 +39,7 @@
 // never build a string for a line that may not print.
 //
 // Layering: simlog is not a backend API — it carries its own per-backend time
-// source exactly like weave carries its suspension, so core code depending on
+// source the same way weave owns its own wait model, so core code depending on
 // it does not touch the port contract (src/backend/backend.hpp stays the only
 // backend door). This header is installed because Mailbox and Requester live
 // entirely in installed headers; the core's modules log through it too, so the

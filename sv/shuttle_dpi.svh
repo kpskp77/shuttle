@@ -22,7 +22,7 @@ import "DPI-C" context task shuttle_c_wait_topic_(
     string pattern, longint timeout_fs, output int status);
 import "DPI-C" context task shuttle_c_wait_all_(longint timeout_fs, output int status);
 // Quiescence: wait until no matching active frame remains. Not a snapshot:
-// frames published while the task is suspended are picked up by the next pass.
+// frames published while the task is parked at a blocking point are picked up by the next pass.
 // timeout_fs=0 waits forever; status uses the same codes as the waits above.
 import "DPI-C" context task shuttle_c_quiesce_topic_(
     string pattern, longint timeout_fs, output int status);

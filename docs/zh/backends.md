@@ -58,16 +58,16 @@ Import 由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`shuttle_pkg.sv`�
 | `shuttle_c_publish_now_` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | 同步发布；返回本帧的 `pub_id`（>0），失败时返回 0（见 `shuttle_c_last_error_`）。返回时 nonblocking 部分已完成。 |
 | `shuttle_c_publish_serial_` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | 后台发布，走该 topic 的串行链；返回 `pub_id` 或 0。 |
 | `shuttle_c_publish_concurrent_` | function | 同 `_serial` | 后台发布，每订阅者一个任务；返回 `pub_id` 或 0。 |
-| `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | 挂起调用它的 SV 进程，直到该发布完成、到期、被取消或失败；`status` 是 `SHUTTLE_WAIT_*` 码。`timeout_fs <= 0` 表示无限等。`SHUTTLE_WAIT_CANCELLED` 不是失败：它表示调用方正在处理的那帧被撤销了。该入口会把取消重挂到调用任务上，于是 SV 回调剩下的代码会在下一个 C++ 侧等待点被中断。 |
+| `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | 让调用它的 SV 进程停在阻塞点上，直到该发布完成、到期、被取消或失败；`status` 是 `SHUTTLE_WAIT_*` 码。`timeout_fs <= 0` 表示无限等。`SHUTTLE_WAIT_CANCELLED` 不是失败：它表示调用方正在处理的那帧被撤销了。该入口会把取消重挂到调用任务上，于是 SV 回调剩下的代码会在下一个 weave 内阻塞点被中断。 |
 | `shuttle_c_pub_done_` | function | `(int pub_id) → int` | 发布到达终态时非零。 |
 | `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | 发布计数查询；`kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked；未知 `pub_id` 返回 −1。 |
 | `shuttle_c_pub_revoke_` | function | `(int pub_id) → int` | 请求撤销这次发布：1 = 接受，0 = 已终态或已在撤销中，−1 = 未知 `pub_id`。不阻塞：跑清理钩子、取消正在跑的投递、结算永远不会启动的目标，然后返回；完成仍由 `shuttle_c_wait_pub_` / `done()` 负责。 |
 | `shuttle_c_pub_revoking_` | function | `(int pub_id) → int` | 这次发布是否接受过撤销（锁存，与结果计数无关）。 |
 | `shuttle_c_revoke_topic_` | function | `(string pattern) → int` | 撤销所有在途发布中 `topic_name` 具体名匹配该 NATS 模式的帧；返回本次新推进到撤销中的帧数（第二次调用返回 0）。 |
 | `shuttle_c_revoke_all_` | function | `() → int` | 对每一帧在途发布做同一件事。 |
-| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等待调用时在途、主题名匹配该 NATS 模式的帧。`timeout_fs <= 0` 表示一直等，`status` 是 `SHUTTLE_WAIT_*` 码。快照在第一次挂起前取好，之后发布的帧不在等待范围；被撤销的帧仍算完成。在投递中调用、且当前帧主题命中该模式时，是致命错误。 |
+| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等待调用时在途、主题名匹配该 NATS 模式的帧。`timeout_fs <= 0` 表示一直等，`status` 是 `SHUTTLE_WAIT_*` 码。快照在第一个阻塞点之前取好，之后发布的帧不在等待范围；被撤销的帧仍算完成。在投递中调用、且当前帧主题命中该模式时，是致命错误。 |
 | `shuttle_c_wait_all_` | task | `(longint timeout_fs, output int status)` | 等待同一张快照里的全部在途帧；状态码和致命规则与上一条相同。在任何投递回调里，快照都包含正在投递的帧，所以这个调用总是致命的。 |
-| `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等到在途帧里不再有主题名匹配该 NATS 模式的帧。它不是只取一次快照：每一轮重新读取在途集合，所以下一轮也会检查任务挂起期间发布的帧。`timeout_fs <= 0` 表示一直等；否则截止时仍有匹配帧在途，返回 `SHUTTLE_WAIT_TIMEOUT`。在投递中调用、且当前帧主题命中该模式时，是致命错误。 |
+| `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等到在途帧里不再有主题名匹配该 NATS 模式的帧。它不是只取一次快照：每一轮重新读取在途集合，所以下一轮也会检查任务停住期间发布的帧。`timeout_fs <= 0` 表示一直等；否则截止时仍有匹配帧在途，返回 `SHUTTLE_WAIT_TIMEOUT`。在投递中调用、且当前帧主题命中该模式时，是致命错误。 |
 | `shuttle_c_quiesce_all_` | task | `(longint timeout_fs, output int status)` | 等待所有在途帧；其他行为与上一条相同。在任何投递回调里，当前帧总是在途，所以这个调用总是致命的。 |
 | `shuttle_c_subscribe_with_cleanup_` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力只可能是 blocking（只有 blocking 入口能带钩子，理由见 `docs/architecture.md` 的"撤销是帧在途时做的决定，不是一条新的投递路径"）。成功返回 0。 |
 | `shuttle_c_pub_error_` | function | `(int pub_id) → string` | 首个失败订阅者的错误信息（空 = 无失败）。 |
@@ -127,7 +127,7 @@ VCS 2018.09 上实测：SV 进程调用过返回 `string` 的 import（如 `shut
 推论：
 
 - `dispatch`、`dispatch_nb`、`revoke` 与 `wait_sv_trigger`（bridge.cpp）在 export 调用外面套 `SvScopeGuard`。凡是要回调进 SV 的入口都带上它，于是不管 broker 当时处在哪个作用域，export 都在 `shuttle_pkg` 里解析。
-- 发布 import 可能间接驱动 weave（建任务、挂起），却不需要自己做作用域切换：weave 的 DPI 后端在每个自己的 import 外面套了作用域守卫，所以无论调用方碰巧处在哪个作用域，它的 export 都能解析。shuttle 因此从不直接调用 weave 的 export，也从不为 `weave_pkg` 切作用域。当年删掉 `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE`，是因为从 dpi.cpp import weave 的 export 会绕过 weave 自己的守卫，让 shuttle 重新耦合到 weave 的包布局上。
+- 发布 import 可能间接驱动 weave（建任务、进入阻塞点），却不需要自己做作用域切换：weave 的 DPI 后端在每个自己的 import 外面套了作用域守卫，所以无论调用方碰巧处在哪个作用域，它的 export 都能解析。shuttle 因此从不直接调用 weave 的 export，也从不为 `weave_pkg` 切作用域。当年删掉 `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE`，是因为从 dpi.cpp import weave 的 export 会绕过 weave 自己的守卫，让 shuttle 重新耦合到 weave 的包布局上。
 - 从不调 export 的条目不需要守卫：`shuttle_c_set_retained_`、`shuttle_c_take_corr_id_` 与只读查询（`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`，以及帧拉取那两个函数——它们只运行在已经套好守卫的 export 函数体内）。
 - 包名本身可用 `-DSHUTTLE_SV_PACKAGE=` 覆盖；只有 shuttle 自己的包需要它。
 
@@ -139,26 +139,26 @@ DPI 禁止在 import **function** 调用链里运行 export **task**（`Error-[D
 
 DPI export 名是静态的，不可能给每个订阅者单独生成一个 export 函数。于是 SV 侧保存一张注册表，C++ 侧只拿整数：
 
-- `shuttle_registry_` 用整数 id（`sv_sid`，从 1 向上分配）索引回调对象，对象放进两个关联数组之一：`sinks_` 存实现 `shuttle_sink` 的对象，对应 blocking 入口；`sinks_nb_` 存实现 `shuttle_sink_nb` 的对象，对应 nonblocking 入口。一个对象可以同时实现两个接口，但必须注册两次，两个入口才会都生效。一次注册只管一个入口，这条规则与 C++ 侧一致。`shuttle_serve` 只注册入口中的一个，具体注册哪一个由工厂决定（`::blocking`、`::with_cleanup` 或 `::nonblocking`）。它靠三个小 adapter 拿到入口：`shuttle_serve_sink_` 持有 `shuttle_responder`，其中的 `task respond(..., output TResp resp)` 可以挂起；`shuttle_serve_cleanup_sink_` 在前者基础上增加 `shuttle_cleanup_responder` 的 `cleanup`，经 `shuttle_subscribe_with_cleanup` 登记，因此 id 也会进入 `sinks_cleanup_`；`shuttle_serve_sink_nb_` 持有 `shuttle_responder_nb`，其 `respond_nb` 是普通 function。用户 handler 的形态由此决定入口，注册表本身不需要认识 responder。
+- `shuttle_registry_` 用整数 id（`sv_sid`，从 1 向上分配）索引回调对象，对象放进两个关联数组之一：`sinks_` 存实现 `shuttle_sink` 的对象，对应 blocking 入口；`sinks_nb_` 存实现 `shuttle_sink_nb` 的对象，对应 nonblocking 入口。一个对象可以同时实现两个接口，但必须注册两次，两个入口才会都生效。一次注册只管一个入口，这条规则与 C++ 侧一致。`shuttle_serve` 只注册入口中的一个，具体注册哪一个由工厂决定（`::blocking`、`::with_cleanup` 或 `::nonblocking`）。它靠三个小 adapter 拿到入口：`shuttle_serve_sink_` 持有 `shuttle_responder`，其中的 `task respond(..., output TResp resp)` 可以消耗仿真时间；`shuttle_serve_cleanup_sink_` 在前者基础上增加 `shuttle_cleanup_responder` 的 `cleanup`，经 `shuttle_subscribe_with_cleanup` 登记，因此 id 也会进入 `sinks_cleanup_`；`shuttle_serve_sink_nb_` 持有 `shuttle_responder_nb`，其 `respond_nb` 是普通 function。用户 handler 的形态由此决定入口，注册表本身不需要认识 responder。
 - `sv_sid` 归 SV 侧所有：注册表分配 id，把它作为不透明 `handle` 传给 `shuttle_c_subscribe_`，派发时 C++ 原样带回，两侧都不维护映射。`pub_id` 的归属相反：C++ 发布时分配，SV 存进 `shuttle_publication`。
 - 派发分两步：export（`shuttle_sv_dispatch_` / `_nb`）先拉取载荷、组装 `shuttle_meta`，再由 `shuttle_registry_::dispatch_` / `dispatch_nb_` 按 id 路由到 `invoke` / `invoke_nb`。
 - 在途退订：`shuttle_registry_::remove_` 删除 sink，同时置 `retired_[id]`。之后再到的派发在 SV 侧静默丢弃，不算错误，但会调用 `shuttle_c_sub_retired_`，让 C++ 把这次投递记成真实终态 retired，而不是一个并未发生的 delivered。如果 id 从未登记过，仍在 `shuttle.sub` 上写一行 `error`，免得真正的缺陷被掩盖。
 - 带清理钩子的登记放在第三个独立数组里：`shuttle_cleanup_sink extends shuttle_sink`，`shuttle_subscribe_with_cleanup` 把对象同时放进 `sinks_` 和 `sinks_cleanup_`。不把 `cleanup` 并进 `shuttle_sink` 是有意的：清理钩子属于注册，不属于每个订阅者；在 `shuttle_sink` 上加 `cleanup`，会逼所有现有 sink 实现一个永远用不到的空方法。这个数组标记的不是“能否撤销”（每个目标都可撤销），而是这帧撤销时清理代码从哪里进入。`shuttle_sv_revoke_` 按 id 路由到 `dispatch_cleanup_`：订阅者已离开的 id 静默处理，因为那边没有代码在跑；从未按这种方式登记的 id 写 `error`，说明 broker 与注册表不一致。
-- 撤销没法像对 C++ 协程那样推进 SV 进程：C++ broker 正停在 export 调用里，没有可恢复的续体。不过框架自己管理的等待点仍然可以进入：`shuttle_c_wait_pub_` 的挂起是一次带中止分支的 weave `Event` 等待，取消投递单元会取消这次等待，入口返回 `SHUTTLE_WAIT_CANCELLED`（见“wait_done 借一次叶子 weave 等待挂住普通 SV 进程”）。如果回调卡在 weave 看不见的位置，比如普通 `#delay` 或等一个 SV event，撤销打断不了它，只能等回调返回。两种情况下终态都由 broker 判定，不由 sink 上报：钩子（`revoke`）只告诉回调为什么停；`Broker::revoke_pub` 会在运行钩子的那些槽位上记下“撤销被接受时目标正在 active”，`deliver` 返回后据此把目标记成 `revoked`。可中断和不可中断的回调最后得到同一个结果。`FrameScope` 发布的标志只用于让 responder adapter 丢掉回调可能已经算出的回执。SV API 中没有任何声明终态的入口。
+- 撤销没法像对 C++ 协程那样推进 SV 进程：C++ broker 正停在 export 调用里，没有可恢复的续体。不过框架自己管理的阻塞点仍然可以打断：`shuttle_c_wait_pub_` 是同步类组合等待，借带取消通道的 `Event::wait()` 叶子等待停住；处于任务上下文时，取消投递单元就取消了这次叶子等待，入口返回 `SHUTTLE_WAIT_CANCELLED`（见“wait_done 借无主等待停住普通 SV 进程”）。如果回调处于 weave 外阻塞，比如普通 `#delay` 或等一个 SV event，撤销打断不了它，只能等回调返回。两种情况下终态都由 broker 判定，不由 sink 上报：钩子（`revoke`）只告诉回调为什么停；`Broker::revoke_pub` 会在运行钩子的那些槽位上记下“撤销被接受时目标正在 active”，`deliver` 返回后据此把目标记成 `revoked`。可中断和不可中断的回调最后得到同一个结果。`FrameScope` 发布的标志只用于让 responder adapter 丢掉回调可能已经算出的回执。SV API 中没有任何声明终态的入口。
 - SV 侧的 error 行不会传回 C++：SV 代码调用 import 成功，就按成功返回。需要严格错误通道的接口必须显式返回错误。`shuttle_c_subscribe_` 和发布 import 用返回码应答，原因就在这里；`shuttle_publisher::publish_now` 失败时保持静默，而 `publish_serial` / `publish_concurrent` 立即写日志，因为即发即弃的异步接口没有更晚的时机可以报错。
 
-### wait_done 借一次叶子 weave 等待挂住普通 SV 进程
+### wait_done 借无主等待停住普通 SV 进程
 
 `shuttle_publication::wait_done()` 要把普通 `initial`/`always` 进程停住，直到发布完成。它只使用 weave 的公开 C++ API：
 
-1. `shuttle_c_wait_pub_` 先查 `pub_state(pub_id)`；已经到终态的发布不挂起，直接返回。
-2. `pub_check_self_blocked(pub_id)` 在任何挂起之前运行。交付链上排着自己发布的帧时，这个等待永远等不到完成，因此这里通过 `weave::fatal` 结束仿真。诊断和等待图会进入仿真器日志，wait 不再返回。改成异常只会被人 catch 掉，把挂死变成静默挂死。
-3. 否则注册一个 `pub_on_complete` 钩子来 set 私有 `weave::Event`，再让调用进程在 `Event::wait()` 上挂起。weave 允许没有任务身份的叶子等待，普通 SV 进程正好符合这个身份。
+1. `shuttle_c_wait_pub_` 先查 `pub_state(pub_id)`；已经到终态的发布直接返回，不进入等待。
+2. `pub_check_self_blocked(pub_id)` 在第一个阻塞点之前运行。交付链上排着自己发布的帧时，这个等待永远等不到完成，因此这里通过 `weave::fatal` 结束仿真。诊断和等待图会进入仿真器日志，wait 不再返回。改成异常只会被人 catch 掉，把挂死变成静默挂死。
+3. 否则注册一个 `pub_on_complete` 钩子来 set 私有 `weave::Event`，再让调用进程停在 `Event::wait()` 这次叶子等待上。整个等待是同步类组合等待；普通 SV 进程没有任务上下文，weave 允许它以无主方式发起。
 4. `timeout_fs` 为正时，给同一次叶子等待加上期限（`Event::wait(weave::duration)`）。期限到而事件未 set，weave 返回 `false`；事件已 set，返回 `true`。这里不需要另外起期限任务，也不存在谁输谁被取消的问题；先前已 set 或同一 tick 内 set 的标志都不会漏掉。
 5. 等待结果映射成 `SHUTTLE_WAIT_*` 状态：返回 `false` 表示期限已到（`TIMEOUT`）；否则如果 `done_with_failures` 为真，就是 `FAILED`（订阅者失败文本取自 `shuttle_c_pub_error_`，内部错误取自 `shuttle_c_last_error_()`）。
-6. 这次事件等待也是撤销进入 SV 的入口。调用方本身是 weave 任务时（投递中运行的 SV 回调就是），`Event::wait()` 会挂上中止分支，取消投递单元就取消这次等待。该入口捕获 `CancelledError`，再把取消重挂到调用任务上。SV 回调接不住 C++ 异常，只有重挂取消，回调剩下的代码才会在下一个 C++ 侧等待点被打断。入口随后返回 `SHUTTLE_WAIT_CANCELLED`。
+6. 这次事件等待也是撤销进入 SV 的入口。调用方处在任务上下文时（投递中运行的 SV 回调就是），`Event::wait()` 会挂上取消通道，取消投递单元就取消这次等待。该入口捕获 `CancelledError`，再把取消重挂到调用任务上。SV 回调接不住 C++ 异常，只有重挂取消，回调剩下的代码才会在下一个 weave 内阻塞点被打断。入口随后返回 `SHUTTLE_WAIT_CANCELLED`。
 
-完成钩子不能省，因为 `pub_complete` 先运行 `on_complete` 钩子，再 set done 事件。这样醒来的等待方永远看不到“已完成但 SV 进程还没收到信号”的中间状态。门面里的另一个 `pub_wait` 供 `SHUTTLE_TRIG_PUB` 触发器内部使用，不作为 DPI import 暴露；它在 weave 任务上下文里通过 `done_ev` / `wait_pub_timed` 应答。
+完成钩子不能省，因为 `pub_complete` 先运行 `on_complete` 钩子，再 set done 事件。这样醒来的等待方永远看不到“已完成但 SV 进程还没收到信号”的中间状态。门面里的另一个 `pub_wait` 供 `SHUTTLE_TRIG_PUB` 触发器内部使用，不作为 DPI import 暴露；它在任务上下文里通过 `done_ev` / `wait_pub_timed` 应答。
 
 ### SV 侧的等待与时间都走 weave，单位是飞秒
 
@@ -166,7 +166,7 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 
 三个唤醒载体（邮箱队列、引用邮箱队列、一次 call 的回复槽）都用 `weave_pulse`，也就是 `weave::Pulse` 在 SV 侧公开的那一半：投递侧调 `fire()`，等待侧调 `wait_pulse()` 或 `wait_pulse_for(fs, hit)`。它不是闩锁，没有等待者时 `fire()` 直接消失，这正是这三种设计需要的：状态保存在队列本身，或 call 的 `cancelled_` 标志里；等待循环每次被唤醒都重新检查状态，截止时间用 `weave_now()` 比较。所以 `hit` 回答的是“等待提前结束”，不是“来了一帧”：一次 push 和截止可能落在同一个时间槽，旧的 status 标志分不出这两种情况。
 
-`close()` 和 `cancel()` 直接关闭 pulse。`weave_pulse::close()` 从不挂起，它释放此刻挂着的等待者，当场销毁 id，或者把 id 交给最后离开的等待者。因此这两个动词仍然是不阻塞的函数（`revoke()` 也会调用 `cancel()`），event 随被唤醒的那份状态一起归还，不必拖到运行结束。投递侧保留自己的动词：close 之后到达的 push 或回复仍然进入队列，因为在已关闭的 pulse 上 `fire()` 是空操作，状态保存在队列里，不在 event 上。
+`close()` 和 `cancel()` 直接关闭 pulse。`weave_pulse::close()` 从不进入阻塞点；它释放此刻停在它上面的等待者，当场销毁 id，或者把 id 交给最后离开的等待者。因此这两个动词仍然是不阻塞的函数（`revoke()` 也会调用 `cancel()`），event 随被唤醒的那份状态一起归还，不必拖到运行结束。投递侧保留自己的动词：close 之后到达的 push 或回复仍然进入队列，因为在已关闭的 pulse 上 `fire()` 是空操作，状态保存在队列里，不在 event 上。
 
 ### SV 侧触发条件
 

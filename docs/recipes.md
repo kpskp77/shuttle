@@ -85,7 +85,7 @@ if (!shuttle::wait_all(1_ms)) { /* deadline expired */ }
 Both take a snapshot of the active set at the call and wait only for that set. Frames published
 afterwards are not included. `wait_all()` inside a delivery callback is fatal because the snapshot
 contains the frame being delivered; `wait_topic()` is fatal only when its pattern covers that
-frame. This is diagnosed before any suspension, through `weave::fatal`.
+frame. This is diagnosed before the first blocking point, through `weave::fatal`.
 
 ## Wait until a topic is quiet
 
@@ -173,7 +173,7 @@ the release.
 auto sub = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) {
       try {
-        // ... may reach a weave blocking point ...
+        // ... may reach an in-weave blocking point ...
       } catch (const weave::CancelledError&) {
         throw;   // run the cleanup hook, then record the revocation
       }
@@ -185,11 +185,12 @@ shuttle::revoke_topic("uart0.*");    // every in-flight frame on a matching topi
 shuttle::revoke_all();
 ```
 
-A target that has not started settles `revoked` at once. A target at a weave blocking point is
-cancelled. A callback in a region weave cannot interrupt — a plain SV `#delay`, an `@` on an SV
-event, a shielded span — runs to its end, still counts `revoked`, and its answer is dropped. The
-cleanup hook runs before the cancel and may not block. No exception type is thrown to signal a
-revocation; on the SV side it arrives as a cancelled wait.
+A target that has not started settles `revoked` at once. A target at an in-weave blocking point is
+cancelled there. A callback in out-of-weave blocking — a plain SV `#delay`, an `@` on an SV event —
+runs to the end of that region; a `weave::shield` span is never cancelled, and the callback awaiting
+its proxy is interrupted there while the span finishes underneath. Both still count `revoked` and
+their answers are dropped. The cleanup hook runs before the cancel and may not block. No exception
+type is thrown to signal a revocation; on the SV side it arrives as a cancelled wait.
 
 ## Diagnose a hang
 

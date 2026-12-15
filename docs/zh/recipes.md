@@ -75,7 +75,7 @@ shuttle::wait_all();                              // 所有 active 帧
 if (!shuttle::wait_all(1_ms)) { /* 到期 */ }
 ```
 
-两种批量等待都在调用时对 active 集合拍一份快照，只等这份快照。之后再发布的帧不在其中。如果在投递回调里调用 `wait_all()`，进程必然致命，因为快照包含正在投递的那一帧；`wait_topic()` 只有在 pattern 覆盖该帧时才会致命。诊断发生在任何挂起之前，经 `weave::fatal` 结束运行。
+两种批量等待都在调用时对 active 集合拍一份快照，只等这份快照。之后再发布的帧不在其中。如果在投递回调里调用 `wait_all()`，进程必然致命，因为快照包含正在投递的那一帧；`wait_topic()` 只有在 pattern 覆盖该帧时才会致命。诊断在进入第一个阻塞点之前完成，经 `weave::fatal` 结束运行。
 
 ## 等到 topic 安静
 
@@ -150,7 +150,7 @@ trigger 在发布时随快照一起固定。`fire()` 的含义是“条件成立
 auto sub = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) {
       try {
-        // ... 可能走到 weave 阻塞点 ...
+        // ... 可能到达 weave 内阻塞点 ...
       } catch (const weave::CancelledError&) {
         throw;   // 先跑 cleanup 钩子，再记录撤销
       }
@@ -162,7 +162,7 @@ shuttle::revoke_topic("uart0.*");    // 匹配 topic 上所有在途帧
 shuttle::revoke_all();
 ```
 
-还没启动的目标立即结算为 `revoked`。停在 weave 阻塞点的目标被取消。weave 够不到的回调——SV 的普通 `#delay`、SV 事件上的 `@`、shield 后面的区段——会跑完，但仍记为 `revoked`，它算出的应答会被丢掉。cleanup 钩子在取消之前运行，不能阻塞。SV 侧看不到专门的撤销异常，只能看到一次被取消的等待。
+还没启动的目标立即结算为 `revoked`。停在 weave 内阻塞点的目标在那里被取消。处于 weave 外阻塞的回调——SV 的普通 `#delay`、SV 事件上的 `@`——会先把那段跑完；shield 保护段落永远不会被取消，回调在等它的代理时在代理处被打断，段落自己在下面跑完。两者仍记为 `revoked`，算出的应答会被丢掉。cleanup 钩子在取消之前运行，不能阻塞。SV 侧看不到专门的撤销异常，只能看到一次被取消的等待。
 
 ## 诊断挂死
 

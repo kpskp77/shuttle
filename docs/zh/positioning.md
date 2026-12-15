@@ -2,7 +2,7 @@
 
 shuttle 是一个跑在单个仿真进程里的类型化 pub-sub broker。一帧发给哪些匹配的订阅者、按什么顺序、走哪个入口、每个目标得到什么结果，都由它决定。C++、SystemVerilog 和跨 DPI 边界用的也是同一套规则。它不是通用消息总线，也不是 RPC 框架。
 
-并发模型沿用 [weave](https://github.com/kpskp77/weave)：仿真进程是协程，任一时刻只有一个进程在 CPU 上运行，而且只在显式的 weave 阻塞点挂起。shuttle 不另设时钟、调度器和线程，也不加锁。
+并发模型沿用 [weave](https://github.com/kpskp77/weave)：仿真进程是协程，任一时刻只有一个进程在 CPU 上运行，而且只在显式的 weave 内阻塞点挂起。shuttle 不另设时钟、调度器和线程，也不加锁。
 
 ## 提供什么
 

@@ -36,7 +36,7 @@ class shuttle_publication;
       if (why == "") why = shuttle_c_last_error_();
       trace_pub_().error($sformatf("wait on Publication %0d failed: %s", pub_id_, why));
     end else if (status == SHUTTLE_WAIT_CANCELLED)
-      // Revoked while this wait was suspended. Not an error and not a failure: the broker
+      // Revoked while this wait was parked at a blocking point. Not an error and not a failure: the broker
       // settles the target as revoked, and whoever answers for it must not.
       trace_pub_().trace($sformatf("wait on Publication %0d was cancelled: the frame is revoked",
                                   pub_id_));
@@ -138,7 +138,7 @@ endtask
 // ── Quiescence (corresponds to shuttle::quiesce_topic / quiesce_all) ──────
 // Wait until no active publication matches `pattern` / no active publication
 // remains. Unlike the waits above, frames published while this task is
-// suspended are picked up by the next pass. timeout_fs=0 waits forever.
+// parked are picked up by the next pass. timeout_fs=0 waits forever.
 task automatic shuttle_quiesce_topic(string pattern, longint timeout_fs = 0);
   int status;
   shuttle_c_quiesce_topic_(pattern, timeout_fs, status);

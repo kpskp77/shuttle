@@ -21,7 +21,7 @@ mailbox backlog options and the raw byte callback type.
 |---|---|---|---|
 | `enum class Capability` | no | — | — |
 | `enum class NowPolicy` | no | — | — |
-| `nb(F&&)` / `NonBlocking<F>` | no | — | — (contract violation if it suspends inside `publish_now`) |
+| `nb(F&&)` / `NonBlocking<F>` | no | — | — (contract violation if it reaches a blocking point inside `publish_now`) |
 | `enum class OverflowPolicy` | no | — | — |
 | `SubOptions` | no | — | — (invalid combinations are rejected by `mailbox<T>`) |
 | `ByteCallback` | no | — | — |
@@ -69,8 +69,8 @@ nonblocking subscribers.
 **`nb(f)` / `NonBlocking<F>`** marks a callback as nonblocking for overload resolution: the
 `NonBlocking<F>` overload is more specialized than the unconstrained `F&&` overload, so the entry
 is carried by the argument's type. The "never blocks" promise is not checked at compile time or at
-run time. If a nonblocking callback suspends inside `publish_now`, it suspends the publisher's own
-process; that is a contract violation.
+run time. If a nonblocking callback reaches a blocking point inside `publish_now`, it suspends the
+publisher's own process; that is a contract violation.
 
 **`OverflowPolicy`** is used only by mailboxes (plain subscriptions have no per-subscriber queue,
 so `SubOptions` fields are ignored there). `block` is not expressible for a mailbox and is
@@ -92,7 +92,7 @@ const Meta&)`.
 | Operation | Condition | Result |
 |---|---|---|
 | `subscribe<T>(topic, cb)` and friends | callback does not match the declared signature | compile-time `static_assert` |
-| `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | callback suspends inside `publish_now` | contract violation: the publisher's process suspends |
+| `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | callback reaches a blocking point inside `publish_now` | contract violation: the publisher's process suspends |
 | `mailbox<T>(pattern, opts)` / `mailbox_bytes(pattern, opts)` | bounded mailbox with `OverflowPolicy::block` | `std::invalid_argument` (`shuttle: a bounded mailbox needs OverflowPolicy::drop_oldest, drop_newest or reject — the delivery callback must not block (OverflowPolicy::block)`) |
 | `NowPolicy::reject` with a blocking target | `publish_now` | `CapabilityError` (`shuttle: publish_now met N subscriber(s) with a blocking entry ...`) |
 
@@ -126,7 +126,7 @@ stable for the process. They are not owned by `Meta` and must not be stored past
 the caller needs an owned copy. `include/shuttle/meta.hpp` is part of the ABI; an upgrade of
 `libshuttle.so` still requires recompiling translation units against the new headers.
 
-**Failures:** none. Accessing the fields is non-suspending and cannot throw.
+**Failures:** none. Accessing the fields never reaches a blocking point and cannot throw.
 
 ## Codec
 
@@ -304,7 +304,7 @@ not hold the topic's serial chain: the frame joins the chain when the condition 
 | Symbol | Suspends | Cancellable | Failures |
 |---|---|---|---|
 | `Trigger()` | no | — | — (immediate) |
-| `Trigger::wait()` | yes, until condition | yes, at the dispatch task's weave wait | `weave::CancelledError`; condition errors propagate |
+| `Trigger::wait()` | yes, until condition (wait kind follows the condition) | yes, at the condition's in-weave blocking point | `weave::CancelledError`; condition errors propagate |
 | `Trigger::immediate()` | no | — | never throws |
 | `after(weave::Event&)` | no (wait happens on dispatch) | yes | — |
 | `after(weave::Pulse&)` | no (wait happens on dispatch) | yes | — |
@@ -312,7 +312,7 @@ not hold the topic's serial chain: the frame joins the chain when the condition 
 | `after(weave::duration)` | no (delay happens on dispatch) | yes | — |
 | `after(const weave::Task&)` | no (await happens on dispatch) | yes | — (terminal state is swallowed) |
 | `after_all(vector<Trigger>)` | no | — | condition failure propagates at wait |
-| `after_any(vector<Trigger>)` | no | — | starts racing tasks at construction; needs a task context for ≥ 2 triggers |
+| `after_any(vector<Trigger>)` | no | — | schedules racing tasks at construction; call from a task context for ≥ 2 triggers |
 | `after_all({...})` / `after_any({...})` | same as vector overloads | — | — |
 
 ```cpp
@@ -352,8 +352,8 @@ Trigger after_any(std::initializer_list<Trigger> trigs);
   the wait graph stay visible to weave. It is the safe cross-language edge trigger; the edge name
   is resolved by weave, so both languages share one edge object.
 - **`after(duration)`** waits a simulation duration using weave time; the underlying wait is a
-  normal weave wait and can be cancelled when the frame is revoked. The wait begins when the
-  frame's delivery process starts, not at the publish call.
+  leaf wait (`weave::sleep`) and can be cancelled when the frame is revoked. The wait begins when
+  the frame's delivery process starts, not at the publish call.
 - **`after(const Task&)`** waits for the task to reach any terminal state (`done`, failed or
   cancelled); the task's exception is swallowed. It conveys only "the task is over".
 - **`after_all(trigs)`** waits for all sub-triggers in order. An empty set is satisfied
@@ -363,11 +363,15 @@ Trigger after_any(std::initializer_list<Trigger> trigs);
   set returns an immediate trigger; a single trigger is returned unchanged. With two or more
   sub-triggers it spawns one weave task per sub-trigger **at construction** and cancels the losing
   waits when the first settles; a racing task's cancellation or failure counts as settling. It
-  therefore must be constructed in a weave task/simulation-process context. The winner is sticky
-  once released.
+  schedules those tasks at construction, so call it from a task context and never from a nonblocking
+  callback. The winner is sticky once released.
 - **`Trigger::wait()`** invokes the stored condition. It is part of the public class because the
   broker's dispatch path uses it; user code should normally pass triggers to `publish_*`
-  rather than calling `wait()` itself. Calling it from a task with no `fn_` returns immediately.
+  rather than calling `wait()` itself. Calls from a task with no `fn_` return immediately. The
+  wait kind follows the condition: `after(Event/Pulse/Edge/duration)` is a leaf wait;
+  `after_all` and racing `after_any` are synchronization composite waits; `after(const Task&)`
+  awaits a task's terminal state and is a task-lifecycle composite wait, fatal without a task
+  context.
 - A `Trigger` is a value handle over `std::function<void()>`: copying one copies the handle and
   shares its captured condition state. Several frames may use the same trigger; each dispatch
   task awaits the same condition independently (for `after(Event&)` / `after(Pulse&)` the captured
@@ -378,8 +382,7 @@ Trigger after_any(std::initializer_list<Trigger> trigs);
 
 | Operation | Condition | Result |
 |---|---|---|
-| `Trigger::wait()` | owning dispatch task cancelled while waiting | `weave::CancelledError` |
-| `after_any({...})` with ≥ 2 triggers | constructed without a task context | contract violation (`weave::create_task` / fatal path) |
+| `Trigger::wait()` | owning dispatch task cancelled while parked | `weave::CancelledError` |
 | `after_all(...)` | a sub-trigger fails with a non-cancellation error | that exception propagates from the wait |
 | `after(Task)` | awaited task failed or was cancelled | swallowed; the trigger still becomes ready |
 | `after(Pulse)` / `after_edge` | fired before waiting starts | fire is lost; wait stays pending until the next fire |
@@ -411,7 +414,7 @@ when the condition holds **or** when `fire()` is called.
 | Symbol | Suspends | Cancellable | Failures |
 |---|---|---|---|
 | `Gate()` | no | — | — (immediate, no latch) |
-| `Gate(Trigger)` | no (spawns racers for a non-immediate condition) | — | needs task context for a non-immediate condition |
+| `Gate(Trigger)` | no (schedules racing tasks for a non-immediate condition) | — | call from a task context for a non-immediate condition |
 | `Gate::trigger()` | no | — | never throws |
 | `Gate::fire()` | no | — | returns `false` on repeat / immediate gate |
 | `Gate::fired()` | no | — | never throws |
@@ -457,7 +460,6 @@ class Gate {
 
 | Operation | Condition | Result |
 |---|---|---|
-| `Gate(Trigger)` | non-immediate condition, constructed outside a task context | contract violation from `after_any` |
 | `Gate::fire()` | gate immediate, or already fired | returns `false`; no state change |
 | `Gate(Trigger)` | condition later fails | the frame's trigger wait fails and settles the target failed |
 
@@ -575,21 +577,25 @@ original type.
 - **`wait()` vs `wait(timeout)`.** Both first observe `done()`: an already-finished frame returns
   immediately (`true` for the bounded form). Otherwise `wait()` blocks until all targets are
   terminal; `wait(timeout)` blocks at most `timeout` and returns `false` when the deadline expires
-  with targets still active. Both are weave blocking points and can throw `CancelledError` if the
-  waiting task is cancelled. `timeout <= 0` does not suspend when the frame is already done; if
-  not done a non-positive deadline times out immediately.
+  with targets still active. Waiting is a synchronization composite wait; when it parks it is an
+  in-weave blocking point and can throw `CancelledError` if the owning task is cancelled. Outside a
+  task context the wait is ownerless and simply cannot be cancelled. `timeout <= 0` does not park
+  when the frame is already done; if not done a non-positive deadline times out immediately.
 - **Self-wait is fatal.** Waiting on a frame whose completion depends on the waiting task (the
   frame's synchronous `publish_now` section, a frame queued behind the waiting frame's chain, or
-  the waiting delivery task's own frame) is diagnosed before the first suspension and ends the run
-  through `weave::fatal`.
+  the waiting delivery task's own frame) is diagnosed before the first blocking point and ends the
+  run through `weave::fatal`.
 - **Revocation.** `revoke()` is nonblocking and idempotent. It returns `true` only when this call
   newly accepted revocation; it returns `false` if the frame is already terminal or already
   revoking. Accepted revocation takes effect against every active target: not-started targets are
   dropped, running targets get their cleanup hook (if registered) and are cancelled at their next
-  weave blocking point. If a running callback cannot be interrupted (plain SV `#delay` or a weave
-  `shield` span), it is still settled `revoked` when it eventually returns; revocation outranks
-  completion. A target already finished before acceptance stays `delivered`. `revoke_requested()`
-  latches true once revocation was ever accepted, including after completion.
+  in-weave blocking point. In out-of-weave blocking (plain SV `#delay`, a foreign call) the cancel
+  stays armed and lands at the callback's next in-weave blocking point, or the target settles
+  `revoked` if the callback returns without another one; a `weave::shield` span is never cancelled
+  — a callback awaiting its proxy is interrupted at the await while the span finishes underneath —
+  and a callback that never enters another blocking point still settles `revoked`. Revocation
+  outranks completion; a target already finished before acceptance stays `delivered`.
+  `revoke_requested()` latches true once revocation was ever accepted, including after completion.
 - **Cleanup hook and revocation.** The cleanup hook runs in the revoking process, synchronously,
   before `Task::cancel`; it must not block, must be idempotent, and receives the frame's payload
   and `Meta`. If the hook throws, that is recorded as the target's `Failure` and the target
@@ -602,7 +608,7 @@ original type.
   topic sequence numbers and topic lifetimes are untouched. Neither function waits for cancelled
   deliveries to unwind.
 - **Batch waits** (`wait_topic` / `wait_all`) take a snapshot of the active frames at the call and
-  wait only for that snapshot; frames published while the call is suspended are not in it.
+  wait only for that snapshot; frames published after the snapshot is taken are not in it.
   `wait_topic` returns the snapshot size (0 when nothing matches); the timed forms return `true`
   when the snapshot completes and `false` when the deadline expires first. A revoked frame still
   completes and satisfies the wait. Failures are not aggregated: read `failures()` from a handle
@@ -610,14 +616,14 @@ original type.
   frame being delivered; `wait_topic` is fatal only when its pattern covers the current frame's
   concrete topic. Waiting for an unrelated topic from a callback is legal.
 - **Quiescence** (`quiesce_topic` / `quiesce_all`) is not a snapshot wait. Each pass takes a fresh
-  snapshot and waits for it; a new frame published while the caller was suspended is picked up by
-  the next pass. It returns when a pass sees an empty matching set; there is no suspension between
-  that check and the return. The untimed form returns `void` and can wait forever in a system that
+  snapshot and waits for it; a new frame published while the caller was parked is picked up by
+  the next pass. It returns when a pass sees an empty matching set; there is no blocking point
+  between that check and the return. The untimed form returns `void` and can wait forever in a system that
   keeps publishing; the timed form returns `false` if the deadline expires while a matching frame
   is still active (even if the last frame completes in the same instant, an empty re-check makes
   it quiet). Quiescence cancels and revokes nothing. Self-wait rules match the batch waits:
   `quiesce_all` from a delivery callback, or `quiesce_topic` covering the current frame, is fatal
-  before suspension; an unrelated pattern is legal.
+  before the first blocking point; an unrelated pattern is legal.
 - **Failure composition.** `publish_now`'s synchronous section records every failing target, keeps
   attempting the remaining targets and hands the defer section to the background chain before
   rethrowing the first exception to the publisher; no handle is returned to the caller, but the
@@ -631,11 +637,11 @@ original type.
 | Operation | Condition | Result |
 |---|---|---|
 | `wait()`, `wait(d)`, `result()` | invalid handle | `std::logic_error` |
-| `wait()`, `wait(d)`, `result()`, batch waits, quiesce | owning task cancelled while suspended | `weave::CancelledError` |
+| `wait()`, `wait(d)`, `result()`, batch waits, quiesce | owning task cancelled while parked | `weave::CancelledError` |
 | `wait(d)`, `wait_topic(..., d)`, `wait_all(d)` | deadline expires first | `false` |
 | `quiesce_topic(..., d)`, `quiesce_all(d)` | deadline expires with a matching frame active | `false` |
 | `result()` | first recorded subscriber failure | original exception rethrown |
-| `wait` / `result` / batch wait / quiesce | call can only be completed by its own caller | `weave::fatal` before suspension |
+| `wait` / `result` / batch wait / quiesce | call can only be completed by its own caller | `weave::fatal` before the first blocking point |
 | `revoke_topic`, `wait_topic`, `quiesce_topic` | malformed pattern | `TopicPatternError` before touching frames |
 | `revoke()` | frame terminal or already revoking | returns `false` (not an error) |
 
@@ -729,10 +735,11 @@ Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
   is per frame at target-set snapshot, and a type-disjoint frame never targets it. A raw-byte
   subscription has an empty filter tag, matches every type tag and never declares a type binding.
 - **Typed callback.** `subscribe<T>` requires `cb(const T&, const Meta&)`; the callable is invoked
-  with the frame's `const T&` and `Meta`. It does not copy `T`. A blocking callback may suspend;
-  it runs from a background delivery task and can be cancelled at weave blocking points when the
-  frame is revoked. The nonblocking overload via `nb(cb)` stores the same signature but invokes it
-  synchronously inside `publish_now`'s synchronous section; the callback must not suspend.
+  with the frame's `const T&` and `Meta`. It does not copy `T`. A blocking callback may consume
+  time; it runs in a background delivery task and can be cancelled at its in-weave blocking
+  points when the frame is revoked. The nonblocking overload via `nb(cb)` stores the same signature
+  but invokes it synchronously inside `publish_now`'s synchronous section; the callback must not
+  reach a blocking point.
 - **Byte callback.** `subscribe_bytes` takes `cb(const std::vector<std::byte>&, const Meta&)` and
   passes the frame's encoded bytes; it never reinterprets them as `T`. Delivering a typed frame to
   a byte subscriber requires the publisher type to have a codec. A type without a codec still
@@ -743,8 +750,8 @@ Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
 - **Cleanup hook.** `subscribe_with_cleanup<T>` registers a blocking entry plus the hook
   `on_cleanup(const T&, const Meta&)`. The hook is a property of the registration, runs once when
   a frame targeting this subscriber is revoked while the target is active, in the revoking process
-  before the callback task is cancelled at its next weave blocking point, with the same payload and
-  metadata the callback was handed. It must not block, must be idempotent, and must release
+  before the callback task is cancelled at its next in-weave blocking point, with the same payload
+  and metadata the callback was handed. It must not block, must be idempotent, and must release
   whatever the callback acquired. It is only for blocking entries; there is no nonblocking
   variant. The hook runs before cancellation, so it may race with state a shielded callback span
   still uses; keep those resources separate or treat the release as a hint. A hook exception is
@@ -986,8 +993,9 @@ inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOpt
   increment).
 - **`recv()`** blocks until the queue is non-empty and returns the front item by move. If the
   mailbox is closed and empty it throws `MailboxClosed("shuttle: receiving from a closed mailbox
-  (queue drained)")`. It is a weave blocking point and can throw `CancelledError` if the waiting
-  task is cancelled. Queued items are still drained by `recv()` / `recv(timeout)` / `try_recv()`
+  (queue drained)")`. Waiting is a synchronization composite wait; when it parks it is an
+  in-weave blocking point and can throw `CancelledError` if the owning task is cancelled (an
+  ownerless wait cannot be cancelled). Queued items are still drained by `recv()` / `recv(timeout)` / `try_recv()`
   after `close()`.
 - **`recv(timeout)`** waits at most `timeout` for an item. It returns the item if one is queued
   before the deadline (the queue is checked before the deadline, so an already-delivered frame is
@@ -1169,8 +1177,8 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
   cancellation flag.
 - **`recv()`** blocks until a reply is queued or the call is cancelled, then returns the oldest
   reply (FIFO). It never converts an already-queued reply into a timeout or cancellation error: the
-  queue is checked before suspension/flag. Cancellation of the waiting weave task throws
-  `CancelledError`; `cancel()` on the call makes it return `std::nullopt`.
+  queue and cancellation flag are checked before any blocking point. Cancellation of the owning
+  task throws `CancelledError`; `cancel()` on the call makes it return `std::nullopt`.
 - **`recv(timeout)`** checks the queue first, then waits at most `timeout`; returns `std::nullopt`
   on timeout or if the call was cancelled. `timeout <= 0` is an immediate query.
 - **`wait_for(n, timeout)`** collects up to `n` replies within one deadline shared by the whole
@@ -1183,7 +1191,7 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
   `wait_for`. A revoked frame still has its fixed snapshot count; missing answers surface as
   timeout rather than an endless wait.
 - **`cancel()`** is nonblocking and idempotent. It sets the cancelled flag, clears queued replies,
-  wakes any suspended `recv`/wait (which return empty), and erases the call slot from the requester
+  wakes any parked `recv`/wait (which return empty), and erases the call slot from the requester
   table; replies arriving later count `stale_responses()`. It does not revoke the request frame.
 - **`revoke()`** is the composition `publication().revoke()` + `cancel()`: it tries to revoke the
   request frame (returning the frame's `revoke()` answer: `true` only if this call newly accepted
@@ -1219,7 +1227,7 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
   state is authoritative). Handler exceptions follow normal delivery failure rules: they become
   that request target's `Failure` and are not thrown to the requester.
 - **Cleanup hook.** `serve_with_cleanup` carries `on_cleanup(const TReq&, const Meta&)`, called in
-  the revoking process before the handler task is cancelled at its next weave blocking point,
+  the revoking process before the handler task is cancelled at its next in-weave blocking point,
   with the decoded request and metadata; it must not block, must be idempotent, and releases what
   the handler acquired. There is no nonblocking cleanup variant. A hook exception is recorded as
   that target's `Failure`.
@@ -1235,7 +1243,7 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
 | `Requester` ctor | empty or identical request/response topics | `std::invalid_argument` |
 | `Requester` ctor | malformed request topic / response pattern; type binding conflict | `TopicPatternError` / `TypeMismatchError` |
 | `send_now` | blocking target with `NowPolicy::reject`, callback exception, encode error | `CapabilityError` / original exception / `PublishError` propagates |
-| `Call::recv`, `recv(d)`, `wait_for`, `wait_all` | owning task cancelled while suspended | `weave::CancelledError` |
+| `Call::recv`, `recv(d)`, `wait_for`, `wait_all` | owning task cancelled while parked | `weave::CancelledError` |
 | `Call::recv(d)` / `wait_for(d)` / `wait_all(d)` | deadline expires first | `std::nullopt` / fewer replies (no exception) |
 | `Call::revoke` | frame terminal or already revoking | returns `false`; call is still cancelled |
 | `serve` | empty or identical topics | `std::invalid_argument` |
@@ -1374,7 +1382,7 @@ class MailboxOverflowError : public ShuttleError { ... };
 Standard-library exceptions also appear: `std::logic_error` for an empty handle
 (`Publication::wait`/`result`, `Mailbox::recv`/`try_recv`), `std::invalid_argument` for invalid
 topic pairs (`Requester` constructor, `serve`) or bounded+`block` mailbox options. Weave's
-`CancelledError` is thrown at weave blocking points when a task is cancelled; it is not a
+`CancelledError` is thrown at in-weave blocking points when a task is cancelled; it is not a
 `ShuttleError`. Self-wait and unattachable waits end the run through `weave::fatal`; no exception
 class is defined for them.
 

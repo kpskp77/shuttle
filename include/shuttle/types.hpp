@@ -56,7 +56,7 @@ enum class NowPolicy {
 // ── nb() marker: declare a C++ callback as non-blocking ────────────────
 // The contract is upheld solely by the user: C++ cannot enforce "no blocking
 // primitives" at compile time, and the broker performs no runtime check.
-// If the callback suspends, it suspends the publisher itself inside
+// If the callback reaches a blocking point, it suspends the publisher itself inside
 // `publish_now`'s synchronous section.
 template <typename F>
 struct NonBlocking {

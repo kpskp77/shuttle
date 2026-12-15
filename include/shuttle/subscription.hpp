@@ -147,13 +147,15 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // registration's cleanup hook: when a frame targeting this subscriber is
 // revoked while its callback is running, the revoking process calls
 // on_cleanup(payload, meta) with the same pair `cb` received, before the
-// delivery task is cancelled at its next weave blocking point.
+// delivery task is cancelled at its next in-weave blocking point.
 //
 // The hook is the only cleanup a cancelled callback can rely on, so it must
 // release whatever the callback acquired (queued items, semaphores, scoreboard
 // entries) and must be idempotent (a frame may be revoked twice, or revoked
 // after the callback finished). It may also run while the callback keeps
-// running: a shielded span and a region weave cannot see are never interrupted
+// running: out-of-weave blocking is not interrupted until a later blocking
+// point, and a shielded span itself is never interrupted — a callback awaiting
+// its proxy is interrupted at the await while the span finishes underneath
 // (see `docs/concepts.md`, "Revoking a frame in flight"). It runs in
 // the *revoking* process: it must not block and must not throw (a throw is
 // recorded as a Failure and the target settles as failed).

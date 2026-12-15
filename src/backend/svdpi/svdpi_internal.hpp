@@ -86,11 +86,11 @@ private:
 // `shuttle_sv_dispatch_[_nb]` / `shuttle_sv_revoke_` body, and this save/restore
 // is LIFO-correct across it because nothing blocks between the FrameContext
 // construction and that pull. Two delivery tasks may still interleave their
-// frames: task A pulls, suspends inside its sink, task B installs and pulls,
+// frames: task A pulls, parks at a blocking point inside its sink, task B installs and pulls,
 // then A resumes and its destructor restores B's predecessor — a pointer that
 // is stale by then, but never dereferenced again. Do not add a frame read after
 // a blocking point (that read would see the other task's bytes); state that must
-// survive a suspension — a revocation flag, for instance — is keyed per task
+// survive a blocking point — a revocation flag, for instance — is keyed per task
 // instead of kept in a slot like this one.
 inline const std::vector<std::byte>* g_frame = nullptr;
 
@@ -113,8 +113,8 @@ const std::byte* frame_data();
 // Wait for an SV-side trigger condition (SHUTTLE_TRIG_SV) to hold: enters the package export
 // `shuttle_sv_trigger_wait_`, which runs the trigger object's wait_ready() in this delivery process
 // and returns when the condition holds or the trigger is fired. Called from the trigger lambda in
-// the frame's delivery task, so the suspension is this task's own (every other task keeps running).
-// A released id is an error on the frame (`<trigger>`), not a silent pass.
+// the frame's delivery task, so the blocking point is this task's own (every other task keeps
+// running). A released id is an error on the frame (`<trigger>`), not a silent pass.
 void wait_sv_trigger(int trig_id);
 
 }  // namespace backend
@@ -212,7 +212,7 @@ std::size_t wait_all();
 bool wait_all(weave::duration timeout);
 
 // Quiescence: wait until no matching active frame remains, including frames
-// published while the caller is suspended. The timed form returns false on the
+// published while the caller is parked at a blocking point. The timed form returns false on the
 // deadline; both diagnose a caller-owned frame (weave::fatal).
 void quiesce_topic(std::string_view pattern);
 bool quiesce_topic(std::string_view pattern, weave::duration timeout);
@@ -238,7 +238,8 @@ enum class PubStatKind {
 // 3=deferred 4=retired 5=revoked; unknown pub_id returns -1
 long long pub_stat(int pub_id, int kind);
 std::string pub_error(int pub_id);
-// Blocking wait (must be called in a weave task / simulation-process context).
+// Blocking wait: a synchronization composite wait over a weave Event leaf wait,
+// legal in or outside a task context (ownerless when there is no task).
 // status output: 0=completed (not necessarily failure-free — check pub_state)
 // 1=timed out 2=a subscriber failed (see pub_error) or an internal error (see
 // last_error).
@@ -253,7 +254,7 @@ int pub_state(int pub_id);
 // death instead of a dead simulation.
 void pub_check_self_blocked(int pub_id);
 // Register an "on completion" callback (meaningful only while the pub is
-// incomplete; must not block). There must be no suspension point between the
+// incomplete; must not block). There must be no blocking point between the
 // pub_state()==0 check and the registration, so no completion event can be
 // missed.
 void pub_on_complete(int pub_id, std::function<void()> fn);

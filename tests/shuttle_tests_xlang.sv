@@ -345,9 +345,9 @@ module shuttle_tests_xlang;
 
   // ── Concurrent revocations: the probe answers per delivery task (mirror case12 in
   // tests/shuttle_tests_xlang.cpp) ─────────────────────────────────────────────────────────────
-  // Two blocking sinks suspend inside their callback at the same time; the C++ side revokes the
-  // frame of the *first* registered one while both are suspended. Sink A (10ns) resumes while sink
-  // B (50ns) is still suspended, so a process-wide current-frame pointer would hand A the flag of
+  // Two blocking sinks are in out-of-weave blocking inside their callbacks at the same time; the C++
+  // side revokes the frame of the *first* registered one while both are out of weave. Sink A (10ns)
+  // resumes while sink B (50ns) is still in out-of-weave blocking, so a process-wide current-frame pointer would hand A the flag of
   // B — and A would answer a frame that had already been revoked.
   class RevSink implements shuttle_sink;
     int                       count        = 0;

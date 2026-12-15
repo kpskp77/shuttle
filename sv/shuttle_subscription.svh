@@ -4,7 +4,7 @@
 // ── Callback interfaces: existing classes implement them to plug in, without
 //    spending the single-inheritance slot ──────────────────────────────────
 interface class shuttle_sink;
-  // Blocking callback: the landing implementation of the blocking entry —
+  // Blocking callback: the adapter for the blocking entry —
   // invoked by the delivery units of `serial`/`concurrent` and by the defer
   // section of `publish_now` (runs in a background simulation process, may
   // consume time)
@@ -12,7 +12,7 @@ interface class shuttle_sink;
 endclass
 
 interface class shuttle_sink_nb;
-  // Nonblocking callback: the landing implementation of the nonblocking
+  // Nonblocking callback: the adapter for the nonblocking
   // entry — invoked synchronously by `publish_now` inside the publisher's
   // process, and also by `serial`/`concurrent` (the compiler enforces zero
   // blocking)
@@ -22,7 +22,7 @@ endclass
 // Cleanup hook: a blocking subscriber whose registration also carries one.
 // `cleanup` runs in the revoking process (the publisher's, not the cancelled
 // one) when a frame targeting this subscriber is revoked while its callback is
-// running — before the callback is cancelled at its next weave blocking point.
+// running — before the callback is cancelled at its next in-weave blocking point.
 // It must not block, must be idempotent, and must release whatever `invoke`
 // acquired; `payload`/`meta` are exactly what `invoke` was handed and are only
 // valid for the duration of the call. Every target of a frame is revocable;

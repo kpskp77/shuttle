@@ -122,7 +122,7 @@ module shuttle_tests_trigger;
     check(h.finished() == 1, "edge_trigger.target_count");
     check(h.first_error() == "", "edge_trigger.no_failure");
 
-    // no suspension between the publish and the fire, so the delivery process has not registered
+    // no blocking point between the publish and the fire, so the delivery process has not registered
     // its wait yet: the edge is lost (unlike after_pub / a sticky event)
     h2 = pub.publish_serial(m2, shuttle_trigger::after_edge(ev));
     ev.fire();
@@ -337,7 +337,7 @@ module shuttle_tests_trigger;
     check(rec.blk_count == 2 && rec.last.addr == 32'h52, "sv_trigger.sticky_for_later_frames");
 
     // A released id is data, not a hang: the frame is settled with a `<trigger>` failure and the
-    // callback never runs. No suspension since the publish, so the delivery task cannot have looked
+    // callback never runs. No blocking point since the publish, so the delivery task cannot have looked
     // the id up yet. (Polled, not wait_done(): the handle's wait logs a failure at error level.)
     begin : drop_id
       automatic shuttle_trigger          dead = new();

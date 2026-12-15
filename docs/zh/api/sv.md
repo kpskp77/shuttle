@@ -40,7 +40,7 @@ localparam int SHUTTLE_TRIG_SV    = 4;  // trig_arg = SV-side trigger registry i
 localparam int SHUTTLE_WAIT_OK        = 0;
 localparam int SHUTTLE_WAIT_TIMEOUT   = 1;
 localparam int SHUTTLE_WAIT_FAILED    = 2;  // subscriber failure (see first_error/last_error)
-localparam int SHUTTLE_WAIT_CANCELLED = 3;  // frame revoked while the wait was suspended
+localparam int SHUTTLE_WAIT_CANCELLED = 3;  // frame revoked while the wait was parked
 
 // Mailbox overflow policy (mirrors shuttle::OverflowPolicy)
 localparam int SHUTTLE_OVERFLOW_DROP_OLDEST = 0;
@@ -107,7 +107,7 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 - **注册失败**返回 `null`，并在订阅 logger 上写一条 `error` 级日志；具体原因可以通过 `shuttle_c_last_error_()` 读取。成功注册的生命周期日志只由 broker 自己的注册报告写一条，SV 包装层不再重复。
 - **带类型的 payload。** 回调拿到的是原始 `byte payload[]`；用反射宏生成的 `T::unpack(payload)` 解包，也可以直接处理字节。broker 从不会替 SV 接收方重新解释 payload 字节，因此 `"*"` 过滤器能收到任意 tag 的帧。
 - **退订与退休。** 每次 SV 注册都会得到一个本地 SV id（`sid`），它同时也是 DPI 句柄。`shuttle_subscription::unsubscribe()` 幂等；调用后注册表把这个 id 标为 retired。已经进入快照、却在退订之后才到达的投递会被丢弃，并以 retired 回报给 C++，所以这一帧把它计为 `retired`，绝不记为 `delivered`，也不产生失败。从未注册过的 id 属于错误。
-- **清理钩子。** `shuttle_subscribe_with_cleanup` 接收 `shuttle_cleanup_sink`：`cleanup` 在撤销方进程里运行，位置在回调任务于下一个 weave 阻塞点取消之前，收到的 `payload` 和 `meta` 与回调当时一致，只在本次调用期间有效。它不能阻塞，必须幂等，还要释放 `invoke` 获取的资源。每个目标都能被撤销，无论有没有钩子；钩子只规定清理在哪里运行。无论回调是否观察到 `SHUTTLE_WAIT_CANCELLED`，broker 都会把被撤销帧的目标结算为 `revoked`。没有 nonblocking 清理钩子。
+- **清理钩子。** `shuttle_subscribe_with_cleanup` 接收 `shuttle_cleanup_sink`：`cleanup` 在撤销方进程里运行，位置在回调任务于下一个 weave 内阻塞点取消之前，收到的 `payload` 和 `meta` 与回调当时一致，只在本次调用期间有效。它不能阻塞，必须幂等，还要释放 `invoke` 获取的资源。每个目标都能被撤销，无论有没有钩子；钩子只规定清理在哪里运行。无论回调是否观察到 `SHUTTLE_WAIT_CANCELLED`，broker 都会把被撤销帧的目标结算为 `revoked`。没有 nonblocking 清理钩子。
 
 ### 订阅句柄
 
@@ -139,7 +139,7 @@ endclass
 
 | 方法 | 挂起 | 立即返回 | 失败报告 |
 |---|---|---|---|
-| `publish_now(msg, policy)` | 同步段不挂起；被跳过或推迟的 blocking 目标按策略处理 | 同步的 nonblocking 段结束后返回 | 返回 `null`；`now` 只写 debug 行，因为 reject 是预期内的结果 |
+| `publish_now(msg, policy)` | 同步段不进入阻塞点；被跳过或推迟的 blocking 目标按策略处理 | 同步的 nonblocking 段结束后返回 | 返回 `null`；`now` 只写 debug 行，因为 reject 是预期内的结果 |
 | `publish_serial(msg, trig)` | 否 | 是；帧先等 `trig` | 返回 `null` 并记 error |
 | `publish_concurrent(msg, trig)` | 否 | 是；每个目标一个后台任务 | 返回 `null` 并记 error |
 | `reply(msg, request)` | 否 | 同步的 nonblocking 段结束后返回 | 返回 `null` 并记 error |
@@ -191,8 +191,8 @@ endclass
 | `revoke_requested()` | 否 | 一旦接受过撤销就锁存为 `1`，完成后仍为 true |
 | `first_error()` | 否 | 第一条订阅者失败的文本；没有失败或无效句柄返回空串 |
 
-- **`wait_done` 状态映射。** 内部收到的是 `SHUTTLE_WAIT_OK`（所有目标完成，可能带失败）、`SHUTTLE_WAIT_TIMEOUT`、`SHUTTLE_WAIT_FAILED`（订阅者失败或内部错误）或 `SHUTTLE_WAIT_CANCELLED`（等待挂起期间帧被撤销）。超时或失败写一条 `error` 级日志，带上 `first_error()`（没有订阅者文本时走 DPI 错误通道）。被取消的等待只写一条 `trace` 日志：它不是错误，也不是失败，broker 会把该目标结算为 revoked。`wait_done` 不抛异常，也不返回状态；需要分支时，在它返回后调用 `done()`，再检查 `first_error()` / 计数器。
-- **撤销。** `revoke()` 不阻塞且幂等，和 C++ 一致：未开始的目标直接丢弃，运行中的目标先拿清理钩子，再到下一个 weave 阻塞点取消。回调停留在 weave 看不到的区域（普通 SV `#delay`、原生 `@` 等待）时，最终仍结算为 `revoked`——broker 根据自己的状态结算——它产生的答案会被 `shuttle_serve` 适配器压住。已经完成的目标保持 `delivered`。
+- **`wait_done` 状态映射。** 内部收到的是 `SHUTTLE_WAIT_OK`（所有目标完成，可能带失败）、`SHUTTLE_WAIT_TIMEOUT`、`SHUTTLE_WAIT_FAILED`（订阅者失败或内部错误）或 `SHUTTLE_WAIT_CANCELLED`（等待停在阻塞点期间帧被撤销）。超时或失败写一条 `error` 级日志，带上 `first_error()`（没有订阅者文本时走 DPI 错误通道）。被取消的等待只写一条 `trace` 日志：它不是错误，也不是失败，broker 会把该目标结算为 revoked。`wait_done` 不抛异常，也不返回状态；需要分支时，在它返回后调用 `done()`，再检查 `first_error()` / 计数器。
+- **撤销。** `revoke()` 不阻塞且幂等，和 C++ 一致：未开始的目标直接丢弃，运行中的目标先拿清理钩子，再到下一个 weave 内阻塞点取消。处于 weave 外阻塞（普通 SV `#delay`、原生 `@` 等待）时取消保持生效，等回调到达下一个 weave 内阻塞点才落地；如果回调不再进入阻塞点而是直接返回，broker 根据自己的状态把它结算为 `revoked`，它产生的答案会被 `shuttle_serve` 适配器压住。`weave::shield` 保护段落永远不会被取消：回调在等它的代理时在代理处被打断，段落自己在下面跑完。已经完成的目标保持 `delivered`。
 - **计数器。** `finished() = delivered + failed + retired + revoked`，被撤销目标同时计入 `finished()` 和 `revoked()`。`subscriber_count() + skipped()` 是快照时名字 ∩ 类型的完整目标集合。topic 和订阅者计数器满足 `dropped = retired + skipped + failed + revoked`。
 
 ### 批量操作
@@ -218,8 +218,8 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
 | `shuttle_quiesce_all(timeout_fs)` | 是，循环取新快照 | `void` | 同上 |
 
 - **批量撤销语义**与 C++ 相同：只作用于活动集合（不影响之后的发布、retained 值、序号和 topic 生命周期），先拷贝快照再撤销，返回值是幂等计数（对同一批帧再调一次返回 0）。`shuttle_revoke_topic` 使用订阅模式语法；模式畸形时返回 0 并写一条 error。
-- **批量等待**在调用时给活动帧拍快照，只等这份快照；挂起期间发布的帧不在其中。失败不会汇总——需要 `first_error()` 时请保留 `shuttle_publication` 句柄。被撤销的帧仍然会完成并满足等待。在投递回调里调用 `shuttle_wait_all` 属于自等待致命错误（快照包含正在投递的帧）；`shuttle_wait_topic` 只在模式覆盖当前具体 topic 时致命，等待无关 topic 合法。`shuttle_quiesce_*` 适用同一规则。
-- **静默**循环取新快照，直到某一轮看到的匹配集合为空；从这次检查到返回之间不挂起。持续发布的系统能让无时限静默永远等下去；带时限的形式会在截止后返回并写一条 error。静默不取消也不撤销任何帧。
+- **批量等待**在调用时给活动帧拍快照，只等这份快照；停在阻塞点期间发布的帧不在其中。失败不会汇总——需要 `first_error()` 时请保留 `shuttle_publication` 句柄。被撤销的帧仍然会完成并满足等待。在投递回调里调用 `shuttle_wait_all` 属于自等待致命错误（快照包含正在投递的帧）；`shuttle_wait_topic` 只在模式覆盖当前具体 topic 时致命，等待无关 topic 合法。`shuttle_quiesce_*` 适用同一规则。
+- **静默**循环取新快照，直到某一轮看到的匹配集合为空；从这次检查到返回之间没有阻塞点。持续发布的系统能让无时限静默永远等下去；带时限的形式会在截止后返回并写一条 error。静默不取消也不撤销任何帧。
 
 ## 延迟触发 {#triggers}
 
@@ -263,7 +263,7 @@ endclass
 
 - **SV 侧条件与 `fire()`。** 默认构造的 `shuttle_trigger` 或者它的子类把等待放在 SV 侧；只有注册表 id 放在 `arg_` 里。`fire()` 表示“条件现在成立”，走正常投递；它不是 `revoke()`（后者不投递，直接把帧结算掉）。`wait_release()` 让覆写的等待和手动释放并行等待，所以 `fire()` 能及时放弃覆写中的等待（哪怕是原生 `@`）。
 - **内置与 SV 侧。** `after_delay`、`after_pub` 和 `after_edge` 是由 C++/weave 求值的内置类型；`new()`/子类属于 SV 侧类型。`fire()` 只对 SV 侧类型有效。watch 宏创建的 `shuttle_trigger` 对象也是 SV 侧条件。
-- **先取快照。** 与 C++ 相同，触发器只推迟帧的后台开始；payload 拷贝和目标集合在发布时就固定。挂起中的触发器不占住 topic 串行链，帧释放后才加入链。一个触发器可以被多个帧共享，每个帧独立等待同一个对象/条件；`fire()` 放行所有帧。
+- **先取快照。** 与 C++ 相同，触发器只推迟帧的后台开始；payload 拷贝和目标集合在发布时就固定。等待中的触发器不占住 topic 串行链，帧释放后才加入链。一个触发器可以被多个帧共享，每个帧独立等待同一个对象/条件；`fire()` 放行所有帧。
 
 ### 接口边沿 watch 包装类
 
@@ -289,7 +289,7 @@ pub.publish_serial(tx, w.after(3));      // three posedges
 - 两个生成的类并排放在包或编译单元作用域里；触发器类先产出，因为包装类的 `after()` 要引用它。
 - `after(n)` 返回一个新的 `shuttle_trigger` 子类，它的 `wait_ready()` 执行 `repeat(n) @(...)`；`n < 1` 夹到 1。计数是参数，不是类：一个包装类能服务所有计数，每个触发器都是独立条件，有自己的 `fire()` 和粘性标志。反复发布时把结果提出来（`shuttle_trigger t = w.after(3);`）；每次调用都会分配一个触发器和注册表 id。
 - 极性由宏名决定，永远不做运行时参数。门控（`@(posedge vif.clk iff vif.ready)`）和多信号条件要自定义 `shuttle_trigger` 子类并覆写 `wait_ready()`。
-- **原生等待的撤销边界。** 原生 `@` 等待对 weave 不可见：被撤销的帧会立即结算，绝不会再投递（分发在等待返回时会重新检查目标的终态），但这次投递的 SV 进程会一直停到边沿（或 `fire()`）到来。这与 SV 回调里的裸 `#delay` 是同一个边界。使用 `after(weave::sv::Edge)` 的 C++ 等待方，或者基于 `weave_edge` 的 SV 条件，拥有的是可取消的 `Edge::wait()`。
+- **原生等待的撤销边界。** 原生 `@` 等待处于 weave 外阻塞：它不是阻塞点，取消也无处落地。被撤销的帧会立即结算，绝不会再投递（分发在等待返回时会重新检查目标的终态），但这次投递的 SV 进程会一直停到边沿（或 `fire()`）到来。这与 SV 回调里的裸 `#delay` 是同一个边界。使用 `after(weave::sv::Edge)` 的 C++ 等待方，或者基于 `weave_edge` 的 SV 条件，拥有的是可取消的 `Edge::wait()`。
 - VCS 2018.09 把 `edge` 当作保留字（Verilog-AMS）；内部使用 `edge_name_`，用户给信号命名时要避开这个词。这个版本的仿真器不支持类方法重载，所以 `after_edge` 和包装类的 `after(n)` 采用不同名字。
 
 ### 触发器示例
@@ -395,8 +395,8 @@ endclass
 
 - **校验。** `req_pattern` 和 `resp_topic` 都必须非空，且不能相同；否则返回的服务 `valid() == false`，`last_error()` 分别是 `shuttle: serve needs two non-empty topic names` 或 `shuttle: request and response topics must differ`（并写一条 debug 日志）。这种情况不会创建发布者或订阅。订阅失败（模式或类型 tag 不合法）同样让 `valid() == false`，`last_error()` 取 DPI 错误通道。成功注册由 broker 自己的注册行报告；服务的 `valid()` 为 true，`subscription()` 返回注册句柄。
 - **处理函数与回复。** 适配器用 `TReq::unpack(payload)` 解包请求，把解码后的请求和 `shuttle_meta` 交给处理函数，再经 `shuttle_publisher::reply(resp, meta)` 发布返回的 `TResp`：应答是一个带 `SHUTTLE_NOW_SKIP` 的 `publish_now` 帧，并带上请求的 `corr_id`。因此 nonblocking 应答方在 `send_now` 返回之前就在请求方栈上回答；blocking 应答方从后台链回答。应答 topic 上注册的 blocking 入口绝不是回复目标（计入 `skipped()`）。
-- **清理钩子。** `::with_cleanup` 注册带 `shuttle_cleanup_responder::cleanup(TReq req, shuttle_meta meta)` 的 blocking 入口；适配器先解码请求再调用它，所以钩子拿到和处理函数相同的带类型请求。钩子在撤销方进程里运行，位置在处理任务于下一个 weave 阻塞点取消之前，不能阻塞，必须幂等。没有 nonblocking 清理版本。
-- **被撤销的请求。** blocking 适配器在发布前检查 broker 的帧撤销标志：如果请求帧已被撤销，处理函数算出的答案会被丢弃，绝不会发布给已经放弃的请求方。nonblocking 处理函数没有挂起点可供取消，所以总会内联跑完。处理函数只经服务调用；被撤销帧的目标仍由 broker 状态结算为 `revoked`。
+- **清理钩子。** `::with_cleanup` 注册带 `shuttle_cleanup_responder::cleanup(TReq req, shuttle_meta meta)` 的 blocking 入口；适配器先解码请求再调用它，所以钩子拿到和处理函数相同的带类型请求。钩子在撤销方进程里运行，位置在处理任务于下一个 weave 内阻塞点取消之前，不能阻塞，必须幂等。没有 nonblocking 清理版本。
+- **被撤销的请求。** blocking 适配器在发布前检查 broker 的帧撤销标志：如果请求帧已被撤销，处理函数算出的答案会被丢弃，绝不会发布给已经放弃的请求方。nonblocking 处理函数没有阻塞点可供取消，所以总会内联跑完。处理函数只经服务调用；被撤销帧的目标仍由 broker 状态结算为 `revoked`。
 - **失败。** SV 没有异常。处理函数失败会由 broker 记为请求目标的失败（SV 没有异常可传播）；`shuttle_serve` 自己只通过 `valid()` / `last_error()` 报告构造和注册失败。`last_error()` 是服务自身的校验或注册原因。
 
 ### 请求方与调用
@@ -458,7 +458,7 @@ endclass
 | `wait_for(n, out, timeout_fs)` | 有界 | 在一次等待共用的截止时间内收集最多 `n` 条回复（不按每条回复重新计时）。截止或调用被取消时返回少于 `n` 条；`out` 总是一个新队列（先删除原内容）。 |
 | `wait_all(out, timeout_fs)` | 有界 | 等价于 `wait_for(publication().subscriber_count(), out, timeout_fs)`；`publication()` 为 null 时 `n = 0`。假定每个目标恰好回答一次；应答方可能不回答时改用 `wait_for`/`recv`。 |
 | `revoke()` | 否 | 已经取消则返回 0，不碰帧。否则先调用 `publication().revoke()`（若有效），再 `cancel()`；返回帧的 `revoke()` 结果（`1` 新接受撤销，`0` 已经终态或正在撤销）。对调用幂等。 |
-| `cancel()` | 否 | 不再接受回复：置取消标志、清空已排队回复、关闭唤醒 pulse（不挂起）、唤醒阻塞的 `recv`/等待让它们以 `ok == 0` 返回。之后的回复计入 stale。幂等。 |
+| `cancel()` | 否 | 不再接受回复：置取消标志、清空已排队回复、关闭唤醒 pulse（不进入阻塞点）、唤醒阻塞的 `recv`/等待让它们以 `ok == 0` 返回。之后的回复计入 stale。幂等。 |
 
 ### 请求 / 应答示例
 
@@ -522,7 +522,7 @@ class shuttle_ref_codec #(type T);  // for use as a nested field codec
 endclass
 ```
 
-- `invoke_ref` 是 task：blocking 接收方可以消耗仿真时间（运行在串行链上）。`invoke_ref_nb` 是 function，不得挂起（`publish_now` 也会内联调用它）。`cleanup_ref` 是钩子形态：在撤销方进程里运行，位置在投递任务取消之前，收到解析后的句柄。`cleanup_ref` 不能阻塞、不能抛异常，且必须幂等。
+- `invoke_ref` 是 task：blocking 接收方可以消耗仿真时间（运行在串行链上）。`invoke_ref_nb` 是 function，不得进入阻塞点（`publish_now` 也会内联调用它）。`cleanup_ref` 是钩子形态：在撤销方进程里运行，位置在投递任务取消之前，收到解析后的句柄。`cleanup_ref` 不能阻塞、不能抛异常，且必须幂等。
 - 同一个类不能同时实现 `shuttle_ref_sink #(A)` 和 `shuttle_ref_sink #(B)`：两者都声明 `invoke_ref`，编译器会报重复声明。选一种形态：实现一次无类型 `shuttle_sink` / `shuttle_sink_nb`，在 `meta.type_tag` 上分支，每个分支用 `shuttle_ref_msg #(T)::unpack(payload)`；对继承层次用一个 `shuttle_ref_sink #(Base)`，在 `invoke_ref` 里用 `$cast` 向下转；或者每种类型配一个 `shuttle_ref_mailbox #(T)`，由服务循环排空。
 - `shuttle_ref_codec #(T)` 是反射值消息里某个字段的编解码器：声明 `typedef shuttle_ref_codec #(FObj) FObj_link;`，再用 `` `shuttle_field(obj, FObj_link) ``。它把引用编码成 `shuttle_u32` 形式的 id（与 C++ `Reader`/`Writer` 的大端 `u32` 一致），并通过同一个按 `T` 分开的表解析。请求 / 应答不需要引用版本：`shuttle_requester` / `shuttle_serve` 能承载任意反射消息，消息内部可以用这个编解码器嵌入引用。
 
@@ -566,7 +566,7 @@ class shuttle_ref_subscription #(type T);
 endclass
 ```
 
-- `blocking` / `nonblocking` / `with_cleanup` 通过工厂名选择入口，与 `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` 对应。sink 为 null 时记一条 error，返回无效句柄（`valid() == false`）。`with_cleanup` 只支持 blocking；function 入口没有挂起点，放不了钩子。
+- `blocking` / `nonblocking` / `with_cleanup` 通过工厂名选择入口，与 `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` 对应。sink 为 null 时记一条 error，返回无效句柄（`valid() == false`）。`with_cleanup` 只支持 blocking；function 入口没有阻塞点，放不了钩子。
 - `type_tag` 默认取 `$typename(T)`；传 `"*"` 接收该 topic 模式下的所有 tag（对应 C++ 的 `subscribe_bytes`），跨语言类型传镜像的拼写。空 tag 在 DPI 边界被拒绝。`valid()`、`id()` 和 `unsubscribe()` 的语义与 `shuttle_subscription` 相同。
 
 ### 引用 mailbox
@@ -683,7 +683,7 @@ endclass
 
 - **没有异常。** 构造和注册失败表现为 `null` 句柄或 `valid() == false`；类提供 `last_error()` 时从那里读原因，其余情况看 `shuttle_c_last_error_()`。等待通过 `ok == 0` 报告超时或取消，或者写 trace 日志；`wait_done` 不返回状态，超时/失败写 `error`，取消写 `trace`。
 - **`error` 级日志** 标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_concurrent` 失败、`wait_done` 超时/失败、批量等待或静默超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。
-- **会结束运行的契约调用。** 自等待（在投递回调里调用 `shuttle_wait_all` / `shuttle_quiesce_all`，或者模式覆盖当前 topic）会在第一次挂起前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内挂起，会挂起发布方的进程，违反 nonblocking 入口的契约。被撤销帧的目标无论回调是否观察到取消，都会结算为 `revoked`；`SHUTTLE_WAIT_CANCELLED` 不是失败。
+- **会结束运行的契约调用。** 自等待（在投递回调里调用 `shuttle_wait_all` / `shuttle_quiesce_all`，或者模式覆盖当前 topic）会在第一个阻塞点之前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内到达阻塞点，会停住发布方自己的进程，违反 nonblocking 入口的契约。被撤销帧的目标无论回调是否观察到取消，都会结算为 `revoked`；`SHUTTLE_WAIT_CANCELLED` 不是失败。
 - **终态记账。** `finished() = delivered + failed + retired + revoked`；订阅者级和 topic 级都满足 `dropped = retired + skipped + failed + revoked`。类型不匹配不算目标，不会出现在任何计数器里。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。
 
 ## 相关页面

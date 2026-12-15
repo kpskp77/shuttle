@@ -26,8 +26,8 @@
 // Revocation is not "the same as not having published": targets that already
 // finished stay delivered, targets that had not started are dropped (revoked),
 // and a target whose callback was running gets its registration's cleanup hook
-// (see subscribe_with_cleanup) and is then cancelled at its next weave blocking
-// point. That last target settles revoked whatever it does next — a normal
+// (see subscribe_with_cleanup) and is then cancelled at its next in-weave
+// blocking point. That last target settles revoked whatever it does next — a normal
 // return after the revocation is a cooperative exit, not a completed delivery.
 // Only a frame that is still in flight can be revoked; the call returns
 // false once the frame is done or already revoked, so revocation is idempotent
@@ -53,8 +53,8 @@
 //   revoked    the publisher revoked the frame before this target finished: it
 //              either never started, or it was inside its callback at that
 //              moment and settles revoked whatever it did next (returned
-//              normally, was cancelled at a blocking point, or ran on through a
-//              region weave cannot interrupt). A decision of the publisher, not
+//              normally, was cancelled at a blocking point, or ran on through
+//              out-of-weave blocking). A decision of the publisher, not
 //              an error, so it produces no Failure; it is the revoked component
 //              of dropped()
 //   skipped    the publisher's policy chose not to deliver at all (only
@@ -70,7 +70,7 @@
 //   · subscriber_count() + skipped() == number of target subscribers of this
 //     frame (name ∩ type, fixed at snapshot)
 //   · finished() == the cumulative delivered + retired + failed + revoked; a
-//     deferred delivery always lands in one of those four once it completes
+//     deferred delivery always ends in one of those four once it completes
 //   · previously published frames are never affected by a later revocation:
 //     revoke only ever moves targets that have not reached a terminal state
 //   · subscriber- and topic-level dropped() is the sum of the non-delivery
@@ -117,8 +117,9 @@ public:
 
   [[nodiscard]] bool valid() const { return static_cast<bool>(impl_); }
 
-  // Block until all subscriber callbacks complete; requires a weave task
-  // context (a blocking primitive).
+  // Block until all subscriber callbacks complete. A synchronization composite
+  // wait through a weave::Event leaf wait: a task context makes it cancellable,
+  // and an ownerless call is legal (no cancellation leg).
   void wait();
   // Timed wait: true = completed, false = timed out.
   bool wait(weave::duration timeout);
@@ -164,10 +165,12 @@ public:
   // already done or already revoked (nothing changed). Never throws for a
   // revoked frame; a cleanup hook that throws is recorded as a Failure and the
   // target settles as failed. Cancellation is cooperative, but the outcome is
-  // not: a callback inside a `weave::shield`ed task or a region weave cannot see
-  // is not interrupted, and still settles revoked because the revocation was
-  // accepted while it was active (see `docs/architecture.md`, "What a
-  // cancellation cannot reach").
+  // not: out-of-weave blocking stays uninterruptible until a later in-weave
+  // blocking point (or return), and a `weave::shield`ed span itself is never
+  // interrupted — a callback awaiting the proxy is interrupted at the await.
+  // Either way the target still settles revoked because the revocation was
+  // accepted while it was active (see `docs/architecture.md`, "Revocation only
+  // interrupts at an in-weave blocking point").
   bool revoke();
   // Whether revocation was ever accepted for this frame (it stays true after
   // the frame completes, so "was this frame revoked?" is answerable late).

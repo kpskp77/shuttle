@@ -51,7 +51,7 @@ module shuttle_tests_ref;
     endfunction
   endclass
 
-  // A blocking sink may consume simulation time: the delivery task suspends on the delay and the
+  // A blocking sink may consume simulation time: the delivery task enters out-of-weave blocking in the delay and the
   // clock moves on, instead of the chain deadlocking. A nonblocking sink cannot express this —
   // the compiler rejects a timing control in a function.
   class FSlow implements shuttle_ref_sink #(FObj);
@@ -158,7 +158,7 @@ module shuttle_tests_ref;
 
   // Reference receiver whose registration carries a cleanup hook: the hook runs in the revoking
   // process and gets the *resolved* handle (the same object invoke_ref got), while the callback
-  // itself runs on — it is suspended in a plain SV delay, which weave cannot interrupt — and the
+  // itself runs on — it is parked in a plain SV delay, which is out-of-weave blocking — and the
   // target is still counted revoked. The broker decides that; the sink declares nothing.
   class FRevoke implements shuttle_ref_cleanup_sink #(FObj);
     int     n;

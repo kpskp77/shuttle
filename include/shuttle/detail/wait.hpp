@@ -16,11 +16,11 @@
 // detail/abi.hpp — installed for the public headers to share, not a user entry
 // point (users call Publisher / subscribe / Mailbox / Requester).
 //
-// The wait itself is Event::wait(duration), a bounded leaf wait — not a timeout
-// task. It answers false when the bound expired, re-checks a flag that is
-// already set without suspending (so a set() that raced in after the caller's
+// The wait is a synchronization composite wait whose leaf wait is
+// Event::wait(duration) — not a timeout task. It answers false when the bound expired, re-checks a
+// flag that is already set without suspending (so a set() that raced in after the caller's
 // predicate check is never lost), and takes part in cancellation like every
-// other suspension (CancelledError, never false). Nothing outlives the call, so
+// other in-weave blocking point (CancelledError, never false). Nothing outlives the call, so
 // a cancelled recv cannot leave a task behind that wakes up in some later cycle.
 
 #include <optional>
@@ -31,7 +31,9 @@ namespace shuttle::detail {
 
 // Blocks until `ev` is set. `deadline` nullopt = wait forever.
 // Returns true if the event was set, false if the deadline passed first (in
-// which case nothing was consumed). Must run in a weave task context.
+// which case nothing was consumed). A synchronization composite wait: legal in
+// or outside a task context; cancellation is only delivered when the waiter has
+// a task context (an ownerless wait has no cancellation leg).
 inline bool wait_wake(weave::Event& ev, std::optional<weave::time_point> deadline) {
   if (!deadline.has_value()) {
     ev.wait();

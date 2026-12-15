@@ -4,19 +4,61 @@
 
 Everything in shuttle follows from one premise: **a simulation process is a
 coroutine, not a thread.** Exactly one process runs at a CPU instant; it
-suspends only at explicit weave blocking points and is never preempted.
-Consequences you rely on every day:
+suspends only at explicit in-weave blocking points and is never preempted. Consequences
+you rely on every day:
 
-- A callback runs to its next suspension point without interference. There are
+- A callback runs to its next blocking point without interference. There are
   no locks in the broker and none in your subscriber code.
 - "Blocking" means *this process waits for simulation time*, not *this thread
   stalls*. A callback that waits freezes only itself.
 - `publish_now`'s synchronous section runs on the publisher's own stack: the
-  publisher cannot be re-entered and cannot suspend there.
+  publisher cannot be re-entered and cannot reach a blocking point there.
 
 All concurrency orchestration (tasks, time, events) is delegated to weave.
 Shuttle adds no clock and no scheduler of its own — simulation time is always
 `weave::now()`.
+
+## Wait kinds and where a suspension sits
+
+Shuttle uses weave's wait model without adding a kind of its own. Six terms are used precisely:
+
+- **Leaf wait**: a suspending call whose suspension is one intrinsic wait, with a wake-up
+  condition limited to that event, its optional timeout and cancellation; it owns no protocol or
+  task-lifecycle state. Members: `Event::wait`, `Pulse::wait`, `Edge::wait`, `weave::sleep`,
+  `weave::wait_until`.
+- **Composite wait**: a suspending call whose wake-up condition is built from protocol state or
+  another task's lifecycle rather than one intrinsic wait. It holds that higher-level state and
+  may perform transitions, cancellation or completion dispatch after waking. It has two
+  subclasses:
+  - **Synchronization composite wait**: holds primitive-protocol state and parks through a leaf
+    wait. Shuttle's publication, mailbox, requester and non-task trigger waits are of this kind.
+  - **Task-lifecycle composite wait**: holds task-completion state and may cancel or wait for a
+    task to land. `Task::await`, reached through `after(const Task&)`, is the only one Shuttle
+    exposes; it is fatal without a task context.
+- **Task context**: the calling simulation process is executing a task body, so `current_task()`
+  has a value. The identity belongs to the simulation process and stays set across a nested
+  export/import call made by that body; testbench processes, `sc_main`, non-task `SC_THREAD`s,
+  done callbacks and the harness have no task context.
+- **In-weave blocking**: the process suspends at weave's single blocking point, the backend wait
+  port. Weave owns the wake-up legs and records the suspension: as a task wait node when there
+  is a task context, or as an ownerless waiter when there is none. Only a task context attaches
+  the cancellation leg. Only in-weave blocking is a blocking point; a callback's **blocking
+  entry** class is a separate thing — it may consume simulation time and reaches a blocking point
+  only when it actually waits in weave.
+- **Out-of-weave blocking**: the process is blocked without reaching the backend wait port — a plain
+  SV `#delay` or `@`, a blocking call inside a DPI export, a foreign or third-party blocking
+  call. Weave sees no wait and cannot deliver cancellation there; cancellation can only land at
+  the next in-weave blocking point.
+- **Ownerless wait**: an in-weave wait initiated by a process with no task context. With no
+  cancellable task handle it borrows weave's blocking channel and its optional timeout
+  capability: it has the event wake-up and timeout legs, no cancellation leg, and nothing to
+  cancel. Ownerless describes an instance, not a class of call: every leaf wait and every
+  synchronization composite wait may run ownerless, while a task-lifecycle composite wait is
+  fatal there.
+
+A blocking subscriber entry runs in a background delivery task, so its waits are in a task
+context. A nonblocking callback must never reach a blocking point inside `publish_now`'s
+synchronous section.
 
 ## Core concepts
 
@@ -68,8 +110,8 @@ behaviors, register twice (two handles, two counters, unsubscribed
 separately).
 
 The `nb(fn)` contract ("this callback never blocks") is upheld by the user;
-the broker performs no runtime check. If a nonblocking callback suspends
-inside `publish_now`, it suspends the publisher itself.
+the broker performs no runtime check. If a nonblocking callback reaches a
+blocking point inside `publish_now`, it suspends the publisher itself.
 
 ### Publish flavors
 
@@ -146,8 +188,8 @@ What it does to a target depends on where that target is when the call lands:
 | Target was | What happens | Counted |
 |---|---|---|
 | queued, not started | never called; the chain tail is released anyway | `revoked` |
-| suspended at a weave blocking point | interrupted there: `CancelledError` (C++), `SHUTTLE_WAIT_CANCELLED` (SV) | `revoked` |
-| in a region weave cannot see (a plain SV `#delay`, a foreign or third-party blocking call), or past its last blocking point | runs to the end of that region; a later weave wait still throws | `revoked` |
+| parked at an in-weave blocking point | interrupted there: `CancelledError` (C++), `SHUTTLE_WAIT_CANCELLED` (SV) | `revoked` |
+| in out-of-weave blocking (a plain SV `#delay`, a foreign or third-party blocking call), or past its last in-weave blocking point | runs to the end of that region; a later in-weave blocking point still throws | `revoked` |
 | already finished | untouched | `delivered` |
 
 **Revocation outranks completion.** The two middle rows are one rule: a target that was inside its
@@ -157,18 +199,19 @@ torn down" and exit early. That early exit is the cooperative shape the hook exi
 is a revoked delivery, not a completed one. `delivered` therefore means "finished *before* the
 revocation was accepted", and no API in either language lets a callback claim the opposite.
 
-Revocation is **best effort, not a rollback**. By the time it lands, the callback may already have
+Revocation is **best effort, not a rollback**. By the time it takes effect, the callback may already have
 popped a queue slot, written a scoreboard entry or driven an SV signal. `revoked` says the frame was
 withdrawn; it does not say its side effects were undone, so a retry after a revocation still has to
 be idempotent in your design.
 
 What revocation cannot reach:
 
-- **A shielded span.** `weave::shield(inner)` returns a proxy, and cancelling it stops at the proxy
-  while `inner` keeps running — weave's supported way to keep a span atomic. The callback awaiting the
-  proxy is interrupted there; the span finishes underneath.
-- **A region weave does not drive.** Another DPI export, an SV `#delay` or `@`, a third-party or HLS
-  call: the cancel stays armed and lands at the callback's next weave wait.
+- **A shielded span.** `weave::shield(inner)` returns a proxy: cancelling the callback's wait on the
+  proxy interrupts the callback there while `inner` keeps running — weave's supported way to keep a
+  span atomic. The span finishes underneath.
+- **Out-of-weave blocking.** A blocking call inside a DPI export, an SV `#delay` or `@`, a
+  third-party or HLS blocking call: the cancel stays armed and lands at the callback's next
+  in-weave blocking point.
 - **Work the callback awaits.** `Task::await` never propagates a cancellation to the task being
   awaited, so the child keeps running; cascade deliberately with a `TaskGroup` or a cancelled
   `gather` inside the callback's own frame.
@@ -178,7 +221,7 @@ What revocation cannot reach:
 The cleanup hook is the cooperative half of this. It belongs to the registration
 (`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), so it is
 statically known and one-shot, and only a blocking entry can carry one — a nonblocking callback never
-sits at a blocking point for cancellation to reach. The revoking process runs it synchronously
+reaches a blocking point for cancellation to land at. The revoking process runs it synchronously
 *before* the cancel, with the frame payload and `Meta`, and only for targets that are active at
 revocation time. It must therefore not block, must be idempotent, and must tolerate its callback
 still running. It runs before the cancel, so it may already have released the frame's residue while a
@@ -257,8 +300,9 @@ publishes with `gate.trigger()`, and `gate.fire()` starts those frames at once �
 not. The latch is sticky (a later frame on the same gate starts immediately), broadcast (one
 `fire()` releases every pending frame of that gate) and idempotent, and a released frame is an
 ordinary delivery: only `Publication::revoke()` settles a frame without delivering it. It holds
-no broker state — just a `weave::Event` raced with the condition — and, like `after_any`, it is
-constructed in a weave task context. The condition keeps running after its frames are revoked:
+no broker state — just a `weave::Event` raced with the condition — and, like `after_any`, it
+schedules its racing tasks at construction: call it from a task context, never from a nonblocking
+callback. The condition keeps running after its frames are revoked:
 a revocation settles the frames, it does not retire a condition that never settles.
 
 ## Terminology
@@ -280,6 +324,13 @@ a revocation settles the frames, it does not retire a condition that never settl
 | mailbox | a nonblocking subscriber with its own bounded/unbounded queue |
 | corr_id | correlation id in the frame header; request/response demultiplexing key |
 | backend | `svdpi` (cross-language, under a simulator) or `systemc` (pure C++) |
+| blocking point | an in-weave block (leaf wait or composite wait that goes through the backend wait port) |
+| leaf wait | one intrinsic wait whose wake-up is limited to that event, its optional timeout and cancellation: Event, Pulse, Edge, sleep or wait_until |
+| synchronization composite wait | protocol state plus a leaf wait; legal ownerless, no cancellation leg |
+| task-lifecycle composite wait | task-completion state, parks through a blocking point, e.g. `Task::await`; fatal without a task context |
+| task context | a process running a weave task body, so `current_task()` has a value; only a task context receives cancellation |
+| out-of-weave blocking | time spent outside the backend wait (`#delay`, `@`, blocking foreign calls); not a blocking point |
+| ownerless wait | a leaf or synchronization composite wait entered with no task context: no cancellation leg, nothing to cancel |
 
 
 ## Choosing the right primitive

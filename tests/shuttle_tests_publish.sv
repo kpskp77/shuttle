@@ -219,8 +219,8 @@ module shuttle_tests_publish;
   endtask
 
   // ── Sink with a cleanup hook: the hook releases, the callback is never consulted ─────────────
-  // The hook runs in the revoking process. The callback itself may be suspended anywhere — here on
-  // a plain SV delay, which weave cannot interrupt — and it returns as if nothing had happened.
+  // The hook runs in the revoking process. The callback itself may be in out-of-weave blocking — here
+  // on a plain SV delay, where cancellation cannot reach it — and it returns as if nothing had happened.
   // The target is still counted revoked: the broker decides that from the frame's own state, so
   // nothing has to be declared from the sink.
   class CleanupRec implements shuttle_cleanup_sink;
@@ -277,7 +277,7 @@ module shuttle_tests_publish;
     check(rec.blk_count == 2, "rev_queued.chain_continues");
   endtask
 
-  // ── Revocation of a frame suspended in its trigger wait: the wait is interrupted, the target is
+  // ── Revocation of a frame parked at its trigger wait's blocking point: the wait is interrupted, the target is
   //    settled revoked at once, the callback never runs (not even when the delay elapses), and the
   //    pending trigger never held the topic chain ─────────────────────────────────────────
   task automatic case_revoke_trigger_pending();
@@ -288,7 +288,7 @@ module shuttle_tests_publish;
     automatic shuttle_publication h, plain;
     m.addr = 32'h55;
     h = pub.publish_serial(m, shuttle_trigger::after_delay(100_000_000));  // due at 100 ns
-    #(1ns);  // the delivery process has run and is suspended in the trigger wait
+    #(1ns);  // the delivery process has run and is parked at the trigger wait's blocking point
     check(h.done() == 0, "rev_trig.pending");
     check(h.subscriber_count() == 1, "rev_trig.counted_as_target");
     // A trigger-free frame overtakes it: the pending trigger never took the chain tail.
@@ -332,7 +332,7 @@ module shuttle_tests_publish;
   endtask
 
   // ── Revocation of a running delivery: the hook runs with the same payload and metadata, the
-  //    callback is not interrupted (it is suspended in an SV delay) and the target is still
+  //    callback is not interrupted (it is in out-of-weave blocking in an SV delay) and the target is still
   //    counted revoked rather than delivered ──────────────────────────────────────────────────
   task automatic case_revoke_active();
     automatic CleanupRec              rec = new();
@@ -455,7 +455,7 @@ module shuttle_tests_publish;
   endtask
 
   // ── a blocking callback revokes the frame it is delivering: its own cleanup hook runs inside
-  //    the revocation, the plain SV delay after it keeps running (weave cannot interrupt it) yet
+  //    the revocation, the plain SV delay after it keeps running in out-of-weave blocking yet
   //    the target settles revoked all the same, and the target behind it never starts ──────
   class SelfRevCleanRec implements shuttle_cleanup_sink;
     int    count      = 0;

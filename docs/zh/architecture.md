@@ -2,15 +2,15 @@
 
 ## 一切推导所依赖的模型
 
-**仿真进程是协程，不是操作系统进程**，这一前提来自 weave：任一时刻只有一个进程在执行 C++ 代码，它不会被抢占，只会在 weave 显式设置的阻塞点挂起。下文所有保证都能从这一点推出；文档没写到的边界情况，也可以照这个模型判断。
+**仿真进程是协程，不是操作系统进程**，这一前提来自 weave：任一时刻只有一个进程在执行 C++ 代码，它不会被抢占，只会在显式的 weave 内阻塞点挂起。下文所有保证都能从这一点推出；文档没写到的边界情况，也可以照这个模型判断。
 
 在此基础上，shuttle 只增加一条规则：**发布 = 快照 + 预约交接**。发布调用当场固定载荷和目标集合，生成一份不可变的*帧*；之后每个目标都交给注册时确定的回调入口。调用返回后，帧不再改变。剩下要回答的只有三个问题：每个目标的回调何时运行、从哪个入口运行、这次投递以什么终态收尾。仿真时间是稀缺资源，所以关键决策都围绕一个问题：哪些回调能消耗仿真时间，又能在哪些位置消耗。
 
 后面反复用到几条推论：
 
-- broker 状态（`topics` / `subs` / `pubs`）就是普通数据，不加锁。一段 check-modify 序列只要中间不挂起，就是原子的。`shared_ptr` 的引用计数能安全跨过语言边界，也是同一原因。
+- broker 状态（`topics` / `subs` / `pubs`）就是普通数据，不加锁。一段 check-modify 序列只要中间没有阻塞点，就是原子的。`shared_ptr` 的引用计数能安全跨过语言边界，也是同一原因。
 - 所有后台投递都运行在 weave 任务里，broker 不创建线程。跨订阅者并行和 FIFO 顺序由 weave 调度器提供，broker 自己不实现调度。
-- 状态若要跨过挂起点，必须在挂起*之前*保持一致。从挂起那一刻起，别的进程随时可能读到它。
+- 状态若要跨过阻塞点，必须在到达它*之前*保持一致。从那一刻起，别的进程随时可能读到它。
 
 ## 边界与契约
 
@@ -78,7 +78,7 @@
 
 `publish_serial` 和 `publish_now(defer)` 共用每个 topic 的一条 FIFO 链，因此有一条可验证的规律：**同一个 topic 的后台投递顺序等于入队顺序**。立即触发的帧在发布调用内入队，延迟帧在触发时刻入队。`publish_concurrent` 在同一规则上给每个 `<topic, subscriber>` 一条链：订阅者之间并行，每个订阅者自己的连续帧严格按 FIFO。两种链不混用：`serial` 帧不会进入 per-订阅者链，反过来也一样；跨发布方式之间不保证顺序。
 
-交接不可交换，必须发生在同一个不挂起的代码段里。每帧先抓住自己后面那个链尾链接，再把自己接成新的链尾：
+交接不可交换，必须发生在同一个不含阻塞点的代码段里。每帧先抓住自己后面那个链尾链接，再把自己接成新的链尾：
 
 ```cpp
 // 立即帧：交接发生在发布调用内
@@ -100,7 +100,7 @@ if (prev) pub->blocked_by.push_back(prev);       // 链尾为空 = 之前没有�
 
 ### 自等待在等待处诊断，不在入队处
 
-在回调里向本 topic 发布，再 `wait()` 新帧，任何 FIFO 设计都会死锁：`serial` 里内层帧排在本帧后面；`concurrent` 下只要目标集包含发布者自己的注册，结论相同。诊断依赖 `ChainLink::task`：`detail::check_self_blocked` 在挂起**之前**运行，调用位置是 `Publication::wait()` / `wait(timeout)` / SV 的 `shuttle_c_wait_pub_`。只要 `blocked_by` 里有一条链链接属于当前任务，就经 `weave::fatal` 结束仿真。
+在回调里向本 topic 发布，再 `wait()` 新帧，任何 FIFO 设计都会死锁：`serial` 里内层帧排在本帧后面；`concurrent` 下只要目标集包含发布者自己的注册，结论相同。诊断依赖 `ChainLink::task`：`detail::check_self_blocked` 在第一个阻塞点**之前**运行，调用位置是 `Publication::wait()` / `wait(timeout)` / SV 的 `shuttle_c_wait_pub_`。只要 `blocked_by` 里有一条链链接属于当前任务，就经 `weave::fatal` 结束仿真。
 
 为什么放在等待处：向本 topic 只发布不等待（中继、转发）是合法用法，而那时链尾确实握在发起这一帧的投递任务手里。同样的判断如果放在入队处，必然误报。为什么用致命错误而不用异常：这一帧永远产不出能交回的结果，若允许 catch，诊断就会变成静默挂死。报告走核心判定契约违例时用的同一个 `weave::fatal`，附带等待图，两个后端分别以 `$fatal` / `SC_REPORT_FATAL` 收尾。它仍然诊断不出两个*无关*任务之间的环：链所有权只能证明“在等自己”，证明不了任意等待图。
 
@@ -110,17 +110,17 @@ if (prev) pub->blocked_by.push_back(prev);       // 链尾为空 = 之前没有�
 
 快照带来一个绕不开的后果。如果在投递回调里调用 `wait_all()`，快照一定包含当前回调正在投递的帧，而这帧要等回调返回才可能完成。`wait_topic(pattern)` 只在 pattern 命中当前帧时才会遇到同样的问题；等一个无关 topic 合法，也有用。我们的取舍是把这种永远等不完的调用判为致命错误，不从集合里悄悄删掉调用者自己的帧。一个会排除调用者正在投递帧的 `all` 已经不是 all；若允许 catch，只会把诊断变成静默挂死。因此这里仍然走自等待那条 `weave::fatal`。
 
-检查要覆盖两种落栈方式，因为帧可能通过两条路径挂在调用任务上。serial/concurrent 帧的投递任务保存在 `PubState::units` 里：serial 一个，concurrent 每个目标一个。`publish_now` 的同步段没有 unit，所以用 `PubState::sync_owner` 在这段前后记录任务 id，返回前恢复。`check_batch_self_wait` 两处都查；随后 `wait_matching` 对快照里的每一帧执行 `check_self_blocked`，排在调用者持有的链后面的帧也覆盖到了。`sync_owner == 0` 对应没有 weave 任务的 SV 零延时回调；普通 `initial` 块不在同步段里，不会命中。
+检查要覆盖两种落栈方式，因为帧可能通过两条路径挂在调用任务上。serial/concurrent 帧的投递任务保存在 `PubState::units` 里：serial 一个，concurrent 每个目标一个。`publish_now` 的同步段没有 unit，所以用 `PubState::sync_owner` 在这段前后记录任务 id，返回前恢复。`check_batch_self_wait` 两处都查；随后 `wait_matching` 对快照里的每一帧执行 `check_self_blocked`，排在调用者持有的链后面的帧也覆盖到了。`sync_owner == 0` 对应没有任务上下文的 SV 零延时回调；普通 `initial` 块不在同步段里，不会命中。
 
-这里刻意不用全局投递栈。回调可以停在 weave 阻塞点上；所有任务共用一份栈时，一帧会被算到已经不再投递它的任务头上，两个无关任务互相等对方的帧就会误报。按帧记录也更省：`deliver` 热路径不用多调一次 `current_task()`，只有批量等待本身查一次。诊断边界和上面的自等待一致：无关任务之间的环仍然看不出来。
+这里刻意不用全局投递栈。回调可以停在 weave 内阻塞点上；所有任务共用一份栈时，一帧会被算到已经不再投递它的任务头上，两个无关任务互相等对方的帧就会误报。按帧记录也更省：`deliver` 热路径不用多调一次 `current_task()`，只有批量等待本身查一次。诊断边界和上面的自等待一致：无关任务之间的环仍然看不出来。
 
 ### quiesce 反复取快照，而不是取一张更大的快照
 
-`quiesce_topic(pattern)` 和 `quiesce_all()` 等到在途集合为空。只取一次快照不够：调用者挂起期间发布的帧不在那张快照里，等完手头这张就返回时，后来的帧还在跑。所以每一轮都重新取快照并等完，下一轮再检查等待期间新增的帧，直到某一轮看到匹配集合为空才返回。在协作模型里，从观察到空集合到返回之间没有挂起点，别的任务插不进来发布，因此不需要 active-set 变化事件，也不需要全局代数计数器。
+`quiesce_topic(pattern)` 和 `quiesce_all()` 等到在途集合为空。只取一次快照不够：调用者停住期间发布的帧不在那张快照里，等完手头这张就返回时，后来的帧还在跑。所以每一轮都重新取快照并等完，下一轮再检查等待期间新增的帧，直到某一轮看到匹配集合为空才返回。在协作模型里，从观察到空集合到返回之间没有阻塞点，别的任务插不进来发布，因此不需要 active-set 变化事件，也不需要全局代数计数器。
 
 quiesce 不返回帧数：等待期间系统发了多少帧，它就见到多少帧。无超时形式不返回值；带超时形式在截止前看到空集合返回 true，截止时仍有匹配帧在途返回 false。持续发布的系统可以让无超时形式一直等下去；带超时形式照样会在截止时返回 false。quiescence 本来就是这个含义，不算漏唤醒。
 
-自等待诊断和批量等待相同。在投递回调里调用 `quiesce_all()`，或者 `quiesce_topic()` 的 pattern 覆盖当前帧，都永远等不到空集合，第一次挂起之前就会经 `weave::fatal` 结束运行。回调可以 quiesce 无关 topic；每一轮仍要对快照执行 `check_self_blocked`，因为一帧完成可能放行一条链，后面几轮本来就要等这条链。
+自等待诊断和批量等待相同。在投递回调里调用 `quiesce_all()`，或者 `quiesce_topic()` 的 pattern 覆盖当前帧，都永远等不到空集合，在第一个阻塞点之前就会经 `weave::fatal` 结束运行。回调可以 quiesce 无关 topic；每一轮仍要对快照执行 `check_self_blocked`，因为一帧完成可能放行一条链，后面几轮本来就要等这条链。
 
 ### 退订立即生效；在途投递记为 retired
 
@@ -140,25 +140,25 @@ quiesce 不返回帧数：等待期间系统发了多少帧，它就见到多少
 - `concurrent`：每个订阅者一个 task，一个目标一个单元。
 - `serial`，以及 `now(defer)` 的后台半段（它的 blocking 目标交给一条独立的串行帧）：**整帧只有一个** task。取消它等于取消帧，不是取消“当前这个目标”。所以 `PubState::slots` 逐目标记录：它此刻是否在回调里（`TargetSlot::active`），撤销是否在它 active 时被接受（`TargetSlot::revoke_seen`），以及它的终态（`TargetSlot::end`）。正在跑的串行目标收 `CancelledError` 了结；后面的目标永远不启动，直接结算成 `revoked`。
 
-有哪些时间窗、撤销能打断什么、够不到什么、之后计数器怎么记，这些是面向用户的契约，写在[概念](concepts.md#撤销一帧的语义)里的“撤销一帧的语义”。这里只保留支撑它的机制。`Broker::revoke_pub` 立即结算尚未启动的目标；对停在 weave 阻塞点上的目标，取消投递单元的 task，并在当时 active 的每个槽位上记下撤销先到（`TargetSlot::revoke_seen`），有没有钩子都记。`Broker::deliver` 在回调返回时读这个槽位事实，所以处在 shield 后面、外部区域里或 nonblocking 入口中的目标，即使 weave 从未打断它，也结算成 `revoked`。结算记录的是哪个终态先成立，与代码实际遭遇什么无关。
+有哪些时间窗、撤销能打断什么、够不到什么、之后计数器怎么记，这些是面向用户的契约，写在[概念](concepts.md#撤销一帧的语义)里的“撤销一帧的语义”。这里只保留支撑它的机制。`Broker::revoke_pub` 立即结算尚未启动的目标；对停在 weave 内阻塞点上的目标，取消投递单元的 task，并在当时 active 的每个槽位上记下撤销先到（`TargetSlot::revoke_seen`），有没有钩子都记。`Broker::deliver` 在回调返回时读这个槽位事实，所以处在 shield 后面、weave 外阻塞里或 nonblocking 入口中的目标，即使 weave 从未打断它，也结算成 `revoked`。结算记录的是哪个终态先成立，与代码实际遭遇什么无关。
 
 为什么需要清理钩子：`Task::cancel` 是协作式的，只能在阻塞点停下回调，撤不回回调已经改过的东西，比如弹掉的队列槽、写进 scoreboard 的条目、驱动过的 SV 信号。钩子是收拾这一帧残留的唯一地方，而且跑在取消**之前**。取消之后回调已经在退栈，晚跑的清理会和它要修补的代码互相踩。
 
 钩子属于注册，不属于帧：订阅时传入（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次，也写进订阅者的类型。一帧的每个目标都会被撤销，有没有钩子都一样；钩子只决定这帧残留的清理从哪里跑。因此它**只**对撤销时处于 `active` 的目标调用：没启动的目标没有残留要收，已经返回的目标早就收完了。钩子拿到的是帧载荷本身（raw 帧给原始字节流，不会递空指针），不是回调解码出来的那份。
 
-只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 阻塞点停下回调，钩子也只有在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。nonblocking 回调没有这种点。取消注入不进去，而且它运行的时候别的协程也跑不了（单活跃进程），撤销要看到它正在运行，只可能来自压在同一个栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在继续跑的回调执行，比不挂更糟。因此能力由登记那次调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
+只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 内阻塞点停下回调，钩子也只有在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。nonblocking 回调没有这种点。取消注入不进去，而且它运行的时候别的协程也跑不了（单活跃进程），撤销要看到它正在运行，只可能来自压在同一个栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在继续跑的回调执行，比不挂更糟。因此能力由登记那次调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
 响应方一侧用的是同一次注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通可调用对象，可以阻塞。SV 侧同一个注册写作 `shuttle_serve::with_cleanup`，它的 handler 实现 `shuttle_cleanup_responder`（`task` 形态再加一个 `cleanup(TReq, meta)`；参数已经解码，与 C++ 的 `const Req&` 一致，因为持有这个接口的 adapter 本身带类型参数）。`serve` 自己持有订阅，钩子必须经过工厂，交给它替用户建立的那次注册，而工厂是唯一能命名它的地方。异步应答的服务（等一段延迟之后、从另一个进程里作答）仍然手写组合：用 `shuttle_cleanup_sink` 加 `shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答，因为没有任何 adapter 能替它决定“什么时候算答完”。两条路都受支持，没有哪条是权宜之计。
 
-export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，不返回，C++ 就拿不回控制权。撤销仍然进得去，因为 SV 代码真正睡下去的等待点由框架管理。`shuttle_c_wait_pub_` 挂在一个 weave `Event` 上，调用进程是 weave 任务时，这次等待带中止腿。取消投递单元就取消了那次等待；入口回答 `SHUTTLE_WAIT_CANCELLED`，并把取消重挂到调用任务上，于是 SV 回调的余下部分在它下一个 C++ 侧等待点被中断。卡在 weave 看不见的地方——普通 `#delay`、等一个 SV event——的回调中断不了，撤销只能等它返回。
+export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，不返回，C++ 就拿不回控制权。撤销仍然进得去，因为 SV 代码真正睡下去的等待由框架管理。`shuttle_c_wait_pub_` 是同步类组合等待，借 `Event::wait()` 这次叶子等待停住；调用方处在任务上下文时，叶子等待挂上取消通道。取消投递单元就取消了那次等待；入口回答 `SHUTTLE_WAIT_CANCELLED`，并把取消重挂到调用任务上，于是 SV 回调的余下部分在它下一个 weave 内阻塞点被中断。处于 weave 外阻塞——普通 `#delay`、等一个 SV event——的回调中断不了，撤销只能等它返回。
 
 帧的撤销标志在整次派发期间保持*发布*状态（`backend::FrameScope`，读的是帧自己的 `revoke_requested`）。responder adapter 在应答前问的是同一个事实（`shuttle_c_frame_revoked_`），所以被撤销的请求永远不会得到回答：撤销之后才算出来的答案没人接收。
 
-这个标志按投递任务发布，不按进程。blocking 入口在 export 里挂起时，可以有好几个这样的投递同时挂在半路，恢复顺序由调度器决定，不是后进先出。只留一个格子，就会把一帧的标志交给另一帧的回调。它也不是终态通道，所以任何后端都不许自造终态；后端唯一上报的仍是 retired 通道，在途退订只有 SV 注册表知道。
+这个标志按投递任务发布，不按进程。blocking 入口在 export 里停住时，可以有好几个这样的投递同时停在半路，恢复顺序由调度器决定，不是后进先出。只留一个格子，就会把一帧的标志交给另一帧的回调。它也不是终态通道，所以任何后端都不许自造终态；后端唯一上报的仍是 retired 通道，在途退订只有 SV 注册表知道。
 
-### 撤销只落在 weave 看得见的地方
+### 撤销只在 weave 内阻塞点打断
 
-`Task::cancel` 是协作式的，同一时刻又只有一个协程在跑，所以撤销唯一能打断的，是停在（或正走到）weave 阻塞点上的回调。其余形态都会跑完它所在的那段区域。这是 weave 模型的推论，不是 broker 的缺陷。broker 不回避这一点：有哪几种形态、shield 这条让一段逻辑保持原子的边界、每种形态怎么结算，都列在[概念](concepts.md)里。broker 保证结果始终可数、不撒谎：钩子对撤销时 active 的每个目标只跑一次；撤销在目标完成之前够到它，它就永远不会被记成 `delivered`。
+`Task::cancel` 是协作式的，同一时刻又只有一个协程在跑，所以撤销唯一能打断的，是停在（或正走到）weave 内阻塞点上的回调。处于 weave 外阻塞时，它会先把那段区域跑完。这是 weave 模型的推论，不是 broker 的缺陷。broker 不回避这一点：有哪几种形态、shield 这条让一段逻辑保持原子的边界、每种形态怎么结算，都列在[概念](concepts.md)里。broker 保证结果始终可数、不撒谎：钩子对撤销时 active 的每个目标只跑一次；撤销在目标完成之前够到它，它就永远不会被记成 `delivered`。
 
 一次撤销的作用域来自快照，不来自策略：
 
@@ -281,25 +281,25 @@ C++→SV 投递不把载荷当 DPI 实参传。C++ 侧把编码后的帧停在�
 
 ### 延迟触发只传边沿名，永不传事件 id
 
-`SHUTTLE_TRIG_EDGE` 的 `trig_name` 是 weave 边沿的**名字**。C++ 侧用 `weave::sv::Edge(name)` 在 weave 自己的名字表里 find-or-insert，两侧因此共享同一个 id。shuttle 不持有事件对象，也没有按 id 恢复的入口。早年的 `shuttle_event` + `shuttle_c_event_*` + `SHUTTLE_TRIG_EDGE` 影子事件系统已经删掉，不许复活：id 一旦跨 DPI，就得有人维护“id → 事件”的映射表，早失败和单一所有权也会跟着丢掉。等待走 `Edge::wait()` / `Pulse::wait()`，不碰 weave 的私有导出（`weave_sv_wait_` 及其同族）。SV 侧对应 `weave_edge` / `weave_pulse`，为的是继承 weave 的挂起记账：取消注入、等待图、“挂起时没有当前任务”。最后这条正是前面自等待诊断成立的前提。边沿语义就是边沿，不是闩锁：`fire()` 早于等待登记就丢了（要闩锁，用 `after(weave::Event&)`）。VCS 2018.09 保留 `edge` 这个词，所以 SV 侧字段名是 `edge_name_`。
+`SHUTTLE_TRIG_EDGE` 的 `trig_name` 是 weave 边沿的**名字**。C++ 侧用 `weave::sv::Edge(name)` 在 weave 自己的名字表里 find-or-insert，两侧因此共享同一个 id。shuttle 不持有事件对象，也没有按 id 恢复的入口。早年的 `shuttle_event` + `shuttle_c_event_*` + `SHUTTLE_TRIG_EDGE` 影子事件系统已经删掉，不许复活：id 一旦跨 DPI，就得有人维护“id → 事件”的映射表，早失败和单一所有权也会跟着丢掉。等待走 `Edge::wait()` / `Pulse::wait()`，不碰 weave 的私有导出（`weave_sv_wait_` 及其同族）。SV 侧对应 `weave_edge` / `weave_pulse`，为的是继承 weave 的等待记账：取消注入、等待图，以及没有任务身份的无主等待。最后这条正是前面自等待诊断成立的前提。边沿语义就是边沿，不是闩锁：`fire()` 早于等待登记就丢了（要闩锁，用 `after(weave::Event&)`）。VCS 2018.09 保留 `edge` 这个词，所以 SV 侧字段名是 `edge_name_`。
 
 SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是过程代码，而 `always` 只能出现在 module/interface 作用域，包或 agent 都持有不了。类只需要承载这条表达式，所以宏写两个类。生成的触发器直接继承 `shuttle_trigger`，除了次数和注册之外不加任何机制，用 `repeat (count_) @(posedge vif_.clk)` 重载 `wait_ready()`。边沿这一族没有共享基类：基类只能替宏省下两行，代价是多一个没人会写的公开类型。生成的接口包装对象（`uart_pos_watch`）只持一次 `virtual uart_if`，它的 `after(n)` 返回一个这样的触发器。次数既不是类的参数，也不是 `shuttle_trigger` 的成员，一个包装对象服务所有次数；调用两次就得到两个触发器，各有自己的粘滞标志和 `fire()`。极性体现在宏名上（`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`，它们把包装对象和嵌套的触发器类写在包或文件作用域）。把次数做成类的参数（在重载里写 `repeat (n) @(...)`）会让类的数量随不同次数增长，什么也换不来。
 
 包级函数替代不了它：SV 对接口成员没有结构化多态，`vif_.<signal>` 总得在某个地方静态写出来。同时知道接口类型和信号的作用域，只能是用户自己的类（或生成这个类的宏）。
 
-代价是这条路径的撤销边界：帧当场结算、永不投递，但停住的等待要等边沿到来才结束（原生 `@` 是 weave 看不见的等待）。`after_edge(weave_edge)` 是同一条信号在 C++ 侧的写法，它保留 `Edge::wait()`，所以撤销能就地取消它。这正是内置边沿种类留在 C++ 路径、两种形式不合并的原因。
+代价是这条路径的撤销边界：帧当场结算、永不投递，但停住的等待要等边沿到来才结束（原生 `@` 属于 weave 外阻塞）。`after_edge(weave_edge)` 是同一条信号在 C++ 侧的写法，它保留 `Edge::wait()`，所以撤销能就地取消它。这正是内置边沿种类留在 C++ 路径、两种形式不合并的原因。
 
 ### SV 侧条件按需求值，不预先待命
 
 有些条件在 C++ 侧没有对偶物：一次握手、一台状态机、带门控信号的 `posedge`。常见的几种编码方式都因为同一个理由不成立。用 `always` 驱动的产生者从一开始就跑，不管有没有人在等，每个边沿都要付一次 DPI 过界费；等 `n` 个边沿就是 `n` 次过界，还要让多帧争同一条边沿。传一个通用 CV 函数指针，这份代价会摊到每一次 `after_edge` 发布上。让 C++ 触发 lambda 阻塞在导出的 SV task 里，正是内置种类刻意避开的形式，只有把“等待”改成按需进入才有意义。接口信号边沿是这类条件里最常见的一种，`*_watch_class` 宏就是它的内置形式（上一章）：包装对象的 `after(n)` 返回的触发器里，`wait_edge()` 只写一条静态的 `vif_.<signal>`，没有产生者。
 
-所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：`build_trigger` 生成调用 `shuttle_sv_trigger_wait_(id)` 的 lambda，export 在那个进程里运行 `shuttle_trigger::wait_release()`。这能成立，是因为 weave 本来就给每个 weave task 一个自己的 SV 进程（`weave_sv_spawn_` fork 进 `weave_task_main_`；每次挂起都走 `weave_sv_wait_`），所以一次 C++→SV 的 export task 只停放这个投递单元，兄弟目标照常运行。代价是每个在等的帧一次过界，没人在等时不付任何代价。
+所以条件就是 SV 里的对象（`SHUTTLE_TRIG_SV`），等待**按需进入，而且进在该帧自己的投递进程**里：`build_trigger` 生成调用 `shuttle_sv_trigger_wait_(id)` 的 lambda，export 在那个进程里运行 `shuttle_trigger::wait_release()`。这能成立，是因为 weave 本来就给每个 weave task 一个自己的 SV 进程（`weave_sv_spawn_` fork 进 `weave_task_main_`；每个阻塞点都走 `weave_sv_wait_`），所以一次 C++→SV 的 export task 只停住这个投递单元，兄弟目标照常运行。代价是每个在等的帧一次过界，没人在等时不付任何代价。
 
 组合方式是用 `fork` 把用户的 `wait_ready()` 和释放闩锁放在一起，该次调用创建一个私有子进程，用 `disable fork` 杀掉落后的那一支。按块名杀不行：命名块是该方法所有并发激活共享的同一条语句，一帧的杀会连带结束同一对象上其他帧的两支，把它们提前放行。自己再 fork 一层，杀的作用域才是局部的，也不会误伤该进程的其他子进程（定时服务就从第一个挂上 `deadline` 的进程里启动）。
 
 `fire()` 和 `Publication::revoke()` 严格分开。`fire()` 表示*条件成立*：帧正常投递，之后用同一对象发布的帧直接跳过等待（粘滞），与撤销无关。撤销表示*不投递、直接结算*：它立刻结算目标，也不动共享该触发器的兄弟帧。一个动词兼不了两件事：合并后要么把被撤销的帧投出去，要么默默取消被取消帧的每个兄弟。
 
-换来的是：没有预先起好的进程；不会漏掉一个“已经发生”的边沿（条件在帧到达时才求值，所以这里的模型不是不闩锁的边沿）；句柄可以共享；每帧各自等一次。付出的是：重载里的原生 `@` 是 weave 看不见的等待，撤销仍然立刻结算目标、该帧仍然永不投递（等待返回后 `dispatch` 会复查终态），但那个投递单元的 SV 进程会一直停到条件成立或 `fire()` 为止。这正是 SV 面裸 `#delay` 已有的撤销边界，也是内置种类保留 weave 可见等待（`weave::sleep`、`pub_wait`、`Edge::wait()`）而不迁到这条路径上的原因。
+换来的是：没有预先起好的进程；不会漏掉一个“已经发生”的边沿（条件在帧到达时才求值，所以这里的模型不是不闩锁的边沿）；句柄可以共享；每帧各自等一次。付出的是：重载里的原生 `@` 属于 weave 外阻塞，撤销仍然立刻结算目标、该帧仍然永不投递（等待返回后 `dispatch` 会复查终态），但那个投递单元的 SV 进程会一直停到条件成立或 `fire()` 为止。这正是 SV 面裸 `#delay` 已有的撤销边界，也是内置种类保留 weave 内的等待（`weave::sleep`、`pub_wait`、`Edge::wait()`）而不迁到这条路径上的原因。
 
 ### 手动放行是竞争里的一个操作数，不是一次取消
 
@@ -334,7 +334,7 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 | 非参数化 sink 里的 `shuttle_ref_msg #(T)::unpack(payload)` | `T::unpack(payload)` |
 | `typedef shuttle_ref_codec #(T) MyLink;` 配 `` `shuttle_field(obj, MyLink) `` | 声明字段的 codec（嵌套、向量、枚举同理） |
 
-入口种类决定 sink 种类，与值通路一致。`::blocking` 收 `shuttle_ref_sink #(T)`，它的 `invoke_ref` 是 task，可以消耗仿真时间（跑在该主题的后台投递任务里，也就是串行链上）；`::nonblocking` 收 `shuttle_ref_sink_nb #(T)`，它的 `invoke_ref_nb` 是 function，不得挂起（就地调用，`publish_now` 也会调到）。两个方法名不同，所以一个类可以两个都实现，各持一个入口。解析句柄本身从不耗时。
+入口种类决定 sink 种类，与值通路一致。`::blocking` 收 `shuttle_ref_sink #(T)`，它的 `invoke_ref` 是 task，可以消耗仿真时间（跑在该主题的后台投递任务里，也就是串行链上）；`::nonblocking` 收 `shuttle_ref_sink_nb #(T)`，它的 `invoke_ref_nb` 是 function，不得到达阻塞点（就地调用，`publish_now` 也会调到）。两个方法名不同，所以一个类可以两个都实现，各持一个入口。解析句柄本身从不耗时。
 
 `::with_cleanup` 是引用通路上的 `shuttle_subscribe_with_cleanup`：同一个阻塞入口，另带注册时声明的钩子。它收 `shuttle_ref_cleanup_sink #(T)`——即额外声明了 `cleanup_ref` 的 `shuttle_ref_sink #(T)`——所以接收方和钩子是同一个对象，钩子拿到的是解析后的句柄，与 `invoke_ref` 当初拿到的是同一个。和值通路一样：每个 target 都可撤销，钩子只决定被撤销帧的清理在哪里跑；没有非阻塞版本。
 

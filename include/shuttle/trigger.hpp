@@ -15,8 +15,11 @@
 //     trigger is pending: it joins the chain at trigger time, so a delayed
 //     `publish_serial` never blocks later frames of the same topic (delivery
 //     order is therefore "join order", not "publish order" for such frames);
-//   · Trigger::wait() is a blocking primitive, called by the broker's
-//     dispatch task; it requires a weave task context.
+//   · Trigger::wait() is a blocking primitive called by the broker's dispatch
+//     task. Conditions built on Event/Pulse/Edge/duration are leaf or
+//     synchronization composite waits (legal ownerless, without cancellation);
+//     after(Task) is a task-lifecycle composite wait through Task::await and
+//     requires a task context.
 
 #include <functional>
 #include <initializer_list>
@@ -92,9 +95,9 @@ Trigger after(const weave::Task& t);
 // All of them / any one of them (an empty collection counts as immediately satisfied)
 Trigger after_all(std::vector<Trigger> trigs);
 // Note: `after_any` with >= 2 elements spawns a racing task per sub-trigger
-// and starts waiting right at **construction** (a single element is returned
-// as-is), so it must be called in a weave task / simulation-process context —
-// never inside a nonblocking callback. When one sub-trigger settles, the
+// and schedules the race tasks right at **construction** (a single element is returned
+// as-is); call it from a task context, never from a nonblocking callback. When
+// one sub-trigger settles, the
 // remaining waits are cancelled, so a condition that never holds does not
 // keep waiting in the background for the rest of the run.
 Trigger after_any(std::vector<Trigger> trigs);

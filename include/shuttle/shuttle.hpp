@@ -3,7 +3,7 @@
 // shuttle — publish-subscribe framework for EDA verification environments, built on weave.
 //
 // Feature overview:
-//   · Three publish flavors: `now` synchronous callback (zero suspension) /
+//   · Three publish flavors: `now` synchronous callback (no blocking point) /
 //     `serial` background in-order callback / `concurrent` background
 //     concurrent callback. `serial`/`concurrent` do not block the publisher
 //     by default, provide a Publication handle to await completion, and

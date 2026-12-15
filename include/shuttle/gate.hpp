@@ -2,7 +2,7 @@
 
 // Gate: the manual release of a deferred frame — "the trigger, or my fire()".
 //
-//   shuttle::Gate gate(shuttle::after(10_us));   // in a weave task context
+//   shuttle::Gate gate(shuttle::after(10_us));   // in a task context
 //   auto h = pub.publish_serial(msg, gate.trigger());
 //   ...                                          // nothing before the deadline
 //   gate.fire();                                 // release now; h completes as usual
@@ -19,16 +19,16 @@
 //     publishing with the gate sees the same release, and a second fire() is a no-op (false);
 //   · the manual release is one more operand in the race, not a cancellation of the condition.
 //     Cancelling the condition would make "released" and "the frame itself was cancelled" throw the
-//     same CancelledError at the same suspension, and a frame released by fire() must still be
+//     same CancelledError at the same blocking point, and a frame released by fire() must still be
 //     delivered — so both halves run as branches of `after_any`: whichever settles first releases
 //     the frame and retires the other. Nothing is swallowed, and a revoked frame still surfaces as
 //     a cancellation of its own delivery unit;
 //   · the condition keeps its own lifetime: revoking every frame published with the gate does not
 //     retire a condition that never settles (a duration keeps sleeping, an edge keeps waiting) — it
 //     is retired by the condition itself or by fire();
-//   · construction starts the race and therefore needs a weave task context, exactly like
-//     `after_any`. A gate built from an immediate trigger stays immediate: no latch, nothing to
-//     fire.
+//   · construction schedules the race exactly like `after_any`; call it from a task context, never
+//     from a nonblocking callback. A gate built from an immediate trigger stays immediate: no
+//     latch, nothing to fire.
 //
 // A Gate is a handle over shared state: copies (and the Trigger handed to publish) share one latch,
 // so fire() through any copy releases the frames of all of them.

@@ -1,7 +1,7 @@
 // Trigger factory implementations (declarations in trigger.hpp).
 //
-// after_any spawns one weave task per sub-trigger at the call site (which
-// must be a weave task / simulation-process context) to race them, and the
+// after_any spawns one weave task per sub-trigger at the call site (call it
+// from a task context, never a nonblocking callback) to race them, and the
 // winner cancels the losing waits; after_all waits in order (equivalent to
 // "all satisfied").
 
@@ -36,8 +36,8 @@ Trigger after(weave::Pulse& p) {
 
 Trigger after(weave::sv::Edge& e) {
   // Holding the Edge (not an id) keeps the name alive for the lifetime of the trigger and goes
-  // through Edge::wait(), i.e. weave's own suspend path (cancellation injection, wait graph) —
-  // waiting on a raw id would bypass both.
+  // through Edge::wait(), i.e. weave's own blocking-point path (cancellation injection, wait graph)
+  // — waiting on a raw id would bypass both.
   auto ep = std::make_shared<weave::sv::Edge>(e);
   return Trigger([ep]() { ep->wait(); });
 }

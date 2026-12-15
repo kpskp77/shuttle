@@ -150,13 +150,14 @@ std::shared_ptr<PubState> dispatch_now(Broker& broker, std::shared_ptr<const Env
                                        NowPolicy policy);
 
 // Timeout race shared by Publication::wait(timeout) and the svdpi pub_wait.
-// Must be called in a weave task / simulation-process context.
+// A synchronization composite wait over an Event leaf wait; legal in or outside
+// a task context (ownerless when there is no task).
 bool wait_pub_timed(const std::shared_ptr<PubState>& pub, weave::duration timeout);
 
 // Ends the run through weave::fatal when the frame can never start because the
 // task that awaits it is the task that holds its delivery chain (a subscriber
 // callback published on its own topic and waited for the result). Every entry
-// point that blocks on a frame calls it before suspending.
+// point that blocks on a frame calls it before entering a blocking point.
 void check_self_blocked(const std::shared_ptr<PubState>& pub);
 
 }  // namespace shuttle::detail

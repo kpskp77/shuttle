@@ -324,10 +324,10 @@ void Broker::check_batch_self_wait(std::string_view pattern, bool all) {
 }
 
 // Wait for a snapshot of the matching active frames. The snapshot is copied
-// before any suspension, so frames published while this call waits are not part
+// before the first blocking point, so frames published while this call waits are not part
 // of it; completion of a frame in the snapshot is enough even when it completes
 // because it was revoked. All self-wait diagnoses run before the first wait:
-// a batch must not suspend on some frames and only then discover that another
+// a batch must not park at a blocking point on some frames and only then discover that another
 // frame in the same snapshot can never complete.
 std::size_t Broker::wait_matching(std::string_view pattern, bool all) {
   if (!all) check_pattern(pattern);
@@ -370,10 +370,10 @@ bool Broker::wait_matching(std::string_view pattern, bool all, weave::duration t
 }
 
 // Quiescence is a loop over snapshots, not a single snapshot wait: a frame
-// published while this task is suspended is not in the current snapshot, so the
+// published while this task is parked at a blocking point is not in the current snapshot, so the
 // next pass has to observe the active set again. The loop stops only when a
 // pass finds nothing active; in this cooperative model no publication can slip
-// between that check and the return because there is no suspension point
+// between that check and the return because there is no blocking point
 // between them. Each pass re-validates the self-blocked chain relation, since a
 // completed frame may release the tail a later pass then waits on.
 void Broker::quiesce_matching(std::string_view pattern, bool all) {
@@ -440,7 +440,7 @@ namespace {
 //   key == sub->id  → that subscriber's own concurrent chain (publish_concurrent).
 // Both flavors share this one handoff so the tricky part — "release the tail and
 // become the new tail" — exists exactly once. Reading the current tail and
-// installing `mine` is a single step: no suspension point may lie between them
+// installing `mine` is a single step: no blocking point may lie between them
 // (single-active-process invariant), and it must not happen at publish time for
 // a frame whose trigger is not satisfied yet — an un-fired trigger holding the
 // tail would stall every later frame of that chain (the chain-tail handoff
@@ -578,7 +578,7 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
           wait_trigger(trig);
           if (!queued) {
             // Deferred frame joining the chain now. chain_join reads the tail and
-            // installs ours in one step: no suspension point lies between them
+            // installs ours in one step: no blocking point lies between them
             // (single-active-process invariant), so no other frame can interleave.
             prev = chain_join(t, 0, mine);
             if (prev) pub->blocked_by.push_back(prev);
@@ -745,7 +745,7 @@ std::shared_ptr<PubState> Broker::start_concurrent(
 namespace {
 
 // publish_now runs every nonblocking subscriber on the caller's stack, so a
-// subscriber that publishes back would recurse instead of suspending. A cycle
+// subscriber that publishes back would recurse instead of reaching a blocking point. A cycle
 // (A's subscriber publishes to B, B's subscriber publishes back to A) then ends
 // in a stack overflow with no diagnostic at all. The bound is a diagnostic, not
 // a policy: legitimate nesting is the responder chain (request frame → handler →

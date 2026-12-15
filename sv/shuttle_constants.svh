@@ -27,7 +27,7 @@ localparam int SHUTTLE_WAIT_OK      = 0;  // all completed (not necessarily fail
 localparam int SHUTTLE_WAIT_TIMEOUT = 1;
 localparam int SHUTTLE_WAIT_FAILED  = 2;  // subscriber failure(s) present (see shuttle_c_pub_error_)
                                           // or an internal error (see shuttle_c_last_error_)
-localparam int SHUTTLE_WAIT_CANCELLED = 3;  // the frame was revoked while this wait was suspended:
+localparam int SHUTTLE_WAIT_CANCELLED = 3;  // the frame was revoked while this wait was parked at a blocking point:
                                              // not a failure, and the answer this callback would
                                              // have published no longer belongs to the request
 // Overflow policy of a bounded mailbox (mirrors shuttle::OverflowPolicy).

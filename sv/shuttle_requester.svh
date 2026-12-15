@@ -22,8 +22,8 @@
 //   if (call != null) call.recv(ok, reply, 1_000_000);  // 1us, package ticks
 //
 // Concurrency model: exactly one process runs at a time and suspends only at
-// weave blocking points, so a reply published by a nonblocking responder lands
-// inside the send_* call itself (queued() is already 1 when send_* returns).
+// in-weave blocking points, so a reply published by a nonblocking responder is
+// delivered inside the send_* call itself (queued() is already 1 when send_* returns).
 // recv / wait_for / wait_all never suspend when a reply is already queued, and a
 // reply already delivered is never lost to a deadline.
 
@@ -96,8 +96,8 @@ endclass
 // what `respond` was handed: the adapter that owns this interface is
 // parameterized, so decoding it there is what C++ does too (`const Req&`). The
 // raw `byte payload[]` of shuttle_cleanup_sink is not a choice, only what an
-// untyped registry object can receive. No nonblocking twin — an nb entry has no
-// suspension point to cancel at, so a hook there could never serve its purpose.
+// untyped registry object can receive. No nonblocking twin — an nb entry never
+// reaches a blocking point to cancel at, so a hook there could never serve its purpose.
 interface class shuttle_cleanup_responder #(type TReq, type TResp)
     extends shuttle_responder #(TReq, TResp);
   pure virtual function void cleanup(input TReq req, input shuttle_meta meta);
@@ -385,7 +385,7 @@ class shuttle_call #(type TResp);
     return accepted;
   endfunction
 
-  // Stop accepting replies: queued ones are dropped, a suspended recv / wait_*
+  // Stop accepting replies: queued ones are dropped, a parked recv / wait_*
   // returns ok == 0, and whatever still arrives is counted as stale by the
   // requester. Deterministic on purpose — a call nobody waits for any more is
   // finished explicitly, not by luck.
@@ -557,7 +557,7 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   endfunction
 
   // Send through publish_serial: background chain, replies arrive later (recv /
-  // wait_* suspends on the call's own event, never on the request frame).
+  // wait_* parks at a blocking point on the call's own event, never on the request frame).
   function shuttle_call #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
     int unsigned          corr_id;
     shuttle_call #(TResp) call;

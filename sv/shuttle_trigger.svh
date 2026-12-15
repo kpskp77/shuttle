@@ -180,8 +180,10 @@ endclass
 // means the id is gone (the trigger was released after the frame was created): C++ reports that as
 // a `<trigger>` failure on the frame — no SV exception crosses the boundary, so a stale id is data.
 //
-// The wait is entered from the delivery unit's weave task (a C++→SV export call, which freezes this
-// SV process with the C++ stack, exactly like weave's own wait); every other frame keeps running.
+// The wait is entered from the delivery unit's task through a C++→SV export call, which parks this
+// SV process in out-of-weave blocking while the C++ stack waits — it is not an in-weave blocking
+// point, so a revocation cannot interrupt a native `@` here and settles the frame without waiting
+// for this process to return. Every other frame keeps running.
 task automatic shuttle_sv_trigger_wait_(input int trig_id, output int status);
   shuttle_trigger t = shuttle_trigger::from_id_(trig_id);
   if (t == null) begin

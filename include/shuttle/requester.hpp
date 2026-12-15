@@ -183,7 +183,7 @@ inline void check_topics(const std::string& req_topic, const std::string& resp_t
 
 // Handle for one outstanding request: the replies that belong to it. revoke() is
 // "this request is no longer wanted" in one step — the frame is revoked (so a
-// suspended responder is released and its answer withheld) and the call stops
+// parked responder is released and its answer withheld) and the call stops
 // accepting replies; cancel() keeps only the call half, for a caller that wants
 // to stop listening while the responders still do their work.
 template <typename TResp>
@@ -486,10 +486,11 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
 
 // serve() with a cleanup hook: the responder body and the reply plumbing are the same, the
 // registration is the one subscribe_with_cleanup makes. `on_cleanup` receives the request the
-// handler got and runs in the revoking process, before the handler is cancelled at its next weave
-// blocking point — the target settles `revoked` whatever the handler then does, including returning
-// normally. No nb(handler) twin: a nonblocking entry has no suspension point to cancel at (see
-// `docs/architecture.md`, "Revocation is a decision taken while the frame is in flight").
+// handler got and runs in the revoking process, before the handler is cancelled at its next
+// in-weave blocking point — the target settles `revoked` whatever the handler then does, including
+// returning normally. No nb(handler) twin: a nonblocking entry never reaches a blocking point to
+// cancel at (see `docs/architecture.md`, "Revocation is a decision taken while the frame is in
+// flight").
 template <typename TReq, typename TResp, typename F, typename R>
 Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic, F&& handler,
                                 R&& on_cleanup, SubOptions opts = {}) {

@@ -71,8 +71,8 @@ class shuttle_publisher #(type T = byte);
     end
   endfunction
 
-  // `publish_now`: synchronous callbacks on the publisher's stack, never
-  // suspending (invokes all subscribers with a nonblocking entry).
+  // `publish_now`: synchronous callbacks on the publisher's stack; never
+  // reaches a blocking point (invokes all subscribers with a nonblocking entry).
   // policy: how to handle targets whose entry is blocking (cannot be called
   //         on the caller's stack, i.e. the shuttle_sink invoke task);
   //         defaults to SHUTTLE_NOW_DEFER (hand to the background serial

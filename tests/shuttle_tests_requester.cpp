@@ -301,7 +301,7 @@ void shuttle_tests_requester() {
   });
 
   // case13: serve_with_cleanup — the hook belongs to the responder's registration, runs in the
-  // revoking process with the unpacked request, and the suspended handler is cancelled instead of
+  // revoking process with the unpacked request, and the parked handler is cancelled instead of
   // answering (the request target settles revoked, not delivered, and no failure is recorded)
   run_case(__func__, "case13", [] {
     weave::Event entered;
@@ -325,10 +325,10 @@ void shuttle_tests_requester() {
 
     shuttle::Requester<RqReq, RqResp> client("rq.clean.req", "rq.clean.resp");
     auto call = client.send_serial(RqReq{5});
-    entered.wait();  // the handler is now suspended inside gate.wait()
+    entered.wait();  // the handler is now parked at gate.wait()'s blocking point
     auto pub = call.publication();
     expect(!pub.done(), "the request frame is still running");
-    expect(pub.revoke(), "revocation accepted while the responder is suspended");
+    expect(pub.revoke(), "revocation accepted while the responder is parked");
     expect_eq(static_cast<long long>(hook_count), 1, "the hook ran for the active target");
     expect_eq(static_cast<long long>(hook_op), 5, "the hook saw the unpacked request");
     expect(hook_seq != 0, "the hook saw the frame metadata");
@@ -341,7 +341,7 @@ void shuttle_tests_requester() {
   });
 
   // case14: Call::revoke() — one verb for "this request is no longer wanted": the frame is revoked
-  // (so a suspended responder is released and its answer withheld) and the call stops accepting
+  // (so a parked responder is released and its answer withheld) and the call stops accepting
   // replies, which is what composing publication().revoke() with cancel() used to take
   run_case(__func__, "case14", [] {
     weave::Event entered;

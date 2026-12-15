@@ -205,7 +205,7 @@ interface class shuttle_ref_cleanup_sink #(type T) extends shuttle_ref_sink #(T)
   pure virtual function void cleanup_ref(input T value, input shuttle_meta meta);
 endclass
 
-// Landing implementation per entry kind: each resolves the id and hands the handle over. Distinct
+// Adapter per entry kind: each resolves the id and hands the handle over. Distinct
 // method names, so one receiver class may implement both interfaces and hold an entry of each kind.
 class shuttle_ref_cb_ #(type T) implements shuttle_sink;
   local shuttle_ref_sink #(T) sink_;
@@ -229,7 +229,7 @@ class shuttle_ref_cb_nb_ #(type T) implements shuttle_sink_nb;
   endfunction
 endclass
 
-// Landing implementation for a registration with a hook: the id is resolved for both calls, so the
+// Adapter for a registration with a hook: the id is resolved for both calls, so the
 // hook sees the same handle the callback did.
 class shuttle_ref_cb_cleanup_ #(type T) implements shuttle_cleanup_sink;
   local shuttle_ref_cleanup_sink #(T) sink_;
@@ -407,7 +407,7 @@ class shuttle_ref_subscription #(type T);
 endclass
 
 // ── Mailbox: the shuttle_mailbox shape, queueing resolved handles ──────
-// One frame lands as one item: the resolved handle plus the frame's metadata, mirroring
+// One frame becomes one item: the resolved handle plus the frame's metadata, mirroring
 // C++ MailboxItem<T> and shuttle_mailbox_item on the untyped side.
 class shuttle_ref_mailbox_item #(type T);
   T            value;
@@ -419,7 +419,7 @@ class shuttle_ref_mailbox_item #(type T);
   endfunction
 endclass
 
-// The landing implementation is the nonblocking entry (pushing never blocks); retained
+// The adapter is the nonblocking entry (pushing never blocks); retained
 // frames are replayed into the queue at construction, resolved at that moment.
 class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
   typedef shuttle_ref_mailbox_item #(T) ref_item_t;

@@ -63,14 +63,14 @@ module shuttle_demo_publish;
     end
     if (mon.last.addr !== 32'h10)
       $error("publish_now did not deliver synchronously");
-    // publish_now never suspends, so stamp equals the publish instant
+    // publish_now never reaches a blocking point, so stamp equals the publish instant
     if (mon.last_stamp != weave_now())
       $error("stamp must equal the publish instant (got %0d)", mon.last_stamp);
 
     // ── `publish_serial`: background single-process, in-order callbacks; returns the handle immediately ─────────────────────────
     tx.addr = 32'h11; tx.data = 32'h5A;
     h = pub.publish_serial(tx);
-    // Wait when you need completion semantics: suspends this process on the frame's own weave pulse; callable directly from a native process
+    // Wait when you need completion semantics: parks this process in an ownerless wait until the frame completes; callable directly from a native process
     h.wait_done();
 
     // ── `publish_concurrent`: background, one process per subscriber, concurrent callbacks + deferred trigger ────────────────────

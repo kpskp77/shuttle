@@ -127,9 +127,9 @@ struct TargetSlot {
 // Outcome of one delivery; failures are reported via exceptions and accounted
 // uniformly by the delivery unit. `revoked` means the frame was revoked while
 // this target was inside its callback: revocation outranks completion, so a
-// callback that returns normally afterwards (ran past a region weave cannot
-// interrupt, observed the cleanup hook and stopped early, or swallowed the
-// CancelledError) still settles revoked. Neither language can declare it.
+// callback that returns normally afterwards (ran through out-of-weave blocking
+// or a `weave::shield` span, observed the cleanup hook and stopped early, or
+// swallowed the CancelledError) still settles revoked. Neither language can declare it.
 enum class Delivery { delivered, retired, revoked };
 
 // One link of an ordered delivery chain: the delivery task whose reaching a
@@ -208,7 +208,7 @@ struct PubState {
   std::vector<std::shared_ptr<Subscriber>> target_subs;
   std::vector<TargetSlot> slots;
   // The task currently running this frame's synchronous publish_now section, or
-  // -1 when the frame is not in that section. 0 means "no weave task" (an SV
+  // -1 when the frame is not in that section. 0 means "no task context" (an SV
   // zero-delay callback). A batch wait must not include a frame it is itself
   // delivering; this field and `units` are the two delivery-stack sources the
   // diagnosis checks.
@@ -222,7 +222,7 @@ struct PubState {
   std::vector<Publication::Failure> failures;
   std::string first_error;  // data source for the SV-side shuttle_c_pub_error_
   // Completion-time callbacks (the SV-side shuttle_c_wait_pub_ uses them to
-  // wake suspended SV processes)
+  // wake parked SV processes)
   std::vector<std::function<void()>> on_complete;
 };
 

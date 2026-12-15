@@ -7,7 +7,7 @@ message bus, and it is not an RPC framework.
 
 The concurrency model it relies on comes from [weave](https://github.com/kpskp77/weave): a
 simulation process is a coroutine, exactly one runs at a CPU instant, and it suspends only at
-explicit weave blocking points. Shuttle adds no clock, no scheduler, no thread and no lock.
+explicit in-weave blocking points. Shuttle adds no clock, no scheduler, no thread and no lock.
 
 ## What shuttle does
 

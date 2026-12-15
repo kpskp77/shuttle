@@ -21,7 +21,7 @@ module shuttle_demo_revoke;
   import shuttle_demo_msgs::*;
 
   // ── Sink with a cleanup hook: invoke() holds the frame, cleanup() releases what it acquired ──
-  // invoke() blocks on a plain SV delay (which weave cannot interrupt): the callback returns as if
+  // invoke() blocks on a plain SV delay (out-of-weave blocking, where cancellation cannot reach it): the callback returns as if
   // nothing happened, and the target is still counted revoked — nothing is declared from the sink.
   class CleanupWatch implements shuttle_cleanup_sink;
     int     blk_count  = 0;

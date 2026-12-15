@@ -36,8 +36,8 @@ namespace backend {
 // svdpi = true, systemc = false.
 bool available();
 
-// Delivery for `serial` / `concurrent`: called in a weave task (simulation
-// process) context; the backend runs the user callback inside the external
+// Delivery for `serial` / `concurrent`: called in a task context; the backend
+// runs the user callback inside the external
 // process. `handle` is the backend-side number the subscriber received at
 // registration; the broker only passes it through without interpreting it.
 // `topic_seq` / `stamp` / `corr_id` are the frame header's fields, forwarded
@@ -81,7 +81,7 @@ bool take_retired_delivery();
 // (AGENTS.md).
 //
 // The flag belongs to one delivery task, not to the process: deliveries
-// suspended at the same time each keep their own entry (a backend keys it by
+// parked at the same time each keep their own entry (a backend keys it by
 // `weave::current_task()`), so a callback resumed out of order still reads its
 // own frame.
 class FrameScope {

@@ -43,12 +43,12 @@ namespace {
 // dispatch (see shuttle_c_sub_retired_ in dpi.cpp). One slot is LIFO-safe here
 // for the same reason as g_frame_revoked is not: the export that sets it
 // returns without blocking and Broker::deliver consumes it right after, so the
-// write and the read sit in one non-suspending window. A flag that has to
-// survive a suspension cannot live in a slot.
+// write and the read sit in one window with no blocking point between them. A
+// flag that has to survive a blocking point cannot live in a slot.
 bool g_retired_hit = false;
-// Frames whose delivery is in flight, one entry per weave task (see FrameScope),
+// Frames whose delivery is in flight, one entry per delivery task (see FrameScope),
 // keyed by that task's id. A single active coroutine still leaves several
-// deliveries suspended at once — every blocking entry that has not returned yet
+// deliveries parked at once — every blocking entry that has not returned yet
 // from its export holds a stack frame in the SV simulator — and their resume
 // order is neither LIFO nor FIFO, so a single current-frame pointer would report
 // one delivery's flag to another. Task ids are unique and never recycled, so an
@@ -102,8 +102,8 @@ void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
 }
 
 void wait_sv_trigger(int trig_id) {
-  // Blocks this SV process with the C++ stack frozen inside the export — weave's own suspension
-  // model, so the other delivery tasks of the same publication keep running.
+  // Blocks this SV process with the C++ stack frozen inside the export — an in-weave blocking
+  // point, so the other delivery tasks of the same publication keep running.
   SvScopeGuard scope;
   int status = 0;
   shuttle_sv_trigger_wait_(trig_id, &status);

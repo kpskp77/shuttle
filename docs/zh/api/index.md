@@ -4,25 +4,25 @@ C++ 公开符号都声明在 `include/shuttle/` 下；`<shuttle/shuttle.hpp>` �
 SystemVerilog 侧只有包 `sv/shuttle_pkg.sv`。两边共用 topic 名称、类型标签、顺序、帧元数据和
 终态计数；跨语言帧由 `svdpi` 后端传送。
 
-本页给出每个符号的契约：调用位置、是否挂起、取消和撤销能否到达、失败如何表示，以及失败后
+本页给出每个符号的契约：调用位置、是否到达阻塞点、取消和撤销能否到达、失败如何表示，以及失败后
 计数器怎么读。示例说明预期用法；规则本身在[概念](../concepts.md)和[架构](../architecture.md)
 两页。
 
 ## 表格怎么读
 
-一个调用要么在同一仿真时刻返回，要么挂起调用者整个进程。各页表格的列含义如下：
+一个调用要么在同一仿真时刻返回，要么停在阻塞点上，让调用者整个进程挂起。各页表格的列含义如下：
 
 | 列 | 含义 |
 |---|---|
-| **挂起** | `no` 表示不进入 weave 阻塞点就返回；`queued` 表示只有操作无法立即完成时才挂起；`yes` 表示条件尚未满足时一定挂起；`bounded` 表示挂起同时带截止时间。 |
-| **可取消** | 等待期间所属任务被取消时，`weave::CancelledError` 能否在该调用处抛出。不挂起的调用无法被取消。SV 侧没有异常；等待被取消时由 DPI 状态返回 `SHUTTLE_WAIT_CANCELLED`。 |
-| **失败** | 挂起点常见的 `CancelledError` 之外的结果：类型化异常、返回值（`false` / `null` / `std::nullopt`），或者 `weave::fatal`。具体条件列在各节的失败表里。 |
+| **挂起** | `no` 表示不进入阻塞点就返回；`queued` 表示只有操作无法立即完成时才进入阻塞点；`yes` 表示条件尚未满足时一定进入阻塞点；`bounded` 表示这次等待另带截止时间。 |
+| **可取消** | 等待期间所属任务被取消时，`weave::CancelledError` 能否在该调用处抛出。不进入阻塞点的调用无法取消，无主等待也不能取消。SV 侧没有异常；等待被取消时由 DPI 状态返回 `SHUTTLE_WAIT_CANCELLED`。 |
+| **失败** | weave 内阻塞点上常见的 `CancelledError` 之外的结果：类型化异常、返回值（`false` / `null` / `std::nullopt`），或者 `weave::fatal`。具体条件列在各节的失败表里。 |
 
-表格给出符号和契约；完整签名（含默认参数）写在该节表格下方。等待的取消和帧的撤销是两件事：
-取消由 weave 发起，作用在等待任务上；撤销由发布方发起，撤回的是一个帧
-（`Publication::revoke()` / `shuttle_publication::revoke()`）。目标以 `revoked` 终止；等待该帧的
-任务立刻醒来。等待任务本身被取消时，C++ 抛 `CancelledError`，SV 在框架接管的等待上观察到
-`SHUTTLE_WAIT_CANCELLED`。
+表格列出符号与契约；完整签名（含默认参数）写在表格下方。**等待**被取消和**帧**被撤销是两件事：
+取消由 weave 发起，取消的是正在等待的任务；撤销由发布方发起，撤回的是一个帧
+（`Publication::revoke()` / `shuttle_publication::revoke()`）。帧被撤销后，目标以 `revoked` 结束，
+等待它的任务立刻醒来。C++ 只有在等待任务本身被取消时才抛 `CancelledError`；SV 在框架接管的
+等待上观察到 `SHUTTLE_WAIT_CANCELLED`。
 
 ## C++ 头文件
 
@@ -61,21 +61,20 @@ SystemVerilog 侧只有包 `sv/shuttle_pkg.sv`。两边共用 topic 名称、类
 
 ## 阻塞点与任务上下文
 
-**weave 任务上下文**是执行 weave 任务体的进程。C++ 阻塞调用（blocking 订阅回调、
-`Publication::wait`、`Mailbox::recv`、`Call::recv`，以及分发任务进入的 `Trigger` 等待）都是该
-上下文里的 weave 阻塞点。所属任务被取消时，`weave::CancelledError` 在这个点注入。
+**任务上下文**是正在执行 weave 任务体的进程。shuttle 的等待原样沿用 weave 的分类：
 
-| 类别 | 成员 | 任务上下文之外 |
+| 等待类型 | shuttle 成员 | 任务上下文之外 |
 |---|---|---|
-| 会挂起的 C++ 调用 | `Publication::wait` / `result`、批量 `wait_*` 与 `quiesce_*`、`Mailbox::recv`、`Call::recv` / `wait_for` / `wait_all`、`Trigger::wait`（仅 broker 分发）、`Gate(Trigger)` 构造、带两个或更多触发器的 `after_any({...})`（构造时就启动竞争任务） | **致命**（同时做参数校验的调用则抛异常）；只有任务持有该上下文时才用 `wait(duration)`。blocking 订阅入口由后台投递任务调用，因此它处于任务上下文中。 |
-| 不挂起的 C++ 调用 | `publish_now` 的同步段、`publish_serial` / `publish_concurrent`（立即返回）、`revoke*`、`cancel`、`unsubscribe`、`close`、`try_recv`、计数器、`set_retained`、`subscribe*`、`after(duration/Event/Pulse/Edge/Task)`、`after_all`、零个或一个触发器的 `after_any` | 合法。两个及以上触发器的 `after_any`，以及条件非立即就绪的 `Gate`，仍然需要任务上下文来启动竞争任务。 |
-| 会挂起的 SV 调用 | `shuttle_publication::wait_done`、`shuttle_wait_topic`、`shuttle_wait_all`、`shuttle_quiesce_topic`、`shuttle_quiesce_all`、`shuttle_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all` | 属于调用它的 SV 进程：挂起的是这个进程。SV 进程没有任务身份，因此这类等待无法由任务取消。撤销帧在框架接管的等待上给出 `SHUTTLE_WAIT_CANCELLED`。 |
-| 不挂起的 SV 调用 | `publish_now` / `publish_serial` / `publish_concurrent` / `reply`（除 `publish_now` 的同步回调外立即返回）、`revoke`、`cancel`、`unsubscribe`、`close`、`try_recv`、`fire`、计数器、`set_retained`、`shuttle_subscribe*` | 合法。`shuttle_sink` 的 `invoke` 任务由后台投递任务进入，可以消耗仿真时间；`shuttle_sink_nb::invoke_nb` 是函数，不能挂起。 |
+| 叶子等待 | `Event::wait`、`Pulse::wait`、`Edge::wait`、`weave::sleep`、`weave::wait_until`（分发任务经 `Trigger::wait` 走到的，是条件为 `after(Event/Pulse/Edge/duration)` 的前三种和 `sleep`） | 合法，属于**无主等待**，没有取消通道。 |
+| 同步类组合等待 | `Publication::wait` / `result`、批量 `wait_*` 与 `quiesce_*`、`Mailbox::recv` / `recv(timeout)`、`Call::recv` / `wait_for` / `wait_all`，以及 `Trigger::wait` 等待上述触发器 | 合法；经由叶子等待停住。无主调用不能被取消。 |
+| 任务生命周期类组合等待 | `Trigger::wait` 等待 `after(const weave::Task&)`（`Task::await`） | **致命**：这种等待持有任务状态，没有无主形式。 |
+| 不进入阻塞点的 C++ 调用 | `publish_now` 的同步段、`publish_serial` / `publish_concurrent`（立即返回）、`revoke*`、`cancel`、`unsubscribe`、`close`、`try_recv`、计数器、`set_retained`、`subscribe*`、`after(duration/Event/Pulse/Edge/Task)`、`after_all`、零个或一个触发器的 `after_any` | 合法。 |
+| SV 等待 | `shuttle_publication::wait_done`、`shuttle_wait_topic`、`shuttle_wait_all`、`shuttle_quiesce_topic`、`shuttle_quiesce_all`、`shuttle_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all` | 跨 DPI 的同步类组合等待。在普通 SV 进程里它们是无主等待；在 SV 订阅者或应答方任务里，它们运行在该任务上下文中，取消以 `SHUTTLE_WAIT_CANCELLED` 送达。 |
+| 不进入阻塞点的 SV 调用 | `publish_now` / `publish_serial` / `publish_concurrent` / `reply`（除 `publish_now` 的同步回调外立即返回）、`revoke`、`cancel`、`unsubscribe`、`close`、`try_recv`、`fire`、计数器、`set_retained`、`shuttle_subscribe*` | 合法。`shuttle_sink` 的 `invoke` 任务在后台投递任务里运行，可以消耗仿真时间；`shuttle_sink_nb::invoke_nb` 是 function，不得到达阻塞点。 |
 
-自等待诊断在等待点进行，位于第一次挂起之前：一个只能靠调用者自己完成、因而永远不会完成的
-等待，会通过 `weave::fatal` 结束本次运行，不存在对应的异常类型。这包括：`Publication::wait`
-等待的帧排在当前等待任务所在的链后面；在投递回调里调用 `wait_all` / `quiesce_all`；以及
-`wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。
+blocking 订阅入口由后台投递任务调用，所以它的等待都在任务上下文中。带两个或更多触发器的 `after_any`，以及带非立即条件的 `Gate`，本身都不是等待：它们在构造时就调度竞争任务，所以要在任务上下文里调用，不能放在 nonblocking 回调里。
+
+自等待诊断在等待调用处、进入第一次阻塞点之前运行：一个只能靠调用者自己完成、因而永远不会完成的等待，会经 `weave::fatal` 结束本次运行，不存在对应的异常类型。这包括：`Publication::wait` 等待的帧排在当前等待任务所在的链后面；在投递回调里调用 `wait_all` / `quiesce_all`；以及 `wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。
 
 ## 失败分级
 
@@ -85,7 +84,7 @@ SystemVerilog 侧只有包 `sv/shuttle_pkg.sv`。两边共用 topic 名称、类
 |---|---|---|
 | 可恢复的使用错误 | `std::logic_error`、`std::invalid_argument` | 空句柄（`Publication::wait`、`Mailbox::recv`、`Requester::send_*`）、有界 mailbox 选择 `OverflowPolicy::block`、请求和应答 topic 相同或为空。异常在任何状态改动之前抛出。 |
 | 运行期失败 | `ShuttleError` 家族、`weave::CancelledError`、类似 `std::optional` 的返回值通道（`false`、`null`、`std::nullopt`） | `PublishError`（编码失败 / 长度上限 / `publish_now` 重入超过上限 / 帧无法按 `T` 解码）、`CapabilityError`（`NowPolicy::reject`）、`TypeMismatchError`（同一 topic 出现两个类型标签）、`TopicPatternError`（通配符或段语法错误）、`DecodeError`（字节截断或尾部多余）、`MailboxClosed`、`MailboxOverflowError`。超时用 `false` 或 `nullopt` 表示，不抛异常。 |
-| 契约违反 | `weave::fatal`，本次运行终止 | 自等待；没有任务上下文时调用 `Trigger::wait`；没有任务上下文时构造带竞争任务的 `after_any`；`publish_now` 内 `nb(...)` / `shuttle_sink_nb` 发生挂起。核心打印诊断，再经 weave 的失败通道结束运行。 |
+| 契约违反 | `weave::fatal`，本次运行终止 | 自等待；没有任务上下文时用 `Trigger::wait` 等待 `after(const Task&)`；`publish_now` 内 `nb(...)` / `shuttle_sink_nb` 到达阻塞点。核心打印诊断，再经 weave 的失败通道结束运行。 |
 
 `ShuttleError` 继承 `std::runtime_error`；`weave::CancelledError` 是 weave 自己的类型，不继承
 `ShuttleError`。订阅回调自己抛出的异常不会由 broker 转抛给其他订阅者；broker 把它记为该目标的
@@ -122,8 +121,7 @@ SystemVerilog 侧没有异常。返回句柄的入口用 `null` 或无效对象�
   集合；已经进入快照、但在回调运行前退订的订阅者以 `retired` 结束，不是 `delivered`。
 - **没有线程。** 模型在每个时刻只有一个活跃仿真进程；broker 状态没有锁，也没有原子量；任何
   公开对象都不允许从 OS 线程操作。
-- **挂起前公布状态。** 调用一旦挂起，另一个进程就可能运行并检查调用方写过的全部状态。进入
-  挂起之前，先把共享状态保持在一致状态。
+- **进入阻塞点前保持一致状态。** 调用一旦到达阻塞点，另一个进程就可能运行并检查调用方写过的全部共享状态。进阻塞点之前，先把这些状态保持一致。
 - **C++17 是下限。** 任何公开头文件都不要求 C++20。
 - **ABI。** `Meta::topic_name` 和 `Meta::type_tag` 是指向 broker 自有存储的 `std::string_view`
   （topic 表键和类型绑定的标签），在进程生命周期内有效；升级 `libshuttle.so` 仍要求用新头文件

@@ -17,9 +17,9 @@ tables use these columns:
 
 | Column | Meaning |
 |---|---|
-| **Suspends** | `no` — returns without reaching a weave blocking point; `queued` — suspends only when the operation cannot complete immediately; `yes` — suspends whenever the stated condition is not already satisfied; `bounded` — the suspension also has a deadline leg. |
-| **Cancellable** | Whether `weave::CancelledError` can be injected at that call when the owning task is cancelled while it waits. Calls that do not suspend are never cancellable. On the SV side there are no exceptions: a cancelled wait returns `SHUTTLE_WAIT_CANCELLED` from the DPI status. |
-| **Failures** | Outcomes other than the omnipresent `CancelledError` at a suspension: a typed exception, a return value (`false` / `null` / `std::nullopt`), or `weave::fatal`. The exact conditions are listed under each section's **Failures** table. |
+| **Suspends** | `no` — returns without reaching a blocking point; `queued` — parks only when the operation cannot complete immediately; `yes` — parks whenever the stated condition is not already satisfied; `bounded` — the wait also has a deadline leg. |
+| **Cancellable** | Whether `weave::CancelledError` can be injected at that call when the owning task is cancelled while it waits. Calls that do not park are never cancellable, and neither is an ownerless wait (one made outside a task context). On the SV side there are no exceptions: a cancelled wait returns `SHUTTLE_WAIT_CANCELLED` from the DPI status. |
+| **Failures** | Outcomes other than the omnipresent `CancelledError` at an in-weave blocking point: a typed exception, a return value (`false` / `null` / `std::nullopt`), or `weave::fatal`. The exact conditions are listed under each section's **Failures** table. |
 
 A table shows the symbol and its contract; the full signature, including default arguments, is in
 the section below the table. A cancelled **wait** and a revoked **frame** are different things:
@@ -66,19 +66,24 @@ recommended default.
 
 ## Blocking points and task context
 
-A **weave task context** is a process running a weave task body. A blocking C++ call (a
-`subscribe` blocking callback, `Publication::wait`, `Mailbox::recv`, `Call::recv`, a `Trigger`
-wait entered by the dispatch task) is a weave blocking point there. Cancelling the owning task
-injects `weave::CancelledError` at that point.
+A **task context** is a process running a weave task body. Shuttle's waits use weave's
+classification unchanged:
 
-| Class | Members | Outside a task context |
+| Weave wait kind | Shuttle members | Outside a task context |
 |---|---|---|
-| Suspending C++ calls | `Publication::wait` / `result`, batch `wait_*` and `quiesce_*`, `Mailbox::recv`, `Call::recv` / `wait_for` / `wait_all`, `Trigger::wait` (broker dispatch only), `Gate(Trigger)` construction and `after_any({...})` with two or more triggers (they start racing tasks at construction) | **Fatal** (or throws, for a call that also validates arguments); use `wait(duration)` only where a task owns it. A blocking subscriber entry is invoked by a background delivery task, so it runs in a task context. |
-| Non-suspending C++ calls | `publish_now`'s synchronous section, `publish_serial` / `publish_concurrent` (return immediately), `revoke*`, `cancel`, `unsubscribe`, `close`, `try_recv`, counters, `set_retained`, `subscribe*`, `after(duration/Event/Pulse/Edge/Task)`, `after_all`, `after_any` with zero or one trigger | Legal. `after_any` with two or more triggers and `Gate` over a non-immediate condition still need a task context to spawn racers. |
-| SV waits | `shuttle_publication::wait_done`, `shuttle_wait_topic`, `shuttle_wait_all`, `shuttle_quiesce_topic`, `shuttle_quiesce_all`, `shuttle_mailbox::recv`, `shuttle_call::recv` / `wait_for` / `wait_all` | Belong to the calling SV process; they suspend that process and are never cancellable from a task (there is no task identity). A revoked frame yields `SHUTTLE_WAIT_CANCELLED` where the framework owns the wait. |
-| SV non-suspending calls | `publish_now` / `publish_serial` / `publish_concurrent` / `reply` (return immediately except `publish_now`'s synchronous callbacks), `revoke`, `cancel`, `unsubscribe`, `close`, `try_recv`, `fire`, counters, `set_retained`, `shuttle_subscribe*` | Legal. A `shuttle_sink` `invoke` task is entered by a background delivery task and may consume time; `shuttle_sink_nb::invoke_nb` is a function and must not. |
+| Leaf wait | `Event::wait`, `Pulse::wait`, `Edge::wait`, `weave::sleep`, `weave::wait_until` (`Trigger::wait` reaches the first three and `sleep` over `after(Event/Pulse/Edge/duration)` on the dispatch task) | Legal. It is an **ownerless wait**, with no cancellation leg. |
+| Synchronization composite wait | `Publication::wait` / `result`, batch `wait_*` and `quiesce_*`, `Mailbox::recv` / `recv(timeout)`, `Call::recv` / `wait_for` / `wait_all`, and `Trigger::wait` over those triggers | Legal; it parks through a leaf wait. An ownerless call is simply not cancellable. |
+| Task-lifecycle composite wait | `Trigger::wait` over `after(const weave::Task&)` (`Task::await`) | **Fatal** — this wait holds task state and has no ownerless form. |
+| Calls that do not enter a blocking point (C++) | `publish_now`'s synchronous section, `publish_serial` / `publish_concurrent` (return immediately), `revoke*`, `cancel`, `unsubscribe`, `close`, `try_recv`, counters, `set_retained`, `subscribe*`, `after(duration/Event/Pulse/Edge/Task)`, `after_all`, `after_any` with zero or one trigger | Legal. |
+| SV waits | `shuttle_publication::wait_done`, `shuttle_wait_topic`, `shuttle_wait_all`, `shuttle_quiesce_topic`, `shuttle_quiesce_all`, `shuttle_mailbox::recv`, `shuttle_call::recv` / `wait_for` / `wait_all` | Synchronization composite waits across DPI. In a plain SV process they are ownerless; inside an SV subscriber or responder task they run in that task's context and cancellation arrives as `SHUTTLE_WAIT_CANCELLED`. |
+| Calls that do not enter a blocking point (SV) | `publish_now` / `publish_serial` / `publish_concurrent` / `reply` (return immediately except `publish_now`'s synchronous callbacks), `revoke`, `cancel`, `unsubscribe`, `close`, `try_recv`, `fire`, counters, `set_retained`, `shuttle_subscribe*` | Legal. A `shuttle_sink` `invoke` task runs in a background delivery task and may consume time; `shuttle_sink_nb::invoke_nb` is a function and must not reach a blocking point. |
 
-Self-wait diagnosis runs at the wait site, before the first suspension: a wait that can only be
+A blocking subscriber entry is invoked by a background delivery task, so its waits are in a task
+context. `after_any` with two or more triggers and `Gate` over a non-immediate condition are not
+waits themselves: they schedule racing tasks at construction, so call them from a task context and
+never from a nonblocking callback.
+
+Self-wait diagnosis runs at the wait site, before the first blocking point: a wait that can only be
 completed by its own caller ends the run through `weave::fatal`, and no exception type exists for
 it. That includes `Publication::wait` on a frame queued behind the waiting task's chain,
 `wait_all` / `quiesce_all` from inside a delivery callback, and `wait_topic` / `quiesce_topic`
@@ -94,7 +99,7 @@ produce.
 |---|---|---|
 | Recoverable misuse | `std::logic_error`, `std::invalid_argument` | Empty handle (`Publication::wait`, `Mailbox::recv`, `Requester::send_*`), bounded mailbox with `OverflowPolicy::block`, identical/empty request and response topics. Thrown before any state is mutated. |
 | Operational failure | `ShuttleError` family, `weave::CancelledError`, `std::optional`-like return channels (`false`, `null`, `std::nullopt`) | `PublishError` (encode failure / length limit / `publish_now` nesting past the reentrancy bound / frame not materialized as `T`), `CapabilityError` (`NowPolicy::reject`), `TypeMismatchError` (two type tags on one topic), `TopicPatternError` (wildcard or segment syntax), `DecodeError` (truncated/trailing bytes), `MailboxClosed`, `MailboxOverflowError`. A timeout is a `false` or `nullopt`, not an exception. |
-| Contract violation | `weave::fatal` — the run ends | A self-wait, `Trigger::wait` without a task context, `after_any` with racing tasks outside a task context, or `nb(...)` / `shuttle_sink_nb` suspending inside `publish_now`. The core prints the diagnosis and terminates through weave's failure channel. |
+| Contract violation | `weave::fatal` — the run ends | A self-wait, `Trigger::wait` over `after(const Task&)` without a task context, or `nb(...)` / `shuttle_sink_nb` reaching a blocking point inside `publish_now`. The core prints the diagnosis and terminates through weave's failure channel. |
 
 `ShuttleError` derives from `std::runtime_error`; `weave::CancelledError` is weave's type and does
 not derive from `ShuttleError`. A subscriber callback's own exception is not rethrown by the
@@ -140,8 +145,9 @@ is reserved for a malformed codec length that would make decoding impossible.
   unsubscribes before its callback runs ends `retired`, not `delivered`.
 - **No threads.** The model has one active simulation process per instant; broker state has no
   locks and no atomics, and no public object is meant to be touched from an OS thread.
-- **State is published before a suspension.** Once a call suspends, another process may run and
-  inspect everything the caller has written. Leave shared state consistent before the call.
+- **State is consistent before you suspend.** Once a call reaches a blocking point, another process
+  may run and inspect everything the caller has written. Leave shared state consistent before that
+  blocking point.
 - **C++17 is the floor.** No public header requires a C++20 feature.
 - **ABI.** `Meta::topic_name` and `Meta::type_tag` are `std::string_view`s into broker-owned
   storage (the topic-table key and the type binding's tag). They remain valid for the process;

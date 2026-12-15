@@ -216,9 +216,9 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       // An import function's call chain cannot invoke an export task; `now`
       // has already partitioned by cap, so here we only follow the registered entry.
       // The frame's revocation flag stays reachable for the whole dispatch: an SV
-      // callback can be suspended when the revocation arrives, and unlike C++ code
-      // it can observe nothing about it — not as an exception it could catch and,
-      // in a plain SV delay, not even as a cancelled wait. Publishing it is what
+      // callback can be parked when the revocation arrives, and unlike C++ code it
+      // can observe nothing about it — not as an exception it could catch and,
+      // in out-of-weave blocking, not even as a cancelled wait. Publishing it is what
       // lets the responder adapters withhold an answer; the terminal state below
       // does not depend on it.
       const backend::FrameScope frame_scope(pub ? &pub->revoke_requested : nullptr);
@@ -244,7 +244,7 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
   }
   // Revocation outranks completion. A target that was inside its callback when
   // the revocation was accepted is revoked whatever that callback then did:
-  // returned normally from a region weave cannot interrupt, observed the
+  // returned normally from out-of-weave blocking, observed the
   // cleanup hook and stopped early, or swallowed the CancelledError. The hook
   // has already run, so a callback is free to read its effects as "we are being
   // torn down" and return — that is the cooperative exit, not a delivery that

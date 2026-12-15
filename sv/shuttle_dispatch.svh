@@ -2,8 +2,8 @@
 `define SHUTTLE_DISPATCH_SVH
 
 // ── DPI export implementations: callback entries of the C++ broker ─────
-// Dispatch of `serial`/`concurrent`: called by the C++ weave task; this task
-// runs in the SV process hosting that weave task and may legally consume
+// Dispatch of `serial`/`concurrent`: called from the C++ delivery task; this task
+// runs in the SV process hosting that task and may legally consume
 // simulation time. The payload is obtained via the frame-pull protocol (see
 // the header of this file).
 task automatic shuttle_sv_dispatch_(input int sub_id, input string topic_name,

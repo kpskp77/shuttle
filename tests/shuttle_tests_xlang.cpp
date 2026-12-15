@@ -31,7 +31,8 @@
 //   (shuttle_c_take_corr_id_), serve() echoes it back, and the reply (published with
 //   NowPolicy::skip) never reaches the blocking C++ observer on the response topic — the skip
 //   shows up in its dropped().
-//  10. case12 covers two blocking SV sinks suspended in their callbacks at the same time, with the
+//  10. case12 covers two blocking SV sinks in out-of-weave blocking in their callbacks at the same
+//  time, with the
 //   frame of the *earlier* one revoked: the revocation probe has to answer per delivery task, not
 //   per process. With one current-frame pointer the first sink to resume read the second frame's
 //   flag and answered a request that had already been revoked.
@@ -177,8 +178,8 @@ constexpr const char* kRqSvReadyTopic = "xlang.rqsv.ready";      // C++ → SV r
 constexpr const char* kRqSvReqTopic = "xlang.rqsv.req";          // SV requester → C++ responder
 constexpr const char* kRqSvRespTopic = "xlang.rqsv.resp";        // C++ responder → SV requester
 // Concurrent revocations (case12): two blocking SV sinks, one answer topic. The sinks differ only
-// in how long they suspend, so the earlier frame's callback resumes first, while the later one's
-// delivery is still suspended.
+// in how long they stay in out-of-weave blocking, so the earlier frame's callback resumes first,
+// while the later one's delivery is still out of weave.
 constexpr const char* kRevTopicA = "xlang.rev.a";            // revoked frame's topic (10ns sink)
 constexpr const char* kRevTopicB = "xlang.rev.b";            // live frame's topic (50ns sink)
 constexpr const char* kRevAnswerTopic = "xlang.rev.answer";  // what an unrevoked sink answers on
@@ -246,7 +247,7 @@ struct XlangState {
   // case11 state: a wildcard typed subscriber that reaches a raw_ops frame
   shuttle::Subscription raw_sub;
 
-  // case12 state: answers published by the sinks of the two concurrently suspended frames
+  // case12 state: answers published by the sinks of the two concurrently out-of-weave frames
   shuttle::Subscription rev_answers;
   std::size_t rev_answer_hits = 0;
 };
@@ -623,11 +624,12 @@ void shuttle_tests_xlang() {
     expect_eq(static_cast<long long>(info->failed), 1, "the failure is counted at the topic level");
   });
 
-  // case12: two blocking SV sinks are suspended at the same time and the frame of the *earlier*
-  // entry is revoked. The revocation flag is per delivery task, not per process: with one
-  // current-frame pointer the callback that resumed first read the other frame's flag (both resume
-  // orders are legal — here the earlier frame resumes first because it suspends for 10ns while the
-  // later one suspends for 50ns), so the revoked frame's sink answered and the live one might not.
+  // case12: two blocking SV sinks are in out-of-weave blocking at the same time and the frame of
+  // the *earlier* entry is revoked. The revocation flag is per delivery task, not per process: with
+  // one current-frame pointer the callback that resumed first read the other frame's flag (both
+  // resume orders are legal — here the earlier frame resumes first because it is out of weave for
+  // 10ns while the later one is out of weave for 50ns), so the revoked frame's sink answered and
+  // the live one might not.
   run_case(__func__, "case12", [st] {
     xlang_barrier("case12");
     st->rev_answers = shuttle::subscribe_bytes(
@@ -642,8 +644,8 @@ void shuttle_tests_xlang() {
     expect_eq(static_cast<long long>(ha.subscriber_count()), 1, "sink A is the only target");
     expect_eq(static_cast<long long>(hb.subscriber_count()), 1, "sink B is the only target");
 
-    // Both deliveries start at the next blocking point and suspend inside their SV delay; this
-    // task wakes 1ns later, while both are still suspended.
+    // Both deliveries start at the next blocking point and enter out-of-weave blocking in their SV
+    // delay; this task wakes 1ns later, while both are still out of weave.
     weave::sleep(1_ns);
     expect(ha.revoke(), "the first frame is still in flight and moves into revoking");
     expect(!hb.revoke_requested(), "the second frame is not touched");

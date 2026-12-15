@@ -35,9 +35,9 @@ class shuttle_mailbox_item;
   endfunction
 endclass
 
-// The queue, the counters and the wakeup carrier. This is also the landing
-// implementation of the nonblocking entry: pushing never blocks, so it is a
-// legal export function body.
+// The queue, the counters and the wakeup carrier. This is also the adapter for
+// the nonblocking entry: pushing never blocks, so it is a legal export function
+// body.
 class shuttle_mailbox_sink_ implements shuttle_sink_nb;
   local weave_pulse     wake_;  // wakeup carrier; a fire is not latched, the queue is the state
   local shuttle_mailbox_item q_[$];
