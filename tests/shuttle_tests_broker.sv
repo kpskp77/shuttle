@@ -108,7 +108,7 @@ module shuttle_tests_broker;
 
   // ── Topic names must not contain wildcards (* / > belong to subscription patterns only) ────────────────────────────────
   // Only the publish side is tested: `publish_now` fails silently (the reason goes through shuttle_c_last_error_) instead of
-  // $error-ing like serial/concurrent; subscription-pattern syntax is covered by case14 of the C++ shuttle_tests_broker.
+  // $error-ing like serial/ordered; subscription-pattern syntax is covered by case14 of the C++ shuttle_tests_broker.
   task automatic case_bad_topic();
     automatic shuttle_publisher #(XMsg) bad = new("sv.t.bad.*");
     automatic shuttle_publisher #(XMsg) sib = new("sv.t.bad.ok");

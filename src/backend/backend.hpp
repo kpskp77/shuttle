@@ -36,7 +36,7 @@ namespace backend {
 // svdpi = true, systemc = false.
 bool available();
 
-// Delivery for `serial` / `concurrent`: called in a task context; the backend
+// Delivery for `serial` / `ordered`: called in a task context; the backend
 // runs the user callback inside the external
 // process. `handle` is the backend-side number the subscriber received at
 // registration; the broker only passes it through without interpreting it.

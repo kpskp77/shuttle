@@ -5,7 +5,7 @@
 //    spending the single-inheritance slot ──────────────────────────────────
 interface class shuttle_sink;
   // Blocking callback: the adapter for the blocking entry —
-  // invoked by the delivery units of `serial`/`concurrent` and by the defer
+  // invoked by the delivery units of `serial`/`ordered` and by the defer
   // section of `publish_now` (runs in a background simulation process, may
   // consume time)
   pure virtual task invoke(input byte payload[], input shuttle_meta meta);
@@ -14,7 +14,7 @@ endclass
 interface class shuttle_sink_nb;
   // Nonblocking callback: the adapter for the nonblocking
   // entry — invoked synchronously by `publish_now` inside the publisher's
-  // process, and also by `serial`/`concurrent` (the compiler enforces zero
+  // process, and also by `serial`/`ordered` (the compiler enforces zero
   // blocking)
   pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
 endclass
@@ -67,7 +67,7 @@ class shuttle_registry_;
     retired_[id] = 1;
   endfunction
 
-  // Blocking dispatch (`serial`/`concurrent`): called by the exported task shuttle_sv_dispatch_
+  // Blocking dispatch (`serial`/`ordered`): called by the exported task shuttle_sv_dispatch_
   static task automatic dispatch_(int id, byte payload[], shuttle_meta meta);
     if (!sinks_.exists(id)) begin
       // In-flight delivery after unsubscribing: dropped silently on the SV

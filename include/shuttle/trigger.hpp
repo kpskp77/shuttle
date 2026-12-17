@@ -1,15 +1,15 @@
 #pragma once
 
-// Trigger: deferred start condition for `serial`/`concurrent` publications —
+// Trigger: deferred start condition for `serial`/`ordered` publications —
 // "publish now, start the callback process only once the condition holds".
 //
 // Semantic essentials:
 //   · an empty trigger (default-constructed) = start immediately;
-//   · publish_serial / publish_concurrent lock in the subscriber set and the
+//   · publish_serial / publish_ordered lock in the subscriber set and the
 //     message copy at the moment of the call (snapshot semantics); the
 //     trigger only decides *when* the background callback process *starts*,
 //     not *to whom* or *what*;
-//   · under `publish_concurrent` all subscriber processes share the same
+//   · under `publish_ordered` all subscriber processes share the same
 //     trigger (they wait on the same condition);
 //   · a deferred frame does not hold its topic's serial chain while the
 //     trigger is pending: it joins the chain at trigger time, so a delayed

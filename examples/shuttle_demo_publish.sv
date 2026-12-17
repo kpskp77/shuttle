@@ -13,9 +13,9 @@ module shuttle_demo_publish;
 
   // ── Subscriber: multiple interface-class implementations, no single-inheritance slot spent ────────────────────
   // implements shuttle_sink     → blocking entry (export task), registered via shuttle_subscribe:
-  //                              invoked by the delivery units of `serial`/`concurrent` and the defer section of `publish_now`;
+  //                              invoked by the delivery units of `serial`/`ordered` and the defer section of `publish_now`;
   // implements shuttle_sink_nb  → nonblocking entry (export function), registered via shuttle_subscribe_nb:
-  //                              invoked synchronously on the publisher's stack by `publish_now`, and also by `serial`/`concurrent`.
+  //                              invoked synchronously on the publisher's stack by `publish_now`, and also by `serial`/`ordered`.
   // To have both entries, register twice (isomorphic to C++ subscribe(fn) + subscribe(nb(fn))).
   class Monitor implements shuttle_sink, shuttle_sink_nb;
     UartTx  last;
@@ -73,10 +73,10 @@ module shuttle_demo_publish;
     // Wait when you need completion semantics: parks this process in an ownerless wait until the frame completes; callable directly from a native process
     h.wait_done();
 
-    // ── `publish_concurrent`: background, one process per subscriber, concurrent callbacks + deferred trigger ────────────────────
+    // ── `publish_ordered`: background, one process per subscriber, concurrent callbacks + deferred trigger ────────────────────
     // The subscriber callbacks start only after 100ns = 1e8 fs; the subscriber set and message are locked in at the moment of the call
     tx.addr = 32'h12; tx.data = 32'h3C;
-    h = pub.publish_concurrent(tx, shuttle_trigger::after_delay(weave_ns(100)));
+    h = pub.publish_ordered(tx, shuttle_trigger::after_delay(weave_ns(100)));
     h.wait_done();
     if (h.first_error() != "")
       $error("subscriber failure(s) present: %s", h.first_error());

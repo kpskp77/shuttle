@@ -2,7 +2,7 @@
 //
 // All three publish flavors copy the message and lock in the subscriber set at
 // the moment of the call (snapshot semantics); a Trigger only decides *when*
-// the background callback process of `serial`/`concurrent` *starts*:
+// the background callback process of `serial`/`ordered` *starts*:
 //   after(weave::Event&)    — start when the event is set
 //   after(weave::Pulse&)    — start when the pulse fires (edge-only, lost if it fires first)
 //   after(weave::sv::Edge&) — start when the named cross-language edge fires
@@ -45,7 +45,7 @@ void shuttle_demo_trigger() {
   // ── Event trigger: starts when the weave::Event is set (C++-only: no SV counterpart, since an
   //    event id is never handed across the DPI boundary — SV arms a weave_edge instead) ────────
   weave::Event ev;
-  auto h2 = pub.publish_concurrent(Alarm{2}, shuttle::after(ev));
+  auto h2 = pub.publish_ordered(Alarm{2}, shuttle::after(ev));
   if (h2.done())
     throw std::logic_error("shuttle_demo_trigger: must not complete before the event fires");
   ev.set();
@@ -58,7 +58,7 @@ void shuttle_demo_trigger() {
   // ── Combined trigger: starts only after both events are set ───────────
   weave::Event a, b;
   auto h4 =
-      pub.publish_concurrent(Alarm{4}, shuttle::after_all({shuttle::after(a), shuttle::after(b)}));
+      pub.publish_ordered(Alarm{4}, shuttle::after_all({shuttle::after(a), shuttle::after(b)}));
   a.set();
   b.set();
 

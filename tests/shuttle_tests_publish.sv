@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_tests_publish.sv — publish_now / serial / concurrent, entry routing, retained, snapshot
+// shuttle_tests_publish.sv — publish_now / serial / ordered, entry routing, retained, snapshot
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
@@ -37,7 +37,7 @@ module shuttle_tests_publish;
     endtask
   endclass
 
-  // ── Subscriber with only a nonblocking entry (invoke_nb): `serial`/`concurrent` must still deliver (via the nonblocking entry) ──
+  // ── Subscriber with only a nonblocking entry (invoke_nb): `serial`/`ordered` must still deliver (via the nonblocking entry) ──
   class NbRec implements shuttle_sink_nb;
     int  count = 0;
     XMsg last;
@@ -108,8 +108,8 @@ module shuttle_tests_publish;
           "serial.seq_monotonic");
   endtask
 
-  // ── `publish_concurrent`: one process per subscriber, concurrent callbacks; complete only after all arrive ──────────────────
-  task automatic case_publish_concurrent();
+  // ── `publish_ordered`: one process per subscriber, concurrent callbacks; complete only after all arrive ──────────────────
+  task automatic case_publish_ordered();
     automatic Rec                 a   = new();
     automatic Rec                 b   = new();
     automatic shuttle_subscription         sa  = shuttle_subscribe("sv.t.par", a, "XMsg");
@@ -119,17 +119,17 @@ module shuttle_tests_publish;
     automatic shuttle_publication      h;
     m.addr = 32'h300;
     m.data = 32'h301;
-    h = pub.publish_concurrent(m);
-    check(h.done() == 0, "concurrent.immediate_return");  // returned immediately, not yet complete
+    h = pub.publish_ordered(m);
+    check(h.done() == 0, "ordered.immediate_return");  // returned immediately, not yet complete
     h.wait_done();
-    check(a.blk_count == 1, "concurrent.sub_a");
-    check(b.blk_count == 1, "concurrent.sub_b");
-    check(h.done() != 0, "concurrent.done_after_wait");
-    check(h.first_error() == "", "concurrent.no_failure");
-    check(a.nb_count == 0 && b.nb_count == 0, "concurrent.blocking_entry_only");
+    check(a.blk_count == 1, "ordered.sub_a");
+    check(b.blk_count == 1, "ordered.sub_b");
+    check(h.done() != 0, "ordered.done_after_wait");
+    check(h.first_error() == "", "ordered.no_failure");
+    check(a.nb_count == 0 && b.nb_count == 0, "ordered.blocking_entry_only");
   endtask
 
-  // ── Subscribers with a nonblocking entry: `serial`/`concurrent` deliver to them in full as well (entry rule: that registration
+  // ── Subscribers with a nonblocking entry: `serial`/`ordered` deliver to them in full as well (entry rule: that registration
   //    has only this one entry, and delivery uses it) ──
   task automatic case_nb_in_background();
     automatic NbRec               rec = new();
@@ -143,9 +143,9 @@ module shuttle_tests_publish;
     h.wait_done();
     check(rec.count == 1, "nb_bg.serial_hits_nonblocking_entry");
     check(h.subscriber_count() == 1, "nb_bg.counted_as_target");
-    h = pub.publish_concurrent(m);
+    h = pub.publish_ordered(m);
     h.wait_done();
-    check(rec.count == 2, "nb_bg.concurrent_hits_nonblocking_entry");
+    check(rec.count == 2, "nb_bg.ordered_hits_nonblocking_entry");
   endtask
 
   // ── retained: replay the latest frame when a new subscriber registers ──────────────────────────────

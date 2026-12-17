@@ -294,7 +294,7 @@ else
   end)
 
   -- Fatal path, C++ half: weave_run starts the payload's WEAVE_TEST, whose self-blocked wait ends
-  -- simv. This run takes the per-subscriber chain (publish_concurrent); the SystemC run takes the
+  -- simv. This run takes the per-subscriber chain (publish_ordered); the SystemC run takes the
   -- per-topic one.
   target("shuttle_tests_fatal_cpp_vcs", function()
     set_kind("phony")
@@ -302,14 +302,14 @@ else
     add_deps("shuttle_tests_fatal_svdpi")
     on_run(function(target)
       local root = os.projectdir()
-      os.setenv("SHUTTLE_FATAL_CHAIN", "concurrent")
+      os.setenv("SHUTTLE_FATAL_CHAIN", "ordered")
       os.execv("bash", {
         path.join(root, "tests/run-eda.sh"),
         "--expect-fatal",
         "--expect",
         "on topic 'fatal.selfwait' can never start",
         "--expect",
-        "chain=concurrent",
+        "chain=ordered",
         target:dep("shuttle_tests_fatal_svdpi"):targetfile(),
         path.join(root, "tests/shuttle_tests_fatal_cpp.sv"),
       })

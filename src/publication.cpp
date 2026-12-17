@@ -2,7 +2,7 @@
 //
 // Ownership rule: this TU implements the "publish-side" symbols declared in
 // include/shuttle/publication.hpp and abi.hpp — pub_now / pub_serial /
-// pub_concurrent produce Publications and topic_* are the same batch of
+// pub_ordered produce Publications and topic_* are the same batch of
 // publish preliminaries, so they live together with Publication's member
 // methods. The subscribe-side sub_typed / sub_raw live with Subscription in
 // subscription.cpp (they must see Subscription::Impl, which is defined only
@@ -75,15 +75,15 @@ Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg
       b.start_serial(topic, std::move(env), std::move(trig), std::move(targets)));
 }
 
-Publication pub_concurrent(const std::string& topic, std::shared_ptr<const void> msg,
-                           const TypeOps* ops, Trigger trig, std::uint32_t corr_id) {
+Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> msg,
+                        const TypeOps* ops, Trigger trig, std::uint32_t corr_id) {
   Broker& b = Broker::get();
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
-  trace_pub()->trace("publish_concurrent '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
+  trace_pub()->trace("publish_ordered '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return detail_pub_access::make(
-      b.start_concurrent(topic, std::move(env), std::move(trig), std::move(targets)));
+      b.start_ordered(topic, std::move(env), std::move(trig), std::move(targets)));
 }
 
 void topic_set_retained(const std::string& topic, bool on) {

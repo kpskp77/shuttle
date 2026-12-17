@@ -21,7 +21,7 @@ using namespace weave::literals;
 
 void shuttle_demo_publish() {
   // ── Subscription: both callback capabilities ─────────────────────────
-  // Blocking capability (delivered by `serial`/`concurrent`): the callback runs
+  // Blocking capability (delivered by `serial`/`ordered`): the callback runs
   // in a broker background simulation process and may consume simulation time.
   auto async_mon =
       shuttle::subscribe<UartTx>("uart0.tx", [](const UartTx& tx, const shuttle::Meta& m) {
@@ -56,12 +56,12 @@ void shuttle_demo_publish() {
   auto h2 = pub.publish_serial(UartTx{0x11, 0x5A});
   h2.result();  // wait until all subscriber callbacks finish; rethrows the first failure
 
-  // ── `publish_concurrent`: background, one process per subscriber ───────
+  // ── `publish_ordered`: background, one process per subscriber ───────
   // No callback ordering is promised; completion semantics match `publish_serial`.
-  auto h3 = pub.publish_concurrent(UartTx{0x12, 0x3C});
+  auto h3 = pub.publish_ordered(UartTx{0x12, 0x3C});
   h3.wait();
   if (!h3.done() || h3.subscriber_count() == 0)
-    throw std::logic_error("shuttle_demo_publish: publish_concurrent completion state abnormal");
+    throw std::logic_error("shuttle_demo_publish: publish_ordered completion state abnormal");
   for (const auto& f : h3.failures())  // inspect the failure details (empty in this demo)
     std::printf("[warn] subscriber %s failed\n", f.subscriber.c_str());
 

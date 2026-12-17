@@ -54,7 +54,7 @@ publish and subscribe on `uart0.tx`; the `svdpi` backend carries the frames. A t
 | --- | --- | --- |
 | `publish_now(msg)` | yes, on the caller's stack | nonblocking entries inline; blocking targets follow `NowPolicy` (`defer` default: background chain, `skip`: counted `skipped`, `reject`: throws) |
 | `publish_serial(msg)` | no | one serial FIFO per topic; background execution |
-| `publish_concurrent(msg)` | no | one chain per (topic, subscriber); slow subscribers do not delay others |
+| `publish_ordered(msg)` | no | one chain per (topic, subscriber); slow subscribers do not delay others |
 
 The registration decides whether an entry is nonblocking: `subscribe(nb(fn))` in C++,
 `shuttle_subscribe_nb` in SV. The publish call never converts an entry to make it fit.
@@ -195,7 +195,7 @@ type is thrown to signal a revocation; on the SV side it arrives as a cancelled 
 ## Diagnose a hang
 
 The common first failure is a callback waiting on a frame only that callback can deliver:
-`serial` and `concurrent` are FIFO per chain, so publishing to your own topic inside a callback
+`serial` and `ordered` are FIFO per chain, so publishing to your own topic inside a callback
 and then `wait()`ing deadlocks by construction. Shuttle diagnoses it at the wait site and ends the
 run through `weave::fatal`, with the wait graph.
 

@@ -48,7 +48,7 @@ and every bullet is checkable against a diff on its own.
 
 **Chain and waits**
 
-- One serial FIFO chain per topic, one per (topic, subscriber) for `publish_concurrent`; background
+- One serial FIFO chain per topic, one per (topic, subscriber) for `publish_ordered`; background
   order equals enqueue order, and `defer` reuses that chain — no second scheduling mechanism.
 - Capture the chain tail at enqueue; never read the chain at completion.
   `§The serial chain hands off the tail at publish time — or at trigger time`

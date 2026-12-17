@@ -184,7 +184,7 @@ void Broker::now_preflight(std::string_view topic, std::string_view tag, NowPoli
   throw CapabilityError(std::string("shuttle: publish_now met ") + std::to_string(n) +
                         " subscriber(s) with a blocking entry (topic " + std::string(topic) +
                         "); they cannot be delivered inside publish_now — use "
-                        "NowPolicy::defer/skip, or publish_serial/publish_concurrent instead");
+                        "NowPolicy::defer/skip, or publish_serial/publish_ordered instead");
 }
 
 // ── Single-target delivery and failure objects ───────────────────────────
@@ -450,7 +450,7 @@ void Broker::remove_sub(const std::shared_ptr<Subscriber>& sub) {
   trace_sub()->debug("subscriber removed: {} pattern=\"{}\" (received={} dropped={})",
                      describe(sub), sub->pattern, sub->received, sub->dropped());
   subs.erase(std::remove(subs.begin(), subs.end(), sub), subs.end());
-  // Drop this subscriber's concurrent chain tails. Subscriber ids are never
+  // Drop this subscriber's ordered chain tails. Subscriber ids are never
   // reused, so this is not about correctness — it keeps the tail events of a
   // long regression with churning subscribers from accumulating in `topics`
   // (and matches `removed` above: a dead registration owns no ordering state).

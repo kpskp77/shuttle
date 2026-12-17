@@ -4,7 +4,7 @@
 // with asyncio Futures / weave Tasks).
 //
 // Publishing does not block the publisher by default (publish_serial/
-// publish_concurrent return immediately); use this handle when you need to
+// publish_ordered return immediately); use this handle when you need to
 // wait:
 //   pub.wait();             // block until all subscriber callbacks finish
 //   pub.wait(1_us);         // with timeout
@@ -79,7 +79,7 @@
 //
 // Exception semantics: one subscriber's callback throwing does not affect the
 // others; every failure is kept in failures(), and the aggregation differs
-// only in what is rethrown: `concurrent` and `serial` record each subscriber's
+// only in what is rethrown: `ordered` and `serial` record each subscriber's
 // failure, but a serial frame's `result()`/`wait()` rethrows only the first
 // (the rest are counted solely in the failed component of dropped); the
 // synchronous section of `now` records every failure in failures(), but
@@ -142,7 +142,7 @@ public:
   // ── Visibility: every "this frame failed to reach a subscriber" must be a
   //    number (same vocabulary across all three flavors) ──
   // Subscribers skipped by policy, to whom this frame will not be delivered:
-  // only `skip` of `publish_now` makes this nonzero; `serial`/`concurrent`
+  // only `skip` of `publish_now` makes this nonzero; `serial`/`ordered`
   // always return 0 (`reject` throws directly, returns no handle, and the
   // frame was never published)
   [[nodiscard]] std::size_t skipped() const;

@@ -44,7 +44,7 @@ recommended default.
 | `<shuttle/gate.hpp>` | `Gate` — a trigger plus a manual release | [Gate](cpp.md#gate) |
 | `<shuttle/publication.hpp>` | `Publication`, `Publication::Failure`, `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | [Publication](cpp.md#publication) |
 | `<shuttle/subscription.hpp>` | `Subscription`, `subscribe`, `subscribe_bytes`, `subscribe_with_cleanup` | [Subscription](cpp.md#subscription) |
-| `<shuttle/publisher.hpp>` | `Publisher<T>` — `publish_now`, `publish_serial`, `publish_concurrent`, retained | [Publisher](cpp.md#publisher) |
+| `<shuttle/publisher.hpp>` | `Publisher<T>` — `publish_now`, `publish_serial`, `publish_ordered`, retained | [Publisher](cpp.md#publisher) |
 | `<shuttle/mailbox.hpp>` | `Mailbox<T>`, `MailboxItem<T>`, `mailbox`, `mailbox_bytes` | [Mailbox](cpp.md#mailbox) |
 | `<shuttle/requester.hpp>` | `Requester<TReq, TResp>`, `Call<TResp>`, `serve`, `serve_with_cleanup` | [Requester](cpp.md#requester) |
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`, `broker::topics()`, `broker::topic_info()` | [Introspection](cpp.md#introspection) |
@@ -74,9 +74,9 @@ classification unchanged:
 | Leaf wait | `Event::wait`, `Pulse::wait`, `Edge::wait`, `weave::sleep`, `weave::wait_until` (`Trigger::wait` reaches the first three and `sleep` over `after(Event/Pulse/Edge/duration)` on the dispatch task) | Legal. It is an **ownerless wait**, with no cancellation leg. |
 | Synchronization composite wait | `Publication::wait` / `result`, batch `wait_*` and `quiesce_*`, `Mailbox::recv` / `recv(timeout)`, `Call::recv` / `wait_for` / `wait_all`, and `Trigger::wait` over those triggers | Legal; it parks through a leaf wait. An ownerless call is simply not cancellable. |
 | Task-lifecycle composite wait | `Trigger::wait` over `after(const weave::Task&)` (`Task::await`) | **Fatal** — this wait holds task state and has no ownerless form. |
-| Calls that do not enter a blocking point (C++) | `publish_now`'s synchronous section, `publish_serial` / `publish_concurrent` (return immediately), `revoke*`, `cancel`, `unsubscribe`, `close`, `try_recv`, counters, `set_retained`, `subscribe*`, `after(duration/Event/Pulse/Edge/Task)`, `after_all`, `after_any` with zero or one trigger | Legal. |
+| Calls that do not enter a blocking point (C++) | `publish_now`'s synchronous section, `publish_serial` / `publish_ordered` (return immediately), `revoke*`, `cancel`, `unsubscribe`, `close`, `try_recv`, counters, `set_retained`, `subscribe*`, `after(duration/Event/Pulse/Edge/Task)`, `after_all`, `after_any` with zero or one trigger | Legal. |
 | SV waits | `shuttle_publication::wait_done`, `shuttle_wait_topic`, `shuttle_wait_all`, `shuttle_quiesce_topic`, `shuttle_quiesce_all`, `shuttle_mailbox::recv`, `shuttle_call::recv` / `wait_for` / `wait_all` | Synchronization composite waits across DPI. In a plain SV process they are ownerless; inside an SV subscriber or responder task they run in that task's context and cancellation arrives as `SHUTTLE_WAIT_CANCELLED`. |
-| Calls that do not enter a blocking point (SV) | `publish_now` / `publish_serial` / `publish_concurrent` / `reply` (return immediately except `publish_now`'s synchronous callbacks), `revoke`, `cancel`, `unsubscribe`, `close`, `try_recv`, `fire`, counters, `set_retained`, `shuttle_subscribe*` | Legal. A `shuttle_sink` `invoke` task runs in a background delivery task and may consume time; `shuttle_sink_nb::invoke_nb` is a function and must not reach a blocking point. |
+| Calls that do not enter a blocking point (SV) | `publish_now` / `publish_serial` / `publish_ordered` / `reply` (return immediately except `publish_now`'s synchronous callbacks), `revoke`, `cancel`, `unsubscribe`, `close`, `try_recv`, `fire`, counters, `set_retained`, `shuttle_subscribe*` | Legal. A `shuttle_sink` `invoke` task runs in a background delivery task and may consume time; `shuttle_sink_nb::invoke_nb` is a function and must not reach a blocking point. |
 
 A blocking subscriber entry is invoked by a background delivery task, so its waits are in a task
 context. `after_any` with two or more triggers and `Gate` over a non-immediate condition are not
@@ -135,7 +135,7 @@ is reserved for a malformed codec length that would make decoding impossible.
 - **One registration = one subscriber = one entry.** The callback entry is fixed by the
   registering call: a blocking callback may consume simulation time and runs only from background
   delivery; a nonblocking callback is invoked synchronously by `publish_now` and also by
-  `serial` / `concurrent`. Register twice to have both behaviours.
+  `serial` / `ordered`. Register twice to have both behaviours.
 - **Terminal states.** `delivered`, `failed`, `retired`, `revoked` and `skipped` are the ways one
   target's delivery can end; `deferred` is transient routing. `dropped = retired + skipped +
   failed + revoked` holds at topic and subscriber level, and `finished() == delivered + retired +

@@ -168,8 +168,8 @@ struct Topic {
   // Held by pointer (not by value) so that a waiter awaits the very task it read
   // from the link; an empty tail means nothing is in flight on this chain.
   ChainLinkPtr chain;
-  // Tail of each subscriber's concurrent chain, keyed by Subscriber::id (ids
-  // are never reused). publish_concurrent hands off through one chain per
+  // Tail of each subscriber's ordered chain, keyed by Subscriber::id (ids
+  // are never reused). publish_ordered hands off through one chain per
   // (topic, subscriber), so a subscriber sees its own frames in publish order
   // while different subscribers still run in parallel. Not used by
   // publish_serial: the two flavors keep independent order and must not
@@ -200,7 +200,7 @@ struct PubState {
   bool revoke_requested = false;
   // The frame and its owners: the hook payload (`env`), the target snapshot
   // (`target_subs` + `slots`, parallel) and the delivery units this frame owns
-  // (`units`, one for serial, one per target for concurrent). All of it is
+  // (`units`, one for serial, one per target for ordered). All of it is
   // released by pub_complete: no delivery can start after completion, and a
   // unit cancelled while waiting only walks the backfill path afterwards.
   std::shared_ptr<const Envelope> env;

@@ -28,7 +28,7 @@
 //
 // ── Ordering ────────────────────────────────────────────────────────────
 // The queue order is the order in which this subscriber's callback was invoked:
-// `serial` = join order, `concurrent` = per-subscriber chain order (also publish
+// `serial` = join order, `ordered` = per-subscriber chain order (also publish
 // order, since each subscriber's chain is FIFO), `publish_now` = registration
 // order. Ordering across flavors is not promised.
 //

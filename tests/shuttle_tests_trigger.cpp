@@ -132,7 +132,7 @@ void shuttle_tests_trigger() {
     expect_eq(static_cast<long long>(frames), 1, "released once the time leg fires first");
   });
 
-  // case6: under `publish_concurrent` all subscribers share one trigger (the condition is awaited
+  // case6: under `publish_ordered` all subscribers share one trigger (the condition is awaited
   // once and releases everyone together)
   run_case(__func__, "case6", [] {
     shuttle::Publisher<TrigMsg> pub("trig.par");
@@ -143,7 +143,7 @@ void shuttle_tests_trigger() {
         shuttle::subscribe<TrigMsg>("trig.par", [&](const TrigMsg&, const shuttle::Meta&) { ++b; });
 
     weave::Event ev;
-    auto h = pub.publish_concurrent(TrigMsg{1}, shuttle::after(ev));
+    auto h = pub.publish_ordered(TrigMsg{1}, shuttle::after(ev));
     expect_eq(static_cast<long long>(h.subscriber_count()), 2,
               "both subscribers are in the snapshot");
     expect(!h.wait(200_us), "not triggered");
@@ -227,7 +227,7 @@ void shuttle_tests_trigger() {
     expect(first.failures().empty() && second.failures().empty(), "no failures");
   });
 
-  // case10: a pending trigger does not hold the subscriber's concurrent chain either — the deferred
+  // case10: a pending trigger does not hold the subscriber's ordered chain either — the deferred
   // frame joins its own per-(topic, subscriber) chain only when its trigger fires, so a later
   // trigger-free frame of the same subscriber is not blocked behind it
   run_case(__func__, "case10", [] {
@@ -242,8 +242,8 @@ void shuttle_tests_trigger() {
         "trig.par.chain",
         [&](const TrigMsg& m, const shuttle::Meta&) { b_order += std::to_string(m.v); });
 
-    auto deferred = pub.publish_concurrent(TrigMsg{1}, shuttle::after(ev));
-    auto plain = pub.publish_concurrent(TrigMsg{2});
+    auto deferred = pub.publish_ordered(TrigMsg{1}, shuttle::after(ev));
+    auto plain = pub.publish_ordered(TrigMsg{2});
     expect(plain.wait(200_us), "a trigger-free frame is not held back by a pending trigger");
     expect(a_order == "2" && b_order == "2", "only the trigger-free frame was delivered");
     expect(!deferred.done(), "the deferred frame is still waiting for its trigger");
@@ -255,7 +255,7 @@ void shuttle_tests_trigger() {
     expect(deferred.done() && plain.done(), "both frames reach a terminal state");
   });
 
-  // case11: unsubscribing during a deferred concurrent wait — the retired target skips the chain
+  // case11: unsubscribing during a deferred ordered wait — the retired target skips the chain
   // handoff (no stale chain entry) and the surviving subscriber is unaffected
   run_case(__func__, "case11", [] {
     shuttle::Publisher<TrigMsg> pub("trig.par.unsub");
@@ -268,16 +268,16 @@ void shuttle_tests_trigger() {
                                            [&](const TrigMsg&, const shuttle::Meta&) { ++gone; });
       auto keep = shuttle::subscribe<TrigMsg>(
           "trig.par.unsub", [&](const TrigMsg&, const shuttle::Meta&) { ++left; });
-      h = pub.publish_concurrent(TrigMsg{1}, shuttle::after(ev));
+      h = pub.publish_ordered(TrigMsg{1}, shuttle::after(ev));
       s.unsubscribe();  // the frame is snapshotted, but this target has unsubscribed
       ev.set();
       h.wait();
       expect_eq(static_cast<long long>(gone), 0,
-                "an unsubscribed concurrent target never enters its callback");
+                "an unsubscribed ordered target never enters its callback");
       expect_eq(static_cast<long long>(left), 1, "the surviving subscriber receives");
       expect_eq(static_cast<long long>(h.retired()), 1, "the retired target is counted");
       expect(h.done(), "still reaches a terminal state");
-      pub.publish_concurrent(TrigMsg{2}).wait();
+      pub.publish_ordered(TrigMsg{2}).wait();
       expect_eq(static_cast<long long>(left), 2, "later frames still reach the survivor");
     }
     expect_eq(static_cast<long long>(gone), 0, "no phantom deliveries");
@@ -421,7 +421,7 @@ void shuttle_tests_trigger() {
     s.unsubscribe();
   });
 
-  // case17: Gate under publish_concurrent — the release is broadcast (one fire releases every
+  // case17: Gate under publish_ordered — the release is broadcast (one fire releases every
   // target), and a Gate is a handle over shared state (copies share the latch)
   run_case(__func__, "case17", [] {
     shuttle::Publisher<TrigMsg> pub("trig.gate.par");
@@ -433,7 +433,7 @@ void shuttle_tests_trigger() {
 
     shuttle::Gate gate(shuttle::after(10_ms));
     shuttle::Gate copy = gate;  // copies share the latch
-    auto h = pub.publish_concurrent(TrigMsg{9}, copy.trigger());
+    auto h = pub.publish_ordered(TrigMsg{9}, copy.trigger());
     expect_eq(static_cast<long long>(h.subscriber_count()), 2,
               "both subscribers are in the snapshot");
     expect(!h.wait(50_us), "neither target starts before the fire");

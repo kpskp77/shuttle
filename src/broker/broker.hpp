@@ -105,9 +105,9 @@ public:
   std::shared_ptr<PubState> start_serial(std::string_view topic,
                                          std::shared_ptr<const Envelope> env, Trigger trig,
                                          std::vector<std::shared_ptr<Subscriber>> targets);
-  std::shared_ptr<PubState> start_concurrent(std::string_view topic,
-                                             std::shared_ptr<const Envelope> env, Trigger trig,
-                                             std::vector<std::shared_ptr<Subscriber>> targets);
+  std::shared_ptr<PubState> start_ordered(std::string_view topic,
+                                          std::shared_ptr<const Envelope> env, Trigger trig,
+                                          std::vector<std::shared_ptr<Subscriber>> targets);
   static std::string describe(const std::shared_ptr<Subscriber>& sub);
 
   // Revocation: accept the revocation of one frame (false when it is already

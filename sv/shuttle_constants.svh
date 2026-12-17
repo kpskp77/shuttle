@@ -11,7 +11,7 @@ localparam int SHUTTLE_CAP_NONBLOCKING = 2;  // nonblocking entry: shuttle_subsc
 localparam int SHUTTLE_NOW_REJECT = 0;  // error (deliver to no subscriber at all)
 localparam int SHUTTLE_NOW_SKIP   = 1;  // skip these subscribers: not in subscriber_count(), only in skipped()
 localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's background serial chain, callback later
-// Trigger kinds (trig_kind argument of shuttle_c_publish_serial_ / _concurrent)
+// Trigger kinds (trig_kind argument of shuttle_c_publish_serial_ / _ordered)
 // An external edge is the one case that needs a name instead of a number: `trig_name` carries it
 // (empty for every other kind). The name is the whole binding — C++ asks weave's own edge table
 // for it, so no id ever crosses the DPI boundary.

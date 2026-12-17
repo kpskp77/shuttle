@@ -1,5 +1,5 @@
 // Broker publish scheduling: completion state machine, per-topic serial
-// chain, per-subscriber concurrent units, and publish_now.
+// chain, per-subscriber ordered units, and publish_now.
 // Frame creation, target matching, and deliver itself live in broker.cpp in
 // the same directory; this file does not distinguish C++/SV frame origins.
 
@@ -80,7 +80,7 @@ void Broker::record_failure(const std::shared_ptr<PubState>& pub,
 void Broker::pub_complete(const std::shared_ptr<PubState>& pub) {
   pub->done_flag = true;
   // A zero-target frame completes before its topic entry exists (start_serial
-  // and start_concurrent short-circuit before topic_for), so topic_view may
+  // and start_ordered short-circuit before topic_for), so topic_view may
   // still be empty here.
   const std::string_view topic =
       pub->topic_view.empty() ? std::string_view("<unregistered topic>") : pub->topic_view;
@@ -437,7 +437,7 @@ namespace {
 
 // Tail of one ordered delivery chain, identified by (topic, key):
 //   key == 0        → the topic-wide serial chain (publish_serial, publish_now(defer));
-//   key == sub->id  → that subscriber's own concurrent chain (publish_concurrent).
+//   key == sub->id  → that subscriber's own ordered chain (publish_ordered).
 // Both flavors share this one handoff so the tricky part — "release the tail and
 // become the new tail" — exists exactly once. Reading the current tail and
 // installing `mine` is a single step: no blocking point may lie between them
@@ -644,17 +644,17 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
   return pub;
 }
 
-// ── publish_concurrent: one delivery unit per subscriber, parallel across
+// ── publish_ordered: one delivery unit per subscriber, parallel across
 //    subscribers, FIFO per (topic, subscriber) ───────────────────────────────
 
-std::shared_ptr<PubState> Broker::start_concurrent(
-    std::string_view topic, std::shared_ptr<const Envelope> env, Trigger trig,
-    std::vector<std::shared_ptr<Subscriber>> targets) {
+std::shared_ptr<PubState> Broker::start_ordered(std::string_view topic,
+                                                std::shared_ptr<const Envelope> env, Trigger trig,
+                                                std::vector<std::shared_ptr<Subscriber>> targets) {
   auto pub = std::make_shared<PubState>();
   pub->id = next_pub_id++;
   pub->target_count = targets.size();
   if (targets.empty()) {
-    trace_dispatch()->debug("pub {} on '{}': concurrent delivery, no targets", pub->id, topic);
+    trace_dispatch()->debug("pub {} on '{}': ordered delivery, no targets", pub->id, topic);
     pub_complete(pub);
     return pub;
   }
@@ -676,7 +676,7 @@ std::shared_ptr<PubState> Broker::start_concurrent(
   // early would let an un-fired trigger hold the tail and stall that
   // subscriber's later frames).
   const bool queued = trig.immediate();
-  trace_dispatch()->debug("pub {} on '{}': concurrent delivery, {} target(s){}", pub->id, topic,
+  trace_dispatch()->debug("pub {} on '{}': ordered delivery, {} target(s){}", pub->id, topic,
                           pub->target_subs.size(), queued ? "" : " (deferred trigger)");
   for (std::size_t idx = 0; idx < pub->target_subs.size(); ++idx) {
     const auto& sub = pub->target_subs[idx];
@@ -688,7 +688,7 @@ std::shared_ptr<PubState> Broker::start_concurrent(
       if (prev) pub->blocked_by.push_back(prev);
     }
     auto unit = weave::create_task(
-        std::string("shuttle-concurrent-") + std::string(topic),
+        std::string("shuttle-ordered-") + std::string(topic),
         [this, pub, trig, sub, idx, topic_state, mine, prev, queued]() mutable {
           Topic& t = *topic_state;
           const std::shared_ptr<const Envelope> env = pub->env;
@@ -707,7 +707,7 @@ std::shared_ptr<PubState> Broker::start_concurrent(
             // terminal state. Nothing to deliver and nothing to settle.
             if (idx >= pub->slots.size() || pub->slots[idx].end != TargetEnd::none) return;
             pub->slots[idx].active = true;
-            trace_dispatch()->trace("pub {}: concurrent unit starts for sub #{}", pub->id, sub->id);
+            trace_dispatch()->trace("pub {}: ordered unit starts for sub #{}", pub->id, sub->id);
             const Delivery result = deliver(sub, *env, t, pub, idx);
             leave_target(pub, idx);
             settle_target(pub, idx, end_of(result));

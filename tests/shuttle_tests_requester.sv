@@ -404,8 +404,8 @@ module shuttle_tests_requester;
     g_xlang_done++;
   endtask
 
-  // ── send_concurrent: the SV twin of Call via publish_concurrent ───────────────────
-  task automatic case_sv_send_concurrent();
+  // ── send_ordered: the SV twin of Call via publish_ordered ───────────────────
+  task automatic case_sv_send_ordered();
     automatic SvRqDouble                           hdl = new();
     automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
         "sv.rq.conc.req", "sv.rq.conc.resp", hdl);
@@ -416,7 +416,7 @@ module shuttle_tests_requester;
 
     check(rq.valid() && svc.valid(), "svrq.conc_valid");
     req.op = 21;
-    call   = rq.send_concurrent(req);
+    call   = rq.send_ordered(req);
     check(call != null, "svrq.conc_call");
     if (call != null) begin
       call.wait_all(all, weave_us(1));

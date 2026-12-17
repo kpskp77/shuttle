@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_tests_trigger.sv — deferred/concurrent triggers, timeouts, edges
+// shuttle_tests_trigger.sv — deferred/ordered triggers, timeouts, edges
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
@@ -388,7 +388,7 @@ module shuttle_tests_trigger;
   // Two frames on one SV-side condition, armed at different times: the kill that ends one frame's
   // wait must stay inside that invocation. A frame armed later still owes its own edges; a kill by
   // named block would reach into the sibling activation and deliver it early.
-  task automatic case_custom_trigger_concurrent();
+  task automatic case_custom_trigger_ordered();
     automatic TestPosClkWatch          cw  = new(edge_if);
     automatic shuttle_trigger          c   = cw.after(2);
     automatic Rec                      rec = new();

@@ -9,7 +9,7 @@ import "DPI-C" context function int shuttle_c_publish_now_(
 import "DPI-C" context function int shuttle_c_publish_serial_(
     string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg,
     string trig_name, int unsigned corr_id = 0);
-import "DPI-C" context function int shuttle_c_publish_concurrent_(
+import "DPI-C" context function int shuttle_c_publish_ordered_(
     string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg,
     string trig_name, int unsigned corr_id = 0);
 import "DPI-C" context task shuttle_c_wait_pub_(

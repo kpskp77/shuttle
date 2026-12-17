@@ -3,7 +3,7 @@
 //
 // The subscription callback only copies the frame into the queue, so it runs on
 // the nonblocking entry: `publish_now` fills a mailbox synchronously on the
-// publisher's stack, and `serial`/`concurrent` fill it from their background
+// publisher's stack, and `serial`/`ordered` fill it from their background
 // units. Consuming the frames is then your own process line's business, which is
 // what makes "collect N frames, then decide" possible at all.
 //

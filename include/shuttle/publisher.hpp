@@ -7,14 +7,14 @@
 //                                          // publisher's stack; never suspends
 //   auto h = pub.publish_serial(msg);      // `publish_serial`: background single-chain,
 //                                          // in-order callbacks; returns immediately
-//   auto h = pub.publish_concurrent(msg);  // `publish_concurrent`: background, one task per
+//   auto h = pub.publish_ordered(msg);    // `publish_ordered`: background, one task per
 //                                          // subscriber, concurrent callbacks; returns immediately
-//   auto h = pub.publish_concurrent(msg, after(ev));  // deferred trigger: starts only once the
+//   auto h = pub.publish_ordered(msg, after(ev));  // deferred trigger: starts only once the
 //                                                     // condition holds h.wait(); wait until all
 //                                                     // subscriber callbacks for this frame finish
 //
 // Naming rule: method names express **scheduling** only (now / serial /
-// concurrent); the subscriber declaration decides the **entry** (blocking /
+// ordered); the subscriber declaration decides the **entry** (blocking /
 // nonblocking) — see Capability in types.hpp.
 //
 // One-to-many: a topic may have multiple Publisher instances publishing
@@ -34,16 +34,16 @@
 //     Publisher instance) are invoked in publish-call order;
 //   · the deferred part of `publish_now` enters the same chain, so
 //     "background delivery order per topic == publish call order";
-//   · every `publish_concurrent` publication is queued on one chain per
+//   · every `publish_ordered` publication is queued on one chain per
 //     (topic, subscriber): each subscriber therefore receives consecutive
 //     frames in publish-call order, while different subscribers still run in
 //     parallel (a slow subscriber never delays another one). Ordering across
-//     flavors is not promised: a `concurrent` frame and a `serial` frame of the
+//     flavors is not promised: an `ordered` frame and a `serial` frame of the
 //     same topic may overtake each other.
 //
 // What a chain does NOT solve: a callback that publishes to the same topic and
 // `wait()`s for it. Under `serial` that deadlocks by construction, and under
-// `concurrent` the inner frame queues behind the very frame that waits for it
+// `ordered` the inner frame queues behind the very frame that waits for it
 // (per subscriber), so the same rule applies: publish without waiting, or use a
 // different topic.
 //
@@ -101,12 +101,12 @@ public:
                               detail::type_ops<T>(), std::move(trig));
   }
 
-  // publish_concurrent: background, one task per subscriber, callbacks run in
+  // publish_ordered: background, one task per subscriber, callbacks run in
   // parallel across subscribers but FIFO per (topic, subscriber). If trig is
   // non-empty, starts only once the trigger condition holds.
-  Publication publish_concurrent(T msg, Trigger trig = {}) const {
-    return detail::pub_concurrent(topic_, std::make_shared<const T>(std::move(msg)),
-                                  detail::type_ops<T>(), std::move(trig));
+  Publication publish_ordered(T msg, Trigger trig = {}) const {
+    return detail::pub_ordered(topic_, std::make_shared<const T>(std::move(msg)),
+                               detail::type_ops<T>(), std::move(trig));
   }
 
   // retained (latched): once enabled, the broker caches the latest frame and

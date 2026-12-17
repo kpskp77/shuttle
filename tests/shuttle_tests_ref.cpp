@@ -3,7 +3,7 @@
 //
 // Paired with case_ref_xlang in tests/shuttle_tests_ref.sv. In the encoding this is a plain u32 —
 // class FObj on the SV side, struct FObj here — so the frame lives inside the broker's existing
-// type space: serial/concurrent/retained, triggers and cross-language routing all apply
+// type space: serial/ordered/retained, triggers and cross-language routing all apply
 // unchanged. This suite plays the peer that does not own the object: it never resolves the
 // reference, it only routes it back, which is exactly the indirection's promise.
 //

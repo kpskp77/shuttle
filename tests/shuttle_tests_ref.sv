@@ -114,10 +114,10 @@ module shuttle_tests_ref;
     automatic FObj obj = null;
     automatic shuttle_publication h = null;
     obj = new (3, "");
-    // publish_now reaches the mailbox's nonblocking entry inline; publish_concurrent goes
+    // publish_now reaches the mailbox's nonblocking entry inline; publish_ordered goes
     // through the background chain. Both carry the same reference.
     check(pub.publish_now(obj) != null, "ref.modes_now");
-    h = pub.publish_concurrent(obj);
+    h = pub.publish_ordered(obj);
     if (h != null) h.wait_done();
     check(box.size() == 2, "ref.modes_frames");
     check(box.try_recv(item) && item.value == obj, "ref.modes_same_handle");

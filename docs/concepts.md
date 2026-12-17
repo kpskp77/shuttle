@@ -70,7 +70,7 @@ so only the byte verbs (`subscribe_bytes`, `mailbox_bytes`) are untagged.
 
 The entry decides *where* the callback may run:
 
-- `publish_serial` / `publish_concurrent` invoke whichever entry the
+- `publish_serial` / `publish_ordered` invoke whichever entry the
   registration used.
 - `publish_now` invokes **only nonblocking entries** synchronously on the
   publisher's stack; blocking targets are partitioned out beforehand and
@@ -94,7 +94,7 @@ callback kind:
 |---|---|---|---|
 | `publish_now(msg, policy)` | synchronously on the publisher's stack (nonblocking entries only) | strict FIFO | returned after the sync section |
 | `publish_serial(msg, trig)` | background, one serial chain per topic | per-topic FIFO, join order | returned immediately |
-| `publish_concurrent(msg, trig)` | background, one task per subscriber | per-(topic, subscriber) FIFO; subscribers run in parallel | returned immediately |
+| `publish_ordered(msg, trig)` | background, one task per subscriber | per-(topic, subscriber) FIFO; subscribers run in parallel | returned immediately |
 
 All three take a **snapshot** at the call: the message copy and the subscriber
 set are locked in; later subscribe/unsubscribe calls do not change who this
@@ -102,7 +102,7 @@ frame targets. Unsubscribe still takes effect immediately — a snapshotted
 subscriber that unsubscribes before its callback runs ends the frame in the
 `retired` terminal state, not `delivered`.
 
-Ordering across flavors is not promised: a `concurrent` frame and a `serial`
+Ordering across flavors is not promised: an `ordered` frame and a `serial`
 frame of the same topic may overtake each other.
 
 **Self-wait trap.** Publishing to your own topic from inside a callback and
@@ -259,7 +259,7 @@ exactly once" (`n = subscriber_count()`); use `wait_for(n, timeout)` or
 
 ### Trigger
 
-A `Trigger` defers when a background (`serial`/`concurrent`) publish *starts*;
+A `Trigger` defers when a background (`serial`/`ordered`) publish *starts*;
 the snapshot is still taken at the call, so the trigger decides *when*, never
 *to whom* or *what*. A deferred frame does not hold its topic's chain while
 waiting — it joins at trigger time, so a delayed `publish_serial` never blocks
@@ -288,7 +288,7 @@ a revocation settles the frames, it does not retire a condition that never settl
 | entry | the callback's capability class: blocking or nonblocking, fixed at registration |
 | target set | subscribers matching a frame by name ∩ type, fixed at snapshot |
 | snapshot | message copy + target set, locked at the publish call |
-| chain | per-topic (`serial`) or per-subscriber (`concurrent`) FIFO of pending frames |
+| chain | per-topic (`serial`) or per-subscriber (`ordered`) FIFO of pending frames |
 | outcome | one target's disposition: delivered / failed / retired / revoked / skipped, or the transient deferred |
 | publication | the handle for one frame's completion and counters |
 | retained | per-topic latch of the latest frame, replayed at subscribe time |
@@ -310,7 +310,7 @@ a revocation settles the frames, it does not retire a condition that never settl
 |---|---|
 | deliver now, on my stack, never suspend | `publish_now` + nonblocking subscribers |
 | ordered delivery to mixed subscribers | `publish_serial` |
-| parallel delivery, slow subscriber must not delay others | `publish_concurrent` |
+| parallel delivery, slow subscriber must not delay others | `publish_ordered` |
 | deliver later, when a condition holds | any background flavor + `Trigger` |
 | "wait until N frames arrived" in my process | `Mailbox` |
 | ask-and-answer with timeout | `Requester` + `serve` |

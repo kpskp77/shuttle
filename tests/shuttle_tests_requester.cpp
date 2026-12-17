@@ -386,7 +386,7 @@ void shuttle_tests_requester() {
     (void)nb_server;
   });
 
-  // case15: send_concurrent — one delivery process per responder, so both enter before either is
+  // case15: send_ordered — one delivery process per responder, so both enter before either is
   // released (serial would run the first responder to completion before the second starts)
   run_case(__func__, "case15", [] {
     weave::Event gate;
@@ -405,7 +405,7 @@ void shuttle_tests_requester() {
     auto second = responder(200);
 
     shuttle::Requester<RqReq, RqResp> client("rq.conc.req", "rq.conc.resp");
-    auto call = client.send_concurrent(RqReq{3});
+    auto call = client.send_ordered(RqReq{3});
     expect_eq(static_cast<long long>(call.publication().subscriber_count()), 2,
               "two responders are targets");
     both_entered.wait();

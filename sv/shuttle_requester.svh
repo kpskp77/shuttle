@@ -573,8 +573,8 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
                                                 corr_id));
   endfunction
 
-  // Send through publish_concurrent: one task per target, replies interleave.
-  function shuttle_call #(TResp) send_concurrent(TReq req, shuttle_trigger trig = null);
+  // Send through publish_ordered: one task per target, replies interleave.
+  function shuttle_call #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
     int unsigned          corr_id;
     shuttle_call #(TResp) call;
     byte                  payload[];
@@ -586,7 +586,7 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_req_(req, payload);
     return finish_(
-        call, shuttle_c_publish_concurrent_(req_topic_, TReq::type_tag, payload, kind, arg, name,
+        call, shuttle_c_publish_ordered_(req_topic_, TReq::type_tag, payload, kind, arg, name,
                                            corr_id));
   endfunction
 endclass

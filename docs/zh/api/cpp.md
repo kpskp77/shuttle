@@ -39,7 +39,7 @@ struct SubOptions {
 using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
 ```
 
-**`Capability`** 标明一次注册使用的入口。`blocking` 回调可以消耗仿真时间，只由后台投递任务调用（`publish_serial`、`publish_concurrent`，或 `publish_now` 的 defer 分支）。`nonblocking` 回调是普通函数，不得进入阻塞点；`publish_now` 的同步段直接调用它，`publish_serial` / `publish_concurrent` 也会调用。注册调用决定入口，`SubOptions` 不保存入口。
+**`Capability`** 标明一次注册使用的入口。`blocking` 回调可以消耗仿真时间，只由后台投递任务调用（`publish_serial`、`publish_ordered`，或 `publish_now` 的 defer 分支）。`nonblocking` 回调是普通函数，不得进入阻塞点；`publish_now` 的同步段直接调用它，`publish_serial` / `publish_ordered` 也会调用。注册调用决定入口，`SubOptions` 不保存入口。
 
 **`NowPolicy`** 描述 `publish_now` 如何处理入口为 `blocking` 的目标（这些目标无法在发布方栈上调用）：
 
@@ -226,7 +226,7 @@ ExtendedTx back = shuttle::decode<ExtendedTx>(wire);
 
 **头文件：** `<shuttle/trigger.hpp>`
 
-`Trigger` 用来推迟后台发布的开始时刻（`publish_serial` / `publish_concurrent`）。快照仍在发布调用时取得，消息副本和目标集合此时就固定下来；触发器只决定后台回调进程什么时候启动。尚未就绪的触发器不占住 topic 串行链，条件满足后帧才加入链。
+`Trigger` 用来推迟后台发布的开始时刻（`publish_serial` / `publish_ordered`）。快照仍在发布调用时取得，消息副本和目标集合此时就固定下来；触发器只决定后台回调进程什么时候启动。尚未就绪的触发器不占住 topic 串行链，条件满足后帧才加入链。
 
 ### 速览
 
@@ -265,7 +265,7 @@ Trigger after_any(std::initializer_list<Trigger> trigs);
 
 ### 契约
 
-- **默认触发器为空**：`publish_serial(msg)`、`publish_concurrent(msg)` 不传触发器，或者传 `Trigger{}`，都立即开始。
+- **默认触发器为空**：`publish_serial(msg)`、`publish_ordered(msg)` 不传触发器，或者传 `Trigger{}`，都立即开始。
 - **先取快照，后等触发。** 带触发器发布时，消息和目标集合在发布调用里立即锁定。触发器只决定后台回调进程何时获得放行，不会改变目标集合或 payload。等待期间，帧不在串行链上，也不阻塞同一 topic 的后续帧。链上帧的顺序是加入顺序，不是发布时间顺序。
 - **`after(Event&)`** 采用粘性等待：条件已经置位就立即放行；之后每次置位都会放行所有正在等待的帧。Event 通过共享句柄传递，触发器持有它，保证它不会提前销毁。
 - **`after(Pulse&)`** 采用边沿语义：只放行 `fire()` 那一刻已经在等待的帧。分发等待还没开始时发生的 fire 会丢失，帧继续等下一次 fire。
@@ -298,7 +298,7 @@ auto all = shuttle::after_all({t1, t2});
 auto any = shuttle::after_any({t1, t3});   // racing tasks: call in a task context
 
 pub.publish_serial(msg, all);   // starts when both are satisfied
-pub.publish_concurrent(msg, any); // starts when either is satisfied
+pub.publish_ordered(msg, any); // starts when either is satisfied
 ```
 
 ## Gate {#gate}
@@ -362,7 +362,7 @@ pub.publish_serial(msg, gate.trigger());     // starts immediately: fire is stic
 
 **头文件：** `<shuttle/publication.hpp>`
 
-`Publication` 是一帧的完成句柄，每次 `publish_now`、`publish_serial`、`publish_concurrent` 都会返回一个。它携带该帧的目标数、各结局计数、失败记录和撤销入口。
+`Publication` 是一帧的完成句柄，每次 `publish_now`、`publish_serial`、`publish_ordered` 都会返回一个。它携带该帧的目标数、各结局计数、失败记录和撤销入口。
 
 ### 速览
 
@@ -452,7 +452,7 @@ bool quiesce_all(weave::duration timeout);
 - **批量撤销**（`revoke_topic` / `revoke_all`）先取调用时的活动帧快照，再返回本次调用新推入撤销状态的帧数。模式先经过订阅模式校验；模式畸形时，在触碰任何帧之前抛 `TopicPatternError`。只影响调用时正在飞行的帧：之后的发布、retained 值、topic 序号和 topic 生命周期都不变。这两个函数都不等待被取消的投递展开。
 - **批量等待**（`wait_topic` / `wait_all`）只等待调用时的活动帧快照；调用停在阻塞点期间发布的帧不在其中。`wait_topic` 返回快照大小（没有匹配时为 0）；带时限的形式在快照完成时返回 `true`，截止先到就返回 `false`。被撤销的帧仍会完成，也会满足等待。失败不会汇总：需要错误时，请保留句柄并读取 `failures()`。在投递回调里调用 `wait_all` 一定致命，因为快照总包含正在投递的帧；`wait_topic` 只在模式覆盖当前具体 topic 时致命。在回调里等待无关 topic 合法。
 - **静默**（`quiesce_topic` / `quiesce_all`）不是快照等待。每轮重新取快照并等待它；调用方停在阻塞点期间新发布的帧会被下一轮看到。某一轮看到匹配集合为空就返回，从检查到返回之间没有阻塞点。无时限形式返回 `void`，在持续发布的系统里可能永远等待；带时限形式在截止时仍有匹配帧活动就返回 `false`（即使最后一帧在同一时刻完成，空集复查仍会让它返回静默）。静默不取消，也不撤销任何帧。自等待规则与批量等待相同：投递回调里调用 `quiesce_all`，或者 `quiesce_topic` 覆盖当前帧，都会在第一个阻塞点之前判定致命；无关模式合法。
-- **失败组合。** `publish_now` 的同步段记录每个失败目标，继续尝试其余目标，并把 defer 分支交给后台链；全部完成后才向发布方重抛第一条异常。调用方拿不到句柄，但被 defer 的目标仍会完成。`publish_serial` / `publish_concurrent` 从不把订阅者失败抛给调用方；失败记入 `failures()`，并计入 `failed`。`result()` 只重抛第一条记录，其余仍在 `failures()` 和计数器里可见。
+- **失败组合。** `publish_now` 的同步段记录每个失败目标，继续尝试其余目标，并把 defer 分支交给后台链；全部完成后才向发布方重抛第一条异常。调用方拿不到句柄，但被 defer 的目标仍会完成。`publish_serial` / `publish_ordered` 从不把订阅者失败抛给调用方；失败记入 `failures()`，并计入 `failed`。`result()` 只重抛第一条记录，其余仍在 `failures()` 和计数器里可见。
 
 ### 失败
 
@@ -470,7 +470,7 @@ bool quiesce_all(weave::duration timeout);
 ### 示例
 
 ```cpp
-auto h = pub.publish_serial(msg);         // or publish_now / publish_concurrent
+auto h = pub.publish_serial(msg);         // or publish_now / publish_ordered
 if (!h.wait(1_ms)) { /* deadline */ }
 if (!h.failures().empty()) {
   for (const auto& f : h.failures()) { /* f.subscriber, f.error */ }
@@ -588,7 +588,7 @@ auto s4 = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
 | `Publisher<T>(topic)` | 否 | — | `TopicPatternError`；`TypeMismatchError` |
 | `publish_now(msg, policy)` | 否，同步段不进入阻塞点；blocking 目标按策略处理 | — | `CapabilityError`（`reject`）、`PublishError`（编码 / 深度）、重抛第一条回调异常 |
 | `publish_serial(msg, trig)` | 否（立即返回） | — | 后台失败记在句柄上 |
-| `publish_concurrent(msg, trig)` | 否（立即返回） | — | 后台失败记在句柄上 |
+| `publish_ordered(msg, trig)` | 否（立即返回） | — | 后台失败记在句柄上 |
 | `set_retained(bool)` | 否 | — | topic 名称非法时抛 `TopicPatternError` |
 | `retained()` | 否 | — | 不抛异常 |
 | `topic()` | 否 | — | 不抛异常 |
@@ -601,7 +601,7 @@ class Publisher {
 
   Publication publish_now(T msg, NowPolicy policy = NowPolicy::defer) const;
   Publication publish_serial(T msg, Trigger trig = {}) const;
-  Publication publish_concurrent(T msg, Trigger trig = {}) const;
+  Publication publish_ordered(T msg, Trigger trig = {}) const;
 
   void set_retained(bool r) const;
   [[nodiscard]] bool retained() const;
@@ -615,11 +615,11 @@ class Publisher {
 - **按值传入。** `publish_*` 的参数是 `T msg`，随后在帧里存一份 `const T`。右值（`publish_serial(Tx{...})`）先移入参数再移入帧；左值拷贝进帧。订阅者拿到帧内的 `const T&`，不拥有副本；需要在回调结束后继续使用就自行拷贝。
 - **`publish_now(msg, policy)`** 在调用方栈上执行同步段。只有 nonblocking 入口的目标会在同步段被调用，顺序为注册顺序。blocking 入口的目标在循环前就被分离出来，按 `policy` 处理：`defer` 交给该 topic 的后台串行链，返回的句柄覆盖它们；`skip` 把它们从本次目标集合里移除并计入 `skipped()`；`reject` 在发布前抛 `CapabilityError`（类型绑定、序号和 retained 都不变）。调用返回时，nonblocking 部分已经完成。同步目标失败时，broker 记录每次失败，继续尝试剩余目标，并把 defer 分支交给后台链；之后才向发布方重抛第一条异常，此时不返回句柄。
 - **`publish_serial(msg, trig)`** 把一帧排进该 topic 唯一的后台串行链，并立即返回句柄。每个 topic 一次只运行一个回调，顺序为加入顺序（触发器立即就绪时就是发布顺序）。blocking 和 nonblocking 入口都支持；blocking 回调在投递任务里运行，可以到达阻塞点。触发器只推迟帧加入链的时刻，等待中的帧不占住链。
-- **`publish_concurrent(msg, trig)`** 为每个目标订阅者启动一个后台投递任务，并立即返回。目标之间并发；同一个 `(topic, subscriber)` 对保持链顺序（触发器立即就绪时是发布顺序）。一个 blocking 订阅任务可以独立停在阻塞点上，不受其他订阅者影响。
-- **顺序。** 同一 topic 的 `serial` 是 FIFO；同一 topic、同一订阅者的 `concurrent` 也是 FIFO。不同发布方式之间（`now` / `serial` / `concurrent`）不承诺顺序：同一 topic 的 concurrent 帧可能越过 serial 帧。`publish_now` 的订阅者回调顺序是注册顺序；`serial` 是目标加入顺序；`concurrent` 里每个订阅者各有自己的任务。
+- **`publish_ordered(msg, trig)`** 为每个目标订阅者启动一个后台投递任务，并立即返回。目标之间并发；同一个 `(topic, subscriber)` 对保持链顺序（触发器立即就绪时是发布顺序）。一个 blocking 订阅任务可以独立停在阻塞点上，不受其他订阅者影响。
+- **顺序。** `serial` 在每个 topic 上按 FIFO 投递；`ordered` 在每组 `(topic, subscriber)` 上按 FIFO 投递。不同发布方式之间（`now` / `serial` / `ordered`）不承诺顺序：同一 topic 上，`ordered` 帧可能跑到 `serial` 帧前面。`publish_now` 的订阅者回调按注册顺序调用；`serial` 按目标加入顺序调用；`ordered` 为每个订阅者单独起任务。
 - **Retained。** `set_retained(true)` 打开该 topic 的锁存：打开后，每一帧发布时都保存为该 topic 的最新帧；新的匹配订阅者在注册时收到这一帧（C++ 和 nonblocking 入口在注册调用内完成重放；SV blocking 入口由后台仿真进程异步重放）。`set_retained(false)` 关闭锁存并丢弃缓存帧。重放遵守普通名字 ∩ 类型过滤；topic 序号和 `revoke_*` 不影响 retained 状态。`retained()` 报告锁存是否打开（未知 topic 返回 false）。
 - **生命周期。** 发布后立刻销毁发布者对象没问题；帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定、retained 帧或序号。
-- **后台投递失败**（回调异常、解码失败、触发器失败）不会成为 `publish_serial` / `publish_concurrent` 的异常；它们记录在返回的 `Publication` 上，并计入 `failed`。`publish_now` 按前面的规则，在任何目标失败时于全部处理结束后向调用方重抛第一条同步异常。
+- **后台投递失败**（回调异常、解码失败、触发器失败）不会成为 `publish_serial` / `publish_ordered` 的异常；它们记录在返回的 `Publication` 上，并计入 `failed`。`publish_now` 按前面的规则，在任何目标失败时于全部处理结束后向调用方重抛第一条同步异常。
 - **不要在回调里 `publish_serial` 到自己的 topic 再等待结果。** 这种等待从构造上就会死锁；换一个 topic 或改用 mailbox，或者让等待调用处的自等待诊断结束运行。
 
 ### 失败
@@ -630,7 +630,7 @@ class Publisher {
 | `Publisher<T>(topic)` | topic 已绑定另一个类型标签 | `TypeMismatchError` |
 | `publish_now` | 存在 blocking 目标且策略为 `NowPolicy::reject` | 发布前抛 `CapabilityError` |
 | `publish_now` | 同步回调抛异常；嵌套 `publish_now` 超过 `kMaxNowDepth`（8） | 深度超限抛 `PublishError`；否则在全部目标处理完、defer 交出后重抛第一条订阅者异常 |
-| `publish_now` / `publish_serial` / `publish_concurrent` | payload 无法编码给字节或 SV 订阅者 | `PublishError`（`now` 直接抛；后台投递记录为 `Failure`） |
+| `publish_now` / `publish_serial` / `publish_ordered` | payload 无法编码给字节或 SV 订阅者 | `PublishError`（`now` 直接抛；后台投递记录为 `Failure`） |
 | `set_retained` | topic 名称畸形或含通配符 | `TopicPatternError` |
 | 任意发布 | 帧被撤销，或后台目标失败 | 只体现在 `Publication` 计数器；不向发布方抛异常 |
 
@@ -642,7 +642,7 @@ auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default
 auto h1 = pub.publish_now(msg, shuttle::NowPolicy::skip);
 auto h2 = pub.publish_serial(msg);                 // immediate trigger
 auto h3 = pub.publish_serial(msg, shuttle::after(ev));
-auto h4 = pub.publish_concurrent(msg, shuttle::after(10_us));
+auto h4 = pub.publish_ordered(msg, shuttle::after(10_us));
 
 pub.set_retained(true);
 if (pub.retained()) { /* latch enabled */ }
@@ -703,7 +703,7 @@ inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOpt
 ### 契约
 
 - **构造。** `mailbox<T>` 是唯一创建入口，构造函数私有。它 `static_assert` 要求 `T` 可拷贝构造（只传字节时改用 `mailbox_bytes`），校验选项，然后注册一个 nonblocking 带类型订阅者，与 `subscribe<T>` 等价；因此它进入目标集合，也像其他订阅一样接收 retained 重放。`mailbox_bytes` 注册 nonblocking 原始字节订阅者（过滤标签为空，匹配所有类型标签）。两者的模式都经订阅注册校验，`TopicPatternError` 向外传播。有界 mailbox 选 `OverflowPolicy::block` 时，在任何注册之前抛 `std::invalid_argument`。
-- **顺序。** 队列顺序等于回调调用顺序。`publish_serial` 下是加入顺序；`publish_concurrent` 下是这个订阅者链上的顺序（发布顺序）；`publish_now` 下是 nonblocking 入口之间的注册顺序。跨发布方式不承诺顺序。
+- **顺序。** 队列顺序等于回调调用顺序。`publish_serial` 下是加入顺序；`publish_ordered` 下是这个订阅者链上的顺序（发布顺序）；`publish_now` 下是 nonblocking 入口之间的注册顺序。跨发布方式不承诺顺序。
 - **容量与溢出。** `max_pending == 0` 表示无界。`max_pending > 0` 时：`drop_oldest` 在入队前弹出队首，并增加 `overflowed()`；`drop_newest` 丢弃新来的项，增加 `overflowed()`，队列不变；`reject` 在投递回调里抛 `MailboxOverflowError`，它成为该订阅者的 `Failure` 并计入 `dropped` 的 `failed` 分量（`publish_now` 下异常还会到达发布方）。`block` 在构造时拒绝。`received()` 统计推入队列的帧数，包含之后被 `drop_oldest` 驱逐的项；它不等于 `size() + overflowed()`。关闭后的 mailbox 忽略新推入，`received` / `overflowed` 都不增加。
 - **`recv()`** 阻塞到队列非空，然后移出队首项。mailbox 已关闭且队列为空时，抛 `MailboxClosed("shuttle: receiving from a closed mailbox (queue drained)")`。它停在 weave 内阻塞点上，等待任务被取消时可能抛 `CancelledError`。`close()` 之后，`recv()` / `recv(timeout)` / `try_recv()` 仍可排空已入队的项。
 - **`recv(timeout)`** 最多等待 `timeout`。截止前队列里已有项就返回该项（先检查队列再判断截止，已经投递的帧不会因为超时丢失）；截止时队列为空返回 `std::nullopt`；mailbox 已关闭且排空则抛 `MailboxClosed`，与 `recv()` 相同。`timeout <= 0` 是立即查询。
@@ -756,7 +756,7 @@ mb.close();                            // idempotent; queued items remain readab
 |---|---|---|---|
 | `Requester<TReq, TResp>(req_topic, resp_topic)` | 否 | — | `std::invalid_argument`（topic 为空或相同）；`TopicPatternError`；`TypeMismatchError` |
 | `Requester::valid()` / `req_topic()` / `resp_topic()` / `next_corr_id()` / `inflight()` / `stale_responses()` | 否 | — | 有效句柄上不抛异常 |
-| `Requester::send_serial(req, trig)` / `send_concurrent(req, trig)` / `send_now(req, policy)` | 否（返回 `Call`；`send_now` 执行同步段） | — | 空句柄抛 `std::logic_error`；`send_now` 的发布错误向外传播；后台失败记在调用的 publication 上 |
+| `Requester::send_serial(req, trig)` / `send_ordered(req, trig)` / `send_now(req, policy)` | 否（返回 `Call`；`send_now` 执行同步段） | — | 空句柄抛 `std::logic_error`；`send_now` 的发布错误向外传播；后台失败记在调用的 publication 上 |
 | `Call<TResp>()` | 否 | — | 空句柄（查询安全） |
 | `Call::valid()` / `corr_id()` / `publication()` / `queued()` / `cancelled()` | 否 | — | 不抛异常 |
 | `Call::recv()` | 是，直到有回复或取消 | 是 | 空句柄返回 `nullopt`；等待任务被取消时抛 `weave::CancelledError` |
@@ -782,7 +782,7 @@ class Requester {
   [[nodiscard]] std::uint64_t stale_responses() const;
 
   Call<TResp> send_serial(TReq req, Trigger trig = {}) const;
-  Call<TResp> send_concurrent(TReq req, Trigger trig = {}) const;
+  Call<TResp> send_ordered(TReq req, Trigger trig = {}) const;
   Call<TResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
 };
 
@@ -822,7 +822,7 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
 
 - **构造。** 请求和应答 topic 都必填，且不能相同；否则在创建任何状态之前抛 `std::invalid_argument`（`shuttle: request/response needs two non-empty topic names`、`shuttle: request/response topics must differ`）。请求 topic 按具体 topic 校验，并经内部请求发布者绑定到 `TReq`；应答 topic 作为 `TResp` 的 nonblocking 带类型订阅注册（具体应答 topic 同时绑定到 `TResp`）。名称畸形抛 `TopicPatternError`，标签冲突抛 `TypeMismatchError`。构造没有“无效句柄”状态；成功构造后 `valid()` 为 true。
 - **关联 id。** `corr_id` 由进程级 broker 计数器分配，跳过 0（`next_corr_id()` 报告下一个值）。C++ 与 SV 请求方共用这个序列，共享应答 topic 的两个活跃调用不会拿到同一个 id。id 写进请求帧的 `Meta::corr_id`，`serve` 再把它回显到应答帧。`send_*` 返回的 `Call` 的 `corr_id()` 就是分配到的 id。
-- **发送。** `send_serial` / `send_concurrent` 走对应的后台发布方式，立即返回；`send_now` 在调用方栈上按给定策略（默认 `defer`）执行 `publish_now`。三种方式都先把调用槽登记进表，再发布帧；因此 nonblocking 应答方在 `publish_now` 内立即回答时，调用槽已经存在，回复直接入队；`send_now` 返回时 `queued()` 已经是 1。返回的 `Call` 的 `publication()` 是请求帧句柄，可查完成、失败和 `subscriber_count()`。发布抛异常时（例如 `send_now` 遇到 `NowPolicy::reject` 或回调异常），异常向调用方传播，不会返回可用调用。
+- **发送。** `send_serial` / `send_ordered` 走对应的后台发布方式，立即返回；`send_now` 在调用方栈上按给定策略（默认 `defer`）执行 `publish_now`。三种方式都先把调用槽登记进表，再发布帧；因此 nonblocking 应答方在 `publish_now` 内立即回答时，调用槽已经存在，回复直接入队；`send_now` 返回时 `queued()` 已经是 1。返回的 `Call` 的 `publication()` 是请求帧句柄，可查完成、失败和 `subscriber_count()`。发布抛异常时（例如 `send_now` 遇到 `NowPolicy::reject` 或回调异常），异常向调用方传播，不会返回可用调用。
 - **回复路由。** 应答订阅是 `TResp` 的 nonblocking 入口。回复帧解包为 `TResp`，按 `corr_id` 送进对应调用的队列。id 找不到活跃调用的帧（超时、被移除、已取消，或者取消后才发布）计入 `stale_responses()`，不会悄悄丢掉；接收路径也不因它们抛异常。类型不匹配的应答不会到达该请求方（不是目标）。`inflight()` 报告活跃调用槽数量（过期槽在发送时清理）。`stale_responses()` 统计每条找不到活跃且未取消调用的回复。
 - **生命周期。** `Call` 通过请求方的表保持调用槽存活；只要请求方和表存在，应答订阅就保持注册。丢弃 `Call` 而不取消，调用槽会过期；槽清理后到达的回复计入 stale。不再等待某个调用时，显式调用 `cancel()` 或 `revoke()`。
 
@@ -874,7 +874,7 @@ auto svc_clean = shuttle::serve_with_cleanup<Req, Resp>("dev.rq3", "dev.rs3",
 
 // Requester
 shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
-auto call = client.send_serial(Req{21});       // or send_now / send_concurrent
+auto call = client.send_serial(Req{21});       // or send_now / send_ordered
 auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
 auto one = call.recv(1_ms);                    // optional
 auto two = call.wait_for(2, 1_ms);
@@ -964,7 +964,7 @@ class MailboxOverflowError : public ShuttleError { ... };
 | 异常 | 抛出条件 | 常见入口 |
 |---|---|---|
 | `ShuttleError` | 基类；捕获任一 shuttle 定义的失败时用它 | — |
-| `PublishError` | 编码失败或超过长度 / 数量上限；没有物化出 `T` 的帧到达 C++ 类型或字节订阅者；`publish_now` 嵌套超过 `kMaxNowDepth`（8） | `publish_now` 直接抛；`publish_serial` / `publish_concurrent` 记录为 `Failure`；字节 / SV 投递记录为 `Failure` |
+| `PublishError` | 编码失败或超过长度 / 数量上限；没有物化出 `T` 的帧到达 C++ 类型或字节订阅者；`publish_now` 嵌套超过 `kMaxNowDepth`（8） | `publish_now` 直接抛；`publish_serial` / `publish_ordered` 记录为 `Failure`；字节 / SV 投递记录为 `Failure` |
 | `CapabilityError` | `publish_now` 在 `NowPolicy::reject` 下遇到 blocking 入口目标 | `publish_now` 在发布前抛；帧不会创建 |
 | `TypeMismatchError` | 声明的 topic 类型标签与现有绑定不同 | `Publisher` / `Requester` 构造、`subscribe<T>`、`mailbox<T>`、`serve` |
 | `TopicPatternError` | 名称或模式畸形：空串、空段、具体名称含通配符、模式段内嵌通配符、`>` 不在末段 | 订阅、发布者、请求方、serve、retained、批量接口在创建状态前校验 |

@@ -4,8 +4,8 @@
 //
 // Feature overview:
 //   · Three publish flavors: `now` synchronous callback (no blocking point) /
-//     `serial` background in-order callback / `concurrent` background
-//     concurrent callback. `serial`/`concurrent` do not block the publisher
+//     `serial` background in-order callback / `ordered` background
+//     per-subscriber FIFO callback. `serial`/`ordered` do not block the publisher
 //     by default, provide a Publication handle to await completion, and
 //     support deferred triggering (Trigger);
 //   · Cross-language: C++ and SV (DPI) publish/subscribe on equal footing,
@@ -13,7 +13,7 @@
 //   · Entry model: each subscription declares one entry (blocking /
 //     nonblocking), deciding whether the callback may run on the publisher's
 //     call stack — nonblocking may, blocking only from background scheduling;
-//     `serial`/`concurrent` deliver to both entries, `publish_now` only to
+//     `serial`/`ordered` deliver to both entries, `publish_now` only to
 //     nonblocking;
 //   · Hierarchical topic names + wildcard subscription + retained (latched);
 //   · Mailbox (mailbox.hpp): a subscription with a queue — "wait for the next

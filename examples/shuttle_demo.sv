@@ -30,7 +30,7 @@ module shuttle_demo;
   shuttle_demo_revoke    m_revoke();
 
   initial begin : demo
-    m_publish.run();      // both entries, publish_now / serial / concurrent, retained, multi-publisher
+    m_publish.run();      // both entries, publish_now / serial / ordered, retained, multi-publisher
     m_anytype.run();      // one "*" registration over two types, and the typed registration for contrast
     m_nested.run();       // retained UartBurst from the C++ side
     m_inherit.run();      // retained UartTagged from the C++ side

@@ -178,8 +178,8 @@ Publication ext_pub_now(std::string_view topic, std::string_view tag, std::vecto
                         NowPolicy policy, std::uint32_t corr_id);
 Publication ext_pub_serial(std::string_view topic, std::string_view tag,
                            std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id);
-Publication ext_pub_concurrent(std::string_view topic, std::string_view tag,
-                               std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id);
+Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
+                            std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id);
 
 // Look up the pub_id for a handle (0 for an invalid handle) — the DPI layer
 // uses it to convert a Publication into an int.

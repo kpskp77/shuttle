@@ -78,7 +78,7 @@ The terms used below — frame, target, entry, delivery, chain, terminal state �
 [concepts terminology table](concepts.md#terminology), and the decisions assume them. Two
 implementation-level terms are local to this document: a **delivery unit** is the background
 executor of deliveries (one weave task per frame for `serial`, one per subscriber for
-`concurrent`), and **bookkeeping** is the per-frame / per-subscriber / per-topic counters for the
+`ordered`), and **bookkeeping** is the per-frame / per-subscriber / per-topic counters for the
 terminal states.
 
 ## Key design decisions
@@ -126,7 +126,7 @@ capability first and the synchronous loop contains only nonblocking ones.
 `publish_serial` and `publish_now(defer)` share one FIFO chain per topic, which yields the
 testable law: **background delivery order on a topic equals enqueue order** — immediate-trigger
 frames enqueue inside the publish call, delayed frames enqueue at their trigger moment.
-`publish_concurrent` uses the same rule on one chain per (topic, subscriber): subscribers run in
+`publish_ordered` uses the same rule on one chain per (topic, subscriber): subscribers run in
 parallel, each subscriber's consecutive frames stay strictly FIFO. The two chains never mix:
 `serial` frames never enter a per-subscriber chain and vice versa, and no cross-flavor ordering is
 promised.
@@ -158,7 +158,7 @@ by a callback of a *later* frame on the same topic.
 
 The price of the serial chain is head-of-line blocking across subscribers: one subscriber's
 callback must fully finish before the next starts. That is an accepted trade-off; the escape hatch
-is `publish_concurrent`, which keeps exactly the per-subscriber FIFO and drops only the
+is `publish_ordered`, which keeps exactly the per-subscriber FIFO and drops only the
 cross-subscriber ordering.
 
 The chain tail is a `ChainLink{task}` held by `shared_ptr`, because a waiter must see the *live*
@@ -182,7 +182,7 @@ did, this frame delivers and is counted on its own.
 
 Publishing to the same topic inside a callback and then `wait()`ing on the new frame deadlocks
 under any FIFO design — in `serial` the inner frame queues behind the current one, and in
-`concurrent` the same is true whenever the target set includes the publisher's own registration.
+`ordered` the same is true whenever the target set includes the publisher's own registration.
 The diagnosis relies on `ChainLink::task`: `detail::check_self_blocked` runs *before* the
 first blocking point in `Publication::wait()` / `wait(timeout)` / SV `shuttle_c_wait_pub_`, and ends the run
 through `weave::fatal` when any link in `blocked_by` belongs to the calling task.
@@ -216,7 +216,7 @@ into a silent hang. The report therefore goes through the same `weave::fatal` en
 above.
 
 The check has two sources because a frame has two ways to be on the calling task's stack. A
-serial/concurrent frame owns `PubState::units` (one delivery task, or one per target); a
+serial/ordered frame owns `PubState::units` (one delivery task, or one per target); a
 `publish_now` frame has no unit during its synchronous segment, so `PubState::sync_owner` records the
 task id around that segment and is restored before the call returns. `check_batch_self_wait` reads
 both; `wait_matching` then runs `check_self_blocked` on every frame in the snapshot, covering a frame
@@ -283,7 +283,7 @@ Revocation is not a new delivery path — it is a second terminal-state source, 
 accounting. The target is the accounting unit, but a revocation acts on the *delivery unit*, and the
 two are not the same number:
 
-- `concurrent`: one task per subscriber, one unit per target;
+- `ordered`: one task per subscriber, one unit per target;
 - `serial`, and `now(defer)`'s background half (its blocking targets are handed to a serial frame of
   their own): **one** task for the whole frame, and canceling it is canceling the frame, not the
   current target. So `PubState::slots` records, per target, whether it is currently inside a callback
@@ -322,7 +322,7 @@ where such a point exists: it has to have run before that point is allowed to th
 callback has no such point — cancellation never lands in it, and while it runs no other coroutine can
 (single active process), so a revocation can observe it in flight only from a callback that sits
 above it on the same stack: the synchronous segment of `publish_now` has no delivery unit to cancel,
-and the `serial` / `concurrent` units that do invoke nonblocking entries are never interruptible
+and the `serial` / `ordered` units that do invoke nonblocking entries are never interruptible
 there. A hook registered on one would only ever
 run against a callback that keeps running, which is worse than no hook at all. The capability is
 therefore fixed by the registering call, and one registration = one entry still holds: a registration
@@ -801,7 +801,7 @@ The concepts page states the motivation: a class carrying a queue, a nested hand
 interface cannot be a value payload, and widening the codec subset is not an option — a handle
 breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection is `sv/shuttle_ref.svh`: the object stays in an SV-side table, the frame
 carries a 4-byte reference, and its type tag is `$typename(T)`. Nothing in the broker learns about
-it — serial, concurrent, now, triggers, retained replays and cross-language routing apply to the
+it — serial, ordered, now, triggers, retained replays and cross-language routing apply to the
 reference frame unchanged, and a C++ peer that only routes it back sees one big-endian u32.
 The SV side encodes that u32 through `shuttle_u32` (`pack_obj` / `unpack_into`), the same codec a
 reflected `logic [31:0]` field uses, so there is one byte layout, not two.
@@ -811,7 +811,7 @@ never appears in user code:
 
 | Reference path | Value path it mirrors |
 |---|---|
-| `shuttle_ref_publisher #(T)::publish_now/serial/concurrent(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
+| `shuttle_ref_publisher #(T)::publish_now/serial/ordered(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
 | `set_retained(bit)` | the same |
 | `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`, `try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
 | `shuttle_ref_mailbox_item #(T)` (`value` = handle, `meta`) | `shuttle_mailbox_item` / `MailboxItem<T>` |

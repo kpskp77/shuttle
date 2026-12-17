@@ -46,9 +46,9 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 
 **`Capability`** names the entry of one registration. `blocking` means the callback may consume
 simulation time and runs only from a background delivery task (`publish_serial`,
-`publish_concurrent`, or the defer leg of `publish_now`). `nonblocking` means the callback is a
+`publish_ordered`, or the defer leg of `publish_now`). `nonblocking` means the callback is a
 plain function that must not suspend; it is invoked inline by `publish_now`'s synchronous section
-and also by `publish_serial` / `publish_concurrent`. The entry is fixed by the registering call,
+and also by `publish_serial` / `publish_ordered`. The entry is fixed by the registering call,
 not stored in `SubOptions`.
 
 **`NowPolicy`** describes what `publish_now` does with targets whose entry is `blocking` (they
@@ -295,7 +295,7 @@ ExtendedTx back = shuttle::decode<ExtendedTx>(wire);
 **Header:** `<shuttle/trigger.hpp>`
 
 A `Trigger` delays the start of a background publication (`publish_serial` /
-`publish_concurrent`). The snapshot — message copy and target set — is still taken at the publish
+`publish_ordered`). The snapshot — message copy and target set — is still taken at the publish
 call; the trigger only decides when the background callback process starts. A pending trigger does
 not hold the topic's serial chain: the frame joins the chain when the condition is satisfied.
 
@@ -336,7 +336,7 @@ Trigger after_any(std::initializer_list<Trigger> trigs);
 
 ### Contracts
 
-- **Default trigger** is empty: `publish_serial(msg)` and `publish_concurrent(msg)` with no
+- **Default trigger** is empty: `publish_serial(msg)` and `publish_ordered(msg)` with no
   trigger, or with `Trigger{}`, start immediately.
 - **Snapshot first, trigger later.** Publishing with a trigger locks the message and subscriber
   set immediately. The trigger only releases the background callback process; it never changes
@@ -399,7 +399,7 @@ auto all = shuttle::after_all({t1, t2});
 auto any = shuttle::after_any({t1, t3});   // racing tasks: call in a task context
 
 pub.publish_serial(msg, all);   // starts when both are satisfied
-pub.publish_concurrent(msg, any); // starts when either is satisfied
+pub.publish_ordered(msg, any); // starts when either is satisfied
 ```
 
 ## Gate
@@ -478,7 +478,7 @@ pub.publish_serial(msg, gate.trigger());     // starts immediately: fire is stic
 **Header:** `<shuttle/publication.hpp>`
 
 A `Publication` is the completion handle of one frame. Every `publish_now`, `publish_serial` and
-`publish_concurrent` returns one. It carries the frame's target count and per-outcome counters,
+`publish_ordered` returns one. It carries the frame's target count and per-outcome counters,
 its failures and its revocation verb.
 
 ### At a glance
@@ -627,7 +627,7 @@ original type.
 - **Failure composition.** `publish_now`'s synchronous section records every failing target, keeps
   attempting the remaining targets and hands the defer section to the background chain before
   rethrowing the first exception to the publisher; no handle is returned to the caller, but the
-  deferred targets still complete. `publish_serial` / `publish_concurrent` never throw a
+  deferred targets still complete. `publish_serial` / `publish_ordered` never throw a
   subscriber failure to the caller; it is recorded in `failures()` and counted in `failed`.
   `result()` rethrows only the first record; the rest remain visible in `failures()` and the
   counters.
@@ -648,7 +648,7 @@ original type.
 ### Example
 
 ```cpp
-auto h = pub.publish_serial(msg);         // or publish_now / publish_concurrent
+auto h = pub.publish_serial(msg);         // or publish_now / publish_ordered
 if (!h.wait(1_ms)) { /* deadline */ }
 if (!h.failures().empty()) {
   for (const auto& f : h.failures()) { /* f.subscriber, f.error */ }
@@ -812,7 +812,7 @@ owns no broker state beyond the topic name; the binding and counters live in the
 | `Publisher<T>(topic)` | no | — | `TopicPatternError`; `TypeMismatchError` |
 | `publish_now(msg, policy)` | no in the synchronous section; blocking targets deferred by policy | — | `CapabilityError` (`reject`), `PublishError` (encode/depth), first callback exception rethrown |
 | `publish_serial(msg, trig)` | no (returns immediately) | — | background failures recorded on the handle |
-| `publish_concurrent(msg, trig)` | no (returns immediately) | — | background failures recorded on the handle |
+| `publish_ordered(msg, trig)` | no (returns immediately) | — | background failures recorded on the handle |
 | `set_retained(bool)` | no | — | `TopicPatternError` for an invalid topic name |
 | `retained()` | no | — | never throws |
 | `topic()` | no | — | never throws |
@@ -825,7 +825,7 @@ class Publisher {
 
   Publication publish_now(T msg, NowPolicy policy = NowPolicy::defer) const;
   Publication publish_serial(T msg, Trigger trig = {}) const;
-  Publication publish_concurrent(T msg, Trigger trig = {}) const;
+  Publication publish_ordered(T msg, Trigger trig = {}) const;
 
   void set_retained(bool r) const;
   [[nodiscard]] bool retained() const;
@@ -860,15 +860,15 @@ class Publisher {
   order when the trigger is immediate). Blocking and nonblocking entries are both supported; a
   blocking callback runs in the delivery task and may suspend. A trigger delays when the frame
   joins the chain; frames wait without occupying the chain.
-- **`publish_concurrent(msg, trig)`** starts one background delivery task per target subscriber and
+- **`publish_ordered(msg, trig)`** starts one background delivery task per target subscriber and
   returns immediately. Targets run concurrently with respect to each other; per `(topic,
   subscriber)` order is the chain order (publish order for immediate triggers). A blocking
   subscriber task may suspend independently of other subscribers.
-- **Ordering.** Per-topic `serial` order is FIFO; per-topic/per-subscriber `concurrent` order is
-  FIFO. Across flavors (`now` vs `serial` vs `concurrent`) no ordering is promised: a concurrent
-  frame may overtake a serial frame of the same topic. Subscriber callback invocation order for
-  `publish_now` is registration order; for `serial` it is target join order; for `concurrent` each
-  subscriber has its own task.
+- **Ordering.** `serial` is FIFO per topic; `ordered` is FIFO per `(topic, subscriber)`. Across
+  flavors (`now` / `serial` / `ordered`) no ordering is promised: an `ordered` frame may overtake
+  a `serial` frame of the same topic. Subscriber callback invocation order for `publish_now` is
+  registration order; for `serial` it is target join order; for `ordered` each subscriber has
+  its own task.
 - **Retained.** `set_retained(true)` enables latching for the topic: once enabled, each published
   frame is stored as the topic's latest frame; new matching subscribers receive that frame on
   registration (C++ and nonblocking entries complete the replay inside the registration call; the
@@ -880,7 +880,7 @@ class Publisher {
   holds its own `const T` payload and the broker owns the rest of the frame state. Destroying a
   publisher does not remove the topic binding, retained frame or sequence.
 - **Failures of background delivery** (callback exception, decode failure, trigger failure) are
-  not exceptions of `publish_serial` / `publish_concurrent`; they are recorded on the returned
+  not exceptions of `publish_serial` / `publish_ordered`; they are recorded on the returned
   `Publication` as `Failures` and counted in `failed`. `publish_now` rethrows the first synchronous
   exception to the caller after finishing all targets, as described above.
 - **No `publish_serial` from a callback and wait on the result.** Publishing to your own topic
@@ -895,7 +895,7 @@ class Publisher {
 | `Publisher<T>(topic)` | topic already bound to another type tag | `TypeMismatchError` |
 | `publish_now` | blocking target present with `NowPolicy::reject` | `CapabilityError` before frame publication |
 | `publish_now` | synchronous callback throws; nested `publish_now` deeper than `kMaxNowDepth` (8) | `PublishError` for the depth bound; otherwise first subscriber exception rethrown after all targets and defer handoff |
-| `publish_now` / `publish_serial` / `publish_concurrent` | payload cannot be encoded for a byte/SV subscriber | `PublishError` (directly for `now`; recorded `Failure` for background delivery) |
+| `publish_now` / `publish_serial` / `publish_ordered` | payload cannot be encoded for a byte/SV subscriber | `PublishError` (directly for `now`; recorded `Failure` for background delivery) |
 | `set_retained` | malformed/ wildcard topic name | `TopicPatternError` |
 | any publish | frame revoked / target fails in background | counters on `Publication`; no throw to publisher |
 
@@ -907,7 +907,7 @@ auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default
 auto h1 = pub.publish_now(msg, shuttle::NowPolicy::skip);
 auto h2 = pub.publish_serial(msg);                 // immediate trigger
 auto h3 = pub.publish_serial(msg, shuttle::after(ev));
-auto h4 = pub.publish_concurrent(msg, shuttle::after(10_us));
+auto h4 = pub.publish_ordered(msg, shuttle::after(10_us));
 
 pub.set_retained(true);
 if (pub.retained()) { /* latch enabled */ }
@@ -979,7 +979,7 @@ inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOpt
   `TopicPatternError` propagates. A bounded mailbox with `OverflowPolicy::block` throws
   `std::invalid_argument` before any registration.
 - **Ordering.** Queue order equals callback invocation order. For `publish_serial` it is join
-  order; for `publish_concurrent` it is this subscriber's chain order (publish order); for
+  order; for `publish_ordered` it is this subscriber's chain order (publish order); for
   `publish_now` it is registration order among nonblocking entries. Cross-flavor ordering is not
   promised.
 - **Capacity and overflow.** `max_pending == 0` is unbounded. With `max_pending > 0`:
@@ -1071,7 +1071,7 @@ request pattern and publishes the handler's answer through `publish_now` with
 |---|---|---|---|
 | `Requester<TReq, TResp>(req_topic, resp_topic)` | no | — | `std::invalid_argument` (empty/identical topics); `TopicPatternError`; `TypeMismatchError` |
 | `Requester::valid()` / `req_topic()` / `resp_topic()` / `next_corr_id()` / `inflight()` / `stale_responses()` | no | — | never throw (valid handle) |
-| `Requester::send_serial(req, trig)` / `send_concurrent(req, trig)` / `send_now(req, policy)` | no (returns a `Call`; `send_now` runs the synchronous section) | — | `std::logic_error` on invalid handle; publish errors propagate for `send_now`; background failures on the call's publication |
+| `Requester::send_serial(req, trig)` / `send_ordered(req, trig)` / `send_now(req, policy)` | no (returns a `Call`; `send_now` runs the synchronous section) | — | `std::logic_error` on invalid handle; publish errors propagate for `send_now`; background failures on the call's publication |
 | `Call<TResp>()` | no | — | invalid handle (queries safe) |
 | `Call::valid()` / `corr_id()` / `publication()` / `queued()` / `cancelled()` | no | — | never throw |
 | `Call::recv()` | yes, until a reply / cancel | yes | `std::logic_error`? no — invalid returns `nullopt`; `weave::CancelledError` if task cancelled |
@@ -1097,7 +1097,7 @@ class Requester {
   [[nodiscard]] std::uint64_t stale_responses() const;
 
   Call<TResp> send_serial(TReq req, Trigger trig = {}) const;
-  Call<TResp> send_concurrent(TReq req, Trigger trig = {}) const;
+  Call<TResp> send_ordered(TReq req, Trigger trig = {}) const;
   Call<TResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
 };
 
@@ -1148,7 +1148,7 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
   shared response topic cannot hand one id to two live calls. The id is written into the request
   frame's `Meta::corr_id`; `serve` echoes it into the response frame. `send_*` returns a `Call`
   whose `corr_id()` is the allocated id.
-- **Sending.** `send_serial` / `send_concurrent` publish through the matching background flavor
+- **Sending.** `send_serial` / `send_ordered` publish through the matching background flavor
   and return immediately; `send_now` runs `publish_now` with the given policy (default `defer`) on
   the caller's stack. In all three, the call slot is registered before the frame is published, so
   a nonblocking responder answering inside `publish_now` already finds its call and queues the
@@ -1265,7 +1265,7 @@ auto svc_clean = shuttle::serve_with_cleanup<Req, Resp>("dev.rq3", "dev.rs3",
 
 // Requester
 shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
-auto call = client.send_serial(Req{21});       // or send_now / send_concurrent
+auto call = client.send_serial(Req{21});       // or send_now / send_ordered
 auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
 auto one = call.recv(1_ms);                    // optional
 auto two = call.wait_for(2, 1_ms);
@@ -1371,7 +1371,7 @@ class MailboxOverflowError : public ShuttleError { ... };
 | Exception | Raised when | Typical surface |
 |---|---|---|
 | `ShuttleError` | base class; catch it for any shuttle-defined failure | — |
-| `PublishError` | encoding fails or exceeds a length/count limit; a frame with no materialized `T` reaches a C++ typed or byte subscriber; `publish_now` nesting exceeds `kMaxNowDepth` (8) | `publish_now` throws; `publish_serial` / `publish_concurrent` record a `Failure`; byte/SV delivery records `Failure` |
+| `PublishError` | encoding fails or exceeds a length/count limit; a frame with no materialized `T` reaches a C++ typed or byte subscriber; `publish_now` nesting exceeds `kMaxNowDepth` (8) | `publish_now` throws; `publish_serial` / `publish_ordered` record a `Failure`; byte/SV delivery records `Failure` |
 | `CapabilityError` | `publish_now` meets blocking-entry targets under `NowPolicy::reject` | `publish_now` throws before publication; frame not created |
 | `TypeMismatchError` | a topic is declared/subscribed with a tag different from its existing binding | `Publisher` / `Requester` constructor, `subscribe<T>`, `mailbox<T>`, `serve` |
 | `TopicPatternError` | malformed topic/pattern: empty, empty segment, wildcard in a concrete name, embedded wildcard in a pattern segment, `>` not last | subscribe/publisher/requester/serve/retained/setup and batch validation before state creation |

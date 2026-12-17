@@ -6,7 +6,7 @@
 // handle or an interface can never be a payload. This file is the sanctioned way to send
 // one anyway, without learning a new mechanism: the payload is a 4-byte id and the type tag
 // defaults to $typename(T), so the frame is an ordinary value frame — name ∩ type targeting, retained
-// replay, triggers, serial/concurrent/now ordering and cross-language routing all behave
+// replay, triggers, serial/ordered/now ordering and cross-language routing all behave
 // exactly as for a reflected message class.
 //
 //   class FObj;  // the object: any class, no reflection needed
@@ -302,7 +302,7 @@ class shuttle_ref_publisher #(type T);
     return wrap_(shuttle_c_publish_serial_(topic_, type_tag_, payload, kind, arg, name, 0), "serial", 1'b1);
   endfunction
 
-  function shuttle_publication publish_concurrent(T obj, shuttle_trigger trig = null);
+  function shuttle_publication publish_ordered(T obj, shuttle_trigger trig = null);
     byte payload[];
     int unsigned id = remember_(obj);
     int kind;
@@ -311,7 +311,7 @@ class shuttle_ref_publisher #(type T);
     if (id == 0) return null;
     shuttle_ref_pack_(id, payload);
     shuttle_trig_scalars_(trig, kind, arg, name);
-    return wrap_(shuttle_c_publish_concurrent_(topic_, type_tag_, payload, kind, arg, name, 0), "concurrent",
+    return wrap_(shuttle_c_publish_ordered_(topic_, type_tag_, payload, kind, arg, name, 0), "ordered",
                 1'b1);
   endfunction
 

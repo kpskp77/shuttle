@@ -201,10 +201,10 @@ void shuttle_demo_requester() {
         "shuttle_demo_requester: a throwing responder must surface as a failure");
   (void)broken;
 
-  // ── The other two publish flavors: send_now and send_concurrent ───────
+  // ── The other two publish flavors: send_now and send_ordered ───────
   // send_now maps onto publish_now: with a nonblocking responder the reply is
-  // already queued when it returns (single recv() reads it); send_concurrent
-  // maps onto publish_concurrent, one delivery unit per responder, so a request
+  // already queued when it returns (single recv() reads it); send_ordered
+  // maps onto publish_ordered, one delivery unit per responder, so a request
   // that fans out to several responders gets its replies interleaved.
   auto nb_resp = shuttle::serve<RegReq, RegResp>(
       "reg.nb.req", "reg.nb.resp", shuttle::nb([](const RegReq& req, const shuttle::Meta&) {
@@ -221,12 +221,12 @@ void shuttle_demo_requester() {
   std::printf("[driver] send_now: corr_id=%u reply value=0x%05x queued inline\n",
               now_call.corr_id(), now_first->value);
 
-  // send_concurrent: the same two register blocks, one unit per target.
-  auto conc_call = driver.client().send_concurrent(RegReq{0x0042});
+  // send_ordered: the same two register blocks, one unit per target.
+  auto conc_call = driver.client().send_ordered(RegReq{0x0042});
   auto conc_resps = conc_call.wait_all(1_ms);
   if (conc_resps.size() != 2)
-    throw std::logic_error("shuttle_demo_requester: send_concurrent must reach both responders");
-  std::printf("[driver] send_concurrent: %zu reply/replies\n", conc_resps.size());
+    throw std::logic_error("shuttle_demo_requester: send_ordered must reach both responders");
+  std::printf("[driver] send_ordered: %zu reply/replies\n", conc_resps.size());
 
   // ── next_corr_id / inflight / stale_responses ──────────────────────────
   // next_corr_id() previews the id the next send will draw (the counter is

@@ -25,7 +25,7 @@
 // Nothing in the framework interprets corr_id: the broker copies it verbatim, and only
 // Requester/serve give it meaning. A plain publish leaves it 0 (uncorrelated), and any
 // subscriber may read it for logging. The public publish trio is deliberately untouched —
-// `Publisher::publish_now/publish_serial/publish_concurrent` take no corr_id and never will:
+// `Publisher::publish_now/publish_serial/publish_ordered` take no corr_id and never will:
 // correlation is a request/response concept, so only the request/response objects
 // (Requester::send_*, serve, and SV `shuttle_publisher::reply`) write it.
 //
@@ -336,7 +336,7 @@ public:
   [[nodiscard]] std::uint64_t stale_responses() const { return table_->stale; }
 
   // Same three flavors and parameter shapes as Publisher: send_serial /
-  // send_concurrent / send_now map 1:1 onto publish_serial / publish_concurrent /
+  // send_ordered / send_now map 1:1 onto publish_serial / publish_ordered /
   // publish_now. The mode suffix is never dropped: `serial` is the default
   // delivery, not an unnamed special case. The request is taken by value so a
   // prvalue (`send_serial(Req{21})`) is elided into the frame rather than copied.
@@ -347,11 +347,11 @@ public:
                                 detail::type_ops<TReq>(), trig, corr_id);
     });
   }
-  Call<TResp> send_concurrent(TReq req, Trigger trig = {}) const {
+  Call<TResp> send_ordered(TReq req, Trigger trig = {}) const {
     return send_impl(std::move(req), [trig = std::move(trig)](const std::shared_ptr<State>& st,
                                                               TReq&& msg, std::uint32_t corr_id) {
-      return detail::pub_concurrent(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
-                                    detail::type_ops<TReq>(), trig, corr_id);
+      return detail::pub_ordered(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
+                                 detail::type_ops<TReq>(), trig, corr_id);
     });
   }
   // Synchronous flavor: only the nonblocking-entry responders run on the

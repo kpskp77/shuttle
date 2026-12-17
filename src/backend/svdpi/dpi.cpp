@@ -147,12 +147,12 @@ shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* tr
   }
 }
 
-// Common skeleton of `serial`/`concurrent`: frame bytes → serial/concurrent
+// Common skeleton of `serial`/`ordered`: frame bytes → serial/ordered
 // scheduling → pub_id. The two flavors differ only in which broker entry they
 // call; the rest (frame read, trigger, error reporting) is identical.
 int publish_frame_bg(const char* topic, const char* type_tag, const svOpenArrayHandle payload,
                      int trig_kind, long long trig_arg, const char* trig_name, unsigned int corr_id,
-                     bool concurrent) {
+                     bool ordered) {
   try {
     // The tag is checked before the payload is read: a rejected frame must report the tag, and
     // an empty SV array is not the error a caller needs to hear about.
@@ -164,9 +164,8 @@ int publish_frame_bg(const char* topic, const char* type_tag, const svOpenArrayH
     // the tag was copied once so the verdict precedes the payload read.
     const char* const t = topic ? topic : "";
     const shuttle::Publication pub =
-        concurrent
-            ? shuttle::detail::ext_pub_concurrent(t, tag, std::move(frame), std::move(trig),
-                                                  corr_id)
+        ordered
+            ? shuttle::detail::ext_pub_ordered(t, tag, std::move(frame), std::move(trig), corr_id)
             : shuttle::detail::ext_pub_serial(t, tag, std::move(frame), std::move(trig), corr_id);
     return shuttle::detail::pub_id(pub);
   } catch (const std::exception& e) {
@@ -242,11 +241,11 @@ int shuttle_c_publish_serial_(const char* topic, const char* type_tag,
   return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id, false);
 }
 
-// `publish_concurrent`: background, one task per subscriber, parallel across subscribers and FIFO
+// `publish_ordered`: background, one task per subscriber, parallel across subscribers and FIFO
 // per (topic, subscriber). Returns pub_id (>0), or 0 on failure.
-int shuttle_c_publish_concurrent_(const char* topic, const char* type_tag,
-                                  const svOpenArrayHandle payload, int trig_kind,
-                                  long long trig_arg, const char* trig_name, unsigned int corr_id) {
+int shuttle_c_publish_ordered_(const char* topic, const char* type_tag,
+                               const svOpenArrayHandle payload, int trig_kind, long long trig_arg,
+                               const char* trig_name, unsigned int corr_id) {
   return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id, true);
 }
 

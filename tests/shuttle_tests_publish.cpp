@@ -1,7 +1,7 @@
 // Behavior self-checks of the three publish flavors:
 //   `publish_now()`         — synchronous callbacks to nonblocking entries on the publisher's
 //   stack; never suspends `publish_serial()`      — one background weave task per topic, in-order
-//   callbacks, per-topic FIFO `publish_concurrent()`  — one background weave task per subscriber,
+//   callbacks, per-topic FIFO `publish_ordered()`  — one background weave task per subscriber,
 //   parallel across subscribers, FIFO per (topic, subscriber)
 // plus their waiting semantics (wait / wait(timeout) / done / result / failures).
 
@@ -230,7 +230,7 @@ void shuttle_tests_publish() {
            "the rethrown exception is identifiable");
   });
 
-  // case8: `publish_concurrent` — each subscriber gets its own callback process; complete only
+  // case8: `publish_ordered` — each subscriber gets its own callback process; complete only
   // after all arrive
   run_case(__func__, "case8", [] {
     shuttle::Publisher<PubMsg> pub("pub.par.all");
@@ -246,10 +246,10 @@ void shuttle_tests_publish() {
     auto sc = shuttle::subscribe<PubMsg>("pub.par.all",
                                          [&](const PubMsg&, const shuttle::Meta&) { ++c; });
 
-    auto h = pub.publish_concurrent(PubMsg{7});
+    auto h = pub.publish_ordered(PubMsg{7});
     expect_eq(static_cast<long long>(h.subscriber_count()), 3, "delivered to three subscribers");
     expect_eq(static_cast<long long>(a + b + c), 0,
-              "publish_concurrent returns immediately without blocking the publisher");
+              "publish_ordered returns immediately without blocking the publisher");
 
     h.wait();
     expect_eq(static_cast<long long>(a), 1, "subscriber A completed");
@@ -266,9 +266,9 @@ void shuttle_tests_publish() {
     h.wait();
     expect(h.done(), "a publication with zero subscribers completes immediately");
 
-    auto p = pub.publish_concurrent(PubMsg{2});
+    auto p = pub.publish_ordered(PubMsg{2});
     p.wait();
-    expect(p.done(), "publish_concurrent with zero subscribers also completes immediately");
+    expect(p.done(), "publish_ordered with zero subscribers also completes immediately");
   });
 
   // case10: wait(timeout) returns false on timeout and does not swallow the later completion
@@ -284,7 +284,7 @@ void shuttle_tests_publish() {
     expect(h.failures().empty(), "no failures");
   });
 
-  // case11: entry selection — `now` only uses the nonblocking entry; `serial`/`concurrent` deliver
+  // case11: entry selection — `now` only uses the nonblocking entry; `serial`/`ordered` deliver
   // to all (each subscriber on the entry it registered)
   run_case(__func__, "case11", [] {
     shuttle::Publisher<PubMsg> pub("pub.once");
@@ -300,16 +300,16 @@ void shuttle_tests_publish() {
     expect_eq(static_cast<long long>(blocking_frames), 0,
               "publish_now skip does not hit the blocking entry");
 
-    // The target set of `serial`/`concurrent` is "all matching subscribers": each receives one
+    // The target set of `serial`/`ordered` is "all matching subscribers": each receives one
     // frame
-    auto hp = pub.publish_concurrent(PubMsg{2});
+    auto hp = pub.publish_ordered(PubMsg{2});
     hp.wait();
     expect_eq(static_cast<long long>(blocking_frames), 1,
-              "publish_concurrent hits the blocking entry");
+              "publish_ordered hits the blocking entry");
     expect_eq(static_cast<long long>(nb_frames), 2,
-              "publish_concurrent also hits the nonblocking entry");
+              "publish_ordered also hits the nonblocking entry");
     expect_eq(static_cast<long long>(hp.subscriber_count()), 2,
-              "publish_concurrent target count = all subscribers");
+              "publish_ordered target count = all subscribers");
 
     auto hs = pub.publish_serial(PubMsg{3});
     hs.wait();
@@ -503,7 +503,7 @@ void shuttle_tests_publish() {
     expect(a_hits > 1 && b_hits > 1, "the cycle really ran before the bound stopped it");
   });
 
-  // case18: `publish_concurrent` is FIFO per (topic, subscriber) — under the old "no ordering at
+  // case18: `publish_ordered` is FIFO per (topic, subscriber) — under the old "no ordering at
   // all" contract a slow frame could be overtaken by the next frame inside the same subscriber
   run_case(__func__, "case18", [] {
     shuttle::Publisher<PubMsg> pub("pub.par.fifo");
@@ -521,7 +521,7 @@ void shuttle_tests_publish() {
         [&](const PubMsg& m, const shuttle::Meta&) { fast_order += std::to_string(m.v); });
 
     std::vector<shuttle::Publication> hs;
-    for (std::uint32_t v = 1; v <= 6; ++v) hs.push_back(pub.publish_concurrent(PubMsg{v}));
+    for (std::uint32_t v = 1; v <= 6; ++v) hs.push_back(pub.publish_ordered(PubMsg{v}));
     for (auto& h : hs) h.wait();
 
     expect(slow_order == "123456", "a subscriber sees its own frames in publish order");
@@ -543,8 +543,8 @@ void shuttle_tests_publish() {
     auto fast = shuttle::subscribe<PubMsg>(
         "pub.par.indep", [&](const PubMsg&, const shuttle::Meta&) { ++fast_done; });
 
-    auto h1 = pub.publish_concurrent(PubMsg{1});
-    auto h2 = pub.publish_concurrent(PubMsg{2});
+    auto h1 = pub.publish_ordered(PubMsg{1});
+    auto h2 = pub.publish_ordered(PubMsg{2});
     // Frame 1 sleeps 100us, frame 2 is queued behind it for the slow subscriber, while the fast
     // subscriber already finished both.
     weave::sleep(20_us);

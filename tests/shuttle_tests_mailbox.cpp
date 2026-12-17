@@ -1,5 +1,5 @@
 // Mailbox self-checks: a mailbox is a subscription with a queue — synchronous
-// fill by publish_now, background fill by serial/concurrent, receive with and
+// fill by publish_now, background fill by serial/ordered, receive with and
 // without a deadline, capacity/overflow policies, close semantics, retained
 // replay, wildcard patterns, and the request/response round trip it enables.
 //
@@ -56,7 +56,7 @@ void shuttle_tests_mailbox() {
     expect(!box.try_recv().has_value(), "the queue is drained");
   });
 
-  // case2: serial/concurrent fill it from the background; Publication::wait() guarantees the frame
+  // case2: serial/ordered fill it from the background; Publication::wait() guarantees the frame
   // has been queued (delivered means the callback returned, and the callback is the push)
   run_case(__func__, "case2", [] {
     auto box = shuttle::mailbox<MbxResp>("mbx.serial");
@@ -69,9 +69,9 @@ void shuttle_tests_mailbox() {
     auto first = box.try_recv();
     expect(first.has_value() && first->value.data == 11, "serial filled the mailbox");
 
-    auto hc = pub.publish_concurrent(MbxResp{22});
+    auto hc = pub.publish_ordered(MbxResp{22});
     hc.wait();
-    expect(box.try_recv().has_value(), "concurrent filled the mailbox too");
+    expect(box.try_recv().has_value(), "ordered filled the mailbox too");
   });
 
   // case3: ordering — the queue order is the callback invocation order (serial = join order)

@@ -37,7 +37,7 @@ SV 侧带 tag 的注册入口都要显式传 tag，只有 `shuttle_ref_*` 系列
 
 入口决定回调能在哪里运行：
 
-- `publish_serial` 和 `publish_concurrent` 按注册时的入口调用。
+- `publish_serial` 和 `publish_ordered` 按注册时的入口调用。
 - `publish_now` 只同步调用 nonblocking 入口，运行在发布者栈上；blocking 目标会先被分流，再按 `NowPolicy` 处理。
 
 一次注册对应一个订阅者、一个入口。同一个对象需要两种行为，就注册两次：两个句柄、两套计数器，退订也分别进行。
@@ -52,11 +52,11 @@ SV 侧带 tag 的注册入口都要显式传 tag，只有 `shuttle_ref_*` 系列
 |---|---|---|---|
 | `publish_now(msg, policy)` | 在发布者栈上同步执行（仅 nonblocking 入口） | 严格 FIFO | 同步段结束后返回 |
 | `publish_serial(msg, trig)` | 后台执行，每个 topic 一条串行链 | 每 topic FIFO，按入链顺序 | 立即返回 |
-| `publish_concurrent(msg, trig)` | 后台执行，每个订阅者一个任务 | 每 (topic, 订阅者) FIFO；订阅者之间并行 | 立即返回 |
+| `publish_ordered(msg, trig)` | 后台执行，每个订阅者一个任务 | 每 (topic, 订阅者) FIFO；订阅者之间并行 | 立即返回 |
 
 三种方式都在调用时拍一份**快照**：报文拷贝和目标订阅者集合在那一刻固定下来，之后再订阅或退订，都不会改变这一帧发给谁。退订仍然立刻生效：快照里的订阅者如果在回调执行前退订，这一帧对它记为 `retired` 终态，而不是 `delivered`。
 
-不同发布方式之间不保证顺序。同一 topic 上，一个 `concurrent` 帧和一个 `serial` 帧可能互相超车。
+不同发布方式之间不保证顺序。同一 topic 上，一个 `ordered` 帧和一个 `serial` 帧可能互相超车。
 
 **自等待陷阱。** 在回调里向自己的 topic 发布，再对新帧调用 `wait()`，这样写本身就是死锁：新帧排在当前帧后面，而当前帧正等着新帧。shuttle 会在等待调用进入阻塞点之前诊断出这种情况，经 `weave::fatal` 结束运行。只发布、不等待（也就是转发）没有问题；需要等待时就换一个 topic，或者改用 `Mailbox`。下面的批量等待同样遵循这条规则：回调里的 `wait_all()` 总会包含正在投递的帧；`wait_topic()` 只有在 pattern 命中该帧时才会出问题。
 
@@ -141,7 +141,7 @@ SV 侧带 tag 的注册入口都要显式传 tag，只有 `shuttle_ref_*` 系列
 
 ### Trigger
 
-`Trigger` 推迟后台发布（`serial`/`concurrent`）的启动时间。快照仍在发布调用时完成，所以 trigger 只决定什么时候开始，不决定发给谁，也不决定发什么。等待期间，帧不占用 topic 的链；条件满足后才入链。因此延迟的 `publish_serial` 不会堵住同一 topic 后到的帧（这类帧的投递顺序看入链顺序，不看发布时间）。
+`Trigger` 推迟后台发布（`serial`/`ordered`）的启动时间。快照仍在发布调用时完成，所以 trigger 只决定什么时候开始，不决定发给谁，也不决定发什么。等待期间，帧不占用 topic 的链；条件满足后才入链。因此延迟的 `publish_serial` 不会堵住同一 topic 后到的帧（这类帧的投递顺序看入链顺序，不看发布时间）。
 
 `Gate`（`gate.hpp`）在条件之外再加手动放行。`shuttle::Gate gate(shuttle::after(10_us))` 生成 trigger，用这个 trigger 发布后，`gate.fire()` 会让这些帧立刻启动，不管条件是否成立。放行状态是粘滞的（同一个 gate 上后到的帧直接启动），也是广播的（一次 `fire()` 放行该 gate 上所有等待中的帧），并且幂等。被放行的帧正常投递；只有 `Publication::revoke()` 会让一帧结算而不投递。Gate 不保存 broker 状态，只是把 `weave::Event` 和原来的条件放在一起等待。和 `after_any` 一样，它需要在任务上下文里构造。帧被撤销后，条件本身还在运行：撤销只结算帧，不会停掉可能永远不会满足的条件。
 
@@ -157,7 +157,7 @@ SV 侧带 tag 的注册入口都要显式传 tag，只有 `shuttle_ref_*` 系列
 | entry | 回调的能力类别：blocking 或 nonblocking，注册时定死 |
 | target set | 按名字和类型匹配出、属于本帧的订阅者集合，快照时定死 |
 | snapshot | 报文拷贝和目标集合，在发布调用时锁定 |
-| chain | 待投递帧的 FIFO：`serial` 每 topic 一条，`concurrent` 每订阅者一条 |
+| chain | 待投递帧的 FIFO：`serial` 每 topic 一条，`ordered` 每订阅者一条 |
 | outcome | 一个目标的投递结果：delivered / failed / retired / revoked / skipped，或者临时的 deferred |
 | publication | 一帧的完成句柄和计数器 |
 | retained | 每个 topic 锁存最新一帧，订阅时重放 |
@@ -178,7 +178,7 @@ SV 侧带 tag 的注册入口都要显式传 tag，只有 `shuttle_ref_*` 系列
 |---|---|
 | 立即投递，跑在调用者栈上，绝不进入阻塞点 | `publish_now` + nonblocking 订阅者 |
 | 混合订阅者的有序投递 | `publish_serial` |
-| 并行投递，慢订阅者不拖累别人 | `publish_concurrent` |
+| 并行投递，慢订阅者不拖累别人 | `publish_ordered` |
 | 条件满足后再投递 | 任一后台方式 + `Trigger` |
 | 在进程里等到 N 帧 | `Mailbox` |
 | 带超时的问答 | `Requester` + `serve` |

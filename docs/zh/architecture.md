@@ -48,7 +48,7 @@
 
 ## 术语
 
-下文使用帧、目标、入口、投递、链、终态等术语，定义见[概念的术语表](concepts.md#术语表)，各条决策直接引用这些定义。只有两个实现层术语仅在本文使用：**delivery unit** 是后台投递的执行者（`serial` 每帧一个 weave 任务，`concurrent` 每订阅者一个）；**bookkeeping** 记录终态在每帧、每订阅者、每 topic 上的计数。
+下文使用帧、目标、入口、投递、链、终态等术语，定义见[概念的术语表](concepts.md#术语表)，各条决策直接引用这些定义。只有两个实现层术语仅在本文使用：**delivery unit** 是后台投递的执行者（`serial` 每帧一个 weave 任务，`ordered` 每订阅者一个）；**bookkeeping** 记录终态在每帧、每订阅者、每 topic 上的计数。
 
 ## 关键设计决策
 
@@ -76,7 +76,7 @@
 
 ### 链尾在发布时交接——或在触发时交接
 
-`publish_serial` 和 `publish_now(defer)` 共用每个 topic 的一条 FIFO 链，因此有一条可验证的规律：**同一个 topic 的后台投递顺序等于入队顺序**。立即触发的帧在发布调用内入队，延迟帧在触发时刻入队。`publish_concurrent` 在同一规则上给每个 `<topic, subscriber>` 一条链：订阅者之间并行，每个订阅者自己的连续帧严格按 FIFO。两种链不混用：`serial` 帧不会进入 per-订阅者链，反过来也一样；跨发布方式之间不保证顺序。
+`publish_serial` 和 `publish_now(defer)` 共用每个 topic 的一条 FIFO 链，因此有一条可验证的规律：**同一个 topic 的后台投递顺序等于入队顺序**。立即触发的帧在发布调用内入队，延迟帧在触发时刻入队。`publish_ordered` 在同一规则上给每个 `<topic, subscriber>` 一条链：订阅者之间并行，每个订阅者自己的连续帧严格按 FIFO。两种链不混用：`serial` 帧不会进入 per-订阅者链，反过来也一样；跨发布方式之间不保证顺序。
 
 交接不可交换，必须发生在同一个不含阻塞点的代码段里。每帧先抓住自己后面那个链尾链接，再把自己接成新的链尾：
 
@@ -92,7 +92,7 @@ if (prev) pub->blocked_by.push_back(prev);       // 链尾为空 = 之前没有�
 
 延迟帧不能在发布那一刻占住链尾。`after(Event)` 这类延迟没有上界；一旦占住链尾，topic 后面的帧都会被扣住，包括根本没有触发器的帧，`publish_serial(...).wait()` 因此永久死锁。最坏的情况是触发器要靠*排在后面、同一 topic 的帧的回调*才能满足，那就成了真正的死锁。
 
-串行链的代价是跨订阅者的队头阻塞：一个订阅者的回调必须完整跑完，下一个才能开始。这是明确的取舍。唯一的绕法是 `publish_concurrent`：它只保留每个订阅者内部的 FIFO，放弃跨订阅者顺序。
+串行链的代价是跨订阅者的队头阻塞：一个订阅者的回调必须完整跑完，下一个才能开始。这是明确的取舍。唯一的绕法是 `publish_ordered`：它只保留每个订阅者内部的 FIFO，放弃跨订阅者顺序。
 
 链尾用 `shared_ptr` 持有 `ChainLink{task}`，因为等待方必须看到**活值**；按值拷贝会把句柄冻在交接那一刻。`task` 是放行这条链接的投递任务，来自 `weave::create_task` 返回的句柄，只写一次。帧在建立投递单元时就知道这个任务；链里一条没有句柄的链接会被当成“没有什么可等”。旁边不再另存 id：这个句柄既表示放行，也是自等待判断要比的身份。终态任务上的 await 会立即返回，所以放行之后才到的等待方也不会漏掉它。`Broker::remove_sub` 会清掉该订阅者的链尾槽，退订不会让链链接在 `topics` 里越积越多。
 
@@ -100,7 +100,7 @@ if (prev) pub->blocked_by.push_back(prev);       // 链尾为空 = 之前没有�
 
 ### 自等待在等待处诊断，不在入队处
 
-在回调里向本 topic 发布，再 `wait()` 新帧，任何 FIFO 设计都会死锁：`serial` 里内层帧排在本帧后面；`concurrent` 下只要目标集包含发布者自己的注册，结论相同。诊断依赖 `ChainLink::task`：`detail::check_self_blocked` 在第一个阻塞点**之前**运行，调用位置是 `Publication::wait()` / `wait(timeout)` / SV 的 `shuttle_c_wait_pub_`。只要 `blocked_by` 里有一条链链接属于当前任务，就经 `weave::fatal` 结束仿真。
+在回调里向本 topic 发布，再 `wait()` 新帧，任何 FIFO 设计都会死锁：`serial` 里内层帧排在本帧后面；`ordered` 下只要目标集包含发布者自己的注册，结论相同。诊断依赖 `ChainLink::task`：`detail::check_self_blocked` 在第一个阻塞点**之前**运行，调用位置是 `Publication::wait()` / `wait(timeout)` / SV 的 `shuttle_c_wait_pub_`。只要 `blocked_by` 里有一条链链接属于当前任务，就经 `weave::fatal` 结束仿真。
 
 为什么放在等待处：向本 topic 只发布不等待（中继、转发）是合法用法，而那时链尾确实握在发起这一帧的投递任务手里。同样的判断如果放在入队处，必然误报。为什么用致命错误而不用异常：这一帧永远产不出能交回的结果，若允许 catch，诊断就会变成静默挂死。报告走核心判定契约违例时用的同一个 `weave::fatal`，附带等待图，两个后端分别以 `$fatal` / `SC_REPORT_FATAL` 收尾。它仍然诊断不出两个*无关*任务之间的环：链所有权只能证明“在等自己”，证明不了任意等待图。
 
@@ -110,7 +110,7 @@ if (prev) pub->blocked_by.push_back(prev);       // 链尾为空 = 之前没有�
 
 快照带来一个绕不开的后果。如果在投递回调里调用 `wait_all()`，快照一定包含当前回调正在投递的帧，而这帧要等回调返回才可能完成。`wait_topic(pattern)` 只在 pattern 命中当前帧时才会遇到同样的问题；等一个无关 topic 合法，也有用。我们的取舍是把这种永远等不完的调用判为致命错误，不从集合里悄悄删掉调用者自己的帧。一个会排除调用者正在投递帧的 `all` 已经不是 all；若允许 catch，只会把诊断变成静默挂死。因此这里仍然走自等待那条 `weave::fatal`。
 
-检查要覆盖两种落栈方式，因为帧可能通过两条路径挂在调用任务上。serial/concurrent 帧的投递任务保存在 `PubState::units` 里：serial 一个，concurrent 每个目标一个。`publish_now` 的同步段没有 unit，所以用 `PubState::sync_owner` 在这段前后记录任务 id，返回前恢复。`check_batch_self_wait` 两处都查；随后 `wait_matching` 对快照里的每一帧执行 `check_self_blocked`，排在调用者持有的链后面的帧也覆盖到了。`sync_owner == 0` 对应没有任务上下文的 SV 零延时回调；普通 `initial` 块不在同步段里，不会命中。
+检查要覆盖两种落栈方式，因为帧可能通过两条路径挂在调用任务上。serial/ordered 帧的投递任务保存在 `PubState::units` 里：serial 一个，ordered 每个目标一个。`publish_now` 的同步段没有 unit，所以用 `PubState::sync_owner` 在这段前后记录任务 id，返回前恢复。`check_batch_self_wait` 两处都查；随后 `wait_matching` 对快照里的每一帧执行 `check_self_blocked`，排在调用者持有的链后面的帧也覆盖到了。`sync_owner == 0` 对应没有任务上下文的 SV 零延时回调；普通 `initial` 块不在同步段里，不会命中。
 
 这里刻意不用全局投递栈。回调可以停在 weave 内阻塞点上；所有任务共用一份栈时，一帧会被算到已经不再投递它的任务头上，两个无关任务互相等对方的帧就会误报。按帧记录也更省：`deliver` 热路径不用多调一次 `current_task()`，只有批量等待本身查一次。诊断边界和上面的自等待一致：无关任务之间的环仍然看不出来。
 
@@ -137,7 +137,7 @@ quiesce 不返回帧数：等待期间系统发了多少帧，它就见到多少
 
 撤销不是新的投递路径，而是第二个终态来源，所以沿用同一套记账。目标是记账单位，撤销动作落在*投递单元*上，两个数并不总相等：
 
-- `concurrent`：每个订阅者一个 task，一个目标一个单元。
+- `ordered`：每个订阅者一个 task，一个目标一个单元。
 - `serial`，以及 `now(defer)` 的后台半段（它的 blocking 目标交给一条独立的串行帧）：**整帧只有一个** task。取消它等于取消帧，不是取消“当前这个目标”。所以 `PubState::slots` 逐目标记录：它此刻是否在回调里（`TargetSlot::active`），撤销是否在它 active 时被接受（`TargetSlot::revoke_seen`），以及它的终态（`TargetSlot::end`）。正在跑的串行目标收 `CancelledError` 了结；后面的目标永远不启动，直接结算成 `revoked`。
 
 有哪些时间窗、撤销能打断什么、够不到什么、之后计数器怎么记，这些是面向用户的契约，写在[概念](concepts.md#撤销一帧的语义)里的“撤销一帧的语义”。这里只保留支撑它的机制。`Broker::revoke_pub` 立即结算尚未启动的目标；对停在 weave 内阻塞点上的目标，取消投递单元的 task，并在当时 active 的每个槽位上记下撤销先到（`TargetSlot::revoke_seen`），有没有钩子都记。`Broker::deliver` 在回调返回时读这个槽位事实，所以处在 shield 后面、weave 外阻塞里或 nonblocking 入口中的目标，即使 weave 从未打断它，也结算成 `revoked`。结算记录的是哪个终态先成立，与代码实际遭遇什么无关。
@@ -146,7 +146,7 @@ quiesce 不返回帧数：等待期间系统发了多少帧，它就见到多少
 
 钩子属于注册，不属于帧：订阅时传入（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次，也写进订阅者的类型。一帧的每个目标都会被撤销，有没有钩子都一样；钩子只决定这帧残留的清理从哪里跑。因此它**只**对撤销时处于 `active` 的目标调用：没启动的目标没有残留要收，已经返回的目标早就收完了。钩子拿到的是帧载荷本身（raw 帧给原始字节流，不会递空指针），不是回调解码出来的那份。
 
-只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 内阻塞点停下回调，钩子也只有在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。nonblocking 回调没有这种点。取消注入不进去，而且它运行的时候别的协程也跑不了（单活跃进程），撤销要看到它正在运行，只可能来自压在同一个栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `concurrent` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在继续跑的回调执行，比不挂更糟。因此能力由登记那次调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
+只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 内阻塞点停下回调，钩子也只有在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。nonblocking 回调没有这种点。取消注入不进去，而且它运行的时候别的协程也跑不了（单活跃进程），撤销要看到它正在运行，只可能来自压在同一个栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `ordered` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在继续跑的回调执行，比不挂更糟。因此能力由登记那次调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
 响应方一侧用的是同一次注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通可调用对象，可以阻塞。SV 侧同一个注册写作 `shuttle_serve::with_cleanup`，它的 handler 实现 `shuttle_cleanup_responder`（`task` 形态再加一个 `cleanup(TReq, meta)`；参数已经解码，与 C++ 的 `const Req&` 一致，因为持有这个接口的 adapter 本身带类型参数）。`serve` 自己持有订阅，钩子必须经过工厂，交给它替用户建立的那次注册，而工厂是唯一能命名它的地方。异步应答的服务（等一段延迟之后、从另一个进程里作答）仍然手写组合：用 `shuttle_cleanup_sink` 加 `shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答，因为没有任何 adapter 能替它决定“什么时候算答完”。两条路都受支持，没有哪条是权宜之计。
 
@@ -317,13 +317,13 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 
 ### 对象引用以内部 id 过界
 
-动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle_ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是 `$typename(T)`。broker 对此一无所知：串行、并发、now、触发器、retained 重放、跨语言路由都照常作用在这条引用帧上，只负责转发的 C++ 对端看到的就是一个普通的大端 u32。SV 侧用 `shuttle_u32`（`pack_obj` / `unpack_into`）编这个 u32，走的是与反射过的 `logic [31:0]` 字段同一条编解码通路，字节布局只有一份，没有第二份。
+动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle_ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是 `$typename(T)`。broker 对此一无所知：`serial`、`ordered`、`now`、触发器、retained 重放、跨语言路由都照常作用在这条引用帧上，只负责转发的 C++ 对端看到的就是一个普通的大端 u32。SV 侧用 `shuttle_u32`（`pack_obj` / `unpack_into`）编这个 u32，走的是与反射过的 `logic [31:0]` 字段同一条编解码通路，字节布局只有一份，没有第二份。
 
 对外接口照值通路已有的形式设计，所以用户代码里永远看不到 id：
 
 | 引用通路 | 对应的值通路 |
 |---|---|
-| `shuttle_ref_publisher #(T)::publish_now/serial/concurrent(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
+| `shuttle_ref_publisher #(T)::publish_now/serial/ordered(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
 | `set_retained(bit)` | 同上 |
 | `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`、`try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
 | `shuttle_ref_mailbox_item #(T)`（`value` 是句柄，另有 `meta`） | `shuttle_mailbox_item` / `MailboxItem<T>` |

@@ -25,7 +25,7 @@ features:
   - title: Delivery is countable
     details: Every target of every frame lands in exactly one terminal state. subscriber_count, finished, and the failure list answer what happened without guesswork.
   - title: The callback decides the shape
-    details: A registration fixes whether a callback may consume simulation time. publish_now, publish_serial, and publish_concurrent schedule delivery, but never pick an entry for you.
+    details: A registration fixes whether a callback may consume simulation time. publish_now, publish_serial, and publish_ordered schedule delivery, but never pick an entry for you.
   - title: Orchestration belongs to weave
     details: Tasks, time, events, and cancellation are weave's. Shuttle adds no clock, no scheduler, no thread, and no lock.
 ---

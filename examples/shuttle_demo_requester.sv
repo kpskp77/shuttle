@@ -28,7 +28,7 @@ module shuttle_demo_requester;
 
   // ── Blocking responder: the entry is a task, so the answer may take simulation time. The
   //    service still owns everything else, and the reply's payload is still the handler's value —
-  //    it just cannot be produced on the requester's stack (::blocking + send_serial/send_concurrent)
+  //    it just cannot be produced on the requester's stack (::blocking + send_serial/send_ordered)
   class UartSlowEcho implements shuttle_responder #(UartTx, UartTx);
     virtual task respond(input UartTx req, input shuttle_meta meta, output UartTx resp);
       #(5ns);  // stand-in for a responder that must wait (a device model, a bus handshake)
@@ -113,8 +113,8 @@ module shuttle_demo_requester;
       slow.subscription().unsubscribe();
     end
 
-    // ── send_concurrent: one request fans out to every responder on the topic ──
-    // Two responders register on the same request pattern; the concurrent flavor gives each its
+    // ── send_ordered: one request fans out to every responder on the topic ──
+    // Two responders register on the same request pattern; the ordered flavor gives each its
     // own delivery unit, so the single request reaches both and wait_all collects two replies.
     begin
       automatic UartEcho                        hdl2 = new();
@@ -125,10 +125,10 @@ module shuttle_demo_requester;
           "uart0.rpc.conc.req", "uart0.rpc.conc.resp", hdl3);
       automatic shuttle_requester #(UartTx, UartTx) crq = new ("uart0.rpc.conc.req",
                                                               "uart0.rpc.conc.resp");
-      call = crq.send_concurrent(tx);
+      call = crq.send_ordered(tx);
       call.wait_all(each, weave_us(1));
-      if (each.size() != 2) $error("requester: send_concurrent must reach both responders");
-      $display("[rpc] send_concurrent: %0d replies", each.size());
+      if (each.size() != 2) $error("requester: send_ordered must reach both responders");
+      $display("[rpc] send_ordered: %0d replies", each.size());
       svc2.subscription().unsubscribe();
       svc3.subscription().unsubscribe();
     end
