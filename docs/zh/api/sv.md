@@ -309,7 +309,7 @@ s.fire();                                 // release now; sticky and idempotent
 
 ## Mailbox {#mailbox}
 
-SV 的 mailbox 是纯 SV 的订阅队列：通过 `shuttle_subscribe_nb` 注册（推入从不阻塞），自己持有 SV 队列和一个 `weave_pulse` 唤醒，不需要任何 DPI mailbox 入口。
+SV 的 mailbox 是纯 SV 的订阅队列：通过 `shuttle_subscribe_nb` 注册（推入从不阻塞），自己持有 SV 队列和一个 `weave_notify` 唤醒，不需要任何 DPI mailbox 入口。
 
 ```systemverilog
 class shuttle_mailbox_item;
@@ -458,7 +458,7 @@ endclass
 | `wait_for(n, out, timeout_fs)` | 有界 | 在一次等待共用的截止时间内收集最多 `n` 条回复（不按每条回复重新计时）。截止或调用被取消时返回少于 `n` 条；`out` 总是一个新队列（先删除原内容）。 |
 | `wait_all(out, timeout_fs)` | 有界 | 等价于 `wait_for(publication().subscriber_count(), out, timeout_fs)`；`publication()` 为 null 时 `n = 0`。假定每个目标恰好回答一次；应答方可能不回答时改用 `wait_for`/`recv`。 |
 | `revoke()` | 否 | 已经取消则返回 0，不碰帧。否则先调用 `publication().revoke()`（若有效），再 `cancel()`；返回帧的 `revoke()` 结果（`1` 新接受撤销，`0` 已经终态或正在撤销）。对调用幂等。 |
-| `cancel()` | 否 | 不再接受回复：置取消标志、清空已排队回复、关闭唤醒 pulse（不进入阻塞点）、唤醒阻塞的 `recv`/等待让它们以 `ok == 0` 返回。之后的回复计入 stale。幂等。 |
+| `cancel()` | 否 | 不再接受回复：置取消标志、清空已排队回复、关闭唤醒通知（不进入阻塞点）、唤醒阻塞的 `recv`/等待让它们以 `ok == 0` 返回。之后的回复计入 stale。幂等。 |
 
 ### 请求 / 应答示例
 

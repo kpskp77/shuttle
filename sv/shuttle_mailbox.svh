@@ -9,8 +9,8 @@
 // retained replays exactly like any other subscription.
 //
 // Whole implementation is pure SV: the queue is an SV queue and the wakeup goes
-// through weave's public SV pulse (weave_pulse: fire / wait_pulse /
-// wait_pulse_for), so a mailbox needs no DPI entry point at all.
+// through weave's SV-only notification (weave_notify: notify / wait_notify /
+// wait_notify_for), so a mailbox needs no DPI entry point at all.
 //
 // Ordering: queue order = callback invocation order (serial = join order,
 // concurrent = this subscriber's chain order, i.e. publish order, now =
@@ -39,7 +39,7 @@ endclass
 // the nonblocking entry: pushing never blocks, so it is a legal export function
 // body.
 class shuttle_mailbox_sink_ implements shuttle_sink_nb;
-  local weave_pulse     wake_;  // wakeup carrier; a fire is not latched, the queue is the state
+  local weave_notify         wake_;  // wakeup carrier; not latched: the queue is the state
   local shuttle_mailbox_item q_[$];
   local int             capacity_;
   local int             overflow_;
@@ -81,7 +81,7 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
       q_.push_back(it);
     end
     received_++;
-    wake_.fire();  // schedules the waiters present now, never runs them inline
+    wake_.notify();  // schedules the waiters present now, never runs them inline
   endfunction
 
   function bit try_recv(output shuttle_mailbox_item item);
@@ -114,14 +114,14 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
         return;
       end
       if (closed_) return;  // drained and closed: nothing will ever arrive
-      // The deadline is checked here, not from the wait's `hit`: a pulse latches
-      // nothing, so the queue above is the only state, and a push and the
-      // timeout may land in the same time slot.
+      // The deadline is checked here, not from the wait's `hit`: a notification
+      // latches nothing, so the queue above is the only state, and a push and
+      // the timeout may land in the same time slot.
       if (has_deadline) begin
         if (weave_now() >= deadline) return;
-        wake_.wait_pulse_for(deadline - weave_now(), hit);
+        wake_.wait_notify_for(deadline - weave_now(), hit);
       end else begin
-        wake_.wait_pulse();  // no timeout leg: wait forever
+        wake_.wait_notify();  // no timeout leg: wait forever
       end
     end
   endtask
@@ -146,11 +146,11 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
     if (closed_) return;
     trace_mailbox_().debug($sformatf("mailbox '%s': closed (queue %0d)", pattern_, q_.size()));
     closed_ = 1;
-    // Closed, not fired: weave_pulse::close() never suspends (it releases the parked
+    // Closed, not notified: weave_notify::close() never suspends (it releases the parked
     // waiters and destroys the id right there, or hands it to the last waiter out), so
     // this verb stays a nonblocking function and the event goes away with the state it
-    // woke. A push after close still queues — fire() on a closed pulse is a no-op, and
-    // the queue is the state.
+    // woke. A push after close still queues — notify() on a closed notification is a
+    // no-op, and the queue is the state.
     wake_.close();
   endfunction
 endclass

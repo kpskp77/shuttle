@@ -638,8 +638,8 @@ Bounded mailboxes must pick `drop_oldest` / `drop_newest` / `reject` at construc
 delivered to this subscriber") are two different ledgers; `reject` reuses the normal `Failure`
 channel rather than inventing a new one. Closing is idempotent (unsubscribe + wake waiters), and
 the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_mailbox`) is pure
-SV over `shuttle_subscribe_nb` and weave's public SV pulse (`weave_pulse`: `fire()` /
-`wait_pulse()` / `wait_pulse_for()`) — no new DPI entries; SV has no exceptions, so only
+SV over `shuttle_subscribe_nb` and weave's SV-only notification (`weave_notify`: `notify()` /
+`wait_notify()` / `wait_notify_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
 SV time* section of [backends.md](backends.md)). A receive hands back one `shuttle_mailbox_item`
 (encoded payload bytes + `shuttle_meta`), the SV mirror of `MailboxItem<T>`; the typed SV
@@ -671,7 +671,7 @@ Shuttle holds no event objects and offers no by-id restoration — the earlier
 `shuttle_event` + `shuttle_c_event_*` + `SHUTTLE_TRIG_EVENT` shadow event system was deleted and
 must not return: an id crossing DPI forces someone to own an "id → event" table, losing early
 failure and single ownership. Waits go through `Edge::wait()` / `Pulse::wait()` rather than weave's private exports
-(`weave_sv_wait_` and its siblings), and SV mirrors that with `weave_edge` / `weave_pulse`,
+(`weave_sv_wait_` and its siblings), and SV mirrors that with `weave_edge` / `weave_notify`,
 inheriting weave's wait bookkeeping (cancellation injection, the wait graph,
 and ownerless waits with no task identity — the last one is what makes the self-wait diagnosis
 above sound). Edge semantics are edge, not latch: a `fire()` before the wait registers is lost (use

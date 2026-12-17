@@ -262,14 +262,14 @@ endclass
 // ── Call: one outstanding request and the replies belonging to it ──────
 class shuttle_call #(type TResp);
   local int unsigned   corr_id_;
-  local weave_pulse    pulse_;   // wakeup carrier: a reply arrived / the call was cancelled
+  local weave_notify   notify_;  // wakeup carrier: a reply arrived / the call was cancelled
   local TResp          items[$]; // replies not taken yet
   local bit            cancelled_;
   local shuttle_publication pub_;
 
   function new(int unsigned corr_id);
     corr_id_   = corr_id;
-    pulse_     = new ();
+    notify_    = new ();
     cancelled_ = 0;
   endfunction
 
@@ -301,7 +301,7 @@ class shuttle_call #(type TResp);
   // Delivery path — already routed here by corr_id.
   function void push_(input byte payload[]);
     items.push_back(TResp::unpack(payload));
-    pulse_.fire();
+    notify_.notify();
   endfunction
 
   function TResp take_();
@@ -321,14 +321,14 @@ class shuttle_call #(type TResp);
         return;
       end
       if (cancelled_) return;
-      // The deadline is checked here, not from the wait's `hit`: a pulse latches
-      // nothing, so the queue above is the only state, and a reply and the
-      // timeout may land in the same time slot.
+      // The deadline is checked here, not from the wait's `hit`: a notification
+      // latches nothing, so the queue above is the only state, and a reply and
+      // the timeout may land in the same time slot.
       if (has_deadline) begin
         if (weave_now() >= deadline) return;
-        pulse_.wait_pulse_for(deadline - weave_now(), hit);
+        notify_.wait_notify_for(deadline - weave_now(), hit);
       end else begin
-        pulse_.wait_pulse();
+        notify_.wait_notify();
       end
     end
   endtask
@@ -395,11 +395,11 @@ class shuttle_call #(type TResp);
                                       corr_id_, items.size()));
     cancelled_ = 1;
     items.delete();
-    // Closed, not fired: weave_pulse::close() never suspends, so cancel() stays a
+    // Closed, not notified: weave_notify::close() never suspends, so cancel() stays a
     // nonblocking function (revoke() calls it) while the event goes away with the call.
-    // A reply that still arrives queues as before: fire() on a closed pulse is a no-op,
-    // and the queue the requester reads is the state.
-    pulse_.close();
+    // A reply that still arrives queues as before: notify() on a closed notification
+    // is a no-op, and the queue the requester reads is the state.
+    notify_.close();
   endfunction
 endclass
 

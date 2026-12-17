@@ -164,9 +164,9 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 
 `shuttle_pkg` 不读仿真时钟。绝对时间来自 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都按飞秒计数。`Meta::stamp` 一直使用这个单位，`shuttle_c_wait_pub_` 的 `timeout_fs` 也一直按它接收。改用 `time` 实参做不到这件事：跨作用域时它只是一个裸 tick 数，按调用方的 timeunit 解释。`timeunit 1ns` 的 testbench 把 `1_000_000` 传给 `timeunit 1ps` 的包，本意是一毫秒；从截止时间那一刻起，两个单位就被混在一起算了。所以所有跨边界传递的时限参数都改成 `longint timeout_fs`，0 表示一直等：`shuttle_mailbox::recv`、`shuttle_ref_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all`。SV 代码里的 `#delay` 仍然带自己的单位后缀。
 
-三个唤醒载体（邮箱队列、引用邮箱队列、一次 call 的回复槽）都用 `weave_pulse`，也就是 `weave::Pulse` 在 SV 侧公开的那一半：投递侧调 `fire()`，等待侧调 `wait_pulse()` 或 `wait_pulse_for(fs, hit)`。它不是闩锁，没有等待者时 `fire()` 直接消失，这正是这三种设计需要的：状态保存在队列本身，或 call 的 `cancelled_` 标志里；等待循环每次被唤醒都重新检查状态，截止时间用 `weave_now()` 比较。所以 `hit` 回答的是“等待提前结束”，不是“来了一帧”：一次 push 和截止可能落在同一个时间槽，旧的 status 标志分不出这两种情况。
+三个唤醒载体（邮箱队列、引用邮箱队列、一次 call 的回复槽）都用 `weave_notify`，这是 weave 只在 SystemVerilog 侧提供的按对象通知，没有 C++ 绑定：投递侧调 `notify()`，等待侧调 `wait_notify()` 或 `wait_notify_for(fs, hit)`。通知不闩锁，没有等待者时 `notify()` 直接消失，状态保存在队列本身或 call 的 `cancelled_` 标志里；等待循环每次被唤醒都重新检查状态，并用 `weave_now()` 比较截止时间。所以 `hit` 只回答“等待提前结束”，不回答“来了一帧”：一次 push 和截止可能落在同一个时间槽，旧的 status 标志分不出这两种情况。
 
-`close()` 和 `cancel()` 直接关闭 pulse。`weave_pulse::close()` 从不进入阻塞点；它释放此刻停在它上面的等待者，当场销毁 id，或者把 id 交给最后离开的等待者。因此这两个动词仍然是不阻塞的函数（`revoke()` 也会调用 `cancel()`），event 随被唤醒的那份状态一起归还，不必拖到运行结束。投递侧保留自己的动词：close 之后到达的 push 或回复仍然进入队列，因为在已关闭的 pulse 上 `fire()` 是空操作，状态保存在队列里，不在 event 上。
+`close()` 和 `cancel()` 直接关闭通知。`weave_notify::close()` 从不进入阻塞点：它释放此刻停在它上面的等待者，当场销毁 id，或者把 id 交给最后离开的等待者。因此这两个动词仍然是不阻塞的函数（`revoke()` 也会调用 `cancel()`），event 随被唤醒的那份状态一起归还，不必拖到运行结束。投递侧保留自己的动词：close 之后到达的 push 或回复仍然进入队列，因为在已关闭的通知上调用 `notify()` 是空操作，状态保存在队列里，不在 event 上。
 
 ### SV 侧触发条件
 

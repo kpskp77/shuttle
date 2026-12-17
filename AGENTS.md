@@ -108,7 +108,7 @@ and every bullet is checkable against a diff on its own.
   state, and leave read-only queries unvalidated.
   `§Wildcards belong to subscription patterns only`
 - `SHUTTLE_TRIG_EDGE` passes an edge name, never an event id; waits go through `Edge::wait()` /
-  `Pulse::wait()` in C++ and `weave_edge` / `weave_pulse` in SV. No `shuttle_event` /
+  `Pulse::wait()` in C++ and `weave_edge` / `weave_notify` in SV. No `shuttle_event` /
   `shuttle_c_event_*` / `SHUTTLE_TRIG_EVENT`.
   `§Delayed triggers name an edge, they never pass an event id`
 - SV code reads time only through `weave_now()` and builds durations only with `weave_ns` /

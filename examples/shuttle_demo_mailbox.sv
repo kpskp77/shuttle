@@ -2,7 +2,7 @@
 // shuttle_demo_mailbox.sv — a subscription with a queue attached ("wait for the next frame")
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
-// Pure SV (no DPI entry): shuttle_subscribe_nb + weave's weave_pulse. The callback only
+// Pure SV (no DPI entry): shuttle_subscribe_nb + weave's weave_notify. The callback only
 // copies the frame into the queue, so publish_now fills it synchronously — the same contract as
 // the C++ shuttle::mailbox<UartTx> in shuttle_demo_mailbox.cpp.
 // ============================================================================

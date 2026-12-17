@@ -448,7 +448,7 @@ s.fire();                                 // release now; sticky and idempotent
 ## Mailbox
 
 An SV mailbox is a pure-SV subscription queue: it registers through `shuttle_subscribe_nb` (its
-push never blocks), owns an SV queue and a `weave_pulse` wakeup, and needs no DPI mailbox entry.
+push never blocks), owns an SV queue and a `weave_notify` wakeup, and needs no DPI mailbox entry.
 
 ```systemverilog
 class shuttle_mailbox_item;
@@ -643,7 +643,7 @@ endclass
 | `wait_for(n, out, timeout_fs)` | bounded | Collects up to `n` replies within one deadline for the whole wait (not per reply). Returns fewer than `n` if the deadline expires or the call is cancelled; `out` is always a new queue (deleted first). |
 | `wait_all(out, timeout_fs)` | bounded | `wait_for(publication().subscriber_count(), out, timeout_fs)`; `n = 0` if `publication()` is null. Assumes each target answers exactly once; use `wait_for`/`recv` for a responder that may not answer. |
 | `revoke()` | no | If already cancelled, returns 0 without touching the frame. Otherwise calls `publication().revoke()` (if valid), then `cancel()`; returns what the frame's `revoke()` answered (`1` newly accepted, `0` already terminal/revoking). Idempotent on the call. |
-| `cancel()` | no | Stops accepting replies: sets cancelled, deletes queued replies, closes the wake pulse (never suspends), wakes a blocked `recv`/wait to return `ok == 0`. Later replies count stale. Idempotent. |
+| `cancel()` | no | Stops accepting replies: sets cancelled, deletes queued replies, closes the wake notification (never suspends), wakes a blocked `recv`/wait to return `ok == 0`. Later replies count stale. Idempotent. |
 
 ### Request/response example
 

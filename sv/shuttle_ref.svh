@@ -423,7 +423,7 @@ endclass
 // frames are replayed into the queue at construction, resolved at that moment.
 class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
   typedef shuttle_ref_mailbox_item #(T) ref_item_t;
-  local weave_pulse                   wake_;  // wakeup carrier; a fire is not latched, the queue is the state
+  local weave_notify                  wake_;  // wakeup carrier; not latched: the queue is the state
   local shuttle_ref_mailbox_item #(T) q_[$];
   local int                           capacity_;
   local int                           overflow_;
@@ -464,7 +464,7 @@ class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
     item = new (shuttle_ref_table_ #(T)::of_id_(id), meta);
     q_.push_back(item);
     received_++;
-    wake_.fire();
+    wake_.notify();
   endfunction
 
   function bit try_recv(output shuttle_ref_mailbox_item #(T) item);
@@ -492,12 +492,12 @@ class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
         return;
       end
       if (closed_) return;
-      // The deadline is checked here, not from the wait's `hit`: a pulse latches nothing.
+      // The deadline is checked here, not from the wait's `hit`: a notification latches nothing.
       if (has_deadline) begin
         if (weave_now() >= deadline) return;
-        wake_.wait_pulse_for(deadline - weave_now(), hit);
+        wake_.wait_notify_for(deadline - weave_now(), hit);
       end else begin
-        wake_.wait_pulse();
+        wake_.wait_notify();
       end
     end
   endtask
@@ -525,7 +525,7 @@ class shuttle_ref_mailbox_sink_ #(type T) implements shuttle_sink_nb;
   function void close();
     if (closed_) return;
     closed_ = 1;
-    // Closed, not fired: weave_pulse::close() never suspends, so this verb stays a
+    // Closed, not notified: weave_notify::close() never suspends, so this verb stays a
     // nonblocking function and the event goes away with the queue it woke.
     wake_.close();
   endfunction

@@ -15,7 +15,7 @@ module shuttle_tests_mailbox;
   import shuttle_tests_fixtures::*;
   import shuttle_tests_runner::*;
 
-  // ── Mailbox: subscription + queue, pure SV (weave's weave_pulse only) ──────────────────
+  // ── Mailbox: subscription + queue, pure SV (weave's weave_notify only) ────────────────
   task automatic case_mailbox();
     automatic shuttle_mailbox     box    = new("sv.t.mbox", XMsg::type_tag);
     automatic shuttle_publisher #(XMsg) pub    = new("sv.t.mbox");
