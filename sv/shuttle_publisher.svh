@@ -36,9 +36,9 @@ class shuttle_publisher #(type T = byte);
     topic_ = topic;
   endfunction
 
-  // ── Publish trio: names correspond 1:1 to publish_now / publish_serial /
-  //    publish_ordered on the C++ side; the scheduling flavor is in the
-  //    function name — there is no mode argument ──────────────────────────
+  // ── Publish family: names correspond 1:1 to publish_now / publish_serial /
+  //    publish_ordered / publish_unordered on the C++ side; the scheduling
+  //    flavor is in the function name — there is no mode argument ──────────
 
   // Message → dynamic array needed by the DPI open array (pack() produces a
   // queue; see the message-class convention at the top of this file)
@@ -51,7 +51,7 @@ class shuttle_publisher #(type T = byte);
   // pub_id → handle; returns null on failure. loud=1 additionally logs at error level.
   // `publish_now` stays silent (under the reject policy, failure is the
   // expected outcome; the reason goes through shuttle_c_last_error_() and out
-  // as a debug line); `serial`/`ordered` log because they are
+  // as a debug line); `serial`/`ordered`/`unordered` log because they are
   // fire-and-forget async interfaces where a failure must be visible
   // immediately.
   local function shuttle_publication wrap_(int pid, string what, bit loud);
@@ -117,10 +117,23 @@ class shuttle_publisher #(type T = byte);
                 "ordered", 1'b1);
   endfunction
 
+  // `publish_unordered`: background, one task per target, no chain and no
+  // order guarantee; returns the completion handle immediately.
+  function shuttle_publication publish_unordered(T msg, shuttle_trigger trig = null);
+    byte payload[];
+    int kind;
+    longint arg;
+    string name;
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    pack_payload_(msg, payload);
+    return wrap_(shuttle_c_publish_unordered_(topic_, T::type_tag, payload, kind, arg, name, 0),
+                "unordered", 1'b1);
+  endfunction
+
   // Responder shorthand: publish `msg` as the answer to `request`. The frame inherits
   // request.corr_id, which is what lets the C++ side route it to its Call. This is the SV
   // counterpart of serve() and the *only* place correlation is visible; publish_now /
-  // publish_serial / publish_ordered stay unaware of it (they leave corr_id 0), so a
+  // publish_serial / publish_ordered / publish_unordered stay unaware of it (they leave corr_id 0), so a
   // publisher never has to think about correlation.
   //
   // It goes out through publish_now so that a nonblocking C++ requester has the answer on

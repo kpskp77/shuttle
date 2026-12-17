@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_demo_publish.sv — one subscriber class, both entries, all three publish flavors
+// shuttle_demo_publish.sv — one subscriber class, both entries, all four publish flavors
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Driven by shuttle_demo.sv in a fixed order; nothing here depends on another demo module.
@@ -13,9 +13,9 @@ module shuttle_demo_publish;
 
   // ── Subscriber: multiple interface-class implementations, no single-inheritance slot spent ────────────────────
   // implements shuttle_sink     → blocking entry (export task), registered via shuttle_subscribe:
-  //                              invoked by the delivery units of `serial`/`ordered` and the defer section of `publish_now`;
+  //                              invoked by the delivery units of `serial`/`ordered`/`unordered` and the defer section of `publish_now`;
   // implements shuttle_sink_nb  → nonblocking entry (export function), registered via shuttle_subscribe_nb:
-  //                              invoked synchronously on the publisher's stack by `publish_now`, and also by `serial`/`ordered`.
+  //                              invoked synchronously on the publisher's stack by `publish_now`, and also by `serial`/`ordered`/`unordered`.
   // To have both entries, register twice (isomorphic to C++ subscribe(fn) + subscribe(nb(fn))).
   class Monitor implements shuttle_sink, shuttle_sink_nb;
     UartTx  last;
@@ -77,6 +77,13 @@ module shuttle_demo_publish;
     // The subscriber callbacks start only after 100ns = 1e8 fs; the subscriber set and message are locked in at the moment of the call
     tx.addr = 32'h12; tx.data = 32'h3C;
     h = pub.publish_ordered(tx, shuttle_trigger::after_delay(weave_ns(100)));
+    h.wait_done();
+    if (h.first_error() != "")
+      $error("subscriber failure(s) present: %s", h.first_error());
+
+    // ── `publish_unordered`: background, one independent task per target, no chain ──────────────────
+    tx.addr = 32'h14; tx.data = 32'h4A;
+    h = pub.publish_unordered(tx);
     h.wait_done();
     if (h.first_error() != "")
       $error("subscriber failure(s) present: %s", h.first_error());

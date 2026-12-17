@@ -24,10 +24,10 @@ struct Meta;
 // time", not "whether the entry blocks the caller" (`publish_now` never
 // invokes blocking entries at all).
 // Rule: the publish flavor only decides *scheduling* (now / serial /
-// ordered); the entry is decided by the function called at registration:
+// ordered / unordered); the entry is decided by the function called at registration:
 //   publish_now only invokes nonblocking entries (targets with a blocking
 //   entry are handled per NowPolicy);
-//   publish_serial/ordered invoke whichever entry that registration used
+//   publish_serial/ordered/unordered invoke whichever entry that registration used
 //   (blocking or nonblocking) — there is no "preferred entry": one
 //   registration has exactly one entry; for both, register twice (on the SV
 //   side, call shuttle_subscribe and shuttle_subscribe_nb on the same object).

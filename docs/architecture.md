@@ -36,7 +36,7 @@ Consequences that are used everywhere below:
 ┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
 │  broker core (src/broker/)                   │         │  shuttle_pkg.sv                     │
 │  Topic table / wildcards / type binding      │         │  registry / sub / handle            │
-│  three publish schedulings / retained        │<──DPI──>│  trigger / event / publisher        │
+│  four publish schedulings / retained         │<──DPI──>│  trigger / event / publisher        │
 │  C++ API and handles: src/*.cpp              │         │  frame pull + {>>{}} packing        │
 └─────────┬─────────────────────────▲──────────┘         └─────────────────────────────────────┘
           │ backend-agnostic        │ backend boundary (7-entry detail::backend facade,
@@ -78,8 +78,8 @@ The terms used below — frame, target, entry, delivery, chain, terminal state �
 [concepts terminology table](concepts.md#terminology), and the decisions assume them. Two
 implementation-level terms are local to this document: a **delivery unit** is the background
 executor of deliveries (one weave task per frame for `serial`, one per subscriber for
-`ordered`), and **bookkeeping** is the per-frame / per-subscriber / per-topic counters for the
-terminal states.
+`ordered`/`unordered`), and **bookkeeping** is the per-frame / per-subscriber / per-topic counters for the
+terminal states. `unordered` skips the chain entirely and therefore has no ordering guarantee.
 
 ## Key design decisions
 
@@ -127,9 +127,10 @@ capability first and the synchronous loop contains only nonblocking ones.
 testable law: **background delivery order on a topic equals enqueue order** — immediate-trigger
 frames enqueue inside the publish call, delayed frames enqueue at their trigger moment.
 `publish_ordered` uses the same rule on one chain per (topic, subscriber): subscribers run in
-parallel, each subscriber's consecutive frames stay strictly FIFO. The two chains never mix:
-`serial` frames never enter a per-subscriber chain and vice versa, and no cross-flavor ordering is
-promised.
+parallel, each subscriber's consecutive frames stay strictly FIFO. `publish_unordered` joins no
+chain at all. The chains never mix:
+`serial` frames never enter a per-subscriber chain and vice versa, no cross-flavor ordering is
+promised, and `unordered` frames can overlap or overtake either kind.
 
 The handoff itself is non-commutative and must happen inside the same segment with no blocking
 point. Each
@@ -160,6 +161,19 @@ The price of the serial chain is head-of-line blocking across subscribers: one s
 callback must fully finish before the next starts. That is an accepted trade-off; the escape hatch
 is `publish_ordered`, which keeps exactly the per-subscriber FIFO and drops only the
 cross-subscriber ordering.
+
+### Unordered is the absence of a chain
+
+`publish_unordered` takes the same snapshot and creates one delivery unit per target, but every
+unit is independent: it joins no chain and records no `blocked_by`. Two frames for the same
+subscriber may overlap and finish in any order, and an `unordered` unit can overtake or be overtaken
+by a `serial` or `ordered` frame on the same topic. A delayed trigger gates only that unit's own
+start; it holds no chain tail and delays nothing else. Revocation and terminal-state accounting are
+unchanged: each target still settles through `TargetSlot` and `settle_target`.
+
+Use `unordered` when callbacks are independent and order has no meaning, so one slow subscriber
+cannot serialize the rest. Use `ordered` when per-subscriber FIFO is required and `serial` when
+per-topic FIFO is required.
 
 The chain tail is a `ChainLink{task}` held by `shared_ptr`, because a waiter must see the *live*
 value — a by-value copy would freeze the handle at handoff time. `task` is the delivery task that
@@ -216,7 +230,7 @@ into a silent hang. The report therefore goes through the same `weave::fatal` en
 above.
 
 The check has two sources because a frame has two ways to be on the calling task's stack. A
-serial/ordered frame owns `PubState::units` (one delivery task, or one per target); a
+serial/ordered/unordered frame owns `PubState::units` (one delivery task, or one per target); a
 `publish_now` frame has no unit during its synchronous segment, so `PubState::sync_owner` records the
 task id around that segment and is restored before the call returns. `check_batch_self_wait` reads
 both; `wait_matching` then runs `check_self_blocked` on every frame in the snapshot, covering a frame
@@ -284,11 +298,12 @@ accounting. The target is the accounting unit, but a revocation acts on the *del
 two are not the same number:
 
 - `ordered`: one task per subscriber, one unit per target;
+- `unordered`: one task per target, with no chain and the same per-target unit accounting;
 - `serial`, and `now(defer)`'s background half (its blocking targets are handed to a serial frame of
   their own): **one** task for the whole frame, and canceling it is canceling the frame, not the
   current target. So `PubState::slots` records, per target, whether it is currently inside a callback
   (`TargetSlot::active`), whether the revocation was accepted while it was (`TargetSlot::revoke_seen`),
-  and how it ended (`TargetSlot::end`); an active serial target is left to its own `CancelledError`,
+  and how it ended (`TargetSlot::end`); an active chained target is left to its own `CancelledError`,
   and everything after it is settled `revoked` because it will never start.
 
 Which windows exist, what a revocation can and cannot interrupt, and what the counters mean afterwards
@@ -322,8 +337,8 @@ where such a point exists: it has to have run before that point is allowed to th
 callback has no such point — cancellation never lands in it, and while it runs no other coroutine can
 (single active process), so a revocation can observe it in flight only from a callback that sits
 above it on the same stack: the synchronous segment of `publish_now` has no delivery unit to cancel,
-and the `serial` / `ordered` units that do invoke nonblocking entries are never interruptible
-there. A hook registered on one would only ever
+and the `serial` / `ordered` / `unordered` units that do invoke nonblocking entries are never
+interruptible there. A hook registered on one would only ever
 run against a callback that keeps running, which is worse than no hook at all. The capability is
 therefore fixed by the registering call, and one registration = one entry still holds: a registration
 with a hook is a blocking one.
@@ -465,7 +480,7 @@ The six terminal states:
 Accounting invariants (`dropped = retired + skipped + failed + revoked` at both topic and subscriber
 level):
 
-1. `done()` iff `finished() == subscriber_count()`, all three flavors, no exceptions;
+1. `done()` iff `finished() == subscriber_count()`, all four flavors, no exceptions;
 2. `subscriber_count() + skipped()` = this frame's target-subscriber count (name ∩ type, fixed at snapshot);
 3. `finished()` counts only delivered + retired + failed + revoked; hence `finished() ≤ subscriber_count()`;
 4. subscriber-level `received() + dropped()` counts every frame whose name ∩ type matched it — note the frame-level/subscriber-level denominator differs by the `skip` step: `dropped()` counts policy-skipped frames, `subscriber_count()` does not.
@@ -570,7 +585,7 @@ added, not a third answer shape.
 `Meta::corr_id` is the request-response correlation id: allocated by the requester, echoed back
 by the responder, used to route a reply to its `Call`. It is the only business-writable field of
 `Meta` (the rest are broker-filled); `0` means "not a correlated exchange". The public publish
-trio does not expose it — `Publisher::publish_*` always sends `corr_id = 0`; only `Requester::send_*`,
+quartet does not expose it — `Publisher::publish_*` always sends `corr_id = 0`; only `Requester::send_*`,
 `serve` and SV `shuttle_publisher::reply` write it (via the trailing argument of the internal
 `detail::pub_*`).
 
@@ -617,7 +632,7 @@ and `recv`/`wait_*` report `ok == 0` for both timeout and cancellation (`Timeout
 `CancelledError` do not exist there). The demux needs a handlable subscription callback but the
 queue belongs to a parameterized class, so `shuttle_reply_target_` is a non-parameterized base
 whose `accept_response_` the requester overrides. Requests go out through the publish DPI entries
-directly, not through `shuttle_publisher` — the public trio has no `corr_id` parameter, on purpose, and
+directly, not through `shuttle_publisher` — the public quartet has no `corr_id` parameter, on purpose, and
 that is exactly why `shuttle_publisher::reply` bypasses it too. Cancellation is explicit
 (`cancel()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune_()` can only
 drop cancelled calls, and replies for those are counted in `stale_responses()`.
@@ -801,7 +816,7 @@ The concepts page states the motivation: a class carrying a queue, a nested hand
 interface cannot be a value payload, and widening the codec subset is not an option — a handle
 breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection is `sv/shuttle_ref.svh`: the object stays in an SV-side table, the frame
 carries a 4-byte reference, and its type tag is `$typename(T)`. Nothing in the broker learns about
-it — serial, ordered, now, triggers, retained replays and cross-language routing apply to the
+it — serial, ordered, unordered, now, triggers, retained replays and cross-language routing apply to the
 reference frame unchanged, and a C++ peer that only routes it back sees one big-endian u32.
 The SV side encodes that u32 through `shuttle_u32` (`pack_obj` / `unpack_into`), the same codec a
 reflected `logic [31:0]` field uses, so there is one byte layout, not two.
@@ -811,7 +826,7 @@ never appears in user code:
 
 | Reference path | Value path it mirrors |
 |---|---|
-| `shuttle_ref_publisher #(T)::publish_now/serial/ordered(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
+| `shuttle_ref_publisher #(T)::publish_now/serial/ordered/unordered(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
 | `set_retained(bit)` | the same |
 | `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`, `try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
 | `shuttle_ref_mailbox_item #(T)` (`value` = handle, `meta`) | `shuttle_mailbox_item` / `MailboxItem<T>` |

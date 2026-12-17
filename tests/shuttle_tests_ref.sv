@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_tests_ref.sv — objects crossing by reference through the broker
 //
-// The cases only touch the public surface: shuttle_ref_publisher (trio + retained + free),
+// The cases only touch the public surface: shuttle_ref_publisher (quartet + retained + free),
 // shuttle_ref_mailbox and shuttle_ref_subscription, plus ride-along in a reflected message
 // (shuttle_ref_codec through the ordinary shuttle_requester / shuttle_serve). No id ever appears
 // on this side — the table that maps it is internal. The object class FObj carries a queue and a

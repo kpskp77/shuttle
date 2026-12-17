@@ -28,7 +28,7 @@ module shuttle_demo_requester;
 
   // ── Blocking responder: the entry is a task, so the answer may take simulation time. The
   //    service still owns everything else, and the reply's payload is still the handler's value —
-  //    it just cannot be produced on the requester's stack (::blocking + send_serial/send_ordered)
+  //    it just cannot be produced on the requester's stack (::blocking + send_serial/send_ordered/send_unordered)
   class UartSlowEcho implements shuttle_responder #(UartTx, UartTx);
     virtual task respond(input UartTx req, input shuttle_meta meta, output UartTx resp);
       #(5ns);  // stand-in for a responder that must wait (a device model, a bus handshake)
@@ -129,6 +129,24 @@ module shuttle_demo_requester;
       call.wait_all(each, weave_us(1));
       if (each.size() != 2) $error("requester: send_ordered must reach both responders");
       $display("[rpc] send_ordered: %0d replies", each.size());
+      svc2.subscription().unsubscribe();
+      svc3.subscription().unsubscribe();
+    end
+
+    // ── send_unordered: one independent task per responder, no chain ──
+    begin
+      automatic UartEcho                        hdl2 = new();
+      automatic UartEcho                        hdl3 = new();
+      automatic shuttle_serve #(UartTx, UartTx) svc2 = shuttle_serve #(UartTx, UartTx)::nonblocking(
+          "uart0.rpc.unord.req", "uart0.rpc.unord.resp", hdl2);
+      automatic shuttle_serve #(UartTx, UartTx) svc3 = shuttle_serve #(UartTx, UartTx)::nonblocking(
+          "uart0.rpc.unord.req", "uart0.rpc.unord.resp", hdl3);
+      automatic shuttle_requester #(UartTx, UartTx) urq = new ("uart0.rpc.unord.req",
+                                                              "uart0.rpc.unord.resp");
+      call = urq.send_unordered(tx);
+      call.wait_all(each, weave_us(1));
+      if (each.size() != 2) $error("requester: send_unordered must reach both responders");
+      $display("[rpc] send_unordered: %0d replies", each.size());
       svc2.subscription().unsubscribe();
       svc3.subscription().unsubscribe();
     end

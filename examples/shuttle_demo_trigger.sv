@@ -3,9 +3,9 @@
 //                            background callback process starts
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
-// Counterpart of the C++ Trigger in shuttle_demo_trigger.cpp. All three publish flavors snapshot
+// Counterpart of the C++ Trigger in shuttle_demo_trigger.cpp. All four publish flavors snapshot
 // the subscriber set and the payload at the call; a shuttle_trigger only decides when the callback
-// process of `serial`/`ordered` starts:
+// process of `serial`/`ordered`/`unordered` starts:
 //   · after_delay(fs)   — start after a simulation delay;
 //   · after_pub(h)      — start once another publication reaches a terminal state
 //                          (success, failure and revocation all count as done);

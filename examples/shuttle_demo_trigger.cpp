@@ -1,8 +1,8 @@
 // Deferred trigger (Trigger) demo.
 //
-// All three publish flavors copy the message and lock in the subscriber set at
+// All four publish flavors copy the message and lock in the subscriber set at
 // the moment of the call (snapshot semantics); a Trigger only decides *when*
-// the background callback process of `serial`/`ordered` *starts*:
+// the background callback process of `serial`/`ordered`/`unordered` *starts*:
 //   after(weave::Event&)    — start when the event is set
 //   after(weave::Pulse&)    — start when the pulse fires (edge-only, lost if it fires first)
 //   after(weave::sv::Edge&) — start when the named cross-language edge fires
@@ -62,6 +62,11 @@ void shuttle_demo_trigger() {
   a.set();
   b.set();
 
+  // ── Unordered: each target waits for the trigger on its own independent task,
+  //    with no chain shared with serial/ordered publishes ───────────────
+  auto hu = pub.publish_unordered(Alarm{10}, shuttle::after(20_ns));
+  hu.result();
+
   // ── Pulse trigger: the edge-only sibling of Event — a fire() that lands before the
   //    waiter is armed is lost, so this models an SV `-> ev` exactly (see weave/event.hpp). ──
   weave::Pulse pulse;
@@ -103,5 +108,5 @@ void shuttle_demo_trigger() {
   ha.result();
   hg.result();
   hg2.result();
-  if (received != 9) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
+  if (received != 10) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
 }

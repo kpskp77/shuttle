@@ -24,9 +24,9 @@
 //
 // Nothing in the framework interprets corr_id: the broker copies it verbatim, and only
 // Requester/serve give it meaning. A plain publish leaves it 0 (uncorrelated), and any
-// subscriber may read it for logging. The public publish trio is deliberately untouched —
-// `Publisher::publish_now/publish_serial/publish_ordered` take no corr_id and never will:
-// correlation is a request/response concept, so only the request/response objects
+// subscriber may read it for logging. The public publish family is deliberately untouched —
+// `Publisher::publish_now/publish_serial/publish_ordered/publish_unordered` take no corr_id
+// and never will: corr_id is a request/response concept, so only the request/response objects
 // (Requester::send_*, serve, and SV `shuttle_publisher::reply`) write it.
 //
 // ── Counting replies ────────────────────────────────────────────────────
@@ -335,11 +335,12 @@ public:
   // Responses whose corr_id belonged to no live call (cancelled / dropped handles)
   [[nodiscard]] std::uint64_t stale_responses() const { return table_->stale; }
 
-  // Same three flavors and parameter shapes as Publisher: send_serial /
-  // send_ordered / send_now map 1:1 onto publish_serial / publish_ordered /
-  // publish_now. The mode suffix is never dropped: `serial` is the default
-  // delivery, not an unnamed special case. The request is taken by value so a
-  // prvalue (`send_serial(Req{21})`) is elided into the frame rather than copied.
+  // Same four flavors and parameter shapes as Publisher: send_serial /
+  // send_ordered / send_unordered / send_now map 1:1 onto publish_serial /
+  // publish_ordered / publish_unordered / publish_now. The mode suffix is
+  // never dropped: `serial` is the default delivery, not an unnamed special
+  // case. The request is taken by value so a prvalue (`send_serial(Req{21})`) is
+  // elided into the frame rather than copied.
   Call<TResp> send_serial(TReq req, Trigger trig = {}) const {
     return send_impl(std::move(req), [trig = std::move(trig)](const std::shared_ptr<State>& st,
                                                               TReq&& msg, std::uint32_t corr_id) {
@@ -352,6 +353,13 @@ public:
                                                               TReq&& msg, std::uint32_t corr_id) {
       return detail::pub_ordered(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
                                  detail::type_ops<TReq>(), trig, corr_id);
+    });
+  }
+  Call<TResp> send_unordered(TReq req, Trigger trig = {}) const {
+    return send_impl(std::move(req), [trig = std::move(trig)](const std::shared_ptr<State>& st,
+                                                              TReq&& msg, std::uint32_t corr_id) {
+      return detail::pub_unordered(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
+                                   detail::type_ops<TReq>(), trig, corr_id);
     });
   }
   // Synchronous flavor: only the nonblocking-entry responders run on the
@@ -448,7 +456,7 @@ auto serve_body(std::string resp_topic, F&& handler) {
   return [resp_pub, fn = std::forward<F>(handler)](const TReq& req, const Meta& meta) mutable {
     TResp resp = fn(req, meta);
     // Same as resp_pub->publish_now(resp), plus the correlation id that the
-    // public trio has no parameter for. `skip` keeps every blocking entry off
+    // public quartet has no parameter for. `skip` keeps every blocking entry off
     // the reply path for good: a reply is half of a rendezvous, and a copy
     // queued behind a blocking observer's chain is a reply in name only. Every
     // nonblocking subscriber (in particular the requester) is served inline, so

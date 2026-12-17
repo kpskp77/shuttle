@@ -55,6 +55,7 @@ publish and subscribe on `uart0.tx`; the `svdpi` backend carries the frames. A t
 | `publish_now(msg)` | yes, on the caller's stack | nonblocking entries inline; blocking targets follow `NowPolicy` (`defer` default: background chain, `skip`: counted `skipped`, `reject`: throws) |
 | `publish_serial(msg)` | no | one serial FIFO per topic; background execution |
 | `publish_ordered(msg)` | no | one chain per (topic, subscriber); slow subscribers do not delay others |
+| `publish_unordered(msg)` | no | one independent task per target; no chain, no ordering |
 
 The registration decides whether an entry is nonblocking: `subscribe(nb(fn))` in C++,
 `shuttle_subscribe_nb` in SV. The publish call never converts an entry to make it fit.
@@ -197,7 +198,8 @@ type is thrown to signal a revocation; on the SV side it arrives as a cancelled 
 The common first failure is a callback waiting on a frame only that callback can deliver:
 `serial` and `ordered` are FIFO per chain, so publishing to your own topic inside a callback
 and then `wait()`ing deadlocks by construction. Shuttle diagnoses it at the wait site and ends the
-run through `weave::fatal`, with the wait graph.
+run through `weave::fatal`, with the wait graph. `unordered` installs no chain: a callback can
+publish to its own topic and wait for that frame to finish.
 
 The legal sibling is publishing to your own topic **without** waiting — a relay. Relay to a
 different topic, or use a mailbox. A run that prints its pass marker but looks slow may be a

@@ -126,6 +126,17 @@ Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
       b.start_ordered(topic, std::move(env), std::move(trig), std::move(targets))));
 }
 
+Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
+                              std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id) {
+  Broker& b = Broker::get();
+  auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
+  trace_svdpi()->trace("sv publish_unordered '{}' type={} seq={} corr={}", topic, tag,
+                       env->meta.topic_seq, corr_id);
+  auto targets = b.match_subs(topic, env->meta.type_tag);
+  return track_pub(detail_pub_access::make(
+      b.start_unordered(topic, std::move(env), std::move(trig), std::move(targets))));
+}
+
 int pub_id(const Publication& p) {
   if (!p.valid()) return kNoPub;
   const std::shared_ptr<PubState> pub = detail_pub_access::state(p);
@@ -137,7 +148,7 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     Broker& b = Broker::get();
     // One registration = one entry: caps must be exactly 1 (`shuttle_subscribe`) or 2
     // (`shuttle_subscribe_nb`). Any other value is undefined — otherwise `now`
-    // and `serial`/`ordered` would take different entries for the same
+    // and `serial`/`ordered`/`unordered` would take different entries for the same
     // subscriber, violating the one-registration-one-entry rule; rejected
     // outright.
     const std::optional<Capability> entry = capability_of(caps);

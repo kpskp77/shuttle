@@ -93,7 +93,7 @@ The two directions use deliberately asymmetric mechanisms:
 
 | Direction | Entry | How the payload crosses |
 | --- | --- | --- |
-| SV → C++ | `shuttle_c_publish_now_` / `_serial` / `_ordered` (import functions) | `byte payload[]` open array; C++ copies it in one `memcpy` through `svGetArrayPtr` into a `std::vector<std::byte>` (`read_payload` in dpi.cpp), falling back to per-element `svGetArrElemPtr1` when the layout is not canonical. |
+| SV → C++ | `shuttle_c_publish_now_` / `_serial` / `_ordered` / `_unordered` (import functions) | `byte payload[]` open array; C++ copies it in one `memcpy` through `svGetArrayPtr` into a `std::vector<std::byte>` (`read_payload` in dpi.cpp), falling back to per-element `svGetArrElemPtr1` when the layout is not canonical. |
 | C++ → SV | `shuttle_sv_dispatch_` (export task) / `shuttle_sv_dispatch_nb_` (export function) | Not through arguments. C++ parks the frame's byte stream in the process-level global `g_frame` (via the RAII `FrameContext`) before calling the export; SV pulls it inside the export body with `shuttle_c_frame_len_()` (allocate this many bytes) + `shuttle_c_frame_payload_(b)` (fill them), so the payload crosses in one DPI call per frame and the C++ side copies it with a single `memcpy`. |
 
 The reverse pull exists because VCS 2018.09's `svdpi.h` has no `svCreateArray`,
@@ -128,6 +128,7 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_publish_now_` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | Synchronous publish; returns this frame's `pub_id` (>0) or 0 on failure (see `shuttle_c_last_error_`). The nonblocking part has finished before it returns. |
 | `shuttle_c_publish_serial_` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | Background publish on the topic's serial chain; returns `pub_id` or 0. |
 | `shuttle_c_publish_ordered_` | function | same as `_serial` | Background publish, one task per subscriber; returns `pub_id` or 0. |
+| `shuttle_c_publish_unordered_` | function | same as `_serial` | Background publish, one independent task per target with no chain; returns `pub_id` or 0. |
 | `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | Blocks the calling SV process until the publication completes, the deadline passes, the wait is cancelled, or the wait fails; `status` is a `SHUTTLE_WAIT_*` code. `timeout_fs <= 0` means wait forever. A cancellation (`SHUTTLE_WAIT_CANCELLED`) is a revocation of the frame the caller is working on, not a failure: the entry re-raises the cancellation on the calling task, so the rest of the SV callback is interrupted at its next in-weave blocking point. |
 | `shuttle_c_pub_done_` | function | `(int pub_id) → int` | Nonzero when the publication has reached a terminal state. |
 | `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | Publication counter query; `kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked; unknown `pub_id` returns −1. |
@@ -324,9 +325,8 @@ integers:
   code called successfully returns successfully. Interfaces that need a strict
   error channel must return it explicitly (which is why `shuttle_c_subscribe_`
   and the publish imports answer with codes, and why `shuttle_publisher::publish_now`
-  stays silent on failure while `publish_serial` / `publish_ordered` log
-  immediately — fire-and-forget async interfaces have no later moment to
-  surface an error).
+  stays silent on failure while `publish_serial` / `publish_ordered` / `publish_unordered`
+  log immediately — fire-and-forget async interfaces have no later moment to surface an error).
 
 ### wait_done parks a plain SV process in an ownerless wait
 

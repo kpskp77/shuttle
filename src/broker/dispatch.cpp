@@ -1,5 +1,5 @@
 // Broker publish scheduling: completion state machine, per-topic serial
-// chain, per-subscriber ordered units, and publish_now.
+// chain, per-subscriber ordered units, unordered units, and publish_now.
 // Frame creation, target matching, and deliver itself live in broker.cpp in
 // the same directory; this file does not distinguish C++/SV frame origins.
 
@@ -79,9 +79,9 @@ void Broker::record_failure(const std::shared_ptr<PubState>& pub,
 
 void Broker::pub_complete(const std::shared_ptr<PubState>& pub) {
   pub->done_flag = true;
-  // A zero-target frame completes before its topic entry exists (start_serial
-  // and start_ordered short-circuit before topic_for), so topic_view may
-  // still be empty here.
+  // A zero-target frame completes before its topic entry exists (start_serial,
+  // start_ordered and start_unordered short-circuit before topic_for), so
+  // topic_view may still be empty here.
   const std::string_view topic =
       pub->topic_view.empty() ? std::string_view("<unregistered topic>") : pub->topic_view;
   trace_dispatch()->debug(
@@ -113,7 +113,7 @@ void Broker::target_finished(const std::shared_ptr<PubState>& pub) {
 }
 
 // One target, one terminal state. The topic/subscriber half of the accounting
-// lives here too, so "who counts what" is not repeated by the three flavors:
+// lives here too, so "who counts what" is not repeated by the four flavors:
 //   delivered  topic.delivered (subscriber.received was counted by deliver)
 //   retired    subscriber + topic were counted by deliver's retired path
 //   failed     topic.failed + subscriber.failed
@@ -733,6 +733,73 @@ std::shared_ptr<PubState> Broker::start_ordered(std::string_view topic,
           // the release itself, so there is no stale id to clear first.
         });
     mine->task = unit;
+    pub->units.push_back(unit);
+  }
+  track_active(pub);
+  return pub;
+}
+
+// ── publish_unordered: one delivery unit per target, no chain, no order ───────
+
+std::shared_ptr<PubState> Broker::start_unordered(
+    std::string_view topic, std::shared_ptr<const Envelope> env, Trigger trig,
+    std::vector<std::shared_ptr<Subscriber>> targets) {
+  auto pub = std::make_shared<PubState>();
+  pub->id = next_pub_id++;
+  pub->target_count = targets.size();
+  if (targets.empty()) {
+    trace_dispatch()->debug("pub {} on '{}': unordered delivery, no targets", pub->id, topic);
+    pub_complete(pub);
+    return pub;
+  }
+  Topic& frame_topic = topic_for(topic);
+  pub->topic_view = frame_topic.name_view;
+  pub->topic = &frame_topic;
+  pub->env = std::move(env);
+  pub->target_subs = std::move(targets);
+  pub->slots.resize(pub->target_subs.size());
+  Topic* const topic_state = &frame_topic;
+  // Deliberately no chain_join: every (frame, target) unit is independent, so
+  // frames for the same subscriber may overlap and complete in any order. A
+  // deferred trigger only delays each unit's own start; it holds no chain tail
+  // and nothing later has to wait for it.
+  trace_dispatch()->debug("pub {} on '{}': unordered delivery, {} target(s)", pub->id, topic,
+                          pub->target_subs.size());
+  for (std::size_t idx = 0; idx < pub->target_subs.size(); ++idx) {
+    const auto& sub = pub->target_subs[idx];
+    auto unit = weave::create_task(
+        std::string("shuttle-unordered-") + std::string(topic),
+        [this, pub, trig, sub, idx, topic_state]() mutable {
+          Topic& t = *topic_state;
+          const std::shared_ptr<const Envelope> env = pub->env;
+          try {
+            wait_trigger(trig);
+            // Revoked while this unit waited: the target already reached its
+            // terminal state. Nothing to deliver and nothing to settle.
+            if (idx >= pub->slots.size() || pub->slots[idx].end != TargetEnd::none) return;
+            pub->slots[idx].active = true;
+            trace_dispatch()->trace("pub {}: unordered unit starts for sub #{}", pub->id, sub->id);
+            const Delivery result = deliver(sub, *env, t, pub, idx);
+            leave_target(pub, idx);
+            settle_target(pub, idx, end_of(result));
+          } catch (const weave::CancelledError&) {
+            leave_target(pub, idx);
+            if (!pub->revoke_requested) {
+              record_failure(pub, failure_of(describe(sub), cancelled_exc()));
+              settle_target(pub, idx, TargetEnd::failed);
+            } else {
+              settle_target(pub, idx, backfill_end(pub, idx));
+            }
+          } catch (const std::exception&) {
+            leave_target(pub, idx);
+            record_failure(pub, failure_of(describe(sub), std::current_exception()));
+            settle_target(pub, idx, TargetEnd::failed);
+          } catch (...) {
+            leave_target(pub, idx);
+            record_failure(pub, failure_of(describe(sub), unknown_exc()));
+            settle_target(pub, idx, TargetEnd::failed);
+          }
+        });
     pub->units.push_back(unit);
   }
   track_active(pub);

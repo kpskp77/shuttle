@@ -1,20 +1,22 @@
 #pragma once
 
-// Trigger: deferred start condition for `serial`/`ordered` publications —
+// Trigger: deferred start condition for `serial`/`ordered`/`unordered` publications —
 // "publish now, start the callback process only once the condition holds".
 //
 // Semantic essentials:
 //   · an empty trigger (default-constructed) = start immediately;
-//   · publish_serial / publish_ordered lock in the subscriber set and the
-//     message copy at the moment of the call (snapshot semantics); the
+//   · publish_serial / publish_ordered / publish_unordered lock in the subscriber set
+//     and the message copy at the moment of the call (snapshot semantics); the
 //     trigger only decides *when* the background callback process *starts*,
 //     not *to whom* or *what*;
-//   · under `publish_ordered` all subscriber processes share the same
-//     trigger (they wait on the same condition);
+//   · under `publish_ordered` and `publish_unordered` all subscriber processes
+//     share the same trigger (they wait on the same condition);
 //   · a deferred frame does not hold its topic's serial chain while the
 //     trigger is pending: it joins the chain at trigger time, so a delayed
 //     `publish_serial` never blocks later frames of the same topic (delivery
 //     order is therefore "join order", not "publish order" for such frames);
+//     `publish_unordered` joins no chain at all, so its trigger only gates each
+//     independent unit's own start;
 //   · Trigger::wait() is a blocking primitive called by the broker's dispatch
 //     task. Conditions built on Event/Pulse/Edge/duration are leaf or
 //     synchronization composite waits (legal ownerless, without cancellation);

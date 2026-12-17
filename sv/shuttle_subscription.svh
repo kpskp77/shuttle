@@ -5,7 +5,7 @@
 //    spending the single-inheritance slot ──────────────────────────────────
 interface class shuttle_sink;
   // Blocking callback: the adapter for the blocking entry —
-  // invoked by the delivery units of `serial`/`ordered` and by the defer
+  // invoked by the delivery units of `serial`/`ordered`/`unordered` and by the defer
   // section of `publish_now` (runs in a background simulation process, may
   // consume time)
   pure virtual task invoke(input byte payload[], input shuttle_meta meta);
@@ -14,7 +14,7 @@ endclass
 interface class shuttle_sink_nb;
   // Nonblocking callback: the adapter for the nonblocking
   // entry — invoked synchronously by `publish_now` inside the publisher's
-  // process, and also by `serial`/`ordered` (the compiler enforces zero
+  // process, and also by `serial`/`ordered`/`unordered` (the compiler enforces zero
   // blocking)
   pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
 endclass

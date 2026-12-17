@@ -7,12 +7,12 @@
 // (one registration = one entry):
 //   subscribe<T>(topic, cb)      — blocking entry (SV export task, may consume
 //                                  simulation time): invoked by the delivery
-//                                  units of `serial`/`ordered` and by the
+//                                  units of `serial`/`ordered`/`unordered` and by the
 //                                  deferred section of `publish_now`
 //   subscribe<T>(topic, nb(cb))  — nonblocking entry (SV export function, zero
 //                                  delay): invoked synchronously on the
 //                                  publisher's stack by `publish_now`, and
-//                                  also by `serial`/`ordered`
+//                                  also by `serial`/`ordered`/`unordered`
 // To have both entries on the same object, register twice (two independent
 // subscribers, two handles, each unsubscribed separately).
 //

@@ -1,8 +1,9 @@
-// Behavior self-checks of the three publish flavors:
-//   `publish_now()`         — synchronous callbacks to nonblocking entries on the publisher's
+// Behavior self-checks of the four publish flavors:
+//   `publish_now()`       — synchronous callbacks to nonblocking entries on the publisher's
 //   stack; never suspends `publish_serial()`      — one background weave task per topic, in-order
 //   callbacks, per-topic FIFO `publish_ordered()`  — one background weave task per subscriber,
 //   parallel across subscribers, FIFO per (topic, subscriber)
+//   `publish_unordered()` — one independent background task per target, no chain, no order
 // plus their waiting semantics (wait / wait(timeout) / done / result / failures).
 
 // Suite entry: void shuttle_tests_publish() is called by tests/shuttle_tests.cpp, which owns the
@@ -1307,6 +1308,92 @@ void shuttle_tests_publish() {
     expect(h.done(), "the untimed quiesce returns after the frame completes");
     expect_eq(static_cast<long long>(done), 1, "the callback ran exactly once");
     expect(shuttle::quiesce_all(1_us), "quiesce_all sees an empty active set");
+    (void)sub;
+  });
+
+  // case42: publish_unordered starts one independent task per target without a chain
+  run_case(__func__, "case42", [] {
+    shuttle::Publisher<PubMsg> pub("pub.unordered.overlap");
+    weave::Event first_started;
+    weave::Event release_first;
+    std::size_t first_count = 0;
+    std::size_t second_for_first = 0;
+    std::size_t second_for_second = 0;
+    auto first = shuttle::subscribe<PubMsg>("pub.unordered.overlap",
+                                            [&](const PubMsg& m, const shuttle::Meta&) {
+                                              if (m.v == 1) {
+                                                ++first_count;
+                                                first_started.set();
+                                                release_first.wait();
+                                              } else if (m.v == 2) {
+                                                ++second_for_first;
+                                              }
+                                            });
+    auto second = shuttle::subscribe<PubMsg>("pub.unordered.overlap",
+                                             [&](const PubMsg& m, const shuttle::Meta&) {
+                                               if (m.v == 2) ++second_for_second;
+                                             });
+
+    auto h1 = pub.publish_unordered(PubMsg{1});
+    first_started.wait();
+    auto h2 = pub.publish_unordered(PubMsg{2});
+    expect(h2.wait(1_ms), "second unordered frame completes before the first is released");
+    expect_eq(static_cast<long long>(second_for_first), 1, "second frame reached target one");
+    expect_eq(static_cast<long long>(second_for_second), 1, "second frame reached target two");
+    expect(!h1.done(), "the first frame is still blocked in its target");
+    release_first.set();
+    h1.wait();
+    expect(h1.done() && h2.done(), "both unordered frames complete");
+    expect_eq(static_cast<long long>(first_count), 1, "first callback ran once");
+    (void)first;
+    (void)second;
+  });
+
+  // case43: an unordered frame waiting on a trigger does not hold serial's topic chain
+  run_case(__func__, "case43", [] {
+    shuttle::Publisher<PubMsg> pub("pub.unordered.trigger");
+    std::size_t triggered = 0;
+    std::size_t serial_seen = 0;
+    auto sub = shuttle::subscribe<PubMsg>("pub.unordered.trigger",
+                                          [&](const PubMsg& m, const shuttle::Meta&) {
+                                            if (m.v == 1) {
+                                              ++triggered;
+                                            } else if (m.v == 2) {
+                                              ++serial_seen;
+                                            }
+                                          });
+    auto hu = pub.publish_unordered(PubMsg{1}, shuttle::after(50_us));
+    auto hs = pub.publish_serial(PubMsg{2});
+    expect(hs.wait(20_us),
+           "an unordered frame waiting on its trigger does not hold serial's chain");
+    expect_eq(static_cast<long long>(serial_seen), 1, "serial frame delivered first");
+    expect_eq(static_cast<long long>(triggered), 0, "unordered trigger still holds its target");
+    expect(!hu.done(), "unordered frame is not complete before its trigger");
+    expect(hu.wait(1_ms), "unordered frame delivers once its trigger holds");
+    expect_eq(static_cast<long long>(triggered), 1, "unordered callback ran once");
+    (void)sub;
+  });
+
+  // case44: an unordered callback may publish to its own topic and wait for that frame — no chain
+  run_case(__func__, "case44", [] {
+    shuttle::Publisher<PubMsg> pub("pub.unordered.self");
+    std::size_t outer_done = 0;
+    std::size_t inner_seen = 0;
+    auto sub = shuttle::subscribe<PubMsg>("pub.unordered.self",
+                                          [&](const PubMsg& m, const shuttle::Meta&) {
+                                            if (m.v == 1) {
+                                              auto inner = pub.publish_unordered(PubMsg{2});
+                                              inner.wait();
+                                              ++outer_done;
+                                            } else if (m.v == 2) {
+                                              ++inner_seen;
+                                            }
+                                          });
+    auto h = pub.publish_unordered(PubMsg{1});
+    expect(h.wait(1_ms), "self-publishing unordered callback completes without self-wait");
+    expect_eq(static_cast<long long>(outer_done), 1, "outer callback completed");
+    expect_eq(static_cast<long long>(inner_seen), 1,
+              "inner frame delivered to the same subscriber");
     (void)sub;
   });
 

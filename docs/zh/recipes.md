@@ -51,6 +51,7 @@ endclass
 | `publish_now(msg)` | 有，跑在调用者栈上 | nonblocking 入口就地调用；blocking 目标按 `NowPolicy` 处理（默认 `defer` 交给后台链，`skip` 计入 skipped，`reject` 抛异常） |
 | `publish_serial(msg)` | 无 | 每 topic 一条串行 FIFO，后台执行 |
 | `publish_ordered(msg)` | 无 | 每个（topic, 订阅者）一条链，慢订阅者不拖累别人 |
+| `publish_unordered(msg)` | 无 | 每个目标一个独立任务；不挂链，也不保证顺序 |
 
 入口能力由注册决定：C++ 写 `subscribe(nb(fn))`，SV 写 `shuttle_subscribe_nb`。发布调用不会为了让某个目标接住而改写入口能力。
 
@@ -166,7 +167,7 @@ shuttle::revoke_all();
 
 ## 诊断挂死
 
-最常见的首个故障，是回调等待一帧，而能投递这一帧的只有它自己。`serial` 和 `ordered` 都按链 FIFO：在回调里向自己的 topic 发布，再调用 `wait()`，构造上就是死锁。shuttle 在等待处诊断，带等待图经 `weave::fatal` 结束运行。
+最常见的首个故障，是回调等待一帧，而能投递这一帧的只有它自己。`serial` 和 `ordered` 都按链 FIFO：在回调里向自己的 topic 发布，再调用 `wait()`，构造上就是死锁。shuttle 在等待处诊断，带等待图经 `weave::fatal` 结束运行。`unordered` 不挂链，所以回调可以向自己的 topic 发布，并等到那一帧完成。
 
 另一种合法写法是向自己的 topic 发布但不等待，也就是转发。需要等待就换一个 topic，或者用 mailbox。运行打出了通过标记却显得很慢，可能是半死锁：比较 `finished()` 和 `subscriber_count()`。
 

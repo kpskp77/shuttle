@@ -421,5 +421,37 @@ void shuttle_tests_requester() {
     (void)second;
   });
 
+  // case16: send_unordered — one independent task per responder, no chain
+  run_case(__func__, "case16", [] {
+    weave::Event gate;
+    weave::Event both_entered;
+    int entered = 0;
+    auto responder = [&](std::uint32_t off) {
+      return shuttle::serve<RqReq, RqResp>(
+          "rq.unord.req", "rq.unord.resp",
+          [&gate, &both_entered, &entered, off](const RqReq& req, const shuttle::Meta&) {
+            if (++entered == 2) both_entered.set();
+            gate.wait();
+            return RqResp{req.op + off};
+          });
+    };
+    auto first = responder(100);
+    auto second = responder(200);
+    shuttle::Requester<RqReq, RqResp> client("rq.unord.req", "rq.unord.resp");
+    auto call = client.send_unordered(RqReq{3});
+    expect_eq(static_cast<long long>(call.publication().subscriber_count()), 2,
+              "two responders are targets");
+    both_entered.wait();
+    expect_eq(static_cast<long long>(entered), 2, "both responders entered before release");
+    gate.set();
+    auto resps = call.wait_all(1_ms);
+    expect_eq(static_cast<long long>(resps.size()), 2, "both responders answered");
+    std::uint32_t sum = 0;
+    for (const auto& r : resps) sum += r.data;
+    expect_eq(static_cast<long long>(sum), 306, "both answers arrived (103 + 203)");
+    (void)first;
+    (void)second;
+  });
+
   report(__func__);
 }

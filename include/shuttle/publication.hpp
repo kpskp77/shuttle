@@ -4,7 +4,7 @@
 // with asyncio Futures / weave Tasks).
 //
 // Publishing does not block the publisher by default (publish_serial/
-// publish_ordered return immediately); use this handle when you need to
+// publish_ordered/publish_unordered return immediately); use this handle when you need to
 // wait:
 //   pub.wait();             // block until all subscriber callbacks finish
 //   pub.wait(1_us);         // with timeout
@@ -34,7 +34,7 @@
 // per frame and `revoke()` reports whether *this* call changed anything.
 
 // ── Accounting semantics: every target subscriber has exactly six
-//    possible outcomes, identical across all three flavors ──────────────
+//    possible outcomes, identical across all four flavors ──────────────
 //   delivered  callback ran to completion before the revocation was accepted
 //              (SV side = the export returned)
 //   retired    unsubscribed after the snapshot but before the callback: the
@@ -65,7 +65,7 @@
 // subscriber left, skipped = the publisher's policy, failed = tried but did
 // not succeed (the callback ran and threw, or the frame could not be
 // materialized, or the delivery was cancelled).
-// Invariants (hold for all three flavors):
+// Invariants (hold for all four flavors):
 //   · finished() ≤ subscriber_count(), and done() ≡ finished() == subscriber_count()
 //   · subscriber_count() + skipped() == number of target subscribers of this
 //     frame (name ∩ type, fixed at snapshot)
@@ -136,13 +136,13 @@ public:
   // Number of subscribers that reached a terminal state (delivered / retired /
   // failed / revoked)
   // The completion invariant always holds: done() ≡ finished() == subscriber_count()
-  // (all three flavors complete immediately when there are zero targets)
+  // (all four flavors complete immediately when there are zero targets)
   [[nodiscard]] std::size_t finished() const;
 
   // ── Visibility: every "this frame failed to reach a subscriber" must be a
-  //    number (same vocabulary across all three flavors) ──
+  //    number (same vocabulary across all four flavors) ──
   // Subscribers skipped by policy, to whom this frame will not be delivered:
-  // only `skip` of `publish_now` makes this nonzero; `serial`/`ordered`
+  // only `skip` of `publish_now` makes this nonzero; `serial`/`ordered`/`unordered`
   // always return 0 (`reject` throws directly, returns no handle, and the
   // frame was never published)
   [[nodiscard]] std::size_t skipped() const;

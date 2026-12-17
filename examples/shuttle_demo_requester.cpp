@@ -201,11 +201,11 @@ void shuttle_demo_requester() {
         "shuttle_demo_requester: a throwing responder must surface as a failure");
   (void)broken;
 
-  // ── The other two publish flavors: send_now and send_ordered ───────
+  // ── Remaining background flavors: send_now, send_ordered and send_unordered ───────
   // send_now maps onto publish_now: with a nonblocking responder the reply is
-  // already queued when it returns (single recv() reads it); send_ordered
-  // maps onto publish_ordered, one delivery unit per responder, so a request
-  // that fans out to several responders gets its replies interleaved.
+  // already queued when it returns (single recv() reads it); send_ordered gives
+  // each responder its own chain and send_unordered its own unchained task, so a
+  // request that fans out gets its replies interleaved.
   auto nb_resp = shuttle::serve<RegReq, RegResp>(
       "reg.nb.req", "reg.nb.resp", shuttle::nb([](const RegReq& req, const shuttle::Meta&) {
         RegResp r;
@@ -227,6 +227,13 @@ void shuttle_demo_requester() {
   if (conc_resps.size() != 2)
     throw std::logic_error("shuttle_demo_requester: send_ordered must reach both responders");
   std::printf("[driver] send_ordered: %zu reply/replies\n", conc_resps.size());
+
+  // send_unordered: one independent task per responder, no chain.
+  auto unord_call = driver.client().send_unordered(RegReq{0x0043});
+  auto unord_resps = unord_call.wait_all(1_ms);
+  if (unord_resps.size() != 2)
+    throw std::logic_error("shuttle_demo_requester: send_unordered must reach both responders");
+  std::printf("[driver] send_unordered: %zu reply/replies\n", unord_resps.size());
 
   // ── next_corr_id / inflight / stale_responses ──────────────────────────
   // next_corr_id() previews the id the next send will draw (the counter is

@@ -12,6 +12,9 @@ import "DPI-C" context function int shuttle_c_publish_serial_(
 import "DPI-C" context function int shuttle_c_publish_ordered_(
     string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg,
     string trig_name, int unsigned corr_id = 0);
+import "DPI-C" context function int shuttle_c_publish_unordered_(
+    string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg,
+    string trig_name, int unsigned corr_id = 0);
 import "DPI-C" context task shuttle_c_wait_pub_(
     int pub_id, longint timeout_fs, output int status);
 // Batch completion barriers: wait for the active frames matching a pattern /

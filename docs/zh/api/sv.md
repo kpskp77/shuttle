@@ -13,7 +13,7 @@ SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败
 ### 入口与调度术语
 
 - 一次注册 = 一个订阅者 = 一个入口。`shuttle_subscribe` 注册 blocking 入口（`shuttle_sink`，task）；`shuttle_subscribe_nb` 注册 nonblocking 入口（`shuttle_sink_nb`，function）；`shuttle_subscribe_with_cleanup` 注册带清理钩子的 blocking 入口（`shuttle_cleanup_sink`）。不要根据类实现了哪个接口来推断入口；要用声明入口的那个函数注册对象。同一个对象需要两种入口时，两个接口都实现，并注册两次：两个句柄、两个入口。
-- `publish_now` 只在发布者栈上同步调用 nonblocking 入口；blocking 目标交给策略处理，默认 `SHUTTLE_NOW_DEFER`，另外可选 `SHUTTLE_NOW_SKIP` 或 `SHUTTLE_NOW_REJECT`。`publish_serial` / `publish_ordered` 按注册时的入口调用。
+- `publish_now` 只在发布者栈上同步调用 nonblocking 入口；blocking 目标交给策略处理，默认 `SHUTTLE_NOW_DEFER`，另外可选 `SHUTTLE_NOW_SKIP` 或 `SHUTTLE_NOW_REJECT`。`publish_serial` / `publish_ordered` / `publish_unordered` 按注册时的入口调用。
 - SV 没有闭包。要把两种行为放进一个入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就注册两次。
 - topic 模式沿用 C++ 的 NATS 语法。通配符只属于订阅模式；畸形模式或者发布名称里带通配符，都会被 DPI 层拒绝，报成失败调用或 trace 错误。
 
@@ -129,26 +129,29 @@ class shuttle_publisher #(type T = byte);
   function shuttle_publication publish_now(T msg, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_publication publish_serial(T msg, shuttle_trigger trig = null);
   function shuttle_publication publish_ordered(T msg, shuttle_trigger trig = null);
+  function shuttle_publication publish_unordered(T msg, shuttle_trigger trig = null);
   function shuttle_publication reply(T msg, shuttle_meta request);
 
   function void set_retained(bit r);
 endclass
 ```
 
-`T` 必须遵循消息类约定：一个 `localparam string type_tag` 和一个 `function void pack(output byte q[$])`（反射宏会生成这两项，以及 `unpack` 和嵌套编解码接口）。`publish_now` / `publish_serial` / `publish_ordered` 与 C++ 的三种方式一一对应；方法名本身就表示调度方式，没有额外的模式参数。
+`T` 必须遵循消息类约定：一个 `localparam string type_tag` 和一个 `function void pack(output byte q[$])`（反射宏会生成这两项，以及 `unpack` 和嵌套编解码接口）。`publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 与 C++ 的四种方式一一对应；方法名本身就表示调度方式，没有额外的模式参数。
 
 | 方法 | 挂起 | 立即返回 | 失败报告 |
 |---|---|---|---|
 | `publish_now(msg, policy)` | 同步段不进入阻塞点；被跳过或推迟的 blocking 目标按策略处理 | 同步的 nonblocking 段结束后返回 | 返回 `null`；`now` 只写 debug 行，因为 reject 是预期内的结果 |
 | `publish_serial(msg, trig)` | 否 | 是；帧先等 `trig` | 返回 `null` 并记 error |
 | `publish_ordered(msg, trig)` | 否 | 是；每个目标一个后台任务 | 返回 `null` 并记 error |
+| `publish_unordered(msg, trig)` | 否 | 是；每个目标一个独立后台任务 | 返回 `null` 并记 error |
 | `reply(msg, request)` | 否 | 同步的 nonblocking 段结束后返回 | 返回 `null` 并记 error |
 | `set_retained(bit r)` | 否 | 是 | topic 非法时经 DPI 记日志；没有返回值 |
 
 - **`publish_now`** 只在发布者栈上同步运行 nonblocking 入口。策略为 `SHUTTLE_NOW_REJECT` 时，只要碰到 blocking 目标，调用就失败、返回 `null`，帧也不会发布（序号、retained 和计数器都不变；原因在 `shuttle_c_last_error_()` 里）。`SHUTTLE_NOW_SKIP` 把这些 blocking 目标从本帧目标集合里移除，计入 `skipped()`。默认的 `SHUTTLE_NOW_DEFER` 把它们交给该 topic 的后台串行链；返回的句柄通过 `done()` / `wait_done()` 覆盖它们。句柄对整帧有效，包含被推迟的目标。
 - **`publish_serial`** 在 topic 的串行 FIFO 链上排入一个后台帧；回调调用顺序就是加入顺序（立即触发器下等于发布顺序）。blocking 和 nonblocking 入口都支持。
 - **`publish_ordered`** 为每个目标订阅者启动一个后台任务；订阅者之间并发，`(topic, subscriber)` 对内部保持 FIFO 顺序。两种入口都支持。
-- **`reply(msg, request)`** 以 `request` 的应答身份发布到发布者的 topic：使用 `publish_now` 加 `SHUTTLE_NOW_SKIP`，并把 `request.corr_id` 写进应答帧的 `Meta::corr_id`。这是 SV 侧唯一会设置关联 id 的发布路径；`publish_now` / `publish_serial` / `publish_ordered` 把它留为 0，普通发布者不必处理关联 id。应答 topic 上的 blocking 入口绝不是回复目标，会计入 `skipped()`。
+- **`publish_unordered`** 为每个目标订阅者启动一个独立的后台任务，并立即返回。它不加入任何链，所以同一订阅者的单元可以重叠、以任意顺序完成；同一 topic 上，`unordered` 单元可能越过 `serial`/`ordered` 帧，也可能被它们越过。两种入口都支持，触发器只控制这些单元自己的启动时刻。
+- **`reply(msg, request)`** 以 `request` 的应答身份发布到发布者的 topic：使用 `publish_now` 加 `SHUTTLE_NOW_SKIP`，并把 `request.corr_id` 写进应答帧的 `Meta::corr_id`。这是 SV 侧唯一会设置关联 id 的发布路径；`publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 把它留为 0，普通发布者不必处理关联 id。应答 topic 上的 blocking 入口绝不是回复目标，会计入 `skipped()`。
 - **`publish_*` 失败**指的是 DPI 调用没有返回正的 pub id，原因在 `shuttle_c_last_error_()`。后台目标失败（回调异常，或者 SV 能发现的不可能解码）记录在返回的 `shuttle_publication` 上（`first_error()`、`failed` 计数器），不会由发布调用返回。
 - **Retained。** `set_retained(true)` 让 broker 锁存该 topic 的最新一帧；新的匹配订阅者在注册时收到它。`set_retained(false)` 清除锁存。只有最新一帧会重放。SV blocking 入口通过后台仿真进程异步重放；C++ 和 nonblocking 入口在注册调用内完成重放。retained 状态不影响序号，也不影响撤销。
 - **`T::type_tag`** 每次发布都会发送；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。发布者对象只保存 topic 字符串；帧的副本各自保存自己的 payload 拷贝。
@@ -304,6 +307,7 @@ shuttle_trigger w  = pos_w.after(3);     // three posedges of vif.clk
 
 pub.publish_serial(tx, d);
 pub.publish_ordered(tx, s);
+pub.publish_unordered(tx, w);
 s.fire();                                 // release now; sticky and idempotent
 ```
 
@@ -347,7 +351,7 @@ endclass
 | `closed()` | 否 | `close()` 之后为 true。 |
 | `close()` | 否 | 幂等：退订（不再有新帧以它为目标；进入快照但尚未开始的投递退休），并唤醒所有阻塞的 `recv`；队列中的帧仍可读到排空。对已关闭的 mailbox 再调 `close()` 不做任何事。 |
 
-- **顺序。** 队列顺序 = 回调调用顺序：`publish_serial` 是加入顺序，`publish_ordered` 是每个订阅者链上的顺序（发布顺序），`publish_now` 是 nonblocking 入口之间的注册顺序。跨发布方式不承诺顺序。
+- **顺序。** 队列顺序 = 回调调用顺序：`publish_serial` 是加入顺序，`publish_ordered` 是每个订阅者链上的顺序（发布顺序），`publish_now` 是 nonblocking 入口之间的注册顺序；`publish_unordered` 不保证顺序。跨发布方式不承诺顺序。
 - **计数器。** 队列层的 `received()` / `overflowed()` / `size()` 与底层订阅的投递层 `dropped` 计数器分开统计；mailbox 是普通订阅者，也像其他订阅一样收到 retained 重放。`try_recv` / `recv` / `recv(timeout)` 把项移出队列；`close()` 不会清空它们。
 - **Mailbox 项。** `shuttle_mailbox_item` 带着原始编码 payload 字节 `value[]` 和帧的 `shuttle_meta`；它是 `shuttle::MailboxItem<T>` 的无类型 SV 镜像。带类型、持有引用的版本是 `shuttle_ref_mailbox #(T)`，对应项为 `shuttle_ref_mailbox_item #(T)`。
 - **失败报告。** SV 没有异常：模式/类型注册错误经订阅路径记日志；`drop_*` 下的队列溢出计入 `overflowed`；关闭后的空 `recv` 由 `ok == 0` 报告，不抛异常。对 null mailbox 句柄调用 `recv` 是空对象解引用；构造后先检查 `valid()`。
@@ -415,6 +419,7 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   function shuttle_call #(TResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_call #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
   function shuttle_call #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
 endclass
 
 class shuttle_call #(type TResp);
@@ -441,6 +446,7 @@ endclass
 | `send_now(req, policy)` | 否（同步段） | 用默认 `SHUTTLE_NOW_DEFER` 的 `publish_now` 发布；成功返回调用，失败返回 `null`（原因在 `last_error()`）。nonblocking 应答方的回复在这里返回前已经入队。 |
 | `send_serial(req, trig)` | 否 | 后台串行发布；立即返回调用；回复稍后到达并按 `corr_id` 路由。 |
 | `send_ordered(req, trig)` | 否 | 后台发布，每个订阅者按 FIFO 顺序收到帧；立即返回调用。 |
+| `send_unordered(req, trig)` | 否 | 后台发布，每个目标一个独立任务，不保证顺序；立即返回调用。 |
 
 - **关联。** `corr_id` 来自 `shuttle_c_take_corr_id_()`，与 C++ 请求方共用同一个 broker 级序列。取值永不为 0（0 保留给无关联的帧）。调用槽在发布之前就登记进请求方的表，所以同步应答方的回复能找到它；发布失败时槽被移除，`send_*` 返回 `null` 并设置 `last_error()`（请求可能已经到达部分目标；失败只涉及完成句柄）。
 - **回复路由。** 应答订阅是 nonblocking 的，在应答方栈上（或 `publish_now` 内联时）投递，所以接收回复只是记账：解包 `TResp`，按 `corr_id` 路由，入队到对应调用或者计入 stale。未知或已取消调用的帧会被丢弃，计入 `stale_responses()`。类型不匹配的回复绝不会到达该请求方（不在目标集合里）。
@@ -535,6 +541,7 @@ class shuttle_ref_publisher #(type T);
   function shuttle_publication publish_now(T obj, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_publication publish_serial(T obj, shuttle_trigger trig = null);
   function shuttle_publication publish_ordered(T obj, shuttle_trigger trig = null);
+  function shuttle_publication publish_unordered(T obj, shuttle_trigger trig = null);
   function void set_retained(bit r);
 
   function void free(T obj);
@@ -543,7 +550,7 @@ endclass
 ```
 
 - `new(topic, type_tag)` 默认用 `$typename(T)`。tag 绝不能为空，也不能是 `"*"`：通配符只属于订阅。跨语言对端要显式传镜像的拼写（默认值带有声明作用域，例如 `my_module.FObj`）；C++ 对端反射一个只含一个 `u32` 字段的结构体。
-- `publish_now` / `publish_serial` / `publish_ordered` 的调度契约与 `shuttle_publisher` 相同；它们编码对象的 id，失败返回 `null`（`now` 走错误通道，`serial` / `ordered` 记 error 日志）。对象句柄为 `null` 时记一条 error，返回 `null`，不发布。`set_retained(bit r)` 打开或清除该 topic 的 retained 锁存。
+- `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 的调度契约与 `shuttle_publisher` 相同；它们编码对象的 id，失败返回 `null`（`now` 走错误通道，`serial` / `ordered` / `unordered` 记 error 日志）。对象句柄为 `null` 时记一条 error，返回 `null`，不发布。`set_retained(bit r)` 打开或清除该 topic 的 retained 锁存。
 - `free(obj)` 丢弃绑定到这个对象的 id。等到没有在途帧或 retained 帧再携带这个对象之后，再调用它。之后携带已释放 id 的帧到达时，记一条 error 并解析为 `null`（绝不静默变成别名）；引用 mailbox 会把它计入 `unresolved()`。`clear()` 丢弃这个发布者发出过的所有 id（用于拆除）。没有 `alloc`、id→对象查找、id 表访问，也没有查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
 
 ### 引用订阅
@@ -671,6 +678,7 @@ endclass
 |---|---|
 | 发后不管、立即执行、对顺序无要求 | `shuttle_publisher::publish_serial`（每个 topic 一条 FIFO） |
 | 扇出，各回调时序独立 | `publish_ordered`（每个订阅者一个后台任务） |
+| 回调彼此独立，不要求顺序 | `publish_unordered`（每个目标一个独立任务，不挂链） |
 | 回调在 `publish_now` 返回前内联运行 | `publish_now` 配 nonblocking 注册（`shuttle_subscribe_nb`） |
 | 解耦生产者与消费者，轮询或阻塞等下一帧 | `shuttle_mailbox`（要对象句柄时用 `shuttle_ref_mailbox #(T)`） |
 | 一次请求后收到一个或多个回复 | `shuttle_requester` + `shuttle_serve`（靠 `corr_id` 关联） |
@@ -682,7 +690,7 @@ endclass
 ## 失败与诊断
 
 - **没有异常。** 构造和注册失败表现为 `null` 句柄或 `valid() == false`；类提供 `last_error()` 时从那里读原因，其余情况看 `shuttle_c_last_error_()`。等待通过 `ok == 0` 报告超时或取消，或者写 trace 日志；`wait_done` 不返回状态，超时/失败写 `error`，取消写 `trace`。
-- **`error` 级日志** 标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_ordered` 失败、`wait_done` 超时/失败、批量等待或静默超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。
+- **`error` 级日志** 标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_ordered` / `publish_unordered` 失败、`wait_done` 超时/失败、批量等待或静默超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。
 - **会结束运行的契约调用。** 自等待（在投递回调里调用 `shuttle_wait_all` / `shuttle_quiesce_all`，或者模式覆盖当前 topic）会在第一个阻塞点之前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内到达阻塞点，会停住发布方自己的进程，违反 nonblocking 入口的契约。被撤销帧的目标无论回调是否观察到取消，都会结算为 `revoked`；`SHUTTLE_WAIT_CANCELLED` 不是失败。
 - **终态记账。** `finished() = delivered + failed + retired + revoked`；订阅者级和 topic 级都满足 `dropped = retired + skipped + failed + revoked`。类型不匹配不算目标，不会出现在任何计数器里。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。
 

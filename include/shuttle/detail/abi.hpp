@@ -37,7 +37,7 @@ struct TypeOps {
   // nullptr means the type is not cross-language capable (no SHUTTLE_REFLECT):
   // delivering to an SV subscriber or a byte subscriber (subscribe_bytes)
   // throws PublishError — `publish_now` throws straight to the caller;
-  // `serial`/`ordered` record it as that subscriber's Failure (rethrown at
+  // `serial`/`ordered`/`unordered` record it as that subscriber's Failure (rethrown at
   // `Publication::result()`).
   std::vector<std::byte> (*encode)(const void* obj);
   // materialize an object from a byte stream (SV → C++ direction); nullptr as above.
@@ -88,13 +88,16 @@ Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, c
 
 // pub_serial (= publish_serial): background single-chain, in-order callbacks; pub_ordered (=
 // publish_ordered): background, one task per subscriber, parallel across subscribers with FIFO
-// per (topic, subscriber). Both deliver to **all** matching subscribers (each subscriber is invoked
-// once, on the one entry it registered). With an empty trigger they start immediately; both return
-// the completion handle right away.
+// per (topic, subscriber); pub_unordered (= publish_unordered): background, one task per target
+// with no chain and no order guarantee. All three deliver to **all** matching subscribers (each
+// subscriber is invoked once, on the one entry it registered). With an empty trigger they start
+// immediately; all return the completion handle right away.
 Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg,
                        const TypeOps* ops, Trigger trig, std::uint32_t corr_id = 0);
 Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> msg,
                         const TypeOps* ops, Trigger trig, std::uint32_t corr_id = 0);
+Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> msg,
+                          const TypeOps* ops, Trigger trig, std::uint32_t corr_id = 0);
 
 // Subscribe: topic_pattern supports wildcards ("*" matches one level, ">"
 // matches at least one further level).

@@ -1,6 +1,6 @@
 #pragma once
 
-// Publisher<T>: typed publish entry point for a topic, offering three
+// Publisher<T>: typed publish entry point for a topic, offering four
 // publish flavors:
 //
 //   auto h = pub.publish_now(msg);         // `publish_now`: synchronous callbacks on the
@@ -8,13 +8,17 @@
 //   auto h = pub.publish_serial(msg);      // `publish_serial`: background single-chain,
 //                                          // in-order callbacks; returns immediately
 //   auto h = pub.publish_ordered(msg);    // `publish_ordered`: background, one task per
-//                                          // subscriber, concurrent callbacks; returns immediately
+//                                          // subscriber, FIFO per (topic, subscriber);
+//                                          // returns immediately
+//   auto h = pub.publish_unordered(msg);  // `publish_unordered`: background, one task per
+//                                          // target, no chain and no order; returns
+//                                          // immediately
 //   auto h = pub.publish_ordered(msg, after(ev));  // deferred trigger: starts only once the
 //                                                     // condition holds h.wait(); wait until all
 //                                                     // subscriber callbacks for this frame finish
 //
 // Naming rule: method names express **scheduling** only (now / serial /
-// ordered); the subscriber declaration decides the **entry** (blocking /
+// ordered / unordered); the subscriber declaration decides the **entry** (blocking /
 // nonblocking) — see Capability in types.hpp.
 //
 // One-to-many: a topic may have multiple Publisher instances publishing
@@ -23,7 +27,7 @@
 // bound to different types (one instance per type) — the type_tag is decided
 // by SHUTTLE_REFLECT on the C++ side, not bound to `this`.
 //
-// Snapshot semantics: all three flavors copy the message and lock in the
+// Snapshot semantics: all four flavors copy the message and lock in the
 // subscriber set at the moment of the call; later subscribe/unsubscribe calls
 // do not affect this publication.
 //
@@ -39,13 +43,19 @@
 //     frames in publish-call order, while different subscribers still run in
 //     parallel (a slow subscriber never delays another one). Ordering across
 //     flavors is not promised: an `ordered` frame and a `serial` frame of the
-//     same topic may overtake each other.
+//     same topic may overtake each other;
+//   · `publish_unordered` installs no chain at all: every target of every
+//     frame gets its own delivery task, so consecutive unordered frames for
+//     the same subscriber may overlap and finish in any order. Callbacks of
+//     the same subscriber must tolerate overlapping execution (they cooperate
+//     on the single simulation thread and interleave only at blocking points).
 //
 // What a chain does NOT solve: a callback that publishes to the same topic and
 // `wait()`s for it. Under `serial` that deadlocks by construction, and under
 // `ordered` the inner frame queues behind the very frame that waits for it
 // (per subscriber), so the same rule applies: publish without waiting, or use a
-// different topic.
+// different topic. `publish_unordered` has no such chain, so the inner frame
+// runs independently and the wait can complete.
 //
 // Event source: Meta.topic_seq increases monotonically per topic,
 // assigned by the broker (continuous across Publisher instances), so
@@ -101,12 +111,20 @@ public:
                               detail::type_ops<T>(), std::move(trig));
   }
 
-  // publish_ordered: background, one task per subscriber, callbacks run in
-  // parallel across subscribers but FIFO per (topic, subscriber). If trig is
+  // publish_ordered: background, one task per subscriber, FIFO per (topic,
+  // subscriber), callbacks run in parallel across subscribers. If trig is
   // non-empty, starts only once the trigger condition holds.
   Publication publish_ordered(T msg, Trigger trig = {}) const {
     return detail::pub_ordered(topic_, std::make_shared<const T>(std::move(msg)),
                                detail::type_ops<T>(), std::move(trig));
+  }
+
+  // publish_unordered: background, one task per target, no chain and no order
+  // guarantee; every target and every frame runs independently. If trig is
+  // non-empty, each unit starts once the trigger condition holds.
+  Publication publish_unordered(T msg, Trigger trig = {}) const {
+    return detail::pub_unordered(topic_, std::make_shared<const T>(std::move(msg)),
+                                 detail::type_ops<T>(), std::move(trig));
   }
 
   // retained (latched): once enabled, the broker caches the latest frame and

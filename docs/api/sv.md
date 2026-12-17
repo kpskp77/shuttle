@@ -31,8 +31,8 @@ package's timeunit/timeprecision is `1ps/1ps`; time values still cross as femtos
   needs both entries, implement both interfaces and register it twice (two handles, two entries).
 - `publish_now` calls only nonblocking entries synchronously on the publisher's stack; blocking
   targets are handled by the policy (`SHUTTLE_NOW_DEFER` default, `SHUTTLE_NOW_SKIP` or
-  `SHUTTLE_NOW_REJECT`). `publish_serial` and `publish_ordered` invoke whichever entry the
-  registration used.
+  `SHUTTLE_NOW_REJECT`). `publish_serial`, `publish_ordered` and `publish_unordered` invoke
+  whichever entry the registration used.
 - SV has no closures. To put two behaviours behind one entry, create two objects; to get both a
   blocking and a nonblocking entry for the same object, register it twice.
 - Topic patterns follow the same NATS syntax as C++. Wildcards belong to subscription patterns
@@ -186,6 +186,7 @@ class shuttle_publisher #(type T = byte);
   function shuttle_publication publish_now(T msg, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_publication publish_serial(T msg, shuttle_trigger trig = null);
   function shuttle_publication publish_ordered(T msg, shuttle_trigger trig = null);
+  function shuttle_publication publish_unordered(T msg, shuttle_trigger trig = null);
   function shuttle_publication reply(T msg, shuttle_meta request);
 
   function void set_retained(bit r);
@@ -194,7 +195,7 @@ endclass
 
 `T` must follow the message-class convention: a `localparam string type_tag` and a
 `function void pack(output byte q[$])` (the reflection macros generate both plus `unpack` and the
-nested codec surface). `publish_now` / `publish_serial` / `publish_ordered` mirror the C++
+nested codec surface). `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` mirror the C++
 flavors one for one; the method name carries scheduling, with no mode argument.
 
 | Method | Suspends | Returns immediately | Failure reporting |
@@ -202,6 +203,7 @@ flavors one for one; the method name carries scheduling, with no mode argument.
 | `publish_now(msg, policy)` | no in the synchronous section; skipped/deferred blocking targets handled per policy | after the synchronous nonblocking section | returns `null`; `now` is quiet (debug line only) because a reject is an expected outcome |
 | `publish_serial(msg, trig)` | no | yes; frame waits for `trig` first | returns `null` and logs an error |
 | `publish_ordered(msg, trig)` | no | yes; one background task per target | returns `null` and logs an error |
+| `publish_unordered(msg, trig)` | no | yes; one independent background task per target | returns `null` and logs an error |
 | `reply(msg, request)` | no | after the synchronous nonblocking section | returns `null` and logs an error |
 | `set_retained(bit r)` | no | yes | logs on invalid topic via DPI; no return |
 
@@ -218,11 +220,16 @@ flavors one for one; the method name carries scheduling, with no mode argument.
 - **`publish_ordered`** starts one background task per target subscriber; subscriptions run
   concurrently with each other, with per-`(topic, subscriber)` FIFO order. Both entry kinds are
   supported.
+- **`publish_unordered`** starts one independent background task per target subscriber and
+  returns immediately. It joins no chain, so units for the same subscriber may overlap and
+  complete in any order; an `unordered` unit may overtake or be overtaken by `serial`/`ordered`
+  frames on the same topic. Both entry kinds are supported, and a trigger gates only these units'
+  own start.
 - **`reply(msg, request)`** publishes on the publisher's topic as the answer to `request`: it
   uses `publish_now` with `SHUTTLE_NOW_SKIP` and writes `request.corr_id` into the response
   frame's `Meta::corr_id`. This is the only SV publish path that sets a correlation id;
-  `publish_now` / `publish_serial` / `publish_ordered` leave it 0 so ordinary publishers do
-  not deal with correlation. Blocking entries on the response topic are never reply targets and
+  `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` leave it 0 so ordinary
+  publishers do not deal with correlation. Blocking entries on the response topic are never reply targets and
   are counted `skipped()`.
 - **Failure of `publish_*`** means the DPI call returned no positive pub id; the reason is in
   `shuttle_c_last_error_()`. Background target failures (callback exception or impossible decode,
@@ -442,6 +449,7 @@ shuttle_trigger w  = pos_w.after(3);     // three posedges of vif.clk
 
 pub.publish_serial(tx, d);
 pub.publish_ordered(tx, s);
+pub.publish_unordered(tx, w);
 s.fire();                                 // release now; sticky and idempotent
 ```
 
@@ -488,7 +496,8 @@ endclass
 
 - **Ordering.** Queue order = callback invocation order: `publish_serial` join order,
   `publish_ordered` per-subscriber chain order (publish order), `publish_now` registration
-  order among nonblocking entries. Cross-flavor ordering is not promised.
+  order among nonblocking entries; `publish_unordered` promises no ordering. Cross-flavor
+  ordering is not promised.
 - **Counters.** Queue-level `received()` / `overflowed()` / `size()` are separate from the
   subscription's delivery-level `dropped` counters (a mailbox is a normal subscriber and receives
   retained replay like any other). `try_recv` / `recv`/ `recv(timeout)` move items out of the
@@ -587,6 +596,7 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   function shuttle_call #(TResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_call #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
   function shuttle_call #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
 endclass
 
 class shuttle_call #(type TResp);
@@ -613,6 +623,7 @@ endclass
 | `send_now(req, policy)` | no (synchronous section) | Publishes through `publish_now` with default `SHUTTLE_NOW_DEFER`; returns a call or `null` on failure (reason in `last_error()`). A nonblocking responder's reply is already queued when this returns. |
 | `send_serial(req, trig)` | no | Background serial publish; returns the call immediately; replies arrive later and are routed by `corr_id`. |
 | `send_ordered(req, trig)` | no | Background publish, FIFO per subscriber; returns the call immediately. |
+| `send_unordered(req, trig)` | no | Background publish, one independent task per target, no ordering; returns the call immediately. |
 
 - **Correlation.** `corr_id` comes from `shuttle_c_take_corr_id_()`, the same broker-level sequence
   C++ requesters use. The value is never 0 (0 is reserved for uncorrelated frames). The call slot
@@ -738,6 +749,7 @@ class shuttle_ref_publisher #(type T);
   function shuttle_publication publish_now(T obj, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_publication publish_serial(T obj, shuttle_trigger trig = null);
   function shuttle_publication publish_ordered(T obj, shuttle_trigger trig = null);
+  function shuttle_publication publish_unordered(T obj, shuttle_trigger trig = null);
   function void set_retained(bit r);
 
   function void free(T obj);
@@ -749,9 +761,9 @@ endclass
   never be `"*"`: wildcards belong to subscriptions. For a cross-language peer, pass the mirror's
   spelling explicitly (the default includes the declaring scope, e.g. `my_module.FObj`); the C++
   peer reflects a struct with one `u32` field.
-- `publish_now` / `publish_serial` / `publish_ordered` have the same scheduling contracts as
-  `shuttle_publisher`; they encode the object's id and return `null` on failure (error channel for
-  `now`, error log for `serial`/`ordered`). A `null` handle logs an error and returns `null`
+- `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` have the same
+  scheduling contracts as `shuttle_publisher`; they encode the object's id and return `null` on
+  failure (error channel for `now`, error log for `serial`/`ordered`/`unordered`). A `null` handle logs an error and returns `null`
   without publishing. `set_retained(bit r)` enables/clears the retained latch for the topic.
 - `free(obj)` drops the id bound to `obj`: call it once no in-flight or retained frame carries
   the object. A later delivery of a frame carrying the freed id logs an error and resolves to
@@ -922,6 +934,7 @@ not from an arbitrary SV process. Typed message classes use their own `unpack(pa
 |---|---|
 | Fire and forget, immediate, no ordering requirement | `shuttle_publisher::publish_serial` (one FIFO per topic) |
 | Fan-out with independent callback timing | `publish_ordered` (one background task per subscriber) |
+| Independent callbacks, no ordering requirement | `publish_unordered` (one independent task per target, no chain) |
 | Callback runs inline before `publish_now` returns | `publish_now` with nonblocking registrations (`shuttle_subscribe_nb`) |
 | Decouple producer and consumer / poll or block for the next frame | `shuttle_mailbox` (or `shuttle_ref_mailbox #(T)` for object handles) |
 | Request followed by one or more replies | `shuttle_requester` + `shuttle_serve` (correlation by `corr_id`) |
@@ -938,7 +951,8 @@ not from an arbitrary SV process. Typed message classes use their own `unpack(pa
   trace; `wait_done` returns no status and logs `error` for timeout/failure, `trace` for
   cancellation.
 - **Error-level lines** mark failures the caller might otherwise miss: failed registration,
-  `publish_serial` / `publish_ordered` failure, `wait_done` timeout/failure, batch wait/quiesce
+  `publish_serial` / `publish_ordered` / `publish_unordered` failure, `wait_done` timeout/failure,
+  batch wait/quiesce
   timeout/failure, mailbox decode/free errors, `fire()` on a built-in trigger. `debug`/`trace`
   lines cover lifecycle and hot-path events; enable them with
   `SIMLOG_LEVEL="shuttle*=debug"`.

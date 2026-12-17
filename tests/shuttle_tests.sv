@@ -61,6 +61,7 @@ module shuttle_tests;
     m_publish.case_now_blocking();
     m_publish.case_publish_serial();
     m_publish.case_publish_ordered();
+    m_publish.case_publish_unordered();
     m_trigger.case_wait_timeout();
     m_publish.case_nb_in_background();
     m_broker.case_dual_registration();
@@ -102,6 +103,7 @@ module shuttle_tests;
     // SV-side request/response stays in this process: both ends are SV, so it needs no barrier.
     m_requester.case_sv_requester();
     m_requester.case_sv_send_ordered();
+    m_requester.case_sv_send_unordered();
     m_requester.case_sv_wait_for();
     m_requester.case_sv_responder_revoked();
     m_requester.case_sv_call_revoke();

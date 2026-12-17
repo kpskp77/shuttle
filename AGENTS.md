@@ -49,7 +49,10 @@ and every bullet is checkable against a diff on its own.
 **Chain and waits**
 
 - One serial FIFO chain per topic, one per (topic, subscriber) for `publish_ordered`; background
-  order equals enqueue order, and `defer` reuses that chain — no second scheduling mechanism.
+  order equals enqueue order, `defer` reuses that chain, and `publish_unordered` joins or creates
+  no chain — no second scheduling mechanism.
+- `publish_unordered` starts one independent delivery unit per target: no chain, no
+  `blocked_by` dependency, and neither order nor overlap guarantees.
 - Capture the chain tail at enqueue; never read the chain at completion.
   `§The serial chain hands off the tail at publish time — or at trigger time`
 - Self-wait diagnosis runs before the first blocking point in `wait()` / `wait(timeout)` /

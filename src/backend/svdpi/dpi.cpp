@@ -147,12 +147,14 @@ shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* tr
   }
 }
 
-// Common skeleton of `serial`/`ordered`: frame bytes → serial/ordered
-// scheduling → pub_id. The two flavors differ only in which broker entry they
-// call; the rest (frame read, trigger, error reporting) is identical.
+// Common skeleton of the background flavors: frame bytes → serial/ordered/
+// unordered scheduling → pub_id. The flavors differ only in which broker entry
+// they call; the rest (frame read, trigger, error reporting) is identical.
+enum class BgFlavor : std::uint8_t { serial, ordered, unordered };
+
 int publish_frame_bg(const char* topic, const char* type_tag, const svOpenArrayHandle payload,
                      int trig_kind, long long trig_arg, const char* trig_name, unsigned int corr_id,
-                     bool ordered) {
+                     BgFlavor flavor) {
   try {
     // The tag is checked before the payload is read: a rejected frame must report the tag, and
     // an empty SV array is not the error a caller needs to hear about.
@@ -163,10 +165,19 @@ int publish_frame_bg(const char* topic, const char* type_tag, const svOpenArrayH
     // topic stays a view into the SV string for the duration of the call, and
     // the tag was copied once so the verdict precedes the payload read.
     const char* const t = topic ? topic : "";
-    const shuttle::Publication pub =
-        ordered
-            ? shuttle::detail::ext_pub_ordered(t, tag, std::move(frame), std::move(trig), corr_id)
-            : shuttle::detail::ext_pub_serial(t, tag, std::move(frame), std::move(trig), corr_id);
+    shuttle::Publication pub;
+    switch (flavor) {
+      case BgFlavor::serial:
+        pub = shuttle::detail::ext_pub_serial(t, tag, std::move(frame), std::move(trig), corr_id);
+        break;
+      case BgFlavor::ordered:
+        pub = shuttle::detail::ext_pub_ordered(t, tag, std::move(frame), std::move(trig), corr_id);
+        break;
+      case BgFlavor::unordered:
+        pub =
+            shuttle::detail::ext_pub_unordered(t, tag, std::move(frame), std::move(trig), corr_id);
+        break;
+    }
     return shuttle::detail::pub_id(pub);
   } catch (const std::exception& e) {
     set_last_error(e.what());
@@ -238,7 +249,8 @@ int shuttle_c_publish_now_(const char* topic, const char* type_tag, const svOpen
 int shuttle_c_publish_serial_(const char* topic, const char* type_tag,
                               const svOpenArrayHandle payload, int trig_kind, long long trig_arg,
                               const char* trig_name, unsigned int corr_id) {
-  return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id, false);
+  return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id,
+                          BgFlavor::serial);
 }
 
 // `publish_ordered`: background, one task per subscriber, parallel across subscribers and FIFO
@@ -246,7 +258,17 @@ int shuttle_c_publish_serial_(const char* topic, const char* type_tag,
 int shuttle_c_publish_ordered_(const char* topic, const char* type_tag,
                                const svOpenArrayHandle payload, int trig_kind, long long trig_arg,
                                const char* trig_name, unsigned int corr_id) {
-  return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id, true);
+  return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id,
+                          BgFlavor::ordered);
+}
+
+// `publish_unordered`: background, one task per target, no chain and no order guarantee.
+// Returns pub_id (>0), or 0 on failure.
+int shuttle_c_publish_unordered_(const char* topic, const char* type_tag,
+                                 const svOpenArrayHandle payload, int trig_kind, long long trig_arg,
+                                 const char* trig_name, unsigned int corr_id) {
+  return publish_frame_bg(topic, type_tag, payload, trig_kind, trig_arg, trig_name, corr_id,
+                          BgFlavor::unordered);
 }
 
 // DPI task: block until one publication completes.

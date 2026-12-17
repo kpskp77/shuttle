@@ -589,6 +589,24 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
         call, shuttle_c_publish_ordered_(req_topic_, TReq::type_tag, payload, kind, arg, name,
                                            corr_id));
   endfunction
+
+  // Send through publish_unordered: one task per target, no chain and no order
+  // guarantee; replies may interleave with other requests for the same target.
+  function shuttle_call #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
+    int unsigned          corr_id;
+    shuttle_call #(TResp) call;
+    byte                  payload[];
+    int                   kind;
+    longint               arg;
+    string                name;
+    call = begin_call_(corr_id);
+    if (call == null) return null;
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    pack_req_(req, payload);
+    return finish_(
+        call, shuttle_c_publish_unordered_(req_topic_, TReq::type_tag, payload, kind, arg, name,
+                                             corr_id));
+  endfunction
 endclass
 
 `endif  // SHUTTLE_REQUESTER_SVH

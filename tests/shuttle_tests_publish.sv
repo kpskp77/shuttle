@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_tests_publish.sv — publish_now / serial / ordered, entry routing, retained, snapshot
+// shuttle_tests_publish.sv — publish_now / serial / ordered / unordered, entry routing, retained, snapshot
 //
 // Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
@@ -637,6 +637,24 @@ module shuttle_tests_publish;
     h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
     check(rec.count == 1, "stamp.delivered");
     check(rec.last_stamp == weave_now(), "stamp.matches_sim_time");
+  endtask
+
+  // ── publish_unordered: independent tasks, no chain, trigger gates each unit ──
+  task automatic case_publish_unordered();
+    automatic DelayRec                     rec = new(5ns);
+    automatic shuttle_subscription         sub = shuttle_subscribe("sv.u.chain", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.u.chain");
+    automatic XMsg                m   = new();
+    automatic shuttle_publication      hu, hs;
+    m.addr = 1;
+    hu = pub.publish_unordered(m, shuttle_trigger::after_delay(weave_ns(50)));
+    hs = pub.publish_serial(m);
+    hs.wait_done();
+    check(hs.done() != 0, "unordered.serial_done");
+    check(!hu.done(), "unordered.trigger_still_pending");
+    check(rec.count == 1, "unordered.serial_delivered_first");
+    hu.wait_done();
+    check(hu.done() != 0 && rec.count == 2, "unordered.trigger_delivered");
   endtask
 
 endmodule

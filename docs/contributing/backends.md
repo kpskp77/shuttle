@@ -8,7 +8,7 @@ provides the seven entries declared in `src/backend/backend.hpp`:
 | Entry | Contract |
 | --- | --- |
 | `available()` | Whether this build has an external (SV) subscriber channel. |
-| `dispatch(handle, topic_name, type_tag, topic_seq, stamp, corr_id, payload)` | Blocking delivery of `serial`/`ordered`, called in a task context; `handle` is the backend-side number the subscriber received at registration, passed through without interpretation; the meta fields are forwarded verbatim so `Meta` is identical in both languages. |
+| `dispatch(handle, topic_name, type_tag, topic_seq, stamp, corr_id, payload)` | Blocking delivery of `serial`/`ordered`/`unordered`, called in a task context; `handle` is the backend-side number the subscriber received at registration, passed through without interpretation; the meta fields are forwarded verbatim so `Meta` is identical in both languages. |
 | `dispatch_nb(...)` | Delivery for `publish_now`, called in the publisher's process context; must not reach a blocking point. |
 | `revoke(handle, topic_name, type_tag, topic_seq, stamp, corr_id, payload)` | Runs the cleanup hook of a delivery that is in flight (revocation of an external subscriber). Called in the revoking process, never in the cancelled one; must not block or consume time. |
 | `note_retired_delivery()` / `take_retired_delivery()` | The unsubscribe feedback channel: the backend sets a flag when a dispatch finds its target already unsubscribed; the broker collects it after the call to record the delivery as retired. |

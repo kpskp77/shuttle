@@ -181,10 +181,11 @@ void Broker::now_preflight(std::string_view topic, std::string_view tag, NowPoli
     if (hit) ++n;
   }
   if (n == 0) return;
-  throw CapabilityError(std::string("shuttle: publish_now met ") + std::to_string(n) +
-                        " subscriber(s) with a blocking entry (topic " + std::string(topic) +
-                        "); they cannot be delivered inside publish_now — use "
-                        "NowPolicy::defer/skip, or publish_serial/publish_ordered instead");
+  throw CapabilityError(
+      std::string("shuttle: publish_now met ") + std::to_string(n) +
+      " subscriber(s) with a blocking entry (topic " + std::string(topic) +
+      "); they cannot be delivered inside publish_now — use "
+      "NowPolicy::defer/skip, or publish_serial/publish_ordered/publish_unordered instead");
 }
 
 // ── Single-target delivery and failure objects ───────────────────────────

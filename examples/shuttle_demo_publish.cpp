@@ -1,4 +1,4 @@
-// Publish demo: subscriptions with both callback capabilities, the three publish flavors,
+// Publish demo: subscriptions with both callback capabilities, all four publish flavors,
 // retained, wildcards, introspection and multi-publisher.
 //
 // Subject file of the C++ half of the uart demo (the SV mirror is
@@ -21,7 +21,7 @@ using namespace weave::literals;
 
 void shuttle_demo_publish() {
   // ── Subscription: both callback capabilities ─────────────────────────
-  // Blocking capability (delivered by `serial`/`ordered`): the callback runs
+  // Blocking capability (delivered by `serial`/`ordered`/`unordered`): the callback runs
   // in a broker background simulation process and may consume simulation time.
   auto async_mon =
       shuttle::subscribe<UartTx>("uart0.tx", [](const UartTx& tx, const shuttle::Meta& m) {
@@ -57,13 +57,19 @@ void shuttle_demo_publish() {
   h2.result();  // wait until all subscriber callbacks finish; rethrows the first failure
 
   // ── `publish_ordered`: background, one process per subscriber ───────
-  // No callback ordering is promised; completion semantics match `publish_serial`.
+  // Each subscriber's own frames stay FIFO; subscribers run independently.
   auto h3 = pub.publish_ordered(UartTx{0x12, 0x3C});
   h3.wait();
   if (!h3.done() || h3.subscriber_count() == 0)
     throw std::logic_error("shuttle_demo_publish: publish_ordered completion state abnormal");
   for (const auto& f : h3.failures())  // inspect the failure details (empty in this demo)
     std::printf("[warn] subscriber %s failed\n", f.subscriber.c_str());
+
+  // ── `publish_unordered`: one independent task per target, no chain ────
+  auto h4 = pub.publish_unordered(UartTx{0x14, 0x4A});
+  h4.wait();
+  if (!h4.done() || h4.subscriber_count() == 0)
+    throw std::logic_error("shuttle_demo_publish: publish_unordered completion state abnormal");
 
   // ── retained (latched): a new subscriber immediately receives the latest frame ──
   pub.set_retained(true);

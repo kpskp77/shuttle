@@ -42,7 +42,7 @@ svdpi 后端是唯一带外部订阅者通道的构建，由几块职责严格�
 
 | 方向 | 入口 | 载荷怎么过界 |
 | --- | --- | --- |
-| SV → C++ | `shuttle_c_publish_now_` / `_serial` / `_ordered`（import function） | `byte payload[]` open array；C++ 经 `svGetArrayPtr` 一次 `memcpy` 拷进 `std::vector<std::byte>`（dpi.cpp 的 `read_payload`），布局非规范时退回 `svGetArrElemPtr1` 逐元素。 |
+| SV → C++ | `shuttle_c_publish_now_` / `_serial` / `_ordered` / `_unordered`（import function） | `byte payload[]` open array；C++ 经 `svGetArrayPtr` 一次 `memcpy` 拷进 `std::vector<std::byte>`（dpi.cpp 的 `read_payload`），布局非规范时退回 `svGetArrElemPtr1` 逐元素。 |
 | C++ → SV | `shuttle_sv_dispatch_`（export task）/ `shuttle_sv_dispatch_nb_`（export function） | 不走实参。C++ 调 export 前把帧字节流停放在进程级全局 `g_frame`（经 RAII 的 `FrameContext`）；SV 在 export 函数体内用 `shuttle_c_frame_len_()`（分配这么多字节）+ `shuttle_c_frame_payload_(b)`（填进去）反向拉取——每帧一次 DPI 调用，C++ 侧一次 `memcpy` 拷完。 |
 
 反向拉取是 VCS 2018.09 逼出来的：它的 `svdpi.h` 没有 `svCreateArray`，C++ 没法按值传 open array；把载荷做实参还会把生命期绑在调用方的栈帧上。所以拉取用的数组归 SV 所有：`shuttle_c_frame_payload_` 接收 SV 刚分配好的 `byte payload[]`，经 `svGetArrayPtr` 写入（一次 `memcpy`）；模拟器报告布局不连续时退回 `svGetArrElemPtr1` 逐元素写。两种情况都控制在同一次过界之内。这个不加保护的全局之所以安全，只有一个理由：[AGENTS.md](https://github.com/kpskp77/shuttle/blob/main/AGENTS.md) 的单活跃进程契约（"Guarantees" 第一条）保证 export 函数体执行期间没有别的仿真进程能执行 C++ 侧代码，所以拉取途中没有东西能覆盖 `g_frame`。`FrameContext` 是保存/恢复栈（持有旧指针，析构时恢复），嵌套派发——一个订阅者同步发布给另一个 SV 订阅者——正是靠它才安全。
@@ -58,6 +58,7 @@ Import 由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`shuttle_pkg.sv`�
 | `shuttle_c_publish_now_` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | 同步发布；返回本帧的 `pub_id`（>0），失败时返回 0（见 `shuttle_c_last_error_`）。返回时 nonblocking 部分已完成。 |
 | `shuttle_c_publish_serial_` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | 后台发布，走该 topic 的串行链；返回 `pub_id` 或 0。 |
 | `shuttle_c_publish_ordered_` | function | 同 `_serial` | 后台发布，每订阅者一个任务；返回 `pub_id` 或 0。 |
+| `shuttle_c_publish_unordered_` | function | 同 `_serial` | 后台发布，每个目标一个独立任务，不挂链；返回 `pub_id` 或 0。 |
 | `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | 让调用它的 SV 进程停在阻塞点上，直到该发布完成、到期、被取消或失败；`status` 是 `SHUTTLE_WAIT_*` 码。`timeout_fs <= 0` 表示无限等。`SHUTTLE_WAIT_CANCELLED` 不是失败：它表示调用方正在处理的那帧被撤销了。该入口会把取消重挂到调用任务上，于是 SV 回调剩下的代码会在下一个 weave 内阻塞点被中断。 |
 | `shuttle_c_pub_done_` | function | `(int pub_id) → int` | 发布到达终态时非零。 |
 | `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | 发布计数查询；`kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked；未知 `pub_id` 返回 −1。 |
@@ -145,7 +146,7 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 - 在途退订：`shuttle_registry_::remove_` 删除 sink，同时置 `retired_[id]`。之后再到的派发在 SV 侧静默丢弃，不算错误，但会调用 `shuttle_c_sub_retired_`，让 C++ 把这次投递记成真实终态 retired，而不是一个并未发生的 delivered。如果 id 从未登记过，仍在 `shuttle.sub` 上写一行 `error`，免得真正的缺陷被掩盖。
 - 带清理钩子的登记放在第三个独立数组里：`shuttle_cleanup_sink extends shuttle_sink`，`shuttle_subscribe_with_cleanup` 把对象同时放进 `sinks_` 和 `sinks_cleanup_`。不把 `cleanup` 并进 `shuttle_sink` 是有意的：清理钩子属于注册，不属于每个订阅者；在 `shuttle_sink` 上加 `cleanup`，会逼所有现有 sink 实现一个永远用不到的空方法。这个数组标记的不是“能否撤销”（每个目标都可撤销），而是这帧撤销时清理代码从哪里进入。`shuttle_sv_revoke_` 按 id 路由到 `dispatch_cleanup_`：订阅者已离开的 id 静默处理，因为那边没有代码在跑；从未按这种方式登记的 id 写 `error`，说明 broker 与注册表不一致。
 - 撤销没法像对 C++ 协程那样推进 SV 进程：C++ broker 正停在 export 调用里，没有可恢复的续体。不过框架自己管理的阻塞点仍然可以打断：`shuttle_c_wait_pub_` 是同步类组合等待，借带取消通道的 `Event::wait()` 叶子等待停住；处于任务上下文时，取消投递单元就取消了这次叶子等待，入口返回 `SHUTTLE_WAIT_CANCELLED`（见“wait_done 借无主等待停住普通 SV 进程”）。如果回调处于 weave 外阻塞，比如普通 `#delay` 或等一个 SV event，撤销打断不了它，只能等回调返回。两种情况下终态都由 broker 判定，不由 sink 上报：钩子（`revoke`）只告诉回调为什么停；`Broker::revoke_pub` 会在运行钩子的那些槽位上记下“撤销被接受时目标正在 active”，`deliver` 返回后据此把目标记成 `revoked`。可中断和不可中断的回调最后得到同一个结果。`FrameScope` 发布的标志只用于让 responder adapter 丢掉回调可能已经算出的回执。SV API 中没有任何声明终态的入口。
-- SV 侧的 error 行不会传回 C++：SV 代码调用 import 成功，就按成功返回。需要严格错误通道的接口必须显式返回错误。`shuttle_c_subscribe_` 和发布 import 用返回码应答，原因就在这里；`shuttle_publisher::publish_now` 失败时保持静默，而 `publish_serial` / `publish_ordered` 立即写日志，因为即发即弃的异步接口没有更晚的时机可以报错。
+- SV 侧的 error 行不会传回 C++：SV 代码调用 import 成功，就按成功返回。需要严格错误通道的接口必须显式返回错误。`shuttle_c_subscribe_` 和发布 import 用返回码应答，原因就在这里；`shuttle_publisher::publish_now` 失败时保持静默，而 `publish_serial` / `publish_ordered` / `publish_unordered` 立即写日志，因为即发即弃的异步接口没有更晚的时机可以报错。
 
 ### wait_done 借无主等待停住普通 SV 进程
 

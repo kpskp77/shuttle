@@ -425,6 +425,27 @@ module shuttle_tests_requester;
     end
   endtask
 
+  // ── send_unordered: one independent task per responder, no chain ──
+  task automatic case_sv_send_unordered();
+    automatic SvRqDouble                           hdl = new();
+    automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
+        "sv.rq.unord.req", "sv.rq.unord.resp", hdl);
+    automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.unord.req", "sv.rq.unord.resp");
+    automatic XRqReq                               req = new();
+    automatic XRqResp                              all[$];
+    automatic shuttle_call #(XRqResp)              call;
+
+    check(rq.valid() && svc.valid(), "svrq.unord_valid");
+    req.op = 21;
+    call   = rq.send_unordered(req);
+    check(call != null, "svrq.unord_call");
+    if (call != null) begin
+      call.wait_all(all, weave_us(1));
+      check(all.size() == 1, "svrq.unord_reply_count");
+      if (all.size() == 1) check(all[0].data == 42, "svrq.unord_reply_value");
+    end
+  endtask
+
   // ── wait_for(n): collect up to n replies, the whole wait bounded by one deadline ───
   task automatic case_sv_wait_for();
     automatic SvRqDouble                           hdl = new();

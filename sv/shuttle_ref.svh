@@ -6,7 +6,7 @@
 // handle or an interface can never be a payload. This file is the sanctioned way to send
 // one anyway, without learning a new mechanism: the payload is a 4-byte id and the type tag
 // defaults to $typename(T), so the frame is an ordinary value frame — name ∩ type targeting, retained
-// replay, triggers, serial/ordered/now ordering and cross-language routing all behave
+// replay, triggers, serial/ordered/unordered/now ordering and cross-language routing all behave
 // exactly as for a reflected message class.
 //
 //   class FObj;  // the object: any class, no reflection needed
@@ -14,7 +14,7 @@
 //   endclass
 //
 //   shuttle_ref_publisher #(FObj) pub = new("demo.obj");
-//   shuttle_publication h = pub.publish_serial(obj);      // same trio as shuttle_publisher
+//   shuttle_publication h = pub.publish_serial(obj);      // same quartet as shuttle_publisher
 //   shuttle_ref_mailbox #(FObj) box = new("demo.obj");    // same shape as shuttle_mailbox
 //   automatic shuttle_ref_mailbox_item #(FObj) item;
 //   if (box.try_recv(item)) ...                           // item.value === obj
@@ -246,7 +246,7 @@ class shuttle_ref_cb_cleanup_ #(type T) implements shuttle_cleanup_sink;
   endfunction
 endclass
 
-// ── Publisher: the same trio as shuttle_publisher, taking an object handle ──
+// ── Publisher: the same quartet as shuttle_publisher, taking an object handle ──
 class shuttle_ref_publisher #(type T);
   local string topic_;
   local string type_tag_;
@@ -313,6 +313,19 @@ class shuttle_ref_publisher #(type T);
     shuttle_trig_scalars_(trig, kind, arg, name);
     return wrap_(shuttle_c_publish_ordered_(topic_, type_tag_, payload, kind, arg, name, 0), "ordered",
                 1'b1);
+  endfunction
+
+  function shuttle_publication publish_unordered(T obj, shuttle_trigger trig = null);
+    byte payload[];
+    int unsigned id = remember_(obj);
+    int kind;
+    longint arg;
+    string name;
+    if (id == 0) return null;
+    shuttle_ref_pack_(id, payload);
+    shuttle_trig_scalars_(trig, kind, arg, name);
+    return wrap_(shuttle_c_publish_unordered_(topic_, type_tag_, payload, kind, arg, name, 0),
+                 "unordered", 1'b1);
   endfunction
 
   function void set_retained(bit r);
