@@ -7,7 +7,7 @@ message bus, and it is not an RPC framework.
 
 The concurrency model it relies on comes from [weave](https://github.com/kpskp77/weave): a
 simulation process is a coroutine, exactly one runs at a CPU instant, and it suspends only at
-explicit in-weave blocking points. Shuttle adds no clock, no scheduler, no thread and no lock.
+explicit in-weave blocking points. Shuttle adds no time source, no scheduler, no thread and no lock.
 
 ## What shuttle does
 
@@ -30,8 +30,8 @@ explicit in-weave blocking points. Shuttle adds no clock, no scheduler, no threa
 - A UVM adaptation layer.
 - Backpressure for plain subscriptions. `SubOptions::max_pending` and `OverflowPolicy` are honored
   only by `Mailbox`.
-- A clock of its own. Simulation time is weave's (`weave::now()`); there is deliberately no
-  `shuttle::now_fs()`-style forwarding wrapper.
+- A simulation-time implementation of its own. Simulation time is weave's (`weave::now()`); there is
+  deliberately no `shuttle::now_fs()`-style forwarding wrapper.
 
 ## Known limitations
 
@@ -58,4 +58,5 @@ Three generalisation rules follow:
 - Never add broker state for a header-only component.
 
 Every past violation of these rules grew a shadow system — a parallel event table, a
-backend-specific terminal state, a duplicate clock — that later had to be deleted.
+backend-specific terminal state, a duplicate simulation-time implementation — that later had to be
+deleted.

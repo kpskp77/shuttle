@@ -90,7 +90,7 @@ module shuttle_demo_publish;
 
     // ── Other trigger forms ──────────────────────────────────────────────────
     // shuttle_trigger::after_pub(h)       —— follow another Publication to completion
-    // shuttle_trigger::after_edge(e)      —— wait for a weave edge (clock, reset, handshake):
+    // shuttle_trigger::after_edge(e)      —— wait for a weave edge (an RTL clock edge, reset, handshake):
     //   automatic weave_edge e = new("uart0.mon.edge");
     //   h = pub.publish_serial(tx, shuttle_trigger::after_edge(e));  // snapshot taken here
     //   ...; e.fire();                                               // callbacks start now

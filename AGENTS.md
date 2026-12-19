@@ -13,8 +13,9 @@ belongs in `docs/architecture.md`, not here.
 
 Shuttle is a typed publish-subscribe broker inside an EDA simulation environment; all concurrency
 orchestration is delegated to weave. **A simulation process is a coroutine, not an OS process**:
-exactly one runs at a CPU instant, it suspends only at explicit in-weave blocking points, and it is
-never preempted. Every guarantee below follows from that model — when no rule covers your case,
+exactly one runs at a CPU instant, it keeps the CPU until it yields, and a weave task suspends only at
+explicit in-weave blocking points (out-of-weave blocking yields simulation time without being a
+blocking point). Every guarantee below follows from that model — when no rule covers your case,
 derive the answer from the model instead of guessing. Never design against preemptive threading:
 no locks, no atomics, no threads anywhere in the broker.
 
@@ -28,7 +29,7 @@ and every bullet is checkable against a diff on its own.
 
 - Broker state (`topics` / `subs` / `pubs`) stays lock-free plain data: no `std::mutex`,
   `std::atomic`, spinlock or `std::thread` in `src/`.
-- Simulation time is weave's: read `weave::now()`, no shuttle clock and no forwarding wrapper.
+- Simulation time is weave's: read `weave::now()`, no shuttle-side time source and no forwarding wrapper.
   `§The model everything derives from`
 
 **Delivery**

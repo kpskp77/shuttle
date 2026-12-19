@@ -27,7 +27,7 @@ features:
   - title: 入口由注册决定
     details: 注册时就定下回调能不能消耗仿真时间。publish_now、publish_serial、publish_ordered、publish_unordered 只负责调度，不会替调用者挑入口。
   - title: 并发原语由 weave 提供
-    details: 任务、时间、事件和取消都来自 weave。shuttle 不自带时钟、调度器或线程，也不加锁。
+    details: 任务、时间、事件和取消都来自 weave。shuttle 不另设调度器或线程，也不加锁。
 ---
 
 ## 从哪里开始

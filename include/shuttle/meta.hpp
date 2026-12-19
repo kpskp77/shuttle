@@ -25,9 +25,9 @@ struct Meta {
                               // type needs no extra field and any encodable type works, third-party
                               // ones included. `Requester` allocates it, `serve` echoes it
   // Simulation time at publish: compare it with weave::now() directly, or subtract the two for the
-  // elapsed weave::duration. shuttle has no clock of its own, so a frame's stamp and the caller's
-  // reading cannot disagree. The wire carries the femtosecond count (SV spells it `longint
-  // stamp`), so both sides stamp the same instant.
+  // elapsed weave::duration. shuttle has no time source of its own, so a frame's stamp and the
+  // caller's reading cannot disagree. The wire carries the femtosecond count (SV spells it
+  // `longint stamp`), so both sides stamp the same instant.
   weave::time_point stamp;
 };
 

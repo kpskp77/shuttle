@@ -155,8 +155,8 @@ struct ResponseTable {
 };
 
 // Blocks until the call's queue is non-empty, the deadline passes, or the slot
-// is cancelled. The queue is checked before the clock, so a reply that is
-// already there is never lost to a timeout.
+// is cancelled. The queue is checked before waiting on the deadline, so a reply
+// that is already there is never lost to a timeout.
 template <typename TResp>
 bool wait_call(const std::shared_ptr<CallState<TResp>>& call,
                std::optional<weave::time_point> deadline) {

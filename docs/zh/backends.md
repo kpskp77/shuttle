@@ -163,7 +163,7 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 
 ### SV 侧的等待与时间都走 weave，单位是飞秒
 
-`shuttle_pkg` 不读仿真时钟。绝对时间来自 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都按飞秒计数。`Meta::stamp` 一直使用这个单位，`shuttle_c_wait_pub_` 的 `timeout_fs` 也一直按它接收。改用 `time` 实参做不到这件事：跨作用域时它只是一个裸 tick 数，按调用方的 timeunit 解释。`timeunit 1ns` 的 testbench 把 `1_000_000` 传给 `timeunit 1ps` 的包，本意是一毫秒；从截止时间那一刻起，两个单位就被混在一起算了。所以所有跨边界传递的时限参数都改成 `longint timeout_fs`，0 表示一直等：`shuttle_mailbox::recv`、`shuttle_ref_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all`。SV 代码里的 `#delay` 仍然带自己的单位后缀。
+`shuttle_pkg` 不读仿真器提供的时间。绝对时间来自 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都按飞秒计数。`Meta::stamp` 一直使用这个单位，`shuttle_c_wait_pub_` 的 `timeout_fs` 也一直按它接收。改用 `time` 实参做不到这件事：跨作用域时它只是一个裸 tick 数，按调用方的 timeunit 解释。`timeunit 1ns` 的 testbench 把 `1_000_000` 传给 `timeunit 1ps` 的包，本意是一毫秒；从截止时间那一刻起，两个单位就被混在一起算了。所以所有跨边界传递的时限参数都改成 `longint timeout_fs`，0 表示一直等：`shuttle_mailbox::recv`、`shuttle_ref_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all`。SV 代码里的 `#delay` 仍然带自己的单位后缀。
 
 三个唤醒载体（邮箱队列、引用邮箱队列、一次 call 的回复槽）都用 `weave_notify`，这是 weave 只在 SystemVerilog 侧提供的按对象通知，没有 C++ 绑定：投递侧调 `notify()`，等待侧调 `wait_notify()` 或 `wait_notify_for(fs, hit)`。通知不闩锁，没有等待者时 `notify()` 直接消失，状态保存在队列本身或 call 的 `cancelled_` 标志里；等待循环每次被唤醒都重新检查状态，并用 `weave_now()` 比较截止时间。所以 `hit` 只回答“等待提前结束”，不回答“来了一帧”：一次 push 和截止可能落在同一个时间槽，旧的 status 标志分不出这两种情况。
 
@@ -196,7 +196,7 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 - `dispatch` / `dispatch_nb` / `revoke` 抛 `std::logic_error`。正确配置下不会走到这里，但每个入口都必须有定义：换后端是换目录、不换接口。抛异常能当场失败，缺定义要拖到链接期才暴露。
 - `note_retired_delivery()` 是空操作，`take_retired_delivery()` 恒为 `false`：这里没有 SV 注册表来报告在途退订。`frame_revoked()` 同样恒为 `false`，这个构建里没有属于被撤销帧的投递。
 - `FrameScope` 的构造和析构都是空操作：没有需要按帧丢弃的应答，因为这个构建根本不会产生应答。
-- 仿真时间从不经过后端，shuttle 也不持有自己的时钟。`Meta::stamp` 和所有超时算术直接读 `weave::now()`（systemc 下 weave 的端口读 `sc_time_stamp()`），所以任何后端对“现在几点”的答案都一致。
+- 仿真时间从不经过后端，shuttle 也不另行实现仿真时间。`Meta::stamp` 和所有超时算术直接读 `weave::now()`（systemc 下 weave 的端口读 `sc_time_stamp()`），所以任何后端对“现在几点”的答案都一致。
 
 broker 不知道自己跑在哪个后端上，纯 C++ 用法在两个后端下完全一致。剩下的不对称只在构建中可见：svdpi 目录（以及 `sv/shuttle/shuttle_pkg.sv`）在 systemc 下不参与编译，外部订阅者代码路径在那里完全不存在。
 

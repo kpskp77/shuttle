@@ -372,7 +372,7 @@ task context instead.
 
 ### SV waits and SV time are weave's, in femtoseconds
 
-`shuttle_pkg` never reads the simulator clock. Absolute time is `weave_now()`, and a
+`shuttle_pkg` never reads time from the simulator. Absolute time is `weave_now()`, and a
 duration is built with `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` /
 `weave_fs`, so both sides of the boundary count femtoseconds — the unit `Meta::stamp` already
 carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time` argument cannot
@@ -480,7 +480,7 @@ on the C++ path.
   can belong to a revoked frame.
 - `FrameScope` is a pair of no-ops: nothing here needs frame-scoped answer
   dropping, because nothing here can answer.
-- Simulation time never passes through the backend, and shuttle owns no clock:
+- Simulation time never passes through the backend, and shuttle has no time source of its own:
   `Meta::stamp` and all timeout arithmetic read `weave::now()` directly
   (under systemc, weave's own port reads `sc_time_stamp()`), so no backend can
   disagree about what time it is.

@@ -3,8 +3,10 @@
 ## The model everything derives from
 
 **A simulation process is a coroutine, not an OS process** (inherited from weave): at any instant
-exactly one process runs C++-side code, it is never preempted, and it suspends only at explicit
-in-weave blocking points. Every guarantee in this document follows from that model; a reader who holds
+exactly one process runs C++-side code, it keeps the CPU until it yields, and a weave task suspends
+at explicit in-weave blocking points. Out-of-weave blocking (a plain SV `#delay`, `@`, a blocking foreign call)
+also yields simulation time, but weave cannot observe or interrupt it; shuttle's guarantees apply to
+the in-weave model. Every guarantee in this document follows from that model; a reader who holds
 it can derive rules that are not written down.
 
 The second half of the model is what shuttle adds on top: **publishing is snapshot plus scheduled

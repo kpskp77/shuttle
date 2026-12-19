@@ -12,7 +12,7 @@
 //     manual latch, a subclass overriding wait_ready() a design condition, the `*_watch_class`
 //     wrappers from sv/shuttle/edge.svh hand out one): the object owns the wait. It is entered
 //     on demand, inside the frame's own delivery process, when the frame is due — a condition on
-//     the design (a clock edge, a handshake) costs nothing while no frame waits for it and costs one
+//     the design (an RTL clock edge, a handshake) costs nothing while no frame waits for it and costs one
 //     DPI crossing per frame. wait_ready() is the override point, fire() the manual release.
 //
 // Included after sv/shuttle/publication.svh, because after_pub takes a frame. sv/shuttle/edge.svh comes
@@ -56,7 +56,7 @@ class shuttle_trigger;
     t.arg_  = h.id();
     return t;
   endfunction
-  // A weave edge (clock/reset/any handshake) fires. Only the *name* crosses the boundary: C++
+  // A weave edge (an RTL clock edge/reset/any handshake) fires. Only the *name* crosses the boundary: C++
   // resolves it in weave's edge table, so the edge stays one object for both languages.
   // Edge semantics, not a latch: a fire() that happens before the frame's delivery process has
   // registered its wait is lost, and the frame stays pending until the next fire().

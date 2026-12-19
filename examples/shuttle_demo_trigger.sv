@@ -9,7 +9,7 @@
 //   · after_delay(fs)   — start after a simulation delay;
 //   · after_pub(h)      — start once another publication reaches a terminal state
 //                          (success, failure and revocation all count as done);
-//   · after_edge(e)     — start when a weave edge (clock / reset / handshake) fires. Only the edge
+//   · after_edge(e)     — start when a weave edge (an RTL clock edge / reset / handshake) fires. Only the edge
 //                          *name* crosses into C++, and an edge is not a latch: a fire() with no
 //                          armed waiter is lost (exactly like `-> ev`).
 // An interface signal that is not a `weave_edge` needs the edge written as a class: the

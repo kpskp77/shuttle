@@ -2,7 +2,7 @@
 
 shuttle 是一个跑在单个仿真进程里的类型化 pub-sub broker。一帧发给哪些匹配的订阅者、按什么顺序、走哪个入口、每个目标得到什么结果，都由它决定。C++、SystemVerilog 和跨 DPI 边界用的也是同一套规则。它不是通用消息总线，也不是 RPC 框架。
 
-并发模型沿用 [weave](https://github.com/kpskp77/weave)：仿真进程是协程，任一时刻只有一个进程在 CPU 上运行，而且只在显式的 weave 内阻塞点挂起。shuttle 不另设时钟、调度器和线程，也不加锁。
+并发模型沿用 [weave](https://github.com/kpskp77/weave)：仿真进程是协程，任一时刻只有一个进程在 CPU 上运行，而且只在显式的 weave 内阻塞点挂起。shuttle 不另设时间来源、调度器和线程，也不加锁。
 
 ## 提供什么
 
@@ -17,7 +17,7 @@ shuttle 是一个跑在单个仿真进程里的类型化 pub-sub broker。一帧
 - 跨机器通信、持久化和回放。
 - UVM 适配层。
 - 普通订阅的背压。`SubOptions::max_pending` 和 `OverflowPolicy` 只有 `Mailbox` 遵守。
-- 自己的时钟。仿真时间取自 weave 的 `weave::now()`；也刻意不设 `shuttle::now_fs()` 这类转发包装。
+- 自己的一套仿真时间实现。仿真时间取自 weave 的 `weave::now()`；也刻意不设 `shuttle::now_fs()` 这类转发包装。
 
 ## 已知限制
 
@@ -35,4 +35,4 @@ shuttle 假设 LLM 熟悉 pub-sub 和 asyncio 式调度，但不了解 EDA 仿�
 - 不要留下计数器里看不见的终态。
 - 不要给纯头文件组件加 broker 状态。
 
-过去每违反一次，就会多出一个影子系统：一张并行事件表、一种后端专属终态、一份重复的时钟实现。最后都得删掉。
+过去每违反一次，就会多出一个影子系统：一张并行事件表、一种后端专属终态、一套重复的仿真时间实现。最后都得删掉。

@@ -173,7 +173,7 @@ std::optional<MailboxItem<T>> mailbox_recv(const std::shared_ptr<MailboxState<T>
   while (st_holder->items.empty()) {
     if (st_holder->closed)
       throw MailboxClosed("shuttle: receiving from a closed mailbox (queue drained)");
-    // The queue is checked before the clock: a frame that is already there is
+    // The queue is checked before waiting on the deadline: a frame that is already there is
     // taken even if the deadline has passed (no frame is lost to a timeout).
     if (!wait_wake(st_holder->not_empty, deadline)) {
       trace_mailbox()->trace("mailbox '{}': receive timed out (queue {})", st_holder->pattern,

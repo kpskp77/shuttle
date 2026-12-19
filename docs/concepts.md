@@ -3,20 +3,26 @@
 ## The execution model
 
 Everything in shuttle follows from one premise: **a simulation process is a
-coroutine, not a thread.** Exactly one process runs at a CPU instant; it
-suspends only at explicit in-weave blocking points and is never preempted. Consequences
-you rely on every day:
+coroutine, not a thread.** Exactly one process runs at a CPU instant, and it keeps
+the CPU until it yields. Shuttle's execution model is scoped to the processes
+weave manages: a weave task suspends at explicit in-weave blocking points, and
+those are the only suspensions the framework can observe or interrupt. Arbitrary
+SV code may also yield through out-of-weave blocking (a plain `#delay`, `@`, a
+blocking foreign call): simulation time passes, but weave does not see a
+blocking point there and cannot interrupt the task. Consequences you rely on every
+day:
 
-- A callback runs to its next blocking point without interference. There are
-  no locks in the broker and none in your subscriber code.
+- Another process cannot run until the callback yields, and only an in-weave
+  blocking point can be interrupted. There are no locks in the broker and none in
+  your subscriber code.
 - "Blocking" means *this process waits for simulation time*, not *this thread
   stalls*. A callback that waits freezes only itself.
 - `publish_now`'s synchronous section runs on the publisher's own stack: the
   publisher cannot be re-entered and cannot reach a blocking point there.
 
 All concurrency orchestration (tasks, time, events) is delegated to weave.
-Shuttle adds no clock and no scheduler of its own — simulation time is always
-`weave::now()`.
+Shuttle has no time source and no scheduler of its own — simulation time is
+always `weave::now()`.
 
 ## Wait kinds and where a suspension sits
 
