@@ -48,8 +48,14 @@ topic name.
 
 Each topic binds one **type tag** at first declaration, naming the message type
 published there. A conflicting declaration or subscription is rejected; a typed
-subscriber never receives a frame of another type. Cross-language delivery
+subscriber never receives a message of another type. Cross-language delivery
 requires both sides to agree on the tag string.
+
+### Frame
+
+A **frame** is one published message together with its metadata. A publish
+creates a frame and fixes its payload and target subscriber set;
+`(topic_name, topic_seq)` identifies the frame across both languages.
 
 ### Subscriber and entry
 
@@ -72,6 +78,11 @@ The entry decides *where* the callback may run:
 One registration = one subscriber = one entry. If the same object needs both
 behaviors, register twice (two handles, two counters, unsubscribed
 separately).
+
+A registration lasts until the subscriber unsubscribes (C++ `Subscription::unsubscribe()`,
+SV `shuttle_subscription::unsubscribe()`). Unsubscribing takes effect immediately: no later
+publication targets that subscriber, and a frame already in a snapshot settles it as `retired`
+if its callback has not started. It does not wait for a callback already running.
 
 The `nb(fn)` contract ("this callback never blocks") is upheld by the user;
 the broker performs no runtime check. If a nonblocking callback reaches a
@@ -151,10 +162,14 @@ Only targets that had already finished settle `delivered`. Cancellation interrup
 an in-weave blocking point; out-of-weave blocking and shielded spans may run to completion while the
 target still settles `revoked`.
 
-The cleanup hook belongs to the registration (`subscribe_with_cleanup<T>` on the C++ side,
-`shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup` on the SV side) and runs once, before
-cancellation, only for targets active at revocation time. It must not block and must be idempotent,
-and it must tolerate its callback still running.
+The cleanup hook is part of a subscription registration: you supply it when registering the
+subscriber (`subscribe_with_cleanup<T>` on the C++ side, `shuttle_cleanup_sink` /
+`shuttle_subscribe_with_cleanup` on the SV side), and it applies to every frame that subscriber
+receives. It runs once when a frame targeting that subscriber is revoked while the target is active,
+in the revoking process and before the cancellation is issued. It must not block and must be
+idempotent. The revoked callback may still be running when the hook executes — cancellation only
+lands at an in-weave blocking point — so the hook must tolerate the callback continuing to use the
+frame.
 
 Bulk revocation (`revoke_topic` / `revoke_all`) follows the same rule: it moves only in-flight frames
 into revoking and returns how many this call moved.
