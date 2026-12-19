@@ -1,5 +1,7 @@
 # shuttle
 
+English | [简体中文](README_zh.md)
+
 A **typed publish-subscribe framework** for EDA verification environments. C++ components,
 SystemVerilog components, and C++ ↔ SV crossings communicate through one broker, one type system,
 and one delivery semantics, on either the `svdpi` or the `systemc` backend.
@@ -40,7 +42,7 @@ shuttle is published in [`kpskp77/xmake-repo`](https://github.com/kpskp77/xmake-
 repository once, then require the package:
 
 ```console
-$ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
+xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 ```
 
 ```lua
@@ -75,18 +77,20 @@ order, the simulator load path and both backends.
 
 ## Documentation
 
-The docs are a VitePress site under [`docs/`](docs/), English and Chinese side by side.
+The docs are a VitePress site under [`docs/`](docs/).
 
-| | English | 简体中文 |
-| --- | --- | --- |
-| Getting started | [Install and build](docs/getting-started.md) | [安装与构建](docs/zh/getting-started.md) |
-| Concepts | [Execution model and vocabulary](docs/concepts.md) | [执行模型与术语](docs/zh/concepts.md) |
-| Recipes | [Task-shaped examples](docs/recipes.md) | [按任务组织的示例](docs/zh/recipes.md) |
-| API overview | [Headers and shared contracts](docs/api/index.md) | [头文件与共享契约](docs/zh/api/index.md) |
-| C++ API | [Complete surface](docs/api/cpp.md) | [完整公开面](docs/zh/api/cpp.md) |
-| SystemVerilog API | [Complete surface](docs/api/sv.md) | [完整公开面](docs/zh/api/sv.md) |
-| Design | [Architecture](docs/architecture.md) · [Backends](docs/backends.md) · [Positioning](docs/positioning.md) | [架构](docs/zh/architecture.md) · [后端](docs/zh/backends.md) · [定位](docs/zh/positioning.md) |
-| Contributing | [Adding a backend](docs/contributing/backends.md) | [新增后端](docs/zh/contributing/backends.md) |
+| Page | What it answers |
+| --- | --- |
+| [Getting started](docs/getting-started.md) | install, build, SV compile order, simulator load path, backends |
+| [Concepts](docs/concepts.md) | execution model and vocabulary |
+| [Recipes](docs/recipes.md) | task-shaped examples |
+| [API overview](docs/api/index.md) | headers and shared contracts |
+| [C++ API](docs/api/cpp.md) | the complete C++ surface |
+| [SystemVerilog API](docs/api/sv.md) | the complete SV surface |
+| [Architecture](docs/architecture.md) | why the implementation is shaped this way |
+| [Backends](docs/backends.md) | DPI protocol and backend boundary |
+| [Positioning](docs/positioning.md) | what shuttle does not provide, and the limits you will hit |
+| [Adding a backend](docs/contributing/backends.md) | the port contract for a new backend |
 
 To preview the site locally:
 

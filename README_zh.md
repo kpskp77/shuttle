@@ -35,7 +35,7 @@ flowchart TB
 shuttle 发布在 [`kpskp77/xmake-repo`](https://github.com/kpskp77/xmake-repo)。先注册仓库，再声明包：
 
 ```console
-$ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
+xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 ```
 
 ```lua
@@ -68,18 +68,20 @@ SystemVerilog 侧用同样的 topic 和类型标签发布、订阅，两种语�
 
 ## 文档
 
-文档是 [`docs/`](docs/) 下的 VitePress 站点，中英文并列。
+文档站由 [`docs/`](docs/) 下的 VitePress 生成。
 
-| | 简体中文 | English |
-| --- | --- | --- |
-| 开始使用 | [安装与构建](docs/zh/getting-started.md) | [Install and build](docs/getting-started.md) |
-| 概念 | [执行模型与术语](docs/zh/concepts.md) | [Execution model and vocabulary](docs/concepts.md) |
-| 常见任务 | [按任务组织的示例](docs/zh/recipes.md) | [Task-shaped examples](docs/recipes.md) |
-| API 总览 | [头文件与共享契约](docs/zh/api/index.md) | [Headers and shared contracts](docs/api/index.md) |
-| C++ API | [完整公开面](docs/zh/api/cpp.md) | [Complete surface](docs/api/cpp.md) |
-| SystemVerilog API | [完整公开面](docs/zh/api/sv.md) | [Complete surface](docs/api/sv.md) |
-| 设计 | [架构](docs/zh/architecture.md) · [后端](docs/zh/backends.md) · [定位](docs/zh/positioning.md) | [Architecture](docs/architecture.md) · [Backends](docs/backends.md) · [Positioning](docs/positioning.md) |
-| 贡献 | [新增后端](docs/zh/contributing/backends.md) | [Adding a backend](docs/contributing/backends.md) |
+| 页面 | 回答什么 |
+| --- | --- |
+| [开始使用](docs/zh/getting-started.md) | 安装、构建、SV 编译顺序、仿真器加载路径、后端选择 |
+| [概念](docs/zh/concepts.md) | 执行模型与术语 |
+| [常见任务](docs/zh/recipes.md) | 按任务组织的示例 |
+| [API 总览](docs/zh/api/index.md) | 头文件与共享契约 |
+| [C++ API](docs/zh/api/cpp.md) | 完整的 C++ 公开面 |
+| [SystemVerilog API](docs/zh/api/sv.md) | 完整的 SV 公开面 |
+| [架构](docs/zh/architecture.md) | 实现为什么长成这样 |
+| [后端](docs/zh/backends.md) | DPI 协议与后端边界 |
+| [定位](docs/zh/positioning.md) | shuttle 不提供什么，会撞上哪些限制 |
+| [新增后端](docs/zh/contributing/backends.md) | 新后端要满足的移植契约 |
 
 本地预览：
 
