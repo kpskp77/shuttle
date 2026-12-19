@@ -92,183 +92,183 @@
 `ifndef SHUTTLE_CODEC_SVH
 `define SHUTTLE_CODEC_SVH
 
-  // ── Scalars ───────────────────────────────────────────────────────────
-  // pack reads the low width bits of the value (copy-in truncates exactly
-  // like a C++ conversion); unpack produces the masked width and the output
-  // copy-back narrows/widens or reinterprets two's complement — matching the
-  // C++ encode/decode of the same field types.
-  class shuttle_u8;
-    static function void pack_obj(ref byte q[$], input byte v);
-      q.push_back(v);
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output byte v);
-      v = b[pos];
-      pos += 1;
-    endfunction
-  endclass
+// ── Scalars ───────────────────────────────────────────────────────────
+// pack reads the low width bits of the value (copy-in truncates exactly
+// like a C++ conversion); unpack produces the masked width and the output
+// copy-back narrows/widens or reinterprets two's complement — matching the
+// C++ encode/decode of the same field types.
+class shuttle_u8;
+  static function void pack_obj(ref byte q[$], input byte v);
+    q.push_back(v);
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output byte v);
+    v = b[pos];
+    pos += 1;
+  endfunction
+endclass
 
-  class shuttle_u16;
-    static function void pack_obj(ref byte q[$], input shortint unsigned v);
-      q.push_back(byte'(v >> 8));
-      q.push_back(byte'(v));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output shortint unsigned v);
-      v = (32'(b[pos]) & 'hff) << 8 | (32'(b[pos+1]) & 'hff);
-      pos += 2;
-    endfunction
-  endclass
+class shuttle_u16;
+  static function void pack_obj(ref byte q[$], input shortint unsigned v);
+    q.push_back(byte'(v >> 8));
+    q.push_back(byte'(v));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output shortint unsigned v);
+    v = (32'(b[pos]) & 'hff) << 8 | (32'(b[pos+1]) & 'hff);
+    pos += 2;
+  endfunction
+endclass
 
-  class shuttle_u32;
-    static function void pack_obj(ref byte q[$], input int unsigned v);
-      q.push_back(byte'(v >> 24));
-      q.push_back(byte'(v >> 16));
-      q.push_back(byte'(v >> 8));
-      q.push_back(byte'(v));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output int unsigned v);
-      v = (32'(b[pos]) & 'hff) << 24 | (32'(b[pos+1]) & 'hff) << 16 |
-          (32'(b[pos+2]) & 'hff) << 8 | (32'(b[pos+3]) & 'hff);
-      pos += 4;
-    endfunction
-  endclass
+class shuttle_u32;
+  static function void pack_obj(ref byte q[$], input int unsigned v);
+    q.push_back(byte'(v >> 24));
+    q.push_back(byte'(v >> 16));
+    q.push_back(byte'(v >> 8));
+    q.push_back(byte'(v));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output int unsigned v);
+    v = (32'(b[pos]) & 'hff) << 24 | (32'(b[pos+1]) & 'hff) << 16 |
+        (32'(b[pos+2]) & 'hff) << 8 | (32'(b[pos+3]) & 'hff);
+    pos += 4;
+  endfunction
+endclass
 
-  class shuttle_u64;
-    static function void pack_obj(ref byte q[$], input longint unsigned v);
-      for (int i = 7; i >= 0; i--) q.push_back(byte'(v >> (8 * i)));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output longint unsigned v);
-      v = 0;
-      for (int i = 0; i < 8; i++) v = v << 8 | (64'(b[pos+i]) & 'hff);
-      pos += 8;
-    endfunction
-  endclass
+class shuttle_u64;
+  static function void pack_obj(ref byte q[$], input longint unsigned v);
+    for (int i = 7; i >= 0; i--) q.push_back(byte'(v >> (8 * i)));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output longint unsigned v);
+    v = 0;
+    for (int i = 0; i < 8; i++) v = v << 8 | (64'(b[pos+i]) & 'hff);
+    pos += 8;
+  endfunction
+endclass
 
-  class shuttle_i8;
-    static function void pack_obj(ref byte q[$], input byte v);
-      q.push_back(v);
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output byte v);
-      v = b[pos];
-      pos += 1;
-    endfunction
-  endclass
+class shuttle_i8;
+  static function void pack_obj(ref byte q[$], input byte v);
+    q.push_back(v);
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output byte v);
+    v = b[pos];
+    pos += 1;
+  endfunction
+endclass
 
-  class shuttle_i16;
-    static function void pack_obj(ref byte q[$], input shortint v);
-      q.push_back(byte'(v >> 8));
-      q.push_back(byte'(v));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output shortint v);
-      v = (32'(b[pos]) & 'hff) << 8 | (32'(b[pos+1]) & 'hff);
-      pos += 2;
-    endfunction
-  endclass
+class shuttle_i16;
+  static function void pack_obj(ref byte q[$], input shortint v);
+    q.push_back(byte'(v >> 8));
+    q.push_back(byte'(v));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output shortint v);
+    v = (32'(b[pos]) & 'hff) << 8 | (32'(b[pos+1]) & 'hff);
+    pos += 2;
+  endfunction
+endclass
 
-  class shuttle_i32;
-    static function void pack_obj(ref byte q[$], input int v);
-      q.push_back(byte'(v >> 24));
-      q.push_back(byte'(v >> 16));
-      q.push_back(byte'(v >> 8));
-      q.push_back(byte'(v));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output int v);
-      v = (32'(b[pos]) & 'hff) << 24 | (32'(b[pos+1]) & 'hff) << 16 |
-          (32'(b[pos+2]) & 'hff) << 8 | (32'(b[pos+3]) & 'hff);
-      pos += 4;
-    endfunction
-  endclass
+class shuttle_i32;
+  static function void pack_obj(ref byte q[$], input int v);
+    q.push_back(byte'(v >> 24));
+    q.push_back(byte'(v >> 16));
+    q.push_back(byte'(v >> 8));
+    q.push_back(byte'(v));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output int v);
+    v = (32'(b[pos]) & 'hff) << 24 | (32'(b[pos+1]) & 'hff) << 16 |
+        (32'(b[pos+2]) & 'hff) << 8 | (32'(b[pos+3]) & 'hff);
+    pos += 4;
+  endfunction
+endclass
 
-  class shuttle_i64;
-    static function void pack_obj(ref byte q[$], input longint v);
-      for (int i = 7; i >= 0; i--) q.push_back(byte'(v >> (8 * i)));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output longint v);
-      v = 0;
-      for (int i = 0; i < 8; i++) v = v << 8 | (64'(b[pos+i]) & 'hff);
-      pos += 8;
-    endfunction
-  endclass
+class shuttle_i64;
+  static function void pack_obj(ref byte q[$], input longint v);
+    for (int i = 7; i >= 0; i--) q.push_back(byte'(v >> (8 * i)));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output longint v);
+    v = 0;
+    for (int i = 0; i < 8; i++) v = v << 8 | (64'(b[pos+i]) & 'hff);
+    pos += 8;
+  endfunction
+endclass
 
-  class shuttle_f32;
-    static function void pack_obj(ref byte q[$], input shortreal v);
-      shuttle_u32::pack_obj(q, $shortrealtobits(v));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output shortreal v);
-      int unsigned t;
-      shuttle_u32::unpack_into(b, pos, t);
-      v = $bitstoshortreal(t);
-    endfunction
-  endclass
+class shuttle_f32;
+  static function void pack_obj(ref byte q[$], input shortreal v);
+    shuttle_u32::pack_obj(q, $shortrealtobits(v));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output shortreal v);
+    int unsigned t;
+    shuttle_u32::unpack_into(b, pos, t);
+    v = $bitstoshortreal(t);
+  endfunction
+endclass
 
-  class shuttle_f64;
-    static function void pack_obj(ref byte q[$], input real v);
-      shuttle_u64::pack_obj(q, $realtobits(v));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output real v);
-      longint unsigned t;
-      shuttle_u64::unpack_into(b, pos, t);
-      v = $bitstoreal(t);
-    endfunction
-  endclass
+class shuttle_f64;
+  static function void pack_obj(ref byte q[$], input real v);
+    shuttle_u64::pack_obj(q, $realtobits(v));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output real v);
+    longint unsigned t;
+    shuttle_u64::unpack_into(b, pos, t);
+    v = $bitstoreal(t);
+  endfunction
+endclass
 
-  class shuttle_bool;
-    static function void pack_obj(ref byte q[$], input bit v);
-      shuttle_u8::pack_obj(q, v ? 8'd1 : 8'd0);
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output bit v);
-      byte t;
-      shuttle_u8::unpack_into(b, pos, t);
-      v = t != 0;
-    endfunction
-  endclass
+class shuttle_bool;
+  static function void pack_obj(ref byte q[$], input bit v);
+    shuttle_u8::pack_obj(q, v ? 8'd1 : 8'd0);
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output bit v);
+    byte t;
+    shuttle_u8::unpack_into(b, pos, t);
+    v = t != 0;
+  endfunction
+endclass
 
-  class shuttle_string;
-    static function void pack_obj(ref byte q[$], input string v);
-      shuttle_u32::pack_obj(q, v.len());
-      for (int i = 0; i < v.len(); i++) q.push_back(v.getc(i));
-    endfunction
-    static function void unpack_into(const ref byte b[], ref int pos, output string v);
-      int unsigned n;
-      shuttle_u32::unpack_into(b, pos, n);
-      if (n > b.size() - pos) $fatal(1, "shuttle_codec: string length out of bounds");
-      v = "";
-      for (int i = 0; i < n; i++) v = {v, b[pos+i]};
-      pos += n;
-    endfunction
-  endclass
+class shuttle_string;
+  static function void pack_obj(ref byte q[$], input string v);
+    shuttle_u32::pack_obj(q, v.len());
+    for (int i = 0; i < v.len(); i++) q.push_back(v.getc(i));
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output string v);
+    int unsigned n;
+    shuttle_u32::unpack_into(b, pos, n);
+    if (n > b.size() - pos) $fatal(1, "shuttle_codec: string length out of bounds");
+    v = "";
+    for (int i = 0; i < n; i++) v = {v, b[pos+i]};
+    pos += n;
+  endfunction
+endclass
 
-  // ── Vectors (u32 element-count prefix + elements; C++ std::vector<T>) ──
-  // Queue formals are typed (VCS note 2); declare the field to match exactly.
+// ── Vectors (u32 element-count prefix + elements; C++ std::vector<T>) ──
+// Queue formals are typed (VCS note 2); declare the field to match exactly.
 `define SHUTTLE_DETAIL_VEC_CODEC(NAME, ELEM_T, VECT, ELEM_CODEC) \
-  class NAME; \
-    static function void pack_obj(ref byte q[$], input VECT v[$]); \
-      shuttle_u32::pack_obj(q, v.size()); \
-      foreach (v[i]) ELEM_CODEC::pack_obj(q, v[i]); \
-    endfunction \
-    static function void unpack_into(const ref byte b[], ref int pos, output VECT v[$]); \
-      int unsigned n; \
-      shuttle_u32::unpack_into(b, pos, n); \
-      v.delete(); \
-      repeat (n) begin \
-        ELEM_T e; \
-        ELEM_CODEC::unpack_into(b, pos, e); \
-        v.push_back(e); \
-      end \
-    endfunction \
-  endclass
+class NAME; \
+  static function void pack_obj(ref byte q[$], input VECT v[$]); \
+    shuttle_u32::pack_obj(q, v.size()); \
+    foreach (v[i]) ELEM_CODEC::pack_obj(q, v[i]); \
+  endfunction \
+  static function void unpack_into(const ref byte b[], ref int pos, output VECT v[$]); \
+    int unsigned n; \
+    shuttle_u32::unpack_into(b, pos, n); \
+    v.delete(); \
+    repeat (n) begin \
+      ELEM_T e; \
+      ELEM_CODEC::unpack_into(b, pos, e); \
+      v.push_back(e); \
+    end \
+  endfunction \
+endclass
 
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u8,     byte,              byte,              shuttle_u8)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u16,    shortint unsigned, shortint unsigned, shuttle_u16)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u32,    int unsigned,      int unsigned,      shuttle_u32)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u64,    longint unsigned,  longint unsigned,  shuttle_u64)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i8,     byte,              byte,              shuttle_i8)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i16,    shortint,          shortint,          shuttle_i16)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i32,    int,               int,               shuttle_i32)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i64,    longint,           longint,           shuttle_i64)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_f32,    shortreal,         shortreal,         shuttle_f32)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_f64,    real,              real,              shuttle_f64)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_bool,   bit,               bit,               shuttle_bool)
-  `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_string, string,            string,            shuttle_string)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u8,     byte,              byte,              shuttle_u8)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u16,    shortint unsigned, shortint unsigned, shuttle_u16)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u32,    int unsigned,      int unsigned,      shuttle_u32)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u64,    longint unsigned,  longint unsigned,  shuttle_u64)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i8,     byte,              byte,              shuttle_i8)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i16,    shortint,          shortint,          shuttle_i16)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i32,    int,               int,               shuttle_i32)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i64,    longint,           longint,           shuttle_i64)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_f32,    shortreal,         shortreal,         shuttle_f32)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_f64,    real,              real,              shuttle_f64)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_bool,   bit,               bit,               shuttle_bool)
+`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_string, string,            string,            shuttle_string)
 
 
 `endif  // SHUTTLE_CODEC_SVH

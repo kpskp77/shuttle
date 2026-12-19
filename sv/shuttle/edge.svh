@@ -53,77 +53,77 @@
 
 // Both edges of SIG (any change of a 1-bit signal).
 `define shuttle_edge_watch_class(CLASS, IF, SIG) \
-  class _``CLASS``_trigger_ extends shuttle_trigger; \
-    virtual IF vif_; \
-    int count_ = 1; \
-    function new(virtual IF v, int n = 1); \
-      super.new(); \
-      vif_ = v; \
-      count_ = (n < 1) ? 1 : n; \
-    endfunction \
-    virtual task wait_ready(); \
-      repeat (count_) @(vif_.SIG); \
-    endtask \
-  endclass \
-  class CLASS; \
-    virtual IF vif_; \
-    function new(virtual IF v); \
-      vif_ = v; \
-    endfunction \
-    function shuttle_trigger after(int n = 1); \
-      _``CLASS``_trigger_ t = new(vif_, n); \
-      return t; \
-    endfunction \
-  endclass
+class _``CLASS``_trigger_ extends shuttle_trigger; \
+  virtual IF vif_; \
+  int count_ = 1; \
+  function new(virtual IF v, int n = 1); \
+    super.new(); \
+    vif_ = v; \
+    count_ = (n < 1) ? 1 : n; \
+  endfunction \
+  virtual task wait_ready(); \
+    repeat (count_) @(vif_.SIG); \
+  endtask \
+endclass \
+class CLASS; \
+  virtual IF vif_; \
+  function new(virtual IF v); \
+    vif_ = v; \
+  endfunction \
+  function shuttle_trigger after(int n = 1); \
+    _``CLASS``_trigger_ t = new(vif_, n); \
+    return t; \
+  endfunction \
+endclass
 
 // The rising edge of SIG.
 `define shuttle_posedge_watch_class(CLASS, IF, SIG) \
-  class _``CLASS``_trigger_ extends shuttle_trigger; \
-    virtual IF vif_; \
-    int count_ = 1; \
-    function new(virtual IF v, int n = 1); \
-      super.new(); \
-      vif_ = v; \
-      count_ = (n < 1) ? 1 : n; \
-    endfunction \
-    virtual task wait_ready(); \
-      repeat (count_) @(posedge vif_.SIG); \
-    endtask \
-  endclass \
-  class CLASS; \
-    virtual IF vif_; \
-    function new(virtual IF v); \
-      vif_ = v; \
-    endfunction \
-    function shuttle_trigger after(int n = 1); \
-      _``CLASS``_trigger_ t = new(vif_, n); \
-      return t; \
-    endfunction \
-  endclass
+class _``CLASS``_trigger_ extends shuttle_trigger; \
+  virtual IF vif_; \
+  int count_ = 1; \
+  function new(virtual IF v, int n = 1); \
+    super.new(); \
+    vif_ = v; \
+    count_ = (n < 1) ? 1 : n; \
+  endfunction \
+  virtual task wait_ready(); \
+    repeat (count_) @(posedge vif_.SIG); \
+  endtask \
+endclass \
+class CLASS; \
+  virtual IF vif_; \
+  function new(virtual IF v); \
+    vif_ = v; \
+  endfunction \
+  function shuttle_trigger after(int n = 1); \
+    _``CLASS``_trigger_ t = new(vif_, n); \
+    return t; \
+  endfunction \
+endclass
 
 // The falling edge of SIG.
 `define shuttle_negedge_watch_class(CLASS, IF, SIG) \
-  class _``CLASS``_trigger_ extends shuttle_trigger; \
-    virtual IF vif_; \
-    int count_ = 1; \
-    function new(virtual IF v, int n = 1); \
-      super.new(); \
-      vif_ = v; \
-      count_ = (n < 1) ? 1 : n; \
-    endfunction \
-    virtual task wait_ready(); \
-      repeat (count_) @(negedge vif_.SIG); \
-    endtask \
-  endclass \
-  class CLASS; \
-    virtual IF vif_; \
-    function new(virtual IF v); \
-      vif_ = v; \
-    endfunction \
-    function shuttle_trigger after(int n = 1); \
-      _``CLASS``_trigger_ t = new(vif_, n); \
-      return t; \
-    endfunction \
-  endclass
+class _``CLASS``_trigger_ extends shuttle_trigger; \
+  virtual IF vif_; \
+  int count_ = 1; \
+  function new(virtual IF v, int n = 1); \
+    super.new(); \
+    vif_ = v; \
+    count_ = (n < 1) ? 1 : n; \
+  endfunction \
+  virtual task wait_ready(); \
+    repeat (count_) @(negedge vif_.SIG); \
+  endtask \
+endclass \
+class CLASS; \
+  virtual IF vif_; \
+  function new(virtual IF v); \
+    vif_ = v; \
+  endfunction \
+  function shuttle_trigger after(int n = 1); \
+    _``CLASS``_trigger_ t = new(vif_, n); \
+    return t; \
+  endfunction \
+endclass
 
 `endif  // SHUTTLE_EDGE_SVH

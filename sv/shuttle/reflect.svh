@@ -36,37 +36,37 @@
 //   o       ref T o              target object (allocated if null)
 //   packing bit                  1 = pack this field, 0 = unpack it
 `define shuttle_reflect_begin(T) \
-  localparam string type_tag = `"T`"; \
-  function automatic void pack(output byte q[$]); \
-    byte q_[$]; \
-    T::pack_obj(q_, this); \
-    q = q_; \
-  endfunction \
-  static function automatic void pack_obj(ref byte q[$], input T o); \
-    byte b_[]; \
-    int pos_ = 0; \
-    T::_codec_(q, b_, pos_, o, 1'b1); \
-  endfunction \
-  static function automatic void unpack_into(const ref byte b[], ref int pos, ref T o); \
-    byte q_[$]; \
-    if (o == null) o = new(); \
-    T::_codec_(q_, b, pos, o, 1'b0); \
-  endfunction \
-  static function automatic T unpack(const ref byte b[]); \
-    T o = new(); \
-    int pos = 0; \
-    T::unpack_into(b, pos, o); \
-    return o; \
-  endfunction \
-  static function automatic void _codec_(ref byte q[$], const ref byte b[], ref int pos, ref T o, \
-                                         input bit packing);
+localparam string type_tag = `"T`"; \
+function automatic void pack(output byte q[$]); \
+  byte q_[$]; \
+  T::pack_obj(q_, this); \
+  q = q_; \
+endfunction \
+static function automatic void pack_obj(ref byte q[$], input T o); \
+  byte b_[]; \
+  int pos_ = 0; \
+  T::_codec_(q, b_, pos_, o, 1'b1); \
+endfunction \
+static function automatic void unpack_into(const ref byte b[], ref int pos, ref T o); \
+  byte q_[$]; \
+  if (o == null) o = new(); \
+  T::_codec_(q_, b, pos, o, 1'b0); \
+endfunction \
+static function automatic T unpack(const ref byte b[]); \
+  T o = new(); \
+  int pos = 0; \
+  T::unpack_into(b, pos, o); \
+  return o; \
+endfunction \
+static function automatic void _codec_(ref byte q[$], const ref byte b[], ref int pos, ref T o, \
+                                       input bit packing);
 
 `define shuttle_field(f, k) \
-  if (packing) begin \
-    k::pack_obj(q, o.f); \
-  end else begin \
-    k::unpack_into(b, pos, o.f); \
-  end
+if (packing) begin \
+  k::pack_obj(q, o.f); \
+end else begin \
+  k::unpack_into(b, pos, o.f); \
+end
 
 // `shuttle_base(T) — encode/decode the direct base subobject as a unit through T's own codec,
 // instead of repeating the inherited field names. Chains compose: each level names its direct
@@ -84,14 +84,14 @@
 //     `shuttle_reflect_end
 //   endclass
 `define shuttle_base(T) \
-  if (packing) begin \
-    T::pack_obj(q, o); \
-  end else begin \
-    T base_ = o; \
-    T::unpack_into(b, pos, base_); \
-  end
+if (packing) begin \
+  T::pack_obj(q, o); \
+end else begin \
+  T base_ = o; \
+  T::unpack_into(b, pos, base_); \
+end
 
 `define shuttle_reflect_end \
-  endfunction
+endfunction
 
 `endif  // SHUTTLE_REFLECT_SVH
