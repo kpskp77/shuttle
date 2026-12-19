@@ -10,12 +10,6 @@ shuttle 的所有规则都来自一个前提：**仿真进程是协程，不是�
 
 任务、时间、事件这些并发编排全部交给 weave。shuttle 不另行实现仿真时间，也没有调度器；仿真时间一律读 `weave::now()`。
 
-## 等待类型与挂起位置的界定
-
-shuttle 原样沿用 weave 的等待模型，不新增等待种类。叶子等待、组合等待（同步类与任务生命周期类）、任务上下文、weave 内阻塞与 weave 外阻塞，以及无主等待的定义都在 [weave 的概念页](https://kpskp77.github.io/weave/zh/concepts#等待类型与挂起位置的界定)。
-
-shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待属于同步类组合等待。`Task::await` 是 shuttle 唯一暴露的任务生命周期类组合等待，经 `after(const Task&)` 调用；没有任务上下文时直接致命。blocking 订阅入口在后台投递任务里运行，所以它的等待都有任务上下文；nonblocking 回调不得在 `publish_now` 的同步段里到达阻塞点。各个 shuttle 成员属于哪类等待，见 API 参考。
-
 ## 核心概念
 
 ### topic 和 type tag
@@ -29,6 +23,16 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 ### 帧
 
 **帧**是一次发布产生的消息及其元数据。发布时创建一帧，同时固定 payload 和目标订阅者集合；`(topic_name, topic_seq)` 在两种语言之间唯一标识这一帧。
+
+每次投递都带一份 `Meta`（C++）或 `shuttle_meta`（SV），两边字段一致：
+
+| 字段 | 含义 |
+|---|---|
+| `topic_name` | 实际发布的具体 topic。通配订阅收到的也是真名，不是 pattern |
+| `type_tag` | 消息类型 tag |
+| `topic_seq` | 每个 topic 一个从 1 开始的计数器，由 broker 分配。两种语言和所有 publisher 共用同一条序列；`(topic_name, topic_seq)` 就是帧的身份 |
+| `corr_id` | 请求/应答的关联 id，0 表示无关联；它放在帧头里，payload 不用加字段 |
+| `stamp` | 发布时的仿真时间 |
 
 ### 订阅者和入口
 
@@ -73,6 +77,12 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 - `NowPolicy::skip`：从本帧目标集合中去掉，计入 `skipped()`，也计入 `dropped()` 的 skipped 分量。
 - `NowPolicy::reject`：抛 `CapabilityError`。帧根本不会发布，类型绑定、seq 和 retained 快照都不动。
 
+#### Trigger
+
+`Trigger` 推迟后台发布（`serial`/`ordered`/`unordered`）的启动时刻。快照仍在发布调用时完成，所以触发器只决定什么时候开始，不决定发给谁，也不决定发什么。延迟的 `serial` 或 `ordered` 帧在等待期间不占用链，条件满足后才入链，因此延迟的 `publish_serial` 不会堵住同一 topic 后到的帧（这类帧的投递顺序看入链顺序，不看发布时间）。`unordered` 根本不入链；它的触发器只决定该单元自己的启动时间。
+
+`Gate` 在条件之外提供手动放行：触发一次就立即放行该 gate 的所有待发帧；放行状态粘滞、广播且幂等。放行后的帧正常投递；只有撤销会让帧结算而不投递。撤销帧不会停掉底层条件。
+
 ### Publication：每一帧的投递结果都可查
 
 每个目标订阅者最终只会有五种终态之一，两种语言一致：
@@ -101,18 +111,6 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 批量撤销 `revoke_topic` / `revoke_all` 遵循同一规则：只把调用时仍在途的帧转入撤销，并返回本次新转入的数量。
 
-### 帧标识与 Meta
-
-每次投递都带一份 `Meta`（C++）或 `shuttle_meta`（SV），两边字段一致：
-
-| 字段 | 含义 |
-|---|---|
-| `topic_name` | 实际发布的具体 topic。通配订阅收到的也是真名，不是 pattern |
-| `type_tag` | 消息类型 tag |
-| `topic_seq` | 每个 topic 一个从 1 开始的计数器，由 broker 分配。两种语言和所有 publisher 共用同一条序列；`(topic_name, topic_seq)` 就是帧的身份 |
-| `corr_id` | 请求/应答的关联 id，0 表示无关联；它放在帧头里，payload 不用加字段 |
-| `stamp` | 发布时的仿真时间 |
-
 ### Mailbox
 
 **Mailbox** 是有队列的订阅：用来“等下一帧”，而不是“每来一帧都执行回调”。它注册的是 nonblocking 入口，内部回调只把帧拷进队列，所以 `publish_now` 可以同步把帧填进 mailbox。Mailbox 仍然是普通订阅者：计入 `subscriber_count()`，会收到 retained 重放，也支持通配 pattern。
@@ -125,11 +123,11 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 一个请求可以有多个目标订阅者。约定每个目标回应一次；如果允许某些目标沉默，调用方就要限定自己等待的回包数量。
 
-### Trigger
+## 等待类型与挂起位置的界定
 
-`Trigger` 推迟后台发布（`serial`/`ordered`/`unordered`）的启动时刻。快照仍在发布调用时完成，所以触发器只决定什么时候开始，不决定发给谁，也不决定发什么。延迟的 `serial` 或 `ordered` 帧在等待期间不占用链，条件满足后才入链，因此延迟的 `publish_serial` 不会堵住同一 topic 后到的帧（这类帧的投递顺序看入链顺序，不看发布时间）。`unordered` 根本不入链；它的触发器只决定该单元自己的启动时间。
+shuttle 原样沿用 weave 的等待模型，不新增等待种类。叶子等待、组合等待（同步类与任务生命周期类）、任务上下文、weave 内阻塞与 weave 外阻塞，以及无主等待的定义都在 [weave 的概念页](https://kpskp77.github.io/weave/zh/concepts#等待类型与挂起位置的界定)。
 
-`Gate` 在条件之外提供手动放行：触发一次就立即放行该 gate 的所有待发帧；放行状态粘滞、广播且幂等。放行后的帧正常投递；只有撤销会让帧结算而不投递。撤销帧不会停掉底层条件。
+shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待属于同步类组合等待。`Task::await` 是 shuttle 唯一暴露的任务生命周期类组合等待，经 `after(const Task&)` 调用；没有任务上下文时直接致命。blocking 订阅入口在后台投递任务里运行，所以它的等待都有任务上下文；nonblocking 回调不得在 `publish_now` 的同步段里到达阻塞点。各个 shuttle 成员属于哪类等待，见 API 参考。
 
 ## 该选哪个原语
 

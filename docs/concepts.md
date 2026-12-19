@@ -24,19 +24,6 @@ All concurrency orchestration (tasks, time, events) is delegated to weave.
 Shuttle has no time source and no scheduler of its own — simulation time is
 always `weave::now()`.
 
-## Wait kinds and where a suspension sits
-
-Shuttle uses weave's wait model unchanged and adds no wait kind of its own. The definitions of leaf
-waits, composite waits (synchronization and task-lifecycle), task context, in-weave and out-of-weave
-blocking, and ownerless waits live in [weave's concepts page](https://kpskp77.github.io/weave/concepts#wait-kinds-and-where-a-suspension-sits).
-
-Shuttle's publication, mailbox, requester and non-task trigger waits are synchronization composite
-waits; `Task::await`, reached through `after(const Task&)`, is the only task-lifecycle composite wait
-Shuttle exposes and is fatal without a task context. A blocking subscriber entry runs in a background
-delivery task, so its waits have a task context; a nonblocking callback must never reach a blocking
-point inside `publish_now`'s synchronous section. The API reference maps each shuttle member to its
-wait kind.
-
 ## Core concepts
 
 ### Topic and type tag
@@ -60,6 +47,17 @@ one is kept, with no history or QoS level.
 A **frame** is one published message together with its metadata. A publish
 creates a frame and fixes its payload and target subscriber set;
 `(topic_name, topic_seq)` identifies the frame across both languages.
+
+Every delivery carries a `Meta` (C++) / `shuttle_meta` (SV) with the same
+fields on both sides:
+
+| Field | Meaning |
+|---|---|
+| `topic_name` | the concrete topic published to (never a wildcard, even for pattern subscribers) |
+| `type_tag` | the message type tag |
+| `topic_seq` | per-topic counter from 1, assigned by the broker, shared by both languages and all publishers — `(topic_name, topic_seq)` is the frame's identity |
+| `corr_id` | correlation id for request/response; 0 = uncorrelated, and it rides in the header rather than the payload |
+| `stamp` | simulation time at publication |
 
 ### Subscriber and entry
 
@@ -127,6 +125,22 @@ be called on the publisher's stack):
 - `NowPolicy::reject` — throws `CapabilityError`; the frame is never published
   (type binding, seq, and the retained snapshot are untouched).
 
+#### Trigger
+
+A `Trigger` defers when a background (`serial`/`ordered`/`unordered`) publish
+*starts*; the snapshot is still taken at the call, so the trigger decides
+*when*, never *to whom* or *what*. A deferred `serial` or `ordered` frame does
+not hold its chain while waiting — it joins at trigger time, so a delayed
+`publish_serial` never blocks later frames (delivery order for such frames is
+join order, not publish order). `unordered` joins no chain at all; its trigger
+gates only that unit's own start.
+
+A `Gate` adds manual release on top of a condition: firing it releases every
+pending frame of that gate immediately, and the release is sticky, broadcast
+and idempotent. A released frame is an ordinary delivery; only revocation
+settles a frame without delivering it. Revoking a frame does not stop the
+underlying condition.
+
 ### Publication: every frame is accounted
 
 Each target subscriber ends in exactly one of **five terminal outcomes**, identical in both
@@ -178,19 +192,6 @@ frame.
 Bulk revocation (`revoke_topic` / `revoke_all`) follows the same rule: it moves only in-flight frames
 into revoking and returns how many this call moved.
 
-### Frame identity and Meta
-
-Every delivery carries a `Meta` (C++) / `shuttle_meta` (SV) with the same
-fields on both sides:
-
-| Field | Meaning |
-|---|---|
-| `topic_name` | the concrete topic published to (never a wildcard, even for pattern subscribers) |
-| `type_tag` | the message type tag |
-| `topic_seq` | per-topic counter from 1, assigned by the broker, shared by both languages and all publishers — `(topic_name, topic_seq)` is the frame's identity |
-| `corr_id` | correlation id for request/response; 0 = uncorrelated, and it rides in the header rather than the payload |
-| `stamp` | simulation time at publication |
-
 ### Mailbox
 
 A **mailbox** is a subscription with a queue: "wait for the next frame"
@@ -221,21 +222,18 @@ A request may target several subscribers. The reply convention is one answer
 per target; a caller that tolerates silence must bound how many replies it
 waits for.
 
-### Trigger
+## Wait kinds and where a suspension sits
 
-A `Trigger` defers when a background (`serial`/`ordered`/`unordered`) publish
-*starts*; the snapshot is still taken at the call, so the trigger decides
-*when*, never *to whom* or *what*. A deferred `serial` or `ordered` frame does
-not hold its chain while waiting — it joins at trigger time, so a delayed
-`publish_serial` never blocks later frames (delivery order for such frames is
-join order, not publish order). `unordered` joins no chain at all; its trigger
-gates only that unit's own start.
+Shuttle uses weave's wait model unchanged and adds no wait kind of its own. The definitions of leaf
+waits, composite waits (synchronization and task-lifecycle), task context, in-weave and out-of-weave
+blocking, and ownerless waits live in [weave's concepts page](https://kpskp77.github.io/weave/concepts#wait-kinds-and-where-a-suspension-sits).
 
-A `Gate` adds manual release on top of a condition: firing it releases every
-pending frame of that gate immediately, and the release is sticky, broadcast
-and idempotent. A released frame is an ordinary delivery; only revocation
-settles a frame without delivering it. Revoking a frame does not stop the
-underlying condition.
+Shuttle's publication, mailbox, requester and non-task trigger waits are synchronization composite
+waits; `Task::await`, reached through `after(const Task&)`, is the only task-lifecycle composite wait
+Shuttle exposes and is fatal without a task context. A blocking subscriber entry runs in a background
+delivery task, so its waits have a task context; a nonblocking callback must never reach a blocking
+point inside `publish_now`'s synchronous section. The API reference maps each shuttle member to its
+wait kind.
 
 ## Choosing the right primitive
 
