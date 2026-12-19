@@ -33,11 +33,11 @@ target("my_test")
 
 ## 编译 SystemVerilog 一侧
 
-这个包只安装头文件和 C++ 库；`sv/shuttle_pkg.sv` 随 shuttle 源码树提供，不在包里。编译顺序如下：
+这个包只安装头文件和 C++ 库；`sv/shuttle/shuttle_pkg.sv` 随 shuttle 源码树提供，不在包里。编译顺序如下：
 
 1. `weave_pkg.sv`（来自 weave 源码树）
 2. `simlog_pkg.sv`（来自 simlog 源码树）
-3. `shuttle_pkg.sv`
+3. `sv/shuttle/shuttle_pkg.sv`
 4. 你的 testbench
 
 之后 `import shuttle_pkg::*;`，就可以在 SV 里构造 publisher 和 subscriber。编译选项要加 `-timescale=1ps/1ps`：`weave_pkg` 和 `simlog_pkg` 都不带 `timescale`，而 VCS 不允许后面再出现带 `timescale` 的模块。

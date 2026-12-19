@@ -137,7 +137,7 @@ and every bullet is checkable against a diff on its own.
 **Build and diagnostics**
 
 - Diagnostics go through the eight loggers declared in `include/shuttle/detail/trace.hpp`, and
-  `sv/shuttle_trace.svh` mirrors the five the SV side writes under the same names. No `printf` /
+  `sv/shuttle/trace.svh` mirrors the five the SV side writes under the same names. No `printf` /
   `std::cout` / `std::cerr` / `$display` / `$error` for diagnostics and no second sink: a failure is
   an `error`-level line on the logger that owns the path, `$fatal` only where the run cannot
   continue. An SV registration is reported once, by the broker's `register_sub`; `debug` for
@@ -191,9 +191,9 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 | New public API surface | `include/shuttle/<name>.hpp` + umbrella include from `shuttle.hpp` |
 | New broker state or publish scheduling | `src/broker/` + a chapter in `docs/architecture.md` |
 | New internal data model | `src/broker/model.hpp` only (backend-independent) |
-| New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle_dpi.svh` + the tables in `docs/backends.md` (+ `docs/zh/backends.md`) |
+| New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle/dpi.svh` + the tables in `docs/backends.md` (+ `docs/zh/backends.md`) |
 | New backend | `src/backend/<name>/` defining the seven functions of `backend.hpp` plus `FrameScope` + the `add_files` line in `xmake.lua` + a chapter in `docs/backends.md` and the port contract in `docs/contributing/backends.md` (+ `docs/zh/`) |
-| New SV-only API (no DPI) | `sv/shuttle_<name>.svh` + an `` `include `` line in `sv/shuttle_pkg.sv` + the API list in `docs/api/index.md` (+ `docs/zh/api/index.md`) |
+| New SV-only API (no DPI) | `sv/shuttle/<name>.svh` + an `` `include `` line in `sv/shuttle/shuttle_pkg.sv` + the API list in `docs/api/index.md` (+ `docs/zh/api/index.md`) |
 | New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) |
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |
 | Test body that must end the run | `WEAVE_TEST` body in `tests/shuttle_tests_fatal.cpp` (+ the SV top when the SV entry is what dies) + its `xmake.lua` payload target/phoney run + the `justfile` recipe in `test-all` |

@@ -1,7 +1,7 @@
 # API 参考
 
 C++ 公开符号都声明在 `include/shuttle/` 下；`<shuttle/shuttle.hpp>` 一次包含全部声明。
-SystemVerilog 侧只有包 `sv/shuttle_pkg.sv`。两边共用 topic 名称、类型标签、顺序、帧元数据和
+SystemVerilog 侧只有包 `sv/shuttle/shuttle_pkg.sv`。两边共用 topic 名称、类型标签、顺序、帧元数据和
 终态计数；跨语言帧由 `svdpi` 后端传送。
 
 本页给出每个符号的契约：调用位置、是否到达阻塞点、取消和撤销能否到达、失败如何表示，以及失败后
@@ -127,7 +127,7 @@ SystemVerilog 侧没有异常。返回句柄的入口用 `null` 或无效对象�
   （topic 表键和类型绑定的标签），在进程生命周期内有效；升级 `libshuttle.so` 仍要求用新头文件
   重新编译用户翻译单元。`include/shuttle/detail/abi.hpp` 是随包安装的第二层，不是用户入口：
   改它就是 ABI 变更。
-- **诊断。** `detail/trace.hpp` 和 `sv/shuttle_trace.svh` 中的八个 simlog 日志器按职责划分
+- **诊断。** `detail/trace.hpp` 和 `sv/shuttle/trace.svh` 中的八个 simlog 日志器按职责划分
   （`shuttle.broker`、`shuttle.sub`、`shuttle.dispatch`、`shuttle.pub`、`shuttle.trigger`、
   `shuttle.svdpi`、`shuttle.mailbox`、`shuttle.requester`）。设置
   `SIMLOG_LEVEL="shuttle*=debug"` 可以看到生命周期和故障诊断行；`error` 级日志标出调用方可能

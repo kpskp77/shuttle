@@ -44,7 +44,7 @@ class UartTx;
 endclass
 ```
 
-Compile `weave_pkg.sv`, `simlog_pkg.sv`, `shuttle_pkg.sv`, then the testbench. Both sides now
+Compile `weave_pkg.sv`, `simlog_pkg.sv`, `sv/shuttle/shuttle_pkg.sv`, then the testbench. Both sides now
 publish and subscribe on `uart0.tx`; the `svdpi` backend carries the frames. A type without
 `SHUTTLE_REFLECT` still works between C++ components, but it cannot cross the boundary.
 

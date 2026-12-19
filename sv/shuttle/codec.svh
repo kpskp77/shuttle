@@ -85,8 +85,8 @@
 //       v = my_e'(t);
 //     endfunction
 //   endclass
-// This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle_pkg.sv);
-// the three-piece macros it documents live in sv/shuttle_reflect.svh
+// This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle/shuttle_pkg.sv);
+// the three-piece macros it documents live in sv/shuttle/reflect.svh
 // (included after `endpackage`, since `define has compilation-unit scope).
 // Use via `import shuttle_pkg::*;` alongside the rest of the framework.
 `ifndef SHUTTLE_CODEC_SVH

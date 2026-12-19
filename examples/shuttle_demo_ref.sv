@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_demo_ref.sv — objects crossing the broker by reference
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → this file.
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → this file.
 // The C++ twin is examples/shuttle_demo_ref.cpp: it mirrors the encoded form with `struct
 // RefId { uint32_t object; }` and forwards the frame untouched — a reference is data in the
 // encoding, only the owning side resolves it. Both frames here declare the tag "RefId"

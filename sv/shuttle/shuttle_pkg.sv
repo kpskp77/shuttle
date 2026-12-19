@@ -1,17 +1,17 @@
 // ============================================================================
-// shuttle_pkg.sv — SV-side interface of the shuttle publish-subscribe framework
+// sv/shuttle/shuttle_pkg.sv — SV-side interface of the shuttle publish-subscribe framework
 //
 // This file is an AGGREGATOR: the package body is split into functional
 // fragments (`include`d below, one concern per file — trace / dpi / constants /
 // meta / subscription / mailbox / edge / publication / trigger / publisher / requester / ref /
 // dispatch / codec), so each part can be read and reviewed on its own. Compile THIS file
 // only; the fragments are not standalone compilation units. The shuttle_reflect_begin
-// / shuttle_field / shuttle_reflect_end macros (sv/shuttle_reflect.svh) are
+// / shuttle_field / shuttle_reflect_end macros (sv/shuttle/reflect.svh) are
 // included after `endpackage` because `define has compilation-unit scope.
 //
 // Depends on: weave_pkg (../weave/sv/weave/weave_pkg.sv, compiled by the simulation
 // scripts along with this file) and simlog_pkg (../simlog/sv/simlog_pkg.sv,
-// same order — see sv/shuttle_trace.svh). The DPI protocol reference is
+// same order — see sv/shuttle/trace.svh). The DPI protocol reference is
 // docs/backends.md; the direction convention matches weave:
 //   import (provided by C++): shuttle_c_*  — publish / subscribe registration /
 //                                            completion wait / frame pull
@@ -57,7 +57,7 @@
 //           reverses the entire bit stream — never mix them up.
 // The recommended route is the generated codec instead — the three-piece
 // shuttle_reflect_begin / shuttle_field / shuttle_reflect_end macros
-// (sv/shuttle_reflect.svh) expand to this same convention plus the nested /
+// (sv/shuttle/reflect.svh) expand to this same convention plus the nested /
 // string / vector codecs, byte-for-byte equal to the C++ byte layout:
 //   class Txn;
 //     logic [31:0] addr;                 // field type is free; the codec name
@@ -81,23 +81,23 @@ package shuttle_pkg;
   //       package must import weave_pkg themselves when they need it.
   import weave_pkg::*;
 
-  `include "shuttle_trace.svh"
-  `include "shuttle_dpi.svh"
-  `include "shuttle_constants.svh"
-  `include "shuttle_meta.svh"
-  `include "shuttle_subscription.svh"
-  `include "shuttle_mailbox.svh"
-  `include "shuttle_publication.svh"
-  `include "shuttle_trigger.svh"
-  `include "shuttle_edge.svh"
-  `include "shuttle_publisher.svh"
-  `include "shuttle_requester.svh"
-  `include "shuttle_dispatch.svh"
-  `include "shuttle_codec.svh"
-  `include "shuttle_ref.svh"
+  `include "shuttle/trace.svh"
+  `include "shuttle/dpi.svh"
+  `include "shuttle/constants.svh"
+  `include "shuttle/meta.svh"
+  `include "shuttle/subscription.svh"
+  `include "shuttle/mailbox.svh"
+  `include "shuttle/publication.svh"
+  `include "shuttle/trigger.svh"
+  `include "shuttle/edge.svh"
+  `include "shuttle/publisher.svh"
+  `include "shuttle/requester.svh"
+  `include "shuttle/dispatch.svh"
+  `include "shuttle/codec.svh"
+  `include "shuttle/ref.svh"
 
 endpackage : shuttle_pkg
 
-`include "shuttle_reflect.svh"
+`include "shuttle/reflect.svh"
 
 `endif  // SHUTTLE_PKG_SV

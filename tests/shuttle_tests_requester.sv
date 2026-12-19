@@ -2,7 +2,7 @@
 // shuttle_tests_requester.sv — SV requester against SV and C++ responders, and the responder service the C++
 // requester test (tests/shuttle_tests_requester.cpp case11) calls
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_tests_fixtures.sv →
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
 //                list in this order by xmake.lua); shuttle_tests.sv calls the case tasks in order.
 // Run: xmake run shuttle_tests_svdpi_vcs (compiled and executed by tests/run-eda.sh).

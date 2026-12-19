@@ -1,16 +1,16 @@
 // ============================================================================
 // shuttle_demo_msgs.sv — message classes shared by the SV demo modules
 //
-// Compile order: weave_pkg.sv (../weave/sv/weave) → shuttle_pkg.sv (../../sv) → this file →
+// Compile order: weave_pkg.sv (../weave/sv/weave) → sv/shuttle/shuttle_pkg.sv (../../sv) → this file →
 //                shuttle_demo_*.sv → shuttle_demo.sv
 //
 // Only message types live here, one class per message shape; the sinks that decode them belong to
-// the module that demonstrates them. The three-piece macros (sv/shuttle_reflect.svh) generate the
+// the module that demonstrates them. The three-piece macros (sv/shuttle/reflect.svh) generate the
 // whole message-class convention:
 //   · localparam string type_tag = "UartTx" — must equal the C++ struct name, validated at publish time;
 //   · pack()/unpack() byte-for-byte equal to the C++ Writer's big-endian byte order;
 //   · each shuttle_field is a (field, codec) pair; the codec name carries the width/encoding
-//     contract while the field keeps whatever SV type you prefer (see sv/shuttle_codec.svh).
+//     contract while the field keeps whatever SV type you prefer (see sv/shuttle/codec.svh).
 // ============================================================================
 
 package shuttle_demo_msgs;

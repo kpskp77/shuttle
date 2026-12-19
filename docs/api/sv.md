@@ -1,8 +1,8 @@
 # SystemVerilog API
 
-The SV half is the package `sv/shuttle_pkg.sv`, compiled with `weave_pkg` and `simlog_pkg` and
+The SV half is the package `sv/shuttle/shuttle_pkg.sv`, compiled with `weave_pkg` and `simlog_pkg` and
 imported with `import shuttle_pkg::*;`. The message reflection macros live in
-`sv/shuttle_reflect.svh` (included after the package, at compilation-unit scope). The package
+`sv/shuttle/reflect.svh` (included after the package, at compilation-unit scope). The package
 defines the public classes, interfaces and functions described below; identifiers ending in `_`
 are internal helpers and are not shown in this reference.
 
@@ -941,7 +941,7 @@ not from an arbitrary SV process. Typed message classes use their own `unpack(pa
 | Start a frame later, or on an edge / publication / task | `shuttle_trigger` (`after_delay`, `after_pub`, `after_edge`, or an SV-side subclass / watch wrapper) |
 | Manual release in addition to a condition | C++ `Gate`; in SV race a manual `shuttle_trigger::new()` with `after_any`-style conditions in a custom trigger |
 | Send a class handle with queues/interfaces | `shuttle_ref_publisher` + `shuttle_ref_subscription` / `shuttle_ref_mailbox` |
-| Declare a message type and encode it | Reflection macros + `shuttle_publisher #(T)` / `shuttle_codec.svh` |
+| Declare a message type and encode it | Reflection macros + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
 
 ## Failures and diagnostics
 

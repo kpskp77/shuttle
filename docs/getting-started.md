@@ -35,12 +35,12 @@ target("my_test")
 
 ## Compile the SystemVerilog side
 
-The package installs headers and the C++ library; `sv/shuttle_pkg.sv` ships with the shuttle source
+The package installs headers and the C++ library; `sv/shuttle/shuttle_pkg.sv` ships with the shuttle source
 tree instead. Compile in this order:
 
 1. `weave_pkg.sv` (from the weave source tree)
 2. `simlog_pkg.sv` (from the simlog source tree)
-3. `shuttle_pkg.sv`
+3. `sv/shuttle/shuttle_pkg.sv`
 4. your testbench
 
 Then `import shuttle_pkg::*;` and construct publishers and subscribers. Add `-timescale=1ps/1ps`:

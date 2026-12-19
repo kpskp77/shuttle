@@ -98,7 +98,7 @@ struct Meta {
 
 **头文件：** `<shuttle/codec.hpp>`
 
-每一帧只要跨语言边界、要投递给字节订阅者，或者要存进 mailbox，就必须可编码。这套编解码是 C++ 与 SV `shuttle_codec.svh` 之间的逐字节契约。
+每一帧只要跨语言边界、要投递给字节订阅者，或者要存进 mailbox，就必须可编码。这套编解码是 C++ 与 SV `sv/shuttle/codec.svh` 之间的逐字节契约。
 
 ### 速览
 

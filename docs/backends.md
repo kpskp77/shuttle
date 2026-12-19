@@ -26,7 +26,7 @@
   `src/broker/*.cpp` (routing, dispatch, model) plus one backend directory.
   Under svdpi that directory is `facade.cpp` + `bridge.cpp` + `dpi.cpp`; under
   systemc it is a single `bridge.cpp`, and `facade.cpp`, `dpi.cpp`, and
-  `sv/shuttle_pkg.sv` do not participate in the build at all.
+  `sv/shuttle/shuttle_pkg.sv` do not participate in the build at all.
 
 Running the svdpi backend against a real simulator goes through
 `tests/run-eda.sh`, the only VCS runner. Four phony xmake targets drive it —
@@ -37,7 +37,7 @@ pair passes `--expect-fatal --expect <text>` instead of a marker. `SHUTTLE_SV_TB
 fallback testbench when no SV file is passed, and `SHUTTLE_SV_PKG` overrides the package for
 compatibility probing. The script locates
 vcs via `VCS_HOME`/`PATH`, compiles
-`simlog_pkg.sv` + `weave_pkg.sv` + `shuttle_pkg.sv` + the testbench files, runs simv with the
+`simlog_pkg.sv` + `weave_pkg.sv` + `sv/shuttle/shuttle_pkg.sv` + the testbench files, runs simv with the
 payload library through `-sv_root`/`-sv_lib`, and judges pass by the output marker plus
 the absence of `Error-[` / `^Error` / `][error]` lines; without vcs on `PATH` it prints
 `[svdpi-test] skipped` and exits 0. simv is always launched through
@@ -60,7 +60,7 @@ line's text is built at the call site with `$sformatf` and is therefore formatte
 level filters it out. The sites stay on the interesting paths and the formats stay short. Two
 consequences for a hand-written simulator command line:
 
-- `../simlog/sv/simlog_pkg.sv` must be compiled before `shuttle_pkg.sv` (the package imports
+- `../simlog/sv/simlog_pkg.sv` must be compiled before `sv/shuttle/shuttle_pkg.sv` (the package imports
   `simlog_pkg::simlog_logger`), exactly like `weave_pkg.sv` — `tests/run-eda.sh` lists all three.
 - Add `-timescale=1ps/1ps`. Neither `weave_pkg.sv` nor `simlog_pkg.sv` carries a `timescale`, and vcs
   rejects a `timescale`-bearing module that follows a unit without one (`ITSFM`, "has `timescale but
@@ -78,14 +78,14 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
-| `sv/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
+| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
 `shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox` / `shuttle_mailbox_item`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_mailbox_item` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
 `bridge.cpp` through the seven-entry contract in `src/backend/backend.hpp`;
 `bridge.cpp` calls back into SV through the `shuttle_sv_*` exports declared in
-`sv/shuttle_pkg.sv`.
+`sv/shuttle/shuttle_pkg.sv`.
 
 ### Payloads cross as SV→C++ copies and a C++→SV reverse pull
 
@@ -121,7 +121,7 @@ only code inside an export body can reach them.
 ### The DPI surface
 
 Imports — provided by libshuttle.so (dpi.cpp), called from SV
-(`shuttle_pkg.sv`). All are `context` imports.
+(`sv/shuttle/shuttle_pkg.sv`). All are `context` imports.
 
 | Symbol | Kind | Signature | Purpose |
 | --- | --- | --- | --- |
@@ -152,7 +152,7 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_frame_len_` | function | `() → int` | Frame-pull protocol: byte length of the frame parked in `g_frame`. |
 | `shuttle_c_frame_payload_` | function | `(output byte payload[])` | Frame-pull protocol: copies the parked frame into the array the SV side allocated (one `memcpy` when the handle is contiguous, per-element accessors otherwise). |
 
-Exports — provided by `shuttle_pkg.sv`, called back by the C++ broker
+Exports — provided by `sv/shuttle/shuttle_pkg.sv`, called back by the C++ broker
 (prototypes in bridge.cpp):
 
 | Symbol | Kind | Signature | Purpose |
@@ -193,7 +193,7 @@ spells `longint`.
 ### Payload byte layout
 
 It is defined by `include/shuttle/codec.hpp`, mirrored by the SV message-class
-convention in the `shuttle_pkg.sv` header:
+convention in the `sv/shuttle/shuttle_pkg.sv` header:
 
 - Fields are encoded in declaration order — no field names, no padding, no
   alignment; nested structs expand recursively.
@@ -487,7 +487,7 @@ on the C++ path.
 
 The broker is unaware of which backend it runs on: pure-C++ usage is identical
 under both. The asymmetry that remains is visible only in the build — the
-svdpi directory (and `shuttle_pkg.sv`) does not compile under systemc, so
+svdpi directory (and `sv/shuttle/shuttle_pkg.sv`) does not compile under systemc, so
 external-subscriber code paths have no existence there at all.
 
 ## Handle identity across the boundary is two one-way allocations

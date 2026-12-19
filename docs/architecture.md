@@ -32,9 +32,9 @@ Consequences that are used everywhere below:
 │  C++: Publisher<T>  subscribe<T>  Publication  Subscription  Trigger                         │
 │  SV : shuttle_publisher #(T)  shuttle_subscribe  sink(_nb)  handle                           │
 └───────────────────────┬───────────────────────────────────────────────────┬──────────────────┘
-                        │ include/shuttle/*.hpp                             │ sv/shuttle_pkg.sv
+                        │ include/shuttle/*.hpp                             │ sv/shuttle/shuttle_pkg.sv
 ┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
-│  broker core (src/broker/)                   │         │  shuttle_pkg.sv                     │
+│  broker core (src/broker/)                   │         │  sv/shuttle/shuttle_pkg.sv                     │
 │  Topic table / wildcards / type binding      │         │  registry / sub / handle            │
 │  four publish schedulings / retained         │<──DPI──>│  trigger / event / publisher        │
 │  C++ API and handles: src/*.cpp              │         │  frame pull + {>>{}} packing        │
@@ -814,7 +814,7 @@ the generated entry points have already constructed the object the handle refers
 
 The concepts page states the motivation: a class carrying a queue, a nested handle or an
 interface cannot be a value payload, and widening the codec subset is not an option — a handle
-breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection is `sv/shuttle_ref.svh`: the object stays in an SV-side table, the frame
+breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection is `sv/shuttle/ref.svh`: the object stays in an SV-side table, the frame
 carries a 4-byte reference, and its type tag is `$typename(T)`. Nothing in the broker learns about
 it — serial, ordered, unordered, now, triggers, retained replays and cross-language routing apply to the
 reference frame unchanged, and a C++ peer that only routes it back sees one big-endian u32.
@@ -950,7 +950,7 @@ module, every name under the `shuttle.` prefix so `SIMLOG_LEVEL` addresses the t
 narrows to one module. All eight accessors are declared in one place,
 `include/shuttle/detail/trace.hpp` — installed, because `Mailbox` and `Requester` live entirely in
 installed headers and the core must not keep a second copy of the name tree; `detail/` is not API.
-The SV package's accessors are in `sv/shuttle_trace.svh` and cover the modules that exist in SV —
+The SV package's accessors are in `sv/shuttle/trace.svh` and cover the modules that exist in SV —
 `trace_pub_()`, `trace_sub_()`, `trace_trigger_()`, `trace_mailbox_()`, `trace_requester_()`;
 `shuttle.broker`, `shuttle.dispatch` and `shuttle.svdpi` are C++-only, and no name is defined
 twice.
@@ -967,7 +967,7 @@ twice.
 | `shuttle.requester` | calls going out, reply demultiplexing, stale replies, cancelled calls, responders — both halves |
 
 A module is a module regardless of the language it is written in: simlog keeps one native logger
-per name, so `new ("shuttle.pub")` in `sv/shuttle_trace.svh` and `simlog::get("shuttle.pub")` in
+per name, so `new ("shuttle.pub")` in `sv/shuttle/trace.svh` and `simlog::get("shuttle.pub")` in
 `src/publication.cpp` hand back the same logger, and an SV publisher's line interleaves with the
 C++ entry point's in simulation order. A `SIMLOG_LEVEL` rule therefore narrows both halves at
 once. The SV accessors mirror the C++ ones name for name, and `shuttle.sub` has writers on both

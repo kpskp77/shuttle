@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_tests_trigger.sv — deferred/ordered triggers, timeouts, edges
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_tests_fixtures.sv →
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
 //                list in this order by xmake.lua); shuttle_tests.sv calls the case tasks in order.
 // Run: xmake run shuttle_tests_svdpi_vcs (compiled and executed by tests/run-eda.sh).

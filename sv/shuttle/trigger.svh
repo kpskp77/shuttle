@@ -10,14 +10,14 @@
 //     object is only the recipe that describes it (kind_ + arg_ + edge_name_);
 //   - an SV-side condition (SHUTTLE_TRIG_SV, the default for a constructed object — `new()` is the
 //     manual latch, a subclass overriding wait_ready() a design condition, the `*_watch_class`
-//     wrappers from shuttle_edge.svh hand out one): the object owns the wait. It is entered
+//     wrappers from sv/shuttle/edge.svh hand out one): the object owns the wait. It is entered
 //     on demand, inside the frame's own delivery process, when the frame is due — a condition on
 //     the design (a clock edge, a handshake) costs nothing while no frame waits for it and costs one
 //     DPI crossing per frame. wait_ready() is the override point, fire() the manual release.
 //
-// Included after shuttle_publication.svh, because after_pub takes a frame. shuttle_edge.svh comes
-// after this file: its generated triggers extend this class. Consumers (shuttle_publisher.svh,
-// shuttle_requester.svh, shuttle_ref.svh) come later in the package order.
+// Included after sv/shuttle/publication.svh, because after_pub takes a frame. sv/shuttle/edge.svh comes
+// after this file: its generated triggers extend this class. Consumers (sv/shuttle/publisher.svh,
+// sv/shuttle/requester.svh, sv/shuttle/ref.svh) come later in the package order.
 class shuttle_trigger;
   // NONE is the immediate trigger (`none()`); every constructed object starts as an SV-side
   // condition and the built-in factories overwrite this with their kind.
@@ -71,7 +71,7 @@ class shuttle_trigger;
     t.edge_name_ = (e == null) ? "" : e.name();
     return t;
   endfunction
-  // The class form (sv/shuttle_edge.svh): a `*_watch_class` wrapper holds the interface handle and
+  // The class form (sv/shuttle/edge.svh): a `*_watch_class` wrapper holds the interface handle and
   // its `after(n)` returns a trigger whose `wait_ready()` waits `n` edges of one expression — the
   // count is an argument, never a class. Not an `after_edge` overload: VCS 2018.09 rejects
   // overloaded methods inside a class.
@@ -79,7 +79,7 @@ class shuttle_trigger;
   // The condition. Entered in the frame's own delivery process when the frame is due: implement it
   // as the plain wait the design needs (`repeat (3) @(posedge vif.clk);`, `@(vif.valid);`), with no
   // background checker and no registration beyond the object's own id. A subclass overriding this
-  // task is the whole extension point (sv/shuttle_edge.svh is one, for interface signals); the base
+  // task is the whole extension point (sv/shuttle/edge.svh is one, for interface signals); the base
   // implementation is the manual release alone.
   //
   // An override needs no bookkeeping around fire(): wait_release() runs this task and the release

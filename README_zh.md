@@ -109,7 +109,7 @@ include/shuttle/    公开 C++ API：shuttle.hpp（总头）+ 每主题一个头
 src/                与后端无关的翻译单元
 src/broker/         broker 内部：模型、路由/校验/绑定、投递调度
 src/backend/        后端边界（backend.hpp，七个条目）+ 一个后端目录
-sv/                 shuttle_pkg.sv——SV 侧包（在 weave_pkg.sv + simlog_pkg.sv 之后编译）
+sv/                 sv/shuttle/shuttle_pkg.sv——SV 侧包（在 weave_pkg.sv + simlog_pkg.sv 之后编译）
 examples/           公开 API 的分主题示例，两种语言
 tests/              测试套件，每套在每种语言下各有一个主题文件；另有 VCS 运行脚本
 docs/               VitePress 文档站，英文在根，中文在 zh/

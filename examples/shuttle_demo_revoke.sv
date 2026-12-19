@@ -2,7 +2,7 @@
 // shuttle_demo_revoke.sv — revoke a frame in flight, run a cleanup hook, sweep
 //                           whole sets by pattern or globally
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Counterpart of the C++ revocation surface in shuttle_demo_revoke.cpp. The verbs are the same:
 //   · shuttle_publication::revoke()      — one frame, from the handle publish_serial returned;
 //   · shuttle_subscribe_with_cleanup()   — a blocking entry plus a cleanup hook the broker runs

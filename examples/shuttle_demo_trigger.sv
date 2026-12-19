@@ -2,7 +2,7 @@
 // shuttle_demo_trigger.sv — the deferred trigger: decide *when* a frame's
 //                            background callback process starts
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Counterpart of the C++ Trigger in shuttle_demo_trigger.cpp. All four publish flavors snapshot
 // the subscriber set and the payload at the call; a shuttle_trigger only decides when the callback
 // process of `serial`/`ordered`/`unordered` starts:

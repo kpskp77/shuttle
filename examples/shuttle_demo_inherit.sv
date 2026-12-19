@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_demo_inherit.sv — inherited message classes across the DPI boundary
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Decodes the retained UartTagged the C++ shuttle_demo_publish publishes on "uart0.tag".
 // ============================================================================
 

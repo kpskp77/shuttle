@@ -19,9 +19,9 @@
 │  C++: Publisher<T>  subscribe<T>  Publication  Subscription  Trigger                         │
 │  SV : shuttle_publisher #(T)  shuttle_subscribe  sink(_nb)  handle                           │
 └───────────────────────┬───────────────────────────────────────────────────┬──────────────────┘
-                        │ include/shuttle/*.hpp                             │ sv/shuttle_pkg.sv
+                        │ include/shuttle/*.hpp                             │ sv/shuttle/shuttle_pkg.sv
 ┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
-│  broker core (src/broker/)                   │         │  shuttle_pkg.sv                     │
+│  broker core (src/broker/)                   │         │  sv/shuttle/shuttle_pkg.sv                     │
 │  Topic table / wildcards / type binding      │         │  registry / sub / handle            │
 │  four publish schedulings / retained         │<──DPI──>│  trigger / event / publisher        │
 │  C++ API and handles: src/*.cpp              │         │  frame pull + {>>{}} packing        │
@@ -324,7 +324,7 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 
 ### 对象引用以内部 id 过界
 
-动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle_ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是 `$typename(T)`。broker 对此一无所知：`serial`、`ordered`、`unordered`、`now`、触发器、retained 重放、跨语言路由都照常作用在这条引用帧上，只负责转发的 C++ 对端看到的就是一个普通的大端 u32。SV 侧用 `shuttle_u32`（`pack_obj` / `unpack_into`）编这个 u32，走的是与反射过的 `logic [31:0]` 字段同一条编解码通路，字节布局只有一份，没有第二份。
+动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle/ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是 `$typename(T)`。broker 对此一无所知：`serial`、`ordered`、`unordered`、`now`、触发器、retained 重放、跨语言路由都照常作用在这条引用帧上，只负责转发的 C++ 对端看到的就是一个普通的大端 u32。SV 侧用 `shuttle_u32`（`pack_obj` / `unpack_into`）编这个 u32，走的是与反射过的 `logic [31:0]` 字段同一条编解码通路，字节布局只有一份，没有第二份。
 
 对外接口照值通路已有的形式设计，所以用户代码里永远看不到 id：
 
@@ -389,7 +389,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 broker 写出的每一行诊断都走 simlog：不用 `printf`，不用 `std::cout`，也不自己搭 sink。每行都要带仿真时间戳，才能和 trace 其余部分（例如 `weave.task` 的行）对上先后。svdpi 下还有一个更硬的理由：DPI 库自己的 `printf` 根本到不了 `simv -l`，那是宿主进程的属性，记在 [backends.md](backends.md) 里。
 
-模块划分沿用 weave 的做法（那边的 `src/core/trace.hpp`）：每个模块一个函数内静态 logger，名字全在 `shuttle.` 前缀下。这样 `SIMLOG_LEVEL` 既能点名整棵树，也能收窄到单个模块。八个访问器只在 `include/shuttle/detail/trace.hpp` 里声明；它随包安装，因为 `Mailbox` / `Requester` 整个住在已安装的头文件里，而核心不该另存一份名字树。`detail/` 不算 API。SV 包的访问器在 `sv/shuttle_trace.svh`，覆盖 SV 里存在的模块：`trace_pub_()`、`trace_sub_()`、`trace_trigger_()`、`trace_mailbox_()`、`trace_requester_()`。`shuttle.broker`、`shuttle.dispatch`、`shuttle.svdpi` 只在 C++ 侧，没有任何名字定义两遍。
+模块划分沿用 weave 的做法（那边的 `src/core/trace.hpp`）：每个模块一个函数内静态 logger，名字全在 `shuttle.` 前缀下。这样 `SIMLOG_LEVEL` 既能点名整棵树，也能收窄到单个模块。八个访问器只在 `include/shuttle/detail/trace.hpp` 里声明；它随包安装，因为 `Mailbox` / `Requester` 整个住在已安装的头文件里，而核心不该另存一份名字树。`detail/` 不算 API。SV 包的访问器在 `sv/shuttle/trace.svh`，覆盖 SV 里存在的模块：`trace_pub_()`、`trace_sub_()`、`trace_trigger_()`、`trace_mailbox_()`、`trace_requester_()`。`shuttle.broker`、`shuttle.dispatch`、`shuttle.svdpi` 只在 C++ 侧，没有任何名字定义两遍。
 
 | logger | 覆盖范围 |
 | --- | --- |
@@ -402,7 +402,7 @@ broker 写出的每一行诊断都走 simlog：不用 `printf`，不用 `std::co
 | `shuttle.mailbox` | 队列溢出、收信超时、关闭——两侧同一个对象 |
 | `shuttle.requester` | 请求发出、按回复分派、过期回复、已取消的调用、响应方注册——两侧 |
 
-模块就是模块，与用什么语言写无关。simlog 每个名字只保留一个原生 logger，所以 `sv/shuttle_trace.svh` 里的 `new ("shuttle.pub")` 与 `src/publication.cpp` 里的 `simlog::get("shuttle.pub")` 拿到的是同一个 logger。SV 发布方的行与 C++ 入口的行按仿真顺序交错在同一条流里，一条 `SIMLOG_LEVEL` 规则因此同时收窄两侧。SV 的访问器与 C++ 一一同名对应。`shuttle.sub` 两侧都有写者：`Broker::register_sub` / `remove_sub` 只报一次注册，并在句柄上写明哪一半（`sv sid 3` 对 `cpp sub 2`）；退订后的投递由知道终态的那一侧打印（C++ 是 `Subscriber::removed`，SV 是注册表的 `retired_` 集合）。
+模块就是模块，与用什么语言写无关。simlog 每个名字只保留一个原生 logger，所以 `sv/shuttle/trace.svh` 里的 `new ("shuttle.pub")` 与 `src/publication.cpp` 里的 `simlog::get("shuttle.pub")` 拿到的是同一个 logger。SV 发布方的行与 C++ 入口的行按仿真顺序交错在同一条流里，一条 `SIMLOG_LEVEL` 规则因此同时收窄两侧。SV 的访问器与 C++ 一一同名对应。`shuttle.sub` 两侧都有写者：`Broker::register_sub` / `remove_sub` 只报一次注册，并在句柄上写明哪一半（`sv sid 3` 对 `cpp sub 2`）；退订后的投递由知道终态的那一侧打印（C++ 是 `Subscriber::removed`，SV 是注册表的 `retired_` 集合）。
 
 ```bash
 SIMLOG_LEVEL='shuttle*=debug'              # 生命周期与失败诊断

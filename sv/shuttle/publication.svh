@@ -5,7 +5,7 @@
 // SV has no exceptions: subscriber failures surface via first_error(), and the user decides how to
 // handle them.
 //
-// The deferred trigger is a separate class in a separate file (shuttle_trigger.svh, the twin of
+// The deferred trigger is a separate class in a separate file (sv/shuttle/trigger.svh, the twin of
 // include/shuttle/trigger.hpp), included after this one because after_pub takes this handle.
 class shuttle_publication;
   local int pub_id_;

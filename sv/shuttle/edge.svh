@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_edge.svh — an interface signal's edge, as a trigger factory
+// sv/shuttle/edge.svh — an interface signal's edge, as a trigger factory
 //
 // `@(posedge vif.clk)` is procedural code and `always` exists only in module/interface scope, so a
 // package or an agent cannot hold one. What a class *can* hold is the interface handle plus that one

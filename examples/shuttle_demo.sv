@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_demo.sv — SV-side demo of shuttle: the top that runs the subject modules in order
 //
-// Compile order: weave_pkg.sv (../weave/sv/weave) → shuttle_pkg.sv (../../sv) → shuttle_demo_msgs.sv →
+// Compile order: weave_pkg.sv (../weave/sv/weave) → sv/shuttle/shuttle_pkg.sv (../../sv) → shuttle_demo_msgs.sv →
 //                shuttle_demo_publish.sv / _anytype.sv / _nested.sv / _inherit.sv / _namespace.sv / _ref.sv /
 //                _mailbox.sv / _requester.sv → this file (vcs is handed the list in this order by
 //                xmake.lua).

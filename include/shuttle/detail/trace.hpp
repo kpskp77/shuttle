@@ -9,7 +9,7 @@
 //   SIMLOG_LEVEL="shuttle.sub=debug"       subscription lifecycle, both languages
 //
 // One module, one logger, in both languages: the SV package opens the same names
-// through sv/shuttle_trace.svh (simlog keeps one native logger per name, so an SV
+// through sv/shuttle/trace.svh (simlog keeps one native logger per name, so an SV
 // line and a C++ line about the same object land in one stream, in simulation
 // order). The modules are:
 //

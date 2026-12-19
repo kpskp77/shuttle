@@ -101,7 +101,8 @@ std::vector<std::byte> read_payload(const svOpenArrayHandle h) {
   return out;
 }
 
-// Assemble the deferred trigger condition per protocol (trig_kind constants in shuttle_pkg.sv).
+// Assemble the deferred trigger condition per protocol (trig_kind constants in
+// sv/shuttle/shuttle_pkg.sv).
 shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* trig_name) {
   using namespace shuttle;
   switch (static_cast<TrigKind>(trig_kind)) {

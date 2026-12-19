@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_tests_fixtures.sv — message classes and the both-entry subscriber shared by the suites
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_tests_fixtures.sv →
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
 //                list in this order by xmake.lua); shuttle_tests.sv calls the case tasks in order.
 // Run: xmake run shuttle_tests_svdpi_vcs (compiled and executed by tests/run-eda.sh).
@@ -19,7 +19,7 @@ package shuttle_tests_fixtures;
   import shuttle_pkg::*;
 
   // ── Message classes: counterpart of `struct XMsg { uint32_t addr; uint32_t data; }` on the C++ side ──
-  // All message classes use the generated codec (sv/shuttle_reflect.svh three-piece macros), which is
+  // All message classes use the generated codec (sv/shuttle/reflect.svh three-piece macros), which is
   // byte-for-byte the C++ Writer's big-endian byte order (verified on VCS; see the
   // "Simulator constraints" section of docs/backends.md).
   class XMsg;

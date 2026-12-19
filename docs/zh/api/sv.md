@@ -1,6 +1,6 @@
 # SystemVerilog API
 
-SV 侧的公开接口都在包 `sv/shuttle_pkg.sv` 里，编译时依赖 `weave_pkg` 和 `simlog_pkg`，用 `import shuttle_pkg::*;` 引入。消息反射宏在 `sv/shuttle_reflect.svh`，在包之后、编译单元作用域里包含。包定义了下文所述的公开类、接口和函数；以 `_` 结尾的标识符是内部辅助项，本页不再列出。
+SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖 `weave_pkg` 和 `simlog_pkg`，用 `import shuttle_pkg::*;` 引入。消息反射宏在 `sv/shuttle/reflect.svh`，在包之后、编译单元作用域里包含。包定义了下文所述的公开类、接口和函数；以 `_` 结尾的标识符是内部辅助项，本页不再列出。
 
 SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败，或者返回一个 `valid()` 为 false 的对象；如果类有 `last_error()`，失败原因就从那里读取。其余失败写入 simlog trace，等待则通过 `ok == 0` 输出或 `SHUTTLE_WAIT_*` 状态报告超时和失败。`shuttle_c_last_error_()` 是 DPI 错误通道，供那些没有 `last_error()` 的立即返回入口使用。
 
@@ -685,7 +685,7 @@ endclass
 | 延后开始一帧，或在边沿 / 发布 / 任务上开始 | `shuttle_trigger`（`after_delay`、`after_pub`、`after_edge`，或 SV 侧子类 / watch 包装类） |
 | 在条件之外再要一个手动释放口 | C++ 用 `Gate`；SV 里在自定义触发器中让手动 `shuttle_trigger::new()` 与 `after_any` 风格的条件竞争 |
 | 发送带队列或接口的类句柄 | `shuttle_ref_publisher` + `shuttle_ref_subscription` / `shuttle_ref_mailbox` |
-| 声明消息类型并编解码 | 反射宏 + `shuttle_publisher #(T)` / `shuttle_codec.svh` |
+| 声明消息类型并编解码 | 反射宏 + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
 
 ## 失败与诊断
 

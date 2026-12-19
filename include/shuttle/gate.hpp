@@ -8,7 +8,7 @@
 //   gate.fire();                                 // release now; h completes as usual
 //
 // It is the C++ counterpart of an SV-side condition (`shuttle_trigger::manual()` /
-// `after_custom`, sv/shuttle_trigger.svh), where the release is a member of the trigger object;
+// `after_custom`, sv/shuttle/trigger.svh), where the release is a member of the trigger object;
 // here the condition stays a Trigger and the release is a second object holding the latch.
 //
 // Semantic essentials:

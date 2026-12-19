@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_demo_publish.sv — one subscriber class, both entries, all four publish flavors
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Driven by shuttle_demo.sv in a fixed order; nothing here depends on another demo module.
 // ============================================================================
 

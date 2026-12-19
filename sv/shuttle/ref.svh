@@ -161,7 +161,7 @@ endclass
 // This is why the reference path has no requester of its own: request/response, serve,
 // mailbox and publisher already carry any reflected message, and a message may carry an
 // object next to its data. Vector fields and nested messages compose the same way (wrap the
-// codec in the usual shim, see sv/shuttle_codec.svh).
+// codec in the usual shim, see sv/shuttle/codec.svh).
 class shuttle_ref_codec #(type T);
   static function void pack_obj(ref byte q[$], input T v);
     if (v == null) begin

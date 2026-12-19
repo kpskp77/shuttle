@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_demo_requester.sv — request/response with a correlation id
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Counterpart of the C++ shuttle::Requester in shuttle_demo_requester.cpp. The id comes from
 // shuttle_c_take_corr_id_() — the same counter C++ draws from — and every reply is routed back by
 // it, so two in-flight calls cannot mix up their answers. Replies go out with `skip`, so a

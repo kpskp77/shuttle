@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_demo_namespace.sv — a message class whose C++ twin is declared in a namespace
 //
-// Compile order: weave_pkg.sv → shuttle_pkg.sv → this file.
+// Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → this file.
 // The C++ type is `demo_hw::UartCfg` in examples/shuttle_demo_namespace.cpp, reflected through
 // the global alias `UartCfg`: SHUTTLE_REFLECT must run at global scope and its first argument
 // doubles as the type tag, so "UartCfg" (the alias spelling) is the type_tag below. The C++ publish

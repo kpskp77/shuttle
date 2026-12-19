@@ -21,7 +21,7 @@
 #include "backend/backend.hpp"
 #include "svdpi_internal.hpp"
 
-// ── C prototypes of the SV-side exports (defined in shuttle_pkg.sv) ──────
+// ── C prototypes of the SV-side exports (defined in sv/shuttle/shuttle_pkg.sv) ──────
 extern "C" {
 void shuttle_sv_dispatch_(int sv_sid, const char* topic_name, const char* type_tag,
                           long long topic_seq, long long stamp, unsigned int corr_id);

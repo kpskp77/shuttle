@@ -134,7 +134,7 @@ the caller needs an owned copy. `include/shuttle/meta.hpp` is part of the ABI; a
 
 Every message that crosses a language boundary, is delivered to a byte subscriber, or is stored in
 a mailbox must be encodable. The codec is the byte-for-byte contract between C++ and the SV
-`shuttle_codec.svh` classes.
+`sv/shuttle/codec.svh` classes.
 
 ### At a glance
 

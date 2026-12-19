@@ -1,7 +1,7 @@
 # API reference
 
 Every C++ public symbol is declared under `include/shuttle/`; `<shuttle/shuttle.hpp>` includes
-the whole surface. The SystemVerilog half is the package `sv/shuttle_pkg.sv`. Both halves share
+the whole surface. The SystemVerilog half is the package `sv/shuttle/shuttle_pkg.sv`. Both halves share
 topic names, type tags, ordering, frame metadata and terminal-state accounting, and the `svdpi`
 backend carries frames across the language boundary.
 
@@ -154,7 +154,7 @@ is reserved for a malformed codec length that would make decoding impossible.
   upgrading `libshuttle.so` still requires recompiling user translation units against the new
   headers. `include/shuttle/detail/abi.hpp` is an installed second layer, not a user entry point:
   changing it is an ABI change.
-- **Diagnostics.** The eight simlog loggers in `detail/trace.hpp` and `sv/shuttle_trace.svh` are
+- **Diagnostics.** The eight simlog loggers in `detail/trace.hpp` and `sv/shuttle/trace.svh` are
   one module per concern (`shuttle.broker`, `shuttle.sub`, `shuttle.dispatch`, `shuttle.pub`,
   `shuttle.trigger`, `shuttle.svdpi`, `shuttle.mailbox`, `shuttle.requester`). Set
   `SIMLOG_LEVEL="shuttle*=debug"` to see lifecycle and failure-diagnosis lines; an `error`-level

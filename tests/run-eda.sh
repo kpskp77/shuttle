@@ -8,7 +8,7 @@
 #   <testbench.sv>...    SV sources, compiled in the given order (a top instantiated last)
 #   SHUTTLE_SV_TB        SV testbench when no file argument is given (default: examples/shuttle_demo.sv)
 #   SHUTTLE_PASS_MARKER  output marker the run must print (default: SHUTTLE DEMO PASSED)
-#   SHUTTLE_SV_PKG       shuttle package (default: sv/shuttle_pkg.sv)
+#   SHUTTLE_SV_PKG       shuttle package (default: sv/shuttle/shuttle_pkg.sv)
 #
 # --expect-fatal inverts the judgement: the payload deliberately ends the run (a self-blocked wait,
 # tests/shuttle_tests_fatal.cpp / tests/shuttle_tests_fatal_sv.sv), so the run must be terminated
@@ -50,7 +50,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 lib=${1:-}
-sv_pkg=${SHUTTLE_SV_PKG:-$root/sv/shuttle_pkg.sv}
+sv_pkg=${SHUTTLE_SV_PKG:-$root/sv/shuttle/shuttle_pkg.sv}
 sv_tbs=()
 if [[ $# -gt 1 ]]; then
   shift

@@ -43,7 +43,7 @@
 // also what makes retained response topics harmless (still not recommended).
 //
 // ── Scope ───────────────────────────────────────────────────────────────
-// This is C++-side sugar with an SV mirror: `shuttle_serve` (sv/shuttle_requester.svh)
+// This is C++-side sugar with an SV mirror: `shuttle_serve` (sv/shuttle/requester.svh)
 // takes a `shuttle_responder` (a task, so it may wait) or a `shuttle_responder_nb` (a
 // function, so it answers on the caller's stack) and owns the same plumbing. The manual
 // composition — subscribe to the request topic and answer with `pub.reply(resp, meta)`,

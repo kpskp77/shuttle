@@ -120,7 +120,7 @@ include/shuttle/    Public C++ API: shuttle.hpp (umbrella) + one header per subj
 src/                Backend-agnostic translation units
 src/broker/         Broker internals: model, routing/validation/binding, dispatch scheduling
 src/backend/        Backend boundary (backend.hpp, seven entries) + one backend directory
-sv/                 shuttle_pkg.sv — the SV-side package (after weave_pkg.sv + simlog_pkg.sv)
+sv/                 sv/shuttle/shuttle_pkg.sv — the SV-side package (after weave_pkg.sv + simlog_pkg.sv)
 examples/           Per-feature demos of the public API, both languages
 tests/              Test suites, one subject file per suite in each language; VCS runner
 docs/               VitePress documentation site, English at the root and Chinese under zh/

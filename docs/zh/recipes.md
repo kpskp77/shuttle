@@ -42,7 +42,7 @@ class UartTx;
 endclass
 ```
 
-依次编译 `weave_pkg.sv`、`simlog_pkg.sv`、`shuttle_pkg.sv`，再编译 testbench。之后两边都可以在 `uart0.tx` 上发布和订阅，帧由 `svdpi` 后端搬运。没有 `SHUTTLE_REFLECT` 的类型仍可在 C++ 组件之间使用，但过不了语言边界。
+依次编译 `weave_pkg.sv`、`simlog_pkg.sv`、`sv/shuttle/shuttle_pkg.sv`，再编译 testbench。之后两边都可以在 `uart0.tx` 上发布和订阅，帧由 `svdpi` 后端搬运。没有 `SHUTTLE_REFLECT` 的类型仍可在 C++ 组件之间使用，但过不了语言边界。
 
 ## 选发布方式
 

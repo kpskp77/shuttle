@@ -1,5 +1,5 @@
 // shuttle_reflect_begin/shuttle_field/shuttle_reflect_end — the SV-side
-// message-codec generator; see sv/shuttle_codec.svh for the codec surface and
+// message-codec generator; see sv/shuttle/codec.svh for the codec surface and
 // byte layout these macros generate against.
 `ifndef SHUTTLE_REFLECT_SVH
 `define SHUTTLE_REFLECT_SVH
@@ -20,14 +20,14 @@
 // plus the codec-surface entry points used when this class is a nested field
 // of another message (pack_obj / unpack_into). Each FIELD is one (field,
 // codec) pair; the codec token must name a class exposing the uniform codec
-// (sv/shuttle_codec.svh builtins or another reflected message).
+// (sv/shuttle/codec.svh builtins or another reflected message).
 //
 // Why one dual-mode function instead of separate pack/unpack lists: SV has no
 // variadic macros, so a per-arity codec body macro would cap field counts
 // (REFLECT1..8 used to); per-field FIELD macros have no arity at all. The
 // `packing` bit keeps every field written once and lets the compiler fold the
 // dead branch. Multi-line macro bodies: every line but the last ends with a
-// backslash (VCS 2018 note in sv/shuttle_codec.svh).
+// backslash (VCS 2018 note in sv/shuttle/codec.svh).
 //
 // _codec_ formals are a fixed convention shared by the three macros:
 //   q       ref byte q[$]        pack target (unused while unpacking)
