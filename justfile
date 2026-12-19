@@ -37,21 +37,13 @@ test-fatal-vcs:
 # run the whole test suite (cross-language and fatal paths included)
 test-all: test-sc test-fatal-sc test-vcs test-fatal-vcs
 
-# documentation site (VitePress; Node.js + npm required)
-docs-install:
-    cd docs && npm install
-
 # local preview with hot reload (http://localhost:5173)
-docs-dev:
+docs-serve:
     cd docs && npm run docs:dev
 
 # production build; fails on a dead cross-reference in either language
 docs-build:
     cd docs && npm run docs:build
-
-# serve the production build locally
-docs-preview: docs-build
-    cd docs && npm run docs:preview
 
 # clean
 clean:
