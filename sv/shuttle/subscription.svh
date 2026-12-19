@@ -169,7 +169,7 @@ function automatic shuttle_subscription shuttle_register_(string topic, shuttle_
                                                 shuttle_sink_nb snb, string type_tag,
                                                 int caps,
                                                 shuttle_cleanup_sink sc = null);
-  int                   sid = shuttle_registry_::add_(s, snb, sc);
+  int sid = shuttle_registry_::add_(s, snb, sc);
   automatic shuttle_subscription sub;
   // The SV-local id goes to C++ as sv_sid and comes back verbatim at
   // dispatch time; neither side maintains a mapping.
