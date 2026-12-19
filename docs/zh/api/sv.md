@@ -540,7 +540,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 - 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester` / `shuttle_serve`，句柄可以和普通数据一起放在字段里。
 - `shuttle_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧和 retained 帧都不再需要解出该对象后再调用。被释放的 id 解码时解析为 `null` 并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
 
-表、编码和解析都留在 `sv/shuttle/ref.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、retained 重放、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求者、邮箱和订阅代码里都没有引用专用分支。
+表、编码和解析都留在 `sv/shuttle/codec.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、retained 重放、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求者、邮箱和订阅代码里都没有引用专用分支。
 
 ## 编解码 {#codec}
 

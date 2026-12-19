@@ -17,7 +17,7 @@
 //
 // Included after sv/shuttle/publication.svh, because after_pub takes a frame. sv/shuttle/edge.svh comes
 // after this file: its generated triggers extend this class. Consumers (sv/shuttle/publisher.svh,
-// sv/shuttle/requester.svh, sv/shuttle/ref.svh) come later in the package order.
+// sv/shuttle/requester.svh, sv/shuttle/codec.svh) come later in the package order.
 class shuttle_trigger;
   // NONE is the immediate trigger (`none()`); every constructed object starts as an SV-side
   // condition and the built-in factories overwrite this with their kind.

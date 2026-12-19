@@ -754,7 +754,7 @@ The class has the ordinary `type_tag`, `pack`, `pack_obj`, `unpack_into` and `un
   no `alloc`, id→object lookup, id-table access or lookup DPI entry. `free` is named so because
   VCS 2018.09 reserves `release`.
 
-The table, the encoding and the resolution stay in `sv/shuttle/ref.svh`; the broker never learns
+The table, the encoding and the resolution stay in `sv/shuttle/codec.svh`; the broker never learns
 about references, so name ∩ type targeting, retained replay, triggers, ordering and cross-language
 routing behave exactly as for a value frame. Codec generation is the same reflection mechanism as
 the value form, so there is no reference-specific branch in the publisher, requester, mailbox or

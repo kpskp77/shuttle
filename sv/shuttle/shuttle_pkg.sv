@@ -3,7 +3,7 @@
 //
 // This file is an AGGREGATOR: the package body is split into functional
 // fragments (`include`d below, one concern per file — trace / dpi / constants /
-// meta / subscription / mailbox / edge / publication / trigger / publisher / requester / ref /
+// meta / subscription / mailbox / edge / publication / trigger / publisher / requester /
 // dispatch / codec), so each part can be read and reviewed on its own. Compile THIS file
 // only; the fragments are not standalone compilation units. The shuttle_reflect_begin
 // / shuttle_field / shuttle_reflect_end macros (sv/shuttle/reflect.svh) are
@@ -94,7 +94,6 @@ package shuttle_pkg;
   `include "shuttle/requester.svh"
   `include "shuttle/dispatch.svh"
   `include "shuttle/codec.svh"
-  `include "shuttle/ref.svh"
 
 endpackage : shuttle_pkg
 
