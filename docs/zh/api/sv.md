@@ -118,7 +118,7 @@ class shuttle_subscription;
 endclass
 ```
 
-`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox #(T)` 和 `shuttle_requester` 也会持有它。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
+`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox #(T)` 会持有它，以便 `close()` 退订。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
 
 ### 发布者
 

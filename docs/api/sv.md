@@ -171,7 +171,7 @@ endclass
 ```
 
 `shuttle_subscription` is returned by `shuttle_subscribe*` and is also held by `shuttle_mailbox #(T)`
-and `shuttle_requester`. There is no `valid()`
+(so its `close()` can unsubscribe). There is no `valid()`
 method; check the handle for `null`. `id()` returns the registration's SV id (also useful in
 diagnostics). `unsubscribe()` is explicit and idempotent; it does not wait for in-flight
 deliveries. There is no automatic unsubscribe when the SV object is garbage-collected — call

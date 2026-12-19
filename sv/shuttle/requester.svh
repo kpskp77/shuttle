@@ -205,8 +205,6 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   local string                    req_topic_;
   local string                    resp_topic_;
   local shuttle_publisher #(TReq) pub_;
-  local shuttle_response_sink_     sink_;
-  local shuttle_subscription      sub_;
   local shuttle_call #(TResp)     calls_[int unsigned];
   local longint                   stale_;
   local string                    error_;
@@ -217,6 +215,8 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   // last_error(): SV has no exception to throw at the caller, so this is the
   // loudest quiet failure available — valid() is the one check that matters.
   function new(string req_topic, string resp_topic);
+    shuttle_response_sink_ sink;
+    shuttle_subscription  sub;
     req_topic_  = req_topic;
     resp_topic_ = resp_topic;
     stale_      = 0;
@@ -232,9 +232,9 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
                                         req_topic));
       return;
     end
-    sink_ = new (this);
-    sub_  = shuttle_subscribe_nb(resp_topic_, sink_, TResp::type_tag);
-    if (sub_ == null) begin
+    sink = new (this);
+    sub  = shuttle_subscribe_nb(resp_topic_, sink, TResp::type_tag);
+    if (sub == null) begin
       error_ = shuttle_c_last_error_();
       trace_requester_().debug($sformatf("requester failed (response topic '%s'): %s", resp_topic_,
                                         error_));
@@ -244,7 +244,7 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   endfunction
 
   function bit valid();
-    return sub_ != null;
+    return pub_ != null;
   endfunction
 
   function string last_error();
