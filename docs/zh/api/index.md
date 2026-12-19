@@ -55,7 +55,7 @@ SystemVerilog 侧只有包 `sv/shuttle/shuttle_pkg.sv`。两边共用 topic 名�
 | `shuttle_pkg` 核心 | `shuttle_meta`、常量、`shuttle_publisher #(T)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` | [发布与订阅](sv.md#publishing-and-subscribing) |
 | 触发器 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [延迟触发](sv.md#triggers) |
 | mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](sv.md#mailbox) |
-| 请求 / 应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_serve #(TReq, TResp)`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder` | [请求与应答](sv.md#request-and-response) |
+| 请求 / 应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_publisher #(T)::reply` | [请求与应答](sv.md#request-and-response) |
 | 对象引用 | `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_ref #(T)::free` / `clear` | [对象引用](sv.md#object-references) |
 | 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string` | [编解码](sv.md#codec) |
 

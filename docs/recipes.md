@@ -147,9 +147,10 @@ call.revoke();                     // also revoke the request frame
 ```
 
 The response topic and `corr_id` are conventions, not broker knowledge. A requester never cancels
-implicitly; `cancel()` or `revoke()` is the explicit verb. On the SV side the same shape is
-`shuttle_serve #(Req, Resp)::nonblocking` / `::blocking` / `::with_cleanup` plus
-`shuttle_requester` and `shuttle_call`.
+implicitly; `cancel()` or `revoke()` is the explicit verb. On the SV side use `shuttle_requester`
+and `shuttle_call`; the responder is an ordinary `shuttle_sink` / `shuttle_sink_nb` /
+`shuttle_cleanup_sink` registered on the request topic, answering with
+`shuttle_publisher #(Resp)::reply(resp, meta)`.
 
 ## Deliver later
 

@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_tests_requester.sv — SV requester against SV and C++ responders, and the responder service the C++
+// shuttle_tests_requester.sv — SV requester against SV and C++ responders, and the SV responder side the C++
 // requester test (tests/shuttle_tests_requester.cpp case11) calls
 //
 // Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_tests_fixtures.sv →
@@ -16,59 +16,98 @@ module shuttle_tests_requester;
   import shuttle_tests_fixtures::*;
   import shuttle_tests_runner::*;
 
-  // ── Responder logic behind shuttle_serve: the service owns the response publisher and the
-  //    corr_id echo (through pub.reply), so the responder only computes the answer — here in a
-  //    blocking task, which is the only entry shape that may wait before answering ──────────
-  class SvRqPlusOne implements shuttle_responder #(XRqReq, XRqResp);
-    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+  // ── Responder side: a plain sink owns the response publisher and answers with pub.reply —
+  //    reply echoes meta.corr_id, so the answer never mentions the id. A blocking sink may
+  //    wait before answering, which is why its entry is a task.
+  class SvRqPlusOne implements shuttle_sink;
+    local shuttle_publisher #(XRqResp) pub_;
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XRqReq  req;
+      XRqResp resp;
+      req       = XRqReq::unpack(payload);
       resp      = new();
       resp.data = req.op * 2 + 1;
+      void'(pub_.reply(resp, meta));
     endtask
   endclass
 
-  // ── Same doubling used by the SV-local cases, in the nonblocking shape ──
-  class SvRqDouble implements shuttle_responder_nb #(XRqReq, XRqResp);
-    virtual function XRqResp respond_nb(input XRqReq req, input shuttle_meta meta);
-      XRqResp resp = new();
+  // ── The same doubling used by the SV-local cases, in the nonblocking shape ──
+  class SvRqDouble implements shuttle_sink_nb;
+    local shuttle_publisher #(XRqResp) pub_;
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      XRqReq  req;
+      XRqResp resp;
+      req       = XRqReq::unpack(payload);
+      resp      = new();
       resp.data = req.op * 2;
-      return resp;
+      void'(pub_.reply(resp, meta));
     endfunction
   endclass
 
-  // ── A blocking responder that consumes simulation time before answering: the reply's payload is
-  //    still the handler's value, it just cannot be produced on the requester's stack ────────────
-  class SvRqDelay implements shuttle_responder #(XRqReq, XRqResp);
-    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+  // ── A blocking sink that consumes simulation time before answering: the reply cannot be
+  //    produced on the requester's stack ──────────────────────────────────────────────────────
+  class SvRqDelay implements shuttle_sink;
+    local shuttle_publisher #(XRqResp) pub_;
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XRqReq  req;
+      XRqResp resp;
+      req = XRqReq::unpack(payload);
       #(1ns);
       resp      = new();
       resp.data = req.op + 1000;
+      void'(pub_.reply(resp, meta));
     endtask
   endclass
 
-  // ── A blocking responder that waits with out-of-weave blocking for a while: the revocation case needs a callback
+  // ── A blocking sink that waits with out-of-weave blocking for a while: the revocation case needs a callback
   //    still in out-of-weave blocking in its own SV delay when the frame is revoked ──────
-  class SvRqSlow implements shuttle_responder #(XRqReq, XRqResp);
+  class SvRqSlow implements shuttle_sink;
+    local shuttle_publisher #(XRqResp) pub_;
     int entered = 0;
-    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XRqReq  req;
+      XRqResp resp;
+      req = XRqReq::unpack(payload);
       entered++;
       #(10ns);
       resp      = new();
       resp.data = req.op + 2000;
+      void'(pub_.reply(resp, meta));  // withheld by reply() if the request was revoked meanwhile
     endtask
   endclass
 
-  // ── A blocking responder parked at an in-weave blocking point instead of an SV delay: the revocation is
-  //    injected at that wait, so the responder returns before the frame it waits for completes ───
-  class SvRqGate implements shuttle_responder #(XRqReq, XRqResp);
+  // ── A blocking sink parked at an in-weave blocking point instead of an SV delay: the revocation is
+  //    injected at that wait, so the callback returns before the frame it waits for completes ───
+  class SvRqGate implements shuttle_sink;
+    local shuttle_publisher #(XRqResp) pub_;
     shuttle_publication gate;     // a frame that is still in flight when the request is revoked
     int                 entered = 0;
     longint             left_at = 0;
-    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XRqReq  req;
+      XRqResp resp;
+      req = XRqReq::unpack(payload);
       entered++;
       gate.wait_done();           // an in-weave blocking point: cancellable, unlike #(N)
       left_at   = weave_now();
       resp      = new();
       resp.data = req.op;
+      void'(pub_.reply(resp, meta));
     endtask
   endclass
 
@@ -83,14 +122,14 @@ module shuttle_tests_requester;
   //    declares nothing — a callback in out-of-weave blocking (an SV delay) runs on, one parked at a
   //    C++ blocking point is released early (SHUTTLE_WAIT_CANCELLED) and the framework withholds its answer ─────────
   task automatic case_sv_responder_revoked();
-    automatic SvRqSlow                             slow  = new ();
-    automatic shuttle_serve #(XRqReq, XRqResp)     slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking(
-        "sv.rq.rev.slow.req", "sv.rq.rev.slow.resp", slow);
+    automatic SvRqSlow                             slow  = new ("sv.rq.rev.slow.resp");
+    automatic shuttle_subscription                 slow_sub = shuttle_subscribe(
+        "sv.rq.rev.slow.req", slow, XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) slow_rq = new ("sv.rq.rev.slow.req",
                                                                   "sv.rq.rev.slow.resp");
-    automatic SvRqGate                             gt    = new ();
-    automatic shuttle_serve #(XRqReq, XRqResp)     gt_svc = shuttle_serve #(XRqReq, XRqResp)::blocking(
-        "sv.rq.rev.gate.req", "sv.rq.rev.gate.resp", gt);
+    automatic SvRqGate                             gt    = new ("sv.rq.rev.gate.resp");
+    automatic shuttle_subscription                 gt_sub = shuttle_subscribe(
+        "sv.rq.rev.gate.req", gt, XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) gt_rq = new ("sv.rq.rev.gate.req",
                                                                 "sv.rq.rev.gate.resp");
     automatic SvHold                               hold = new ();
@@ -103,8 +142,8 @@ module shuttle_tests_requester;
     automatic XRqResp                              all[$];
     automatic longint                              t0;
 
-    check(slow_svc.valid() && slow_rq.valid(), "svrq.rev_slow_valid");
-    check(gt_svc.valid() && gt_rq.valid() && hsub != null, "svrq.rev_gate_valid");
+    check(slow_sub != null && slow_rq.valid(), "svrq.rev_slow_valid");
+    check(gt_sub != null && gt_rq.valid() && hsub != null, "svrq.rev_gate_valid");
     req.op = 5;
 
     // (1) in out-of-weave blocking (an SV delay): the callback finishes its wait and returns as if nothing had
@@ -144,22 +183,32 @@ module shuttle_tests_requester;
     check(gt.gate.revoked() == 0, "svrq.rev_gate_not_revoked");
   endtask
 
-  // ── A responder whose registration carries the cleanup hook (`::with_cleanup`): the SV twin of
-  //    C++ serve_with_cleanup. The hook runs in the revoking process with the request the handler
-  //    was handed, before the responder's own wait is cancelled ─────────────────────────────────
-  class SvRqClean implements shuttle_cleanup_responder #(XRqReq, XRqResp);
+  // ── A cleanup sink: the registration carries a cleanup hook (`shuttle_subscribe_with_cleanup`).
+  //    The hook runs in the revoking process with the raw payload before the callback's own wait is
+  //    cancelled, so cleanup decodes the request again — the SV twin of C++ serve_with_cleanup ────
+  class SvRqClean implements shuttle_cleanup_sink;
+    local shuttle_publisher #(XRqResp) pub_;
     shuttle_publication gate;
     int                 entered    = 0;
     int                 hook_count = 0;
     int unsigned        hook_op    = 0;
     longint             hook_seq   = 0;
-    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XRqReq  req;
+      XRqResp resp;
+      req = XRqReq::unpack(payload);
       entered++;
       gate.wait_done();          // cancelled by the revocation, so the answer below is dropped
       resp      = new();
       resp.data = req.op;
+      void'(pub_.reply(resp, meta));
     endtask
-    virtual function void cleanup(input XRqReq req, input shuttle_meta meta);
+    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+      XRqReq req;
+      req = XRqReq::unpack(payload);
       hook_count++;
       hook_op  = req.op;
       hook_seq = meta.topic_seq;
@@ -168,16 +217,24 @@ module shuttle_tests_requester;
 
   // ── The same hook behind an SV delay: the callback cannot be interrupted at all, and the hook
   //    still runs — it is a pre-cancel side effect, not a report the callback makes ─────────────
-  class SvRqCleanSlow implements shuttle_cleanup_responder #(XRqReq, XRqResp);
+  class SvRqCleanSlow implements shuttle_cleanup_sink;
+    local shuttle_publisher #(XRqResp) pub_;
     int entered    = 0;
     int hook_count = 0;
-    virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      XRqReq  req;
+      XRqResp resp;
+      req = XRqReq::unpack(payload);
       entered++;
       #(10ns);
       resp      = new();
       resp.data = req.op + 3000;
+      void'(pub_.reply(resp, meta));  // withheld: the request was revoked during the delay
     endtask
-    virtual function void cleanup(input XRqReq req, input shuttle_meta meta);
+    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
       hook_count++;
     endfunction
   endclass
@@ -186,17 +243,15 @@ module shuttle_tests_requester;
   //    frame is revoked, so the responder is released and its answer withheld, and the call stops
   //    accepting replies), and `::with_cleanup` gives the service its release hook ───────────────
   task automatic case_sv_call_revoke();
-    automatic SvRqClean cl = new ();
+    automatic SvRqClean cl = new ("sv.rq.call.rev.resp");
 
-    automatic shuttle_serve #(XRqReq, XRqResp) cl_svc = shuttle_serve #(XRqReq,
-                                                                       XRqResp)::with_cleanup(
-        "sv.rq.call.rev.req", "sv.rq.call.rev.resp", cl);
+    automatic shuttle_subscription cl_sub = shuttle_subscribe_with_cleanup(
+        "sv.rq.call.rev.req", cl, XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) cl_rq = new ("sv.rq.call.rev.req",
                                                                 "sv.rq.call.rev.resp");
-    automatic SvRqCleanSlow slow = new ();
-    automatic shuttle_serve #(XRqReq, XRqResp) slow_svc = shuttle_serve #(XRqReq,
-                                                                         XRqResp)::with_cleanup(
-        "sv.rq.call.slow.req", "sv.rq.call.slow.resp", slow);
+    automatic SvRqCleanSlow slow = new ("sv.rq.call.slow.resp");
+    automatic shuttle_subscription slow_sub = shuttle_subscribe_with_cleanup(
+        "sv.rq.call.slow.req", slow, XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) slow_rq = new ("sv.rq.call.slow.req",
                                                                   "sv.rq.call.slow.resp");
     automatic SvHold               hold = new ();
@@ -207,8 +262,8 @@ module shuttle_tests_requester;
     automatic shuttle_call #(XRqResp) call;
     automatic XRqResp               all[$];
 
-    check(cl_svc.valid() && cl_rq.valid(), "svrq.crev_valid");
-    check(slow_svc.valid() && slow_rq.valid(), "svrq.crev_slow_valid");
+    check(cl_sub != null && cl_rq.valid(), "svrq.crev_valid");
+    check(slow_sub != null && slow_rq.valid(), "svrq.crev_slow_valid");
     check(hsub != null, "svrq.crev_hold_valid");
     req.op  = 11;
     hm.addr = 3;
@@ -258,16 +313,16 @@ module shuttle_tests_requester;
   // forked cross-language group (see shuttle_tests.sv), so its position in the SV case list
   // carries no timing meaning.
   task automatic case_rq_xlang();
-    automatic SvRqPlusOne                    hdl = new();
-    automatic shuttle_serve #(XRqReq, XRqResp) svc = shuttle_serve #(XRqReq, XRqResp)::blocking(
-        "rq.xlang.req", "rq.xlang.resp", hdl);
+    automatic SvRqPlusOne                    hdl = new ("rq.xlang.resp");
+    automatic shuttle_subscription           svc = shuttle_subscribe("rq.xlang.req", hdl,
+                                                                     XRqReq::type_tag);
     automatic shuttle_publisher #(XMsg) ready = new("rq.xlang.ready");
     automatic XMsg                note  = new();
     note.addr = 32'h1;
     note.data = 32'h0;
     ready.set_retained(1);
     void'(ready.publish_serial(note));
-    check(svc.valid(), "rq_xlang.responder_registered");
+    check(svc != null, "rq_xlang.responder_registered");
     xlang_barrier("case5");
     g_xlang_done++;
   endtask
@@ -276,9 +331,9 @@ module shuttle_tests_requester;
   //    shuttle_c_take_corr_id_ (the counter C++ shares), an nb responder answers inside the publish
   //    call, and the reply is routed back by that id ─────────────────────────────────
   task automatic case_sv_requester();
-    automatic SvRqDouble                           hdl = new();
-    automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
-        "sv.rq.req", "sv.rq.resp", hdl);
+    automatic SvRqDouble                           hdl = new ("sv.rq.resp");
+    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.req", hdl,
+                                                                              XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) rq   = new ("sv.rq.req", "sv.rq.resp");
     automatic XRqReq                               req  = new();
     automatic XRqResp                              resp;
@@ -286,16 +341,15 @@ module shuttle_tests_requester;
     automatic shuttle_call #(XRqResp)              call;
     automatic shuttle_requester #(XRqReq, XRqResp) same;
     automatic shuttle_requester #(XRqReq, XRqResp) nameless;
-    automatic shuttle_serve #(XRqReq, XRqResp)     same_svc;
-    automatic SvRqDelay                            slow = new ();
-    automatic shuttle_serve #(XRqReq, XRqResp)     slow_svc;
+    automatic SvRqDelay                            slow = new ("sv.rq.block.resp");
+    automatic shuttle_subscription                 slow_sub;
     automatic shuttle_requester #(XRqReq, XRqResp) brq = new ("sv.rq.block.req",
                                                               "sv.rq.block.resp");
     automatic bit                                  ok;
     automatic longint                              t0;
 
     check(rq.valid(), "svrq.valid");
-    check(svc.valid() && svc.subscription().id() != 0, "svrq.responder_registered");
+    check(svc != null && svc.id() != 0, "svrq.responder_registered");
     check(rq.req_topic() == "sv.rq.req" && rq.resp_topic() == "sv.rq.resp", "svrq.topics");
     req.op = 21;
 
@@ -328,9 +382,8 @@ module shuttle_tests_requester;
 
     // blocking entry: the responder waits 1ns before answering, so the reply is produced on the
     // background chain, not on this stack, and the call parks at a blocking point on its own event
-    slow_svc = shuttle_serve #(XRqReq, XRqResp)::blocking("sv.rq.block.req", "sv.rq.block.resp",
-                                                          slow);
-    check(slow_svc.valid() && brq.valid(), "svrq.block_valid");
+    slow_sub = shuttle_subscribe("sv.rq.block.req", slow, XRqReq::type_tag);
+    check(slow_sub != null && brq.valid(), "svrq.block_valid");
     t0   = weave_now();
     call = brq.send_serial(req);
     check(call != null, "svrq.block_call");
@@ -366,10 +419,6 @@ module shuttle_tests_requester;
     nameless = new ("", "sv.rq.nameless.resp");
     check(!same.valid() && same.last_error() != "", "svrq.same_topic_invalid");
     check(!nameless.valid() && nameless.last_error() != "", "svrq.empty_topic_invalid");
-
-    // serve validates its topics before registering and reports the same way
-    same_svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking("sv.rq.same", "sv.rq.same", hdl);
-    check(!same_svc.valid() && same_svc.last_error() != "", "svrq.serve_same_topic_invalid");
   endtask
 
   // ── Cross-language request/response, SV requester side: the C++ responder is case9 of
@@ -406,15 +455,15 @@ module shuttle_tests_requester;
 
   // ── send_ordered: the SV twin of Call via publish_ordered ───────────────────
   task automatic case_sv_send_ordered();
-    automatic SvRqDouble                           hdl = new();
-    automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
-        "sv.rq.conc.req", "sv.rq.conc.resp", hdl);
+    automatic SvRqDouble                           hdl = new ("sv.rq.conc.resp");
+    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.conc.req", hdl,
+                                                                              XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.conc.req", "sv.rq.conc.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              all[$];
     automatic shuttle_call #(XRqResp)              call;
 
-    check(rq.valid() && svc.valid(), "svrq.conc_valid");
+    check(rq.valid() && svc != null, "svrq.conc_valid");
     req.op = 21;
     call   = rq.send_ordered(req);
     check(call != null, "svrq.conc_call");
@@ -427,15 +476,15 @@ module shuttle_tests_requester;
 
   // ── send_unordered: one independent task per responder, no chain ──
   task automatic case_sv_send_unordered();
-    automatic SvRqDouble                           hdl = new();
-    automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
-        "sv.rq.unord.req", "sv.rq.unord.resp", hdl);
+    automatic SvRqDouble                           hdl = new ("sv.rq.unord.resp");
+    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.unord.req", hdl,
+                                                                              XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.unord.req", "sv.rq.unord.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              all[$];
     automatic shuttle_call #(XRqResp)              call;
 
-    check(rq.valid() && svc.valid(), "svrq.unord_valid");
+    check(rq.valid() && svc != null, "svrq.unord_valid");
     req.op = 21;
     call   = rq.send_unordered(req);
     check(call != null, "svrq.unord_call");
@@ -448,9 +497,9 @@ module shuttle_tests_requester;
 
   // ── wait_for(n): collect up to n replies, the whole wait bounded by one deadline ───
   task automatic case_sv_wait_for();
-    automatic SvRqDouble                           hdl = new();
-    automatic shuttle_serve #(XRqReq, XRqResp)     svc = shuttle_serve #(XRqReq, XRqResp)::nonblocking(
-        "sv.rq.wf.req", "sv.rq.wf.resp", hdl);
+    automatic SvRqDouble                           hdl = new ("sv.rq.wf.resp");
+    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.wf.req", hdl,
+                                                                              XRqReq::type_tag);
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.wf.req", "sv.rq.wf.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              out1[$];

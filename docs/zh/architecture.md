@@ -155,11 +155,11 @@ quiesce 不返回帧数：等待期间系统发了多少帧，它就见到多少
 
 只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 内阻塞点停下回调，钩子也只有在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。nonblocking 回调没有这种点。取消注入不进去，而且它运行的时候别的协程也跑不了（单活跃进程），撤销要看到它正在运行，只可能来自压在同一个栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `ordered` / `unordered` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在继续跑的回调执行，比不挂更糟。因此能力由登记那次调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
-响应方一侧用的是同一次注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的 body，走 `subscribe_with_cleanup`，因为 C++ 的 responder 就是普通可调用对象，可以阻塞。SV 侧同一个注册写作 `shuttle_serve::with_cleanup`，它的 handler 实现 `shuttle_cleanup_responder`（`task` 形态再加一个 `cleanup(TReq, meta)`；参数已经解码，与 C++ 的 `const Req&` 一致，因为持有这个接口的 adapter 本身带类型参数）。`serve` 自己持有订阅，钩子必须经过工厂，交给它替用户建立的那次注册，而工厂是唯一能命名它的地方。异步应答的服务（等一段延迟之后、从另一个进程里作答）仍然手写组合：用 `shuttle_cleanup_sink` 加 `shuttle_subscribe_with_cleanup` 登记，稍后再用 `shuttle_publisher::reply` 应答，因为没有任何 adapter 能替它决定“什么时候算答完”。两条路都受支持，没有哪条是权宜之计。
+C++ 的应答方沿用同一次注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的实现，走 `subscribe_with_cleanup`；C++ 的应答方本来就是普通可调用对象，可以阻塞。SV 没有应答接口，也没有 `serve` 工厂：回调注册普通的 `shuttle_sink` / `shuttle_sink_nb`，需要钩子时用 `shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`，再在回调里调用 `shuttle_publisher #(TResp)::reply` 应答，由它回显 `corr_id`。钩子随创建注册的那次 `shuttle_subscribe_with_cleanup` 调用传入；没有适配器替服务选择形态，也没有适配器替它判断什么时候算答完。
 
 export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，不返回，C++ 就拿不回控制权。撤销仍然进得去，因为 SV 代码真正睡下去的等待由框架管理。`shuttle_c_wait_pub_` 是同步类组合等待，借 `Event::wait()` 这次叶子等待停住；调用方处在任务上下文时，叶子等待挂上取消通道。取消投递单元就取消了那次等待；入口回答 `SHUTTLE_WAIT_CANCELLED`，并把取消重挂到调用任务上，于是 SV 回调的余下部分在它下一个 weave 内阻塞点被中断。处于 weave 外阻塞——普通 `#delay`、等一个 SV event——的回调中断不了，撤销只能等它返回。
 
-帧的撤销标志在整次派发期间保持*发布*状态（`backend::FrameScope`，读的是帧自己的 `revoke_requested`）。responder adapter 在应答前问的是同一个事实（`shuttle_c_frame_revoked_`），所以被撤销的请求永远不会得到回答：撤销之后才算出来的答案没人接收。
+帧的撤销标志在整次派发期间保持*发布*状态（`backend::FrameScope`，读的是帧自己的 `revoke_requested`）。`shuttle_publisher::reply` 在应答前问的是同一个事实（`shuttle_c_frame_revoked_`），所以被撤销的请求永远不会得到回答：撤销之后才算出来的答案没人接收。
 
 这个标志按投递任务发布，不按进程。blocking 入口在 export 里停住时，可以有好几个这样的投递同时停在半路，恢复顺序由调度器决定，不是后进先出。只留一个格子，就会把一帧的标志交给另一帧的回调。它也不是终态通道，所以任何后端都不许自造终态；后端唯一上报的仍是 retired 通道，在途退订只有 SV 注册表知道。
 
@@ -250,9 +250,9 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 
 想观察回执流，就用 `nb()` 注册：回执帧会投递给每个匹配的非阻塞订阅者，包括请求方自己的 `Call` 表，靠 `Meta::corr_id` 区分。非零值表示从请求回显而来的关联回执，`0` 表示手工发布的帧。名字本身仍然是公开的（`resp_topic()`、跨语言硬编码字符串都合法），手工向回执 topic 发布也合法；手工发布按发布者自己的策略，正常落到那里的 blocking 入口上。
 
-### 应答方的答案就是返回值
+### 应答方就是普通订阅
 
-`serve` 自己持有订阅，所以注册形态由 handler 返回什么决定，反过来不成立：两侧的答案都是 handler 的返回值。C++ 写成 `TResp fn(req, meta)`，由类型区分。SV 的入口不能重载，形态由两个 interface class 承载：`shuttle_responder` 是带 `output TResp resp` 的 `task`（这是 SV 表达“函数有返回值”的方式，也是唯一能先挂起再应答的形态）；`shuttle_responder_nb` 是普通 `function TResp respond_nb`，在请求方栈上应答。`shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking` 选择 adapter，所以一次注册仍然只有一个入口：`::with_cleanup` 是带清理钩子的 blocking 形态，不是第三种应答形态。
+`serve` 是 C++ 的语法糖：它自己持有订阅，发布 handler 的返回值，`TResp fn(req, meta)` 由返回类型决定形态。SV 没有应答接口，也没有 `serve` 工厂：在请求 topic 上注册 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink`，在回调里调用 `shuttle_publisher #(TResp)::reply(resp, meta)` 应答。入口由注册调用决定（`shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup`），所以一次注册仍然只对应一个入口。请求载荷由回调自己解码，同一个对象因此可以应答多种类型，不必被应答接口绑在一种类型上。
 
 ### 关联号住在帧头，不住在载荷里
 
@@ -326,7 +326,7 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 
 动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。引用类照常用三件套反射宏，块里只放一个入口：`shuttle_this(shuttle_ref #(T))`。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个句柄，不经过成员名；`shuttle_ref #(T)` 与 `shuttle_u32` 同属字段编解码器，负责把 4 字节大端表 id 写进帧，再把它解析回句柄。对象留在 SV 侧按 `T` 特化的表里，类照常得到 `type_tag`、`pack`、`pack_obj` / `unpack_into`、`unpack` 这套反射消息接口，标签取宏的默认类名。
 
-编解码之后的部分不需要知道引用这回事。类拿到的是普通消息类和字段编解码接口，所以 `FObj` 可以直接当 `shuttle_publisher #(FObj)`、`shuttle_requester #(FObj, Rsp)`、`shuttle_serve #(FObj, Rsp)`、`shuttle_mailbox #(FObj)`、`shuttle_subscribe*` 的载荷类型，也可以写成 `shuttle_field(obj, FObj)`。框架里没有引用分支，也没有额外的引用包装类。sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码；有类型的 mailbox 在投递回调里解码，`shuttle_mailbox_bytes` 用 `"*"` 把原始字节排进队列。需要处理多个标签的接收方按 `meta.type_tag` 选分支。不存在 `shuttle_ref_publisher`、`shuttle_ref_subscription`、`shuttle_ref_mailbox` 或 `shuttle_ref_sink` 家族。句柄为 `null` 时记一条 error 并编码 id 0，解码 id 0 得到 `null`。
+编解码之后的部分不需要知道引用这回事。类拿到的是普通消息类和字段编解码接口，所以 `FObj` 可以直接当 `shuttle_publisher #(FObj)`、`shuttle_requester #(FObj, Rsp)`、`shuttle_mailbox #(FObj)`、`shuttle_subscribe*` 的载荷类型，也可以写成 `shuttle_field(obj, FObj)`。框架里没有引用分支，也没有额外的引用包装类。sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码；有类型的 mailbox 在投递回调里解码，`shuttle_mailbox_bytes` 用 `"*"` 把原始字节排进队列。需要处理多个标签的接收方按 `meta.type_tag` 选分支。不存在 `shuttle_ref_publisher`、`shuttle_ref_subscription`、`shuttle_ref_mailbox` 或 `shuttle_ref_sink` 家族。句柄为 `null` 时记一条 error 并编码 id 0，解码 id 0 得到 `null`。
 
 ```systemverilog
 class FObj;

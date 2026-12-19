@@ -208,10 +208,9 @@ reaches a blocking point for cancellation to land at. The revoking process runs 
 revocation time. It must therefore not block, must be idempotent, and must tolerate its callback
 still running. It runs before the cancel, so it may already have released the frame's residue while a
 shielded span is still using it — keep the two disjoint (the hook owns what is outside the span, the
-span owns what is inside) or make the release advisory. A responder carries the same hook
-(`serve_with_cleanup` in C++, `shuttle_serve::
-with_cleanup` in SV), and a revoked request is never answered: an answer computed after the
-revocation is dropped by the responder adapters.
+span owns what is inside) or make the release advisory. A C++ responder carries the same hook through `serve_with_cleanup`, and an SV responder registers
+a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup`. A revoked request is never
+answered: `shuttle_publisher::reply` withholds an answer computed after the revocation.
 
 `revoke_topic(pattern)` / `revoke_all()` act on the frames that are in flight when the call is made —
 never on future publishes or retained values — return how many frames this call moved into revoking
@@ -254,15 +253,17 @@ is separate from subscription accounting: `overflowed()` counts frames dropped
 from the queue, `Subscription::dropped()` counts frames that never reached the
 subscriber.
 
-### Requester / serve
+### Requester and response
 
 Request/response sugar over the same primitives: one request topic, one
 response topic, and the correlation id in the frame header. `Requester`
 allocates `corr_id`, subscribes to the response topic, and demultiplexes
-replies into per-`Call` queues; `serve` subscribes to the request topic,
-calls your handler, and publishes the return value with the id echoed.
-Request and response topics must differ (the responder publishes from inside
-its request callback — the same topic would deadlock the serial chain).
+replies into per-`Call` queues. On the responder side, C++ `serve` subscribes
+to the request topic, calls your handler, and publishes the return value with
+the id echoed; SV registers an ordinary sink and answers inside the callback
+with `shuttle_publisher::reply`, which echoes the id. Request and response
+topics must differ (the responder publishes from inside its request callback
+— the same topic would deadlock the serial chain).
 
 `wait_all(timeout)` assumes the convention "every target subscriber replies
 exactly once" (`n = subscriber_count()`); use `wait_for(n, timeout)` or

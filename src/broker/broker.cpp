@@ -220,8 +220,8 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       // callback can be parked when the revocation arrives, and unlike C++ code it
       // can observe nothing about it — not as an exception it could catch and,
       // in out-of-weave blocking, not even as a cancelled wait. Publishing it is what
-      // lets the responder adapters withhold an answer; the terminal state below
-      // does not depend on it.
+      // lets an SV responder calling shuttle_publisher::reply withhold an answer; the
+      // terminal state below does not depend on it.
       const backend::FrameScope frame_scope(pub ? &pub->revoke_requested : nullptr);
       if (use_nb)
         backend::dispatch_nb(sub->handle, env.meta.topic_name, env.meta.type_tag,

@@ -129,7 +129,7 @@ call.cancel();                     // 不再接收应答
 call.revoke();                     // 连请求帧一起撤销
 ```
 
-应答 topic 和 `corr_id` 只是约定，broker 并不理解它们。requester 不会隐式取消；要停就显式调用 `cancel()` 或 `revoke()`。SV 侧对应 `shuttle_serve #(Req, Resp)::nonblocking` / `::blocking` / `::with_cleanup` 与 `shuttle_requester`、`shuttle_call`。
+应答 topic 和 `corr_id` 只是约定，broker 并不理解它们。requester 不会隐式取消；要停就显式调用 `cancel()` 或 `revoke()`。SV 侧请求方用 `shuttle_requester` 和 `shuttle_call`；应答方是注册在请求 topic 上的普通 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink`，在回调里调用 `shuttle_publisher #(Resp)::reply(resp, meta)` 应答。
 
 ## 稍后投递
 

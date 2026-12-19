@@ -313,8 +313,8 @@ module shuttle_tests_ref;
   endtask
 
   // Reference inside a value message: request/response uses the *existing* shuttle_requester and
-  // shuttle_serve — a reflected message may carry an object next to its data, and the handle
-  // class is its field codec directly.
+  // a plain sink answering with shuttle_publisher::reply — a reflected message may carry an
+  // object next to its data, and the handle class is its field codec directly.
   class AskObj;
     FObj         obj;
     logic [31:0] mode;
@@ -333,27 +333,34 @@ module shuttle_tests_ref;
     `shuttle_reflect_end
   endclass
 
-  class FObjResponder implements shuttle_responder_nb #(AskObj, RspVal);
-    virtual function RspVal respond_nb(input AskObj req, input shuttle_meta meta);
-      RspVal r = new ();
+  class FObjResponder implements shuttle_sink_nb;
+    local shuttle_publisher #(RspVal) pub_;
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      AskObj req;
+      RspVal r;
+      req    = AskObj::unpack(payload);
+      r      = new ();
       // Reading the object here is possible only because the frame carried a reference.
       r.mode = req.mode;
       r.v    = (req.obj != null) ? req.obj.v : -1;
-      return r;
+      void'(pub_.reply(r, meta));
     endfunction
   endclass
 
   task automatic case_ref_requester();
-    automatic FObjResponder                       hdl = new ();
-    automatic shuttle_serve #(AskObj, RspVal)     svc = shuttle_serve #(AskObj, RspVal)::nonblocking(
-        "ref.rq.req", "ref.rq.resp", hdl);
+    automatic FObjResponder                       hdl = new ("ref.rq.resp");
+    automatic shuttle_subscription                svc = shuttle_subscribe_nb("ref.rq.req", hdl,
+                                                                              AskObj::type_tag);
     automatic shuttle_requester #(AskObj, RspVal) rq = new ("ref.rq.req", "ref.rq.resp");
     automatic FObj                                obj = new (41, "forty-one");
     automatic AskObj                              req = new ();
     automatic shuttle_call #(RspVal)              call;
     automatic RspVal                              rsp;
     automatic bit                                 ok = 0;
-    check(rq.valid() && svc.valid(), "ref.rq.valid");
+    check(rq.valid() && svc != null, "ref.rq.valid");
     req.obj  = obj;
     req.mode = 32'd7;
     call     = rq.send_now(req);

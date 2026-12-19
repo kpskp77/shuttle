@@ -43,13 +43,11 @@
 // also what makes retained response topics harmless (still not recommended).
 //
 // ── Scope ───────────────────────────────────────────────────────────────
-// This is C++-side sugar with an SV mirror: `shuttle_serve` (sv/shuttle/requester.svh)
-// takes a `shuttle_responder` (a task, so it may wait) or a `shuttle_responder_nb` (a
-// function, so it answers on the caller's stack) and owns the same plumbing. The manual
-// composition — subscribe to the request topic and answer with `pub.reply(resp, meta)`,
-// which echoes meta.corr_id into the response frame (see docs/backends.md) — stays for a
-// responder that needs its own entry (a cleanup hook, a reply that is not the handler's
-// return value). Request and response topics must differ:
+// This is C++-side sugar; SV has no responder interface or serve factory. The SV answer
+// path is an ordinary subscription — register a plain `shuttle_sink` / `shuttle_sink_nb` /
+// `shuttle_cleanup_sink` on the request topic and answer inside the callback with
+// `shuttle_publisher::reply(resp, meta)`, which echoes meta.corr_id into the response frame
+// (see docs/backends.md). Request and response topics must differ:
 // a responder publishes the response from inside its request callback, and using the same
 // topic would put that frame behind the very callback that publishes it.
 
@@ -426,18 +424,17 @@ private:
 // return value on the response topic, with the correlation id echoed from the
 // request. The handler may throw: that is recorded as the request frame's
 // delivery Failure. `serve_with_cleanup` is the same registration plus the
-// cleanup hook subscribe_with_cleanup takes; `shuttle_serve::with_cleanup` is its
-// SV twin (a `shuttle_cleanup_responder`). A service that answers asynchronously
-// — later, from another process — is still written out by hand as a
-// `shuttle_cleanup_sink`, answering through `shuttle_publisher::reply`, because no
-// adapter can decide when such a service is done.
+// cleanup hook subscribe_with_cleanup takes. On the SV side answer through a plain
+// sink's task `invoke` (blocking) or function `invoke_nb` (nonblocking), plus
+// `shuttle_publisher::reply` from inside the callback; a skeleton that answers
+// asynchronously still writes the composition by hand and decodes the raw payload
+// itself, because no framework object can decide when such a service is done.
 //
 // The entry is chosen exactly like subscribe(): a plain handler registers the
 // blocking entry (a responder usually consumes simulation time), nb(handler) the
 // nonblocking one. Deliberately no runtime `Capability` flag: one registration =
-// one entry, and the entry must be visible at the call site (the SV API spells
-// the same distinction two ways: shuttle_serve::blocking with a
-// shuttle_responder task vs ::nonblocking with a shuttle_responder_nb function).
+// one entry, and the entry must be visible at the call site (on the SV side that is
+// a task `shuttle_sink::invoke` vs a function `shuttle_sink_nb::invoke_nb`).
 //
 // The response goes out through publish_now with NowPolicy::skip, so with
 // nb(handler) the whole round trip completes on the requester's stack: no task

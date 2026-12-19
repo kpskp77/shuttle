@@ -118,7 +118,7 @@ class shuttle_subscription;
 endclass
 ```
 
-`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox #(T)`、`shuttle_serve` 和 `shuttle_requester` 也会持有它。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
+`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox #(T)` 和 `shuttle_requester` 也会持有它。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
 
 ### 发布者
 
@@ -144,14 +144,14 @@ endclass
 | `publish_serial(msg, trig)` | 否 | 是；帧先等 `trig` | 返回 `null` 并记 error |
 | `publish_ordered(msg, trig)` | 否 | 是；每个目标一个后台任务 | 返回 `null` 并记 error |
 | `publish_unordered(msg, trig)` | 否 | 是；每个目标一个独立后台任务 | 返回 `null` 并记 error |
-| `reply(msg, request)` | 否 | 同步的 nonblocking 段结束后返回 | 返回 `null` 并记 error |
+| `reply(msg, request)` | 否 | 同步的 nonblocking 段结束后返回 | 返回 `null`：请求已撤销时扣下应答（写 debug 行）；发布失败写 error 行 |
 | `set_retained(bit r)` | 否 | 是 | topic 非法时经 DPI 记日志；没有返回值 |
 
 - **`publish_now`** 只在发布者栈上同步运行 nonblocking 入口。策略为 `SHUTTLE_NOW_REJECT` 时，只要碰到 blocking 目标，调用就失败、返回 `null`，帧也不会发布（序号、retained 和计数器都不变；原因在 `shuttle_c_last_error_()` 里）。`SHUTTLE_NOW_SKIP` 把这些 blocking 目标从本帧目标集合里移除，计入 `skipped()`。默认的 `SHUTTLE_NOW_DEFER` 把它们交给该 topic 的后台串行链；返回的句柄通过 `done()` / `wait_done()` 覆盖它们。句柄对整帧有效，包含被推迟的目标。
 - **`publish_serial`** 在 topic 的串行 FIFO 链上排入一个后台帧；回调调用顺序就是加入顺序（立即触发器下等于发布顺序）。blocking 和 nonblocking 入口都支持。
 - **`publish_ordered`** 为每个目标订阅者启动一个后台任务；订阅者之间并发，`(topic, subscriber)` 对内部保持 FIFO 顺序。两种入口都支持。
 - **`publish_unordered`** 为每个目标订阅者启动一个独立的后台任务，并立即返回。它不加入任何链，所以同一订阅者的单元可以重叠、以任意顺序完成；同一 topic 上，`unordered` 单元可能越过 `serial`/`ordered` 帧，也可能被它们越过。两种入口都支持，触发器只控制这些单元自己的启动时刻。
-- **`reply(msg, request)`** 以 `request` 的应答身份发布到发布者的 topic：使用 `publish_now` 加 `SHUTTLE_NOW_SKIP`，并把 `request.corr_id` 写进应答帧的 `Meta::corr_id`。这是 SV 侧唯一会设置关联 id 的发布路径；`publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 把它留为 0，普通发布者不必处理关联 id。应答 topic 上的 blocking 入口绝不是回复目标，会计入 `skipped()`。
+- **`reply(msg, request)`** 以 `request` 的应答身份发布到发布者的 topic：使用 `publish_now` 加 `SHUTTLE_NOW_SKIP`，并把 `request.corr_id` 写进应答帧的 `Meta::corr_id`。这是 SV 侧唯一会设置关联 id 的发布路径；`publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 把它留为 0，普通发布者不必处理关联 id。请求帧已经被撤销时，`reply` 会扣下应答：不发布任何帧，写一条 debug 行，返回 `null`。应答 topic 上的 blocking 入口绝不是回复目标，会计入 `skipped()`。
 - **`publish_*` 失败**指的是 DPI 调用没有返回正的 pub id，原因在 `shuttle_c_last_error_()`。后台目标失败（回调异常，或者 SV 能发现的不可能解码）记录在返回的 `shuttle_publication` 上（`first_error()`、`failed` 计数器），不会由发布调用返回。
 - **Retained。** `set_retained(true)` 让 broker 锁存该 topic 的最新一帧；新的匹配订阅者在注册时收到它。`set_retained(false)` 清除锁存。只有最新一帧会重放。SV blocking 入口通过后台仿真进程异步重放；C++ 和 nonblocking 入口在注册调用内完成重放。retained 状态不影响序号，也不影响撤销。
 - **`T::type_tag`** 每次发布都会发送；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。发布者对象只保存 topic 字符串；帧的副本各自保存自己的 payload 拷贝。
@@ -195,7 +195,7 @@ endclass
 | `first_error()` | 否 | 第一条订阅者失败的文本；没有失败或无效句柄返回空串 |
 
 - **`wait_done` 状态映射。** 内部收到的是 `SHUTTLE_WAIT_OK`（所有目标完成，可能带失败）、`SHUTTLE_WAIT_TIMEOUT`、`SHUTTLE_WAIT_FAILED`（订阅者失败或内部错误）或 `SHUTTLE_WAIT_CANCELLED`（等待停在阻塞点期间帧被撤销）。超时或失败写一条 `error` 级日志，带上 `first_error()`（没有订阅者文本时走 DPI 错误通道）。被取消的等待只写一条 `trace` 日志：它不是错误，也不是失败，broker 会把该目标结算为 revoked。`wait_done` 不抛异常，也不返回状态；需要分支时，在它返回后调用 `done()`，再检查 `first_error()` / 计数器。
-- **撤销。** `revoke()` 不阻塞且幂等，和 C++ 一致：未开始的目标直接丢弃，运行中的目标先拿清理钩子，再到下一个 weave 内阻塞点取消。处于 weave 外阻塞（普通 SV `#delay`、原生 `@` 等待）时取消保持生效，等回调到达下一个 weave 内阻塞点才落地；如果回调不再进入阻塞点而是直接返回，broker 根据自己的状态把它结算为 `revoked`，它产生的答案会被 `shuttle_serve` 适配器压住。`weave::shield` 保护段落永远不会被取消：回调在等它的代理时在代理处被打断，段落自己在下面跑完。已经完成的目标保持 `delivered`。
+- **撤销。** `revoke()` 不阻塞且幂等，和 C++ 一致：未开始的目标直接丢弃，运行中的目标先拿清理钩子，再到下一个 weave 内阻塞点取消。处于 weave 外阻塞（普通 SV `#delay`、原生 `@` 等待）时取消保持生效，等回调到达下一个 weave 内阻塞点才落地；如果回调不再进入阻塞点而是直接返回，broker 根据自己的状态把它结算为 `revoked`，它产生的答案会被 `shuttle_publisher::reply` 扣下。`weave::shield` 保护段落永远不会被取消：回调在等它的代理时在代理处被打断，段落自己在下面跑完。已经完成的目标保持 `delivered`。
 - **计数器。** `finished() = delivered + failed + retired + revoked`，被撤销目标同时计入 `finished()` 和 `revoked()`。`subscriber_count() + skipped()` 是快照时名字 ∩ 类型的完整目标集合。topic 和订阅者计数器满足 `dropped = retired + skipped + failed + revoked`。
 
 ### 批量操作
@@ -375,50 +375,39 @@ endclass
 
 ## 请求与应答 {#request-and-response}
 
-### 应答接口与 serve
+### 应答请求
+
+SV 没有应答接口类，也没有 `serve` 工厂。应答方就是普通的订阅回调：在请求 topic 上用
+`shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup` 注册
+`shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink`，通过 `TReq::unpack(payload)` 解出请求，
+再调用 `shuttle_publisher #(TResp)::reply(resp, meta)` 应答。sink 自己持有应答发布者；回调不需要实现
+任何应答接口。
 
 ```systemverilog
-interface class shuttle_responder #(type TReq, type TResp);
-  pure virtual task respond(input TReq req, input shuttle_meta meta, output TResp resp);
+class Doubler implements shuttle_sink;
+  local shuttle_publisher #(XRqResp) pub_;
+  function new(string resp_topic);
+    pub_ = new (resp_topic);
+  endfunction
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    XRqReq  req  = XRqReq::unpack(payload);
+    XRqResp resp = new();
+    #(10ns);                        // a blocking entry may consume time
+    resp.data = req.op * 2;
+    void'(pub_.reply(resp, meta));
+  endtask
 endclass
 
-interface class shuttle_responder_nb #(type TReq, type TResp);
-  pure virtual function TResp respond_nb(input TReq req, input shuttle_meta meta);
-endclass
-
-interface class shuttle_cleanup_responder #(type TReq, type TResp)
-    extends shuttle_responder #(TReq, TResp);
-  pure virtual task respond(input TReq req, input shuttle_meta meta, output TResp resp);
-  pure virtual function void cleanup(input TReq req, input shuttle_meta meta);
-endclass
-
-class shuttle_serve #(type TReq, type TResp);
-  static function shuttle_serve blocking(string req_pattern, string resp_topic,
-                                         shuttle_responder #(TReq, TResp) handler);
-  static function shuttle_serve with_cleanup(string req_pattern, string resp_topic,
-                                             shuttle_cleanup_responder #(TReq, TResp) handler);
-  static function shuttle_serve nonblocking(string req_pattern, string resp_topic,
-                                             shuttle_responder_nb #(TReq, TResp) handler);
-
-  function bit valid();
-  function string last_error();
-  function shuttle_subscription subscription();
-endclass
+shuttle_subscription sub = shuttle_subscribe(
+    "sv.rq.req", new Doubler("sv.rq.resp"), XRqReq::type_tag);
+if (sub == null) $fatal(1, "%s", shuttle_c_last_error_());
 ```
 
-`shuttle_serve` 管理一次应答注册。工厂名直接说明入口，与 C++ 的 `serve(handler)`、`serve(nb(handler))`、`serve_with_cleanup` 对应：
-
-| 工厂 | 入口 | 处理函数形态 |
-|---|---|---|
-| `::blocking(pattern, resp, handler)` | blocking；运行在后台链上，可以消耗时间 | `task respond(req, meta, output resp)` |
-| `::nonblocking(pattern, resp, handler)` | nonblocking；在调用方栈上内联调用（包括 `send_now` 里） | `function TResp respond_nb(req, meta)` |
-| `::with_cleanup(pattern, resp, handler)` | blocking + 清理钩子 | `task respond(req, meta, output resp)` 和 `function void cleanup(req, meta)` |
-
-- **校验。** `req_pattern` 和 `resp_topic` 都必须非空，且不能相同；否则返回的服务 `valid() == false`，`last_error()` 分别是 `shuttle: serve needs two non-empty topic names` 或 `shuttle: request and response topics must differ`（并写一条 debug 日志）。这种情况不会创建发布者或订阅。订阅失败（模式或类型 tag 不合法）同样让 `valid() == false`，`last_error()` 取 DPI 错误通道。成功注册由 broker 自己的注册行报告；服务的 `valid()` 为 true，`subscription()` 返回注册句柄。
-- **处理函数与回复。** 适配器用 `TReq::unpack(payload)` 解包请求，把解码后的请求和 `shuttle_meta` 交给处理函数，再经 `shuttle_publisher::reply(resp, meta)` 发布返回的 `TResp`：应答是一个带 `SHUTTLE_NOW_SKIP` 的 `publish_now` 帧，并带上请求的 `corr_id`。因此 nonblocking 应答方在 `send_now` 返回之前就在请求方栈上回答；blocking 应答方从后台链回答。应答 topic 上注册的 blocking 入口绝不是回复目标（计入 `skipped()`）。
-- **清理钩子。** `::with_cleanup` 注册带 `shuttle_cleanup_responder::cleanup(TReq req, shuttle_meta meta)` 的 blocking 入口；适配器先解码请求再调用它，所以钩子拿到和处理函数相同的带类型请求。钩子在撤销方进程里运行，位置在处理任务于下一个 weave 内阻塞点取消之前，不能阻塞，必须幂等。没有 nonblocking 清理版本。
-- **被撤销的请求。** blocking 适配器在发布前检查 broker 的帧撤销标志：如果请求帧已被撤销，处理函数算出的答案会被丢弃，绝不会发布给已经放弃的请求方。nonblocking 处理函数没有阻塞点可供取消，所以总会内联跑完。处理函数只经服务调用；被撤销帧的目标仍由 broker 状态结算为 `revoked`。
-- **失败。** SV 没有异常。处理函数失败会由 broker 记为请求目标的失败（SV 没有异常可传播）；`shuttle_serve` 自己只通过 `valid()` / `last_error()` 报告构造和注册失败。`last_error()` 是服务自身的校验或注册原因。
+- **入口形态。** `shuttle_subscribe` 注册 blocking 入口（`task invoke`），它可以消耗仿真时间，运行在后台链上。`shuttle_subscribe_nb` 注册 nonblocking 入口（`function void invoke_nb`），调用发生在调用方栈上（包括 `send_now` 内部），不能进入阻塞点。`shuttle_subscribe_with_cleanup` 注册带清理钩子的 blocking 入口。一次注册只对应一个入口；同一个对象需要两种入口时注册两次。
+- **应答。** `shuttle_publisher #(TResp)::reply(resp, meta)` 通过 `publish_now` 加 `SHUTTLE_NOW_SKIP` 发布到应答 topic，把 `meta.corr_id` 写进应答帧的 `shuttle_meta::corr_id`，并返回应答的 `shuttle_publication`。因此 nonblocking 回调在 `send_now` 返回之前就在请求方栈上回答，blocking 回调从后台链回答。应答 topic 上的 blocking 入口绝不会成为回复目标，会计入 `skipped()`。返回 `null` 并写一条 debug 行（不是 error）表示请求帧已被撤销，应答被扣下；发布失败则写 error 行并返回 `null`。
+- **校验。** 订阅按普通路径校验请求模式，应答发布者按普通路径校验应答 topic。请求 topic 和应答 topic 必须不同：在请求回调里向同一个 topic 发布应答，会让串行链死锁。`shuttle_requester` 在构造时拒绝相等的两个名字；手写应答方需要自己选择不同的名字。
+- **清理钩子。** 通过 `shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`。它的 `cleanup(payload, meta)` 收到原始请求载荷和元数据，在撤销方进程里运行，位置在回调于下一个 weave 内阻塞点取消之前；它不能阻塞，必须幂等，需要带类型请求时自行解码载荷。没有 nonblocking 清理钩子。
+- **失败。** SV 没有异常。注册和发布失败走普通的订阅和发布者路径报告；回调不向框架返回状态。
 
 ### 请求方与调用
 
@@ -486,17 +475,23 @@ endclass
 ### 请求 / 应答示例
 
 ```systemverilog
-class Doubler implements shuttle_responder #(XRqReq, XRqResp);
-  virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
-    #(10ns);                        // a blocking responder may consume time
-    resp      = new();
+class Doubler implements shuttle_sink;
+  local shuttle_publisher #(XRqResp) pub_;
+  function new(string resp_topic);
+    pub_ = new (resp_topic);
+  endfunction
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    XRqReq  req  = XRqReq::unpack(payload);
+    XRqResp resp = new();
+    #(10ns);                        // a blocking entry may consume time
     resp.data = req.op * 2;
+    void'(pub_.reply(resp, meta));
   endtask
 endclass
 
-shuttle_serve #(XRqReq, XRqResp) svc =
-    shuttle_serve #(XRqReq, XRqResp)::blocking("sv.rq.req", "sv.rq.resp", new Doubler());
-if (!svc.valid()) $fatal(1, "%s", svc.last_error());
+shuttle_subscription svc = shuttle_subscribe("sv.rq.req", new Doubler("sv.rq.resp"),
+                                             XRqReq::type_tag);
+if (svc == null) $fatal(1, "%s", shuttle_c_last_error_());
 
 shuttle_requester #(XRqReq, XRqResp) rq = new("sv.rq.req", "sv.rq.resp");
 if (!rq.valid()) $fatal(1, "%s", rq.last_error());
@@ -508,13 +503,12 @@ if (call != null) begin
   if (!ok) $fatal(1, "no reply");
 end
 
-// Nonblocking service and cleanup service
-shuttle_serve #(XRqReq, XRqResp) svc_nb =
-    shuttle_serve #(XRqReq, XRqResp)::nonblocking("sv.rq2.req", "sv.rq2.resp",
-                                                   new FastDoubler());
-shuttle_serve #(XRqReq, XRqResp) svc_clean =
-    shuttle_serve #(XRqReq, XRqResp)::with_cleanup("sv.rq3.req", "sv.rq3.resp",
-                                                   new CleanDoubler());
+// nonblocking sink 实现 shuttle_sink_nb，用 shuttle_subscribe_nb 注册；带清理钩子的 sink
+// 实现 shuttle_cleanup_sink，用 shuttle_subscribe_with_cleanup 注册。
+shuttle_subscription svc_nb = shuttle_subscribe_nb(
+    "sv.rq2.req", new FastDoubler("sv.rq2.resp"), XRqReq::type_tag);
+shuttle_subscription svc_clean = shuttle_subscribe_with_cleanup(
+    "sv.rq3.req", new CleanDoubler("sv.rq3.resp"), XRqReq::type_tag);
 ```
 
 ## 对象引用 {#object-references}
@@ -555,10 +549,10 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 类本身具备普通的 `type_tag`、`pack`、`pack_obj`、`unpack_into` 和 `unpack` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
 
-- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T)`、`shuttle_mailbox #(T)::new(topic, ...)`、`shuttle_subscribe*(topic, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp)` / `shuttle_serve #(TReq, TResp)`。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
+- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T)`、`shuttle_mailbox #(T)::new(topic, ...)`、`shuttle_subscribe*(topic, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp)` / 应答发布者的 `reply`。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
 - sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，项里存的就是 `T` 值（或对象句柄），读取方不需要再解。
 - 需要处理多个标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用 `"*"` 订阅，把每个标签的原始字节排进队列。有类型的 mailbox 在构造上只收一个标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、邮箱或订阅入口。
-- 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester` / `shuttle_serve`，句柄可以和普通数据一起放在字段里。
+- 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起放在字段里。
 - `shuttle_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧和 retained 帧都不再需要解出该对象后再调用。被释放的 id 解码时解析为 `null` 并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
 
 表、编码和解析都留在 `sv/shuttle/codec.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、retained 重放、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求者、邮箱和订阅代码里都没有引用专用分支。
@@ -641,7 +635,7 @@ endclass
 | 回调彼此独立，不要求顺序 | `publish_unordered`（每个目标一个独立任务，不挂链） |
 | 回调在 `publish_now` 返回前内联运行 | `publish_now` 配 nonblocking 注册（`shuttle_subscribe_nb`） |
 | 解耦生产者与消费者，轮询或阻塞等下一帧 | `shuttle_mailbox #(T)`（项已解码）或 `shuttle_mailbox_bytes`（原始字节） |
-| 一次请求后收到一个或多个回复 | `shuttle_requester` + `shuttle_serve`（靠 `corr_id` 关联） |
+| 一次请求后收到一个或多个回复 | `shuttle_requester` + sink 与 `shuttle_publisher::reply`（靠 `corr_id` 关联） |
 | 延后开始一帧，或在边沿 / 发布 / 任务上开始 | `shuttle_trigger`（`after_delay`、`after_pub`、`after_edge`，或 SV 侧子类 / watch 包装类） |
 | 在条件之外再要一个手动释放口 | C++ 用 `Gate`；SV 里在自定义触发器中让手动 `shuttle_trigger::new()` 与 `after_any` 风格的条件竞争 |
 | 发送带队列或接口的类句柄 | 用 `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) `` 反射，再配 `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox #(T)` |

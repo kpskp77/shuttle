@@ -211,10 +211,10 @@ void shuttle_c_sub_retired_(int /*sv_sid*/) {
   shuttle::detail::backend::note_retired_delivery();
 }
 
-// Whether the frame of the delivery now in flight is revoked. The SV adapter that
-// drives a responder asks before publishing its answer: an answer to a revoked
-// request is discarded by the broker anyway, and must not reach the reply topic.
-// Zero outside a delivery (a plain SV process asking has no frame).
+// Whether the frame of the delivery now in flight is revoked. shuttle_publisher::reply
+// asks before publishing its answer: an answer to a revoked request is discarded by
+// the broker anyway, and must not reach the reply topic. Zero outside a delivery (a
+// plain SV process asking has no frame).
 int shuttle_c_frame_revoked_(void) {
   return shuttle::detail::backend::frame_revoked() ? 1 : 0;
 }

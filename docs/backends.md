@@ -78,8 +78,7 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
-| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
-`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`, the reflection macros, and the `shuttle_ref #(T)` handle codec). |
+| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`, the reflection macros, and the `shuttle_ref #(T)` handle codec). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -143,7 +142,7 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_subscribe_with_cleanup_` | function | `(string topic, string type_tag, int sv_sid) → int` | Registers an external blocking subscriber whose sink also implements `shuttle_cleanup_sink`; the blocking capability is implied (only a blocking entry can carry a hook — see `docs/architecture.md`, "Revocation is a decision taken while the frame is in flight"). Returns 0 on success. |
 | `shuttle_c_pub_error_` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
 | `shuttle_c_sub_retired_` | function | `(int sv_sid)` | Called back by the SV registry when a dispatch finds its target already unsubscribed; lets C++ record that delivery as retired instead of delivered. |
-| `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). The responder adapters read it after the handler returns to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
+| `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). SV `shuttle_publisher::reply` reads it before publishing to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
 | `shuttle_c_subscribe_` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success. |
 | `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
 | `shuttle_c_set_retained_` | function | `(string topic, bit retained)` | Enables/disables the retained latch on a topic. |
@@ -269,16 +268,12 @@ integers:
   implementing `shuttle_sink_nb`, the nonblocking entry). One object may
   implement both interfaces, but only registering twice makes both entries
   live — one registration is one entry, matching the C++ rule.
-  `shuttle_serve` registers exactly one of them, decided by which factory —
-  `::blocking`, `::with_cleanup` or `::nonblocking` — was called. It reaches
-  them through three small adapters, `shuttle_serve_sink_` (holds a
-  `shuttle_responder`, whose `task respond(..., output TResp resp)` may
-  reach a blocking point), `shuttle_serve_cleanup_sink_` (the same, plus the `cleanup` of
-  `shuttle_cleanup_responder`, registered through
-  `shuttle_subscribe_with_cleanup` so the id is also recorded in `sinks_cleanup_`) and
-  `shuttle_serve_sink_nb_` (holds a `shuttle_responder_nb`, a plain
-  `function TResp respond_nb`), so the shape of the user's handler decides the
-  entry without the registry knowing about responders at all.
+  The registration call picks the entry: `shuttle_subscribe` registers a
+  `shuttle_sink`, `shuttle_subscribe_nb` a `shuttle_sink_nb`, and
+  `shuttle_subscribe_with_cleanup` a `shuttle_cleanup_sink` (also recorded in
+  `sinks_cleanup_`). A responder is an ordinary sink that owns a
+  `shuttle_publisher` and answers with `reply`; the registry has no
+  responder-specific adapter or entry.
 - `sv_sid` ownership is SV-side: the registry allocates it, passes it to C++
   as the opaque `handle` of `shuttle_c_subscribe_`, and C++ returns it verbatim
   at dispatch time. Neither side maintains a mapping. `pub_id` ownership is
@@ -294,8 +289,7 @@ integers:
   delivered. An id that was never registered still logs an `error` line on
   `shuttle.sub`, preserving visibility of genuine defects.
 - Registrations with a cleanup hook are a third, independent array:
-  `shuttle_cleanup_sink extends shuttle_sink` (`shuttle_cleanup_responder` extends
-  `shuttle_responder` the same way, for `shuttle_serve::with_cleanup`), and
+  `shuttle_cleanup_sink extends shuttle_sink`, and
   `shuttle_subscribe_with_cleanup` registers the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
   `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
   not of every subscriber, and adding a `cleanup` method to `shuttle_sink` would
@@ -318,7 +312,7 @@ integers:
   Either way the terminal state is the broker's decision, not the sink's: the
   hook (`revoke`) tells the callback *what* to stop for, and `deliver` publishes
   the frame's revocation flag (`FrameScope`) for the duration of the dispatch,
-  so the target is counted `revoked` and the responder adapters drop the answer
+  so the target is counted `revoked` and `shuttle_publisher::reply` withholds the answer
   the callback may still have computed. Nothing in the SV API declares a
   terminal state.
 - An error-level log line on the SV side never propagates back to C++: an import that the SV

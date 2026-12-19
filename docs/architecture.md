@@ -345,17 +345,14 @@ run against a callback that keeps running, which is worse than no hook at all. T
 therefore fixed by the registering call, and one registration = one entry still holds: a registration
 with a hook is a blocking one.
 
-The responder side carries the same registration: `serve_with_cleanup<Req, Resp>(req_pattern,
+C++ reuses the same registration on the responder side: `serve_with_cleanup<Req, Resp>(req_pattern,
 resp_topic, handler, on_cleanup)` reuses `serve`'s body and goes through
-`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. SV spells the
-same registration `shuttle_serve::with_cleanup`, whose handler implements `shuttle_cleanup_responder`
-(the `task` shape plus a `cleanup(TReq, meta)` method — decoded, like C++'s `const Req&`, because
-the adapter that owns the interface is parameterized): `serve` owns its subscription, so the hook has to be
-passed *through* the factory for the registration it makes, and the factory is the only place that
-can name it. A service that answers asynchronously — after a delay, from another process — is still
-written out by hand as a `shuttle_cleanup_sink` registered through `shuttle_subscribe_with_cleanup`,
-answering later with `shuttle_publisher::reply`, because no adapter can decide *when* such a service
-is done. Both forms are supported and neither is a workaround.
+`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. SV has no
+responder interfaces or `serve` factory: a callback registers an ordinary `shuttle_sink` /
+`shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup` when it
+needs a hook) and answers inside it with `shuttle_publisher #(TResp)::reply`, which echoes
+`corr_id`. The hook travels through the same `shuttle_subscribe_with_cleanup` call that creates
+the registration, and no adapter picks a shape or decides *when* a service has finished.
 
 An export task cannot be unwound from C++ either: it is the C++ caller's frame, and C++ does not
 regain control until it returns. The revocation still reaches SV, because the waits SV code actually
@@ -369,9 +366,9 @@ out-of-weave blocking — a plain `#delay`, an `@` on an SV event — is not int
 revocation waits for its return.
 
 The frame's revocation flag is still *published* for the duration of the dispatch
-(`backend::FrameScope`, reading the frame's own `revoke_requested`), and the responder adapters ask it
-(`shuttle_c_frame_revoked_`) before publishing an answer, which is why a revoked request is never
-answered: an answer computed after the revocation reaches nobody. The publication is per delivery
+(`backend::FrameScope`, reading the frame's own `revoke_requested`), and
+`shuttle_publisher::reply` asks it (`shuttle_c_frame_revoked_`) before publishing an answer, which
+is why a revoked request is never answered: an answer computed after the revocation reaches nobody. The publication is per delivery
 task, not per process: a blocking entry parks inside the export, several such deliveries can be
 parked at once, and their resume order is the scheduler's rather than LIFO — a single slot would
 hand one callback the flag of another frame. That publication is not a
@@ -569,18 +566,16 @@ hand-published frame. The topic name itself stays public (`resp_topic()`, hardco
 cross-language strings are legal), and publishing to the topic by hand is legal; hand-published
 frames reach blocking entries there per the publisher's own policy.
 
-### A responder's answer is the handler's return value
+### The responder side is an ordinary subscription
 
-`serve` owns its subscription, so its registration shape follows from what the handler returns, not
-the other way round: the answer is the handler's *return value* on both sides. C++ spells it
-`TResp fn(req, meta)` and lets the type decide. SV has no overloading on an entry, so the shape is
-carried by two interface classes: `shuttle_responder` is a `task` with an `output TResp resp` (the SV
-way to say "this function returns a value", and the only shape that may reach a blocking point before
-answering),
-`shuttle_responder_nb` is a plain `function TResp respond_nb` that answers on the requester's stack.
-`shuttle_serve::blocking` / `::with_cleanup` / `::nonblocking` pick the adapter, which is why one
-registration still means one entry: `::with_cleanup` is the blocking shape with the cleanup hook
-added, not a third answer shape.
+`serve` is C++ sugar that owns its subscription and publishes the handler's return value:
+`TResp fn(req, meta)` lets the return type decide the shape. SV keeps no responder interface or
+`serve` factory: register `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` on the request
+topic and call `shuttle_publisher #(TResp)::reply(resp, meta)` inside the callback. The registration
+call picks the entry (`shuttle_subscribe`, `shuttle_subscribe_nb` or
+`shuttle_subscribe_with_cleanup`), so one registration still means one entry. The callback decodes
+the request payload itself, which leaves one object free to answer more than one response type
+instead of being tied to one by a responder interface.
 
 ### The correlation id lives in the frame header, not the payload
 
@@ -828,8 +823,8 @@ and the tag is the macro's default class token.
 
 Nothing downstream of the codec learns about references. The generated surface is the ordinary
 message-class and field-codec surface, so `FObj` is a payload type for `shuttle_publisher #(FObj)`,
-`shuttle_requester #(FObj, Rsp)`, `shuttle_serve #(FObj, Rsp)`, `shuttle_mailbox #(FObj)`, the
-`shuttle_subscribe*` entries and `shuttle_field(obj, FObj)`; the framework has no reference branch
+`shuttle_requester #(FObj, Rsp)`, `shuttle_mailbox #(FObj)`, the `shuttle_subscribe*` entries and
+`shuttle_field(obj, FObj)`; the framework has no reference branch
 and no external ref wrapper. A sink gets the raw `byte payload[]` and calls `T::unpack(payload)`;
 a typed mailbox decodes inside its delivery callback, while `shuttle_mailbox_bytes` under `"*"`
 queues raw bytes. A receiver that handles several tags selects the arm on `meta.type_tag`. There is no `shuttle_ref_publisher`,

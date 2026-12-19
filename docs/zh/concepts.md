@@ -108,7 +108,7 @@ SV 侧带 tag 的注册入口都要显式传 tag。引用类走普通反射宏�
 - **回调在等的工作。** `Task::await` 不会把取消传给被等待的任务，子任务会继续运行。要让取消在回调自己的帧里继续向下传，得用 `TaskGroup` 或已经取消的 `gather` 主动级联。
 - **拒绝取消的回调。** 捕获 `CancelledError` 后返回是合法行为；读了钩子副作用后提前退出也一样。回调继续运行，目标仍记 `revoked`。
 
-清理钩子是配合撤销的另一半。它属于注册（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知，只执行一次，并且只有 blocking 入口能带——nonblocking 回调没有阻塞点可供取消落地。撤销方进程会在取消之前同步调用它，传入帧的 payload 和 `Meta`。它只在目标处于 active 状态时触发，也就是撤销发生时还没结束的目标。因此钩子不能阻塞，必须幂等，还要允许自己的回调仍在运行。钩子在取消前执行，可能已经释放了帧的资源，而受 shield 保护的段落还在使用它们。两者都需要时，就把职责分开：钩子清 shield 外面的东西，段落管里面的东西；或者让钩子的释放只作为提示。应答方可以带同一个钩子（C++ 的 `serve_with_cleanup`、SV 的 `shuttle_serve::with_cleanup`）。被撤销的请求永远不会得到应答：撤销之后才计算出来的回执会被应答适配器丢掉。
+清理钩子是配合撤销的另一半。它属于注册（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知，只执行一次，并且只有 blocking 入口能带——nonblocking 回调没有阻塞点可供取消落地。撤销方进程会在取消之前同步调用它，传入帧的 payload 和 `Meta`。它只在目标处于 active 状态时触发，也就是撤销发生时还没结束的目标。因此钩子不能阻塞，必须幂等，还要允许自己的回调仍在运行。钩子在取消前执行，可能已经释放了帧的资源，而受 shield 保护的段落还在使用它们。两者都需要时，就把职责分开：钩子清 shield 外面的东西，段落管里面的东西；或者让钩子的释放只作为提示。C++ 应答方经 `serve_with_cleanup` 带同一个钩子，SV 应答方用 `shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`。被撤销的请求永远不会得到应答：撤销之后才计算出来的回执会被 `shuttle_publisher::reply` 扣下。
 
 `revoke_topic(pattern)` 和 `revoke_all()` 只作用于调用时还在途的帧，不会影响之后发布的帧，也不影响 retained 值。它们返回本次新进入撤销状态的帧数，重复调用返回 0，并且都不等待。`revoke_requested()` 记录这一帧是否接受过撤销，状态会一直锁存；`revoked()` 给出被撤销的目标数。
 
@@ -134,9 +134,9 @@ SV 侧带 tag 的注册入口都要显式传 tag。引用类走普通反射宏�
 
 有界 mailbox（`SubOptions{max_pending, overflow}`）必须选择 `drop_oldest`、`drop_newest` 或 `reject`。构造时会拒绝 `block`，因为投递回调绝不能阻塞。溢出记账和订阅记账分开：`overflowed()` 统计已经进队又被丢掉的帧，`Subscription::dropped()` 统计根本没送到订阅者的帧。
 
-### Requester / serve
+### Requester 与应答
 
-请求/应答是一层语法糖，底下还是同一组原语：一个请求 topic、一个应答 topic，`corr_id` 放在帧头。`Requester` 分配 `corr_id`，订阅应答 topic，再按 id 把应答分派到各个 `Call` 的队列。`serve` 订阅请求 topic，调用 handler，并把返回值连回显的 id 一起发出去。请求 topic 和应答 topic 必须不同：应答方在请求回调里发应答，如果两边共用一个 topic，串行链必然死锁。
+请求/应答是一层语法糖，底下还是同一组原语：一个请求 topic、一个应答 topic，`corr_id` 放在帧头。`Requester` 分配 `corr_id`，订阅应答 topic，再按 id 把应答分派到各个 `Call` 的队列。应答方一侧，C++ 的 `serve` 订阅请求 topic，调用 handler，并把返回值连回显的 id 一起发出去；SV 注册普通 sink，在回调里用 `shuttle_publisher::reply` 应答，由它回显 id。请求 topic 和应答 topic 必须不同：应答方在请求回调里发应答，如果两边共用一个 topic，串行链必然死锁。
 
 `wait_all(timeout)` 假设每个目标订阅者恰好应答一次（`n = subscriber_count()`）。应答方可能不回复时，改用 `wait_for(n, timeout)` 或 `recv(timeout)`。
 

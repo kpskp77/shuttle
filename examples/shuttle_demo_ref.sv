@@ -20,8 +20,8 @@
 //   · `shuttle_ref #(Sample)::free(obj)` is the lifetime verb, and an id nobody holds is a loud error,
 //     never a silent alias;
 //   · request/response carries a reference by declaring a Sample field directly: the ordinary
-//     `shuttle_requester` / `shuttle_serve` pair sends an object next to its data, and the
-//     responder reads that object.
+//     `shuttle_requester` plus a sink answering with `shuttle_publisher::reply` sends an object
+//     next to its data, and the responder reads that object.
 // ============================================================================
 
 module shuttle_demo_ref;
@@ -82,13 +82,21 @@ module shuttle_demo_ref;
   endclass
 
   // Reads the object the request carried: possible only because the field resolved through the
-  // table to the sender's handle, not to a copy.
-  class SampleEcho implements shuttle_responder_nb #(SampleAsk, SampleAnswer);
-    virtual function SampleAnswer respond_nb(input SampleAsk req, input shuttle_meta meta);
-      SampleAnswer r = new ();
+  // table to the sender's handle, not to a copy. A plain sink answers through pub.reply, which
+  // echoes meta.corr_id back to the requester.
+  class SampleEcho implements shuttle_sink_nb;
+    local shuttle_publisher #(SampleAnswer) pub_;
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      SampleAsk req;
+      SampleAnswer r;
+      req    = SampleAsk::unpack(payload);
+      r      = new ();
       r.mode = req.mode;
       r.seq  = (req.obj != null) ? req.obj.seq + req.obj.hist.size() : -1;
-      return r;
+      void'(pub_.reply(r, meta));
     endfunction
   endclass
 
@@ -125,13 +133,13 @@ module shuttle_demo_ref;
     if (watch.count != 1 || watch.last != obj)
       $error("reference demo: the callback entry saw another object");
 
-    // Request/response carrying a reference: the ordinary shuttle_requester / shuttle_serve pair
+    // Request/response carrying a reference: the ordinary shuttle_requester plus a plain sink
     // does the work, because the reference is just a field of the request message. The responder
     // is nonblocking, so the answer is already queued when send_now returns.
     begin
-      automatic SampleEcho                                   echo_h = new ();
-      automatic shuttle_serve #(SampleAsk, SampleAnswer)     svc    = shuttle_serve #(SampleAsk,
-          SampleAnswer)::nonblocking("ref.demo.ask", "ref.demo.answer", echo_h);
+      automatic SampleEcho                                   echo_h = new ("ref.demo.answer");
+      automatic shuttle_subscription                         svc    = shuttle_subscribe_nb(
+          "ref.demo.ask", echo_h, SampleAsk::type_tag);
       automatic shuttle_requester #(SampleAsk, SampleAnswer) rq     = new ("ref.demo.ask",
           "ref.demo.answer");
       automatic SampleAsk                 ask    = new ();
@@ -139,7 +147,7 @@ module shuttle_demo_ref;
       automatic SampleAnswer              answer;
       automatic bit                       ok;
 
-      if (!svc.valid()) $error("reference demo: responder: %0s", svc.last_error());
+      if (svc == null) $error("reference demo: responder registration failed");
       if (!rq.valid()) $error("reference demo: requester: %0s", rq.last_error());
       ask.obj  = obj;
       ask.mode = 32'd9;
@@ -150,7 +158,7 @@ module shuttle_demo_ref;
         $error("reference demo: the reference request got no answer");
       if (answer.seq != int'(obj.seq + obj.hist.size()))
         $error("reference demo: the responder saw another object");
-      svc.subscription().unsubscribe();
+      svc.unsubscribe();
     end
 
     // Tell the C++ interposer the round trip is over, so it can return: whoever forwards a

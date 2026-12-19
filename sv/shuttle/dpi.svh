@@ -49,8 +49,8 @@ import "DPI-C" context function string shuttle_c_pub_error_(int pub_id);
 import "DPI-C" context function void shuttle_c_sub_retired_(int sv_sid);
 // Whether the frame of the delivery now in flight is revoked (0 outside a
 // delivery). This is the one revocation fact an SV callback cannot observe for
-// itself. The responder adapters read it to drop an answer they must not
-// publish; the broker settles the target as revoked from its own record, so no
+// itself. shuttle_publisher::reply reads it to drop an answer to a revoked
+// request; the broker settles the target as revoked from its own record, so no
 // terminal state is ever declared on the SV side. shuttle_c_wait_pub_
 // additionally answers SHUTTLE_WAIT_CANCELLED when the revocation cancelled the
 // wait itself.

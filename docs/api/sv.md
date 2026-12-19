@@ -170,8 +170,8 @@ class shuttle_subscription;
 endclass
 ```
 
-`shuttle_subscription` is returned by `shuttle_subscribe*` and is also held by `shuttle_mailbox #(T)`,
-`shuttle_serve` and `shuttle_requester`. There is no `valid()`
+`shuttle_subscription` is returned by `shuttle_subscribe*` and is also held by `shuttle_mailbox #(T)`
+and `shuttle_requester`. There is no `valid()`
 method; check the handle for `null`. `id()` returns the registration's SV id (also useful in
 diagnostics). `unsubscribe()` is explicit and idempotent; it does not wait for in-flight
 deliveries. There is no automatic unsubscribe when the SV object is garbage-collected — call
@@ -206,7 +206,7 @@ flavors one for one; the method name carries scheduling, with no mode argument.
 | `publish_serial(msg, trig)` | no | yes; frame waits for `trig` first | returns `null` and logs an error |
 | `publish_ordered(msg, trig)` | no | yes; one background task per target | returns `null` and logs an error |
 | `publish_unordered(msg, trig)` | no | yes; one independent background task per target | returns `null` and logs an error |
-| `reply(msg, request)` | no | after the synchronous nonblocking section | returns `null` and logs an error |
+| `reply(msg, request)` | no | after the synchronous nonblocking section | returns `null`: withholds a revoked request's answer (debug line), logs an error on a failed publish |
 | `set_retained(bit r)` | no | yes | logs on invalid topic via DPI; no return |
 
 - **`publish_now`** runs only nonblocking entries synchronously on the publisher's stack. With
@@ -231,8 +231,9 @@ flavors one for one; the method name carries scheduling, with no mode argument.
   uses `publish_now` with `SHUTTLE_NOW_SKIP` and writes `request.corr_id` into the response
   frame's `Meta::corr_id`. This is the only SV publish path that sets a correlation id;
   `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` leave it 0 so ordinary
-  publishers do not deal with correlation. Blocking entries on the response topic are never reply targets and
-  are counted `skipped()`.
+  publishers do not deal with correlation. If the request frame has been revoked, `reply`
+  withholds the answer: it publishes nothing, logs a debug line, and returns `null`. Blocking
+  entries on the response topic are never reply targets and are counted `skipped()`.
 - **Failure of `publish_*`** means the DPI call returned no positive pub id; the reason is in
   `shuttle_c_last_error_()`. Background target failures (callback exception or impossible decode,
   where SV can surface it) are recorded on the returned `shuttle_publication` (`first_error()`,
@@ -297,7 +298,7 @@ The table mirrors C++ `Publication`, with SV-appropriate status handling:
   blocking point. In out-of-weave blocking (a plain SV `#delay`, a native `@` wait) the cancel
   stays armed and lands at the callback's next in-weave blocking point; if the callback returns
   without another one, it still ends `revoked` — the broker settles it from its own state — and
-  any answer it produces is withheld by the `shuttle_serve` adapters. A `weave::shield` span is
+  any answer it produces is withheld by `shuttle_publisher::reply`. A `weave::shield` span is
   never cancelled: the callback awaiting its proxy is interrupted there while the span finishes
   underneath. Targets already finished stay `delivered`.
 - **Counters.** `finished() = delivered + failed + retired + revoked`, with a revoked target
@@ -535,73 +536,60 @@ endclass
 
 ## Request and response
 
-### Responder interfaces and serve
+### Answering a request
+
+There is no responder interface class or `serve` factory. A responder is an ordinary subscription
+callback: register a `shuttle_sink`, `shuttle_sink_nb` or `shuttle_cleanup_sink` on the request
+topic with `shuttle_subscribe`, `shuttle_subscribe_nb` or `shuttle_subscribe_with_cleanup`, decode
+the request with `TReq::unpack(payload)`, and answer with
+`shuttle_publisher #(TResp)::reply(resp, meta)`. The sink owns the response publisher; the callback
+implements no responder interface.
 
 ```systemverilog
-interface class shuttle_responder #(type TReq, type TResp);
-  pure virtual task respond(input TReq req, input shuttle_meta meta, output TResp resp);
+class Doubler implements shuttle_sink;
+  local shuttle_publisher #(XRqResp) pub_;
+  function new(string resp_topic);
+    pub_ = new (resp_topic);
+  endfunction
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    XRqReq  req  = XRqReq::unpack(payload);
+    XRqResp resp = new();
+    #(10ns);                        // a blocking entry may consume time
+    resp.data = req.op * 2;
+    void'(pub_.reply(resp, meta));
+  endtask
 endclass
 
-interface class shuttle_responder_nb #(type TReq, type TResp);
-  pure virtual function TResp respond_nb(input TReq req, input shuttle_meta meta);
-endclass
-
-interface class shuttle_cleanup_responder #(type TReq, type TResp)
-    extends shuttle_responder #(TReq, TResp);
-  pure virtual function void cleanup(input TReq req, input shuttle_meta meta);
-endclass
-
-class shuttle_serve #(type TReq, type TResp);
-  static function shuttle_serve blocking(string req_pattern, string resp_topic,
-                                         shuttle_responder #(TReq, TResp) handler);
-  static function shuttle_serve with_cleanup(string req_pattern, string resp_topic,
-                                             shuttle_cleanup_responder #(TReq, TResp) handler);
-  static function shuttle_serve nonblocking(string req_pattern, string resp_topic,
-                                             shuttle_responder_nb #(TReq, TResp) handler);
-
-  function bit valid();
-  function string last_error();
-  function shuttle_subscription subscription();
-endclass
+shuttle_subscription sub = shuttle_subscribe(
+    "sv.rq.req", new Doubler("sv.rq.resp"), XRqReq::type_tag);
+if (sub == null) $fatal(1, "%s", shuttle_c_last_error_());
 ```
 
-`shuttle_serve` owns one responder registration. The factory names the entry, mirroring C++
-`serve(handler)` vs `serve(nb(handler))` vs `serve_with_cleanup`:
-
-| Factory | Entry | Handler shape |
-|---|---|---|
-| `::blocking(pattern, resp, handler)` | blocking; runs on the background chain and may consume time | `task respond(req, meta, output resp)` |
-| `::nonblocking(pattern, resp, handler)` | nonblocking; invoked inline on the caller's stack (including inside `send_now`) | `function TResp respond_nb(req, meta)` |
-| `::with_cleanup(pattern, resp, handler)` | blocking + cleanup hook | `task respond(req, meta, output resp)` and `function void cleanup(req, meta)` |
-
-- **Validation.** `req_pattern` and `resp_topic` must both be non-empty and must differ;
-  otherwise the returned service has `valid() == false` and `last_error()` holds
-  `shuttle: serve needs two non-empty topic names` or
-  `shuttle: request and response topics must differ` (a debug line is logged). No publisher or
-  subscription is created in that case. A subscribe failure (bad pattern/type tag) likewise
-  leaves `valid() == false`, with `last_error()` from the DPI error channel. Successful
-  registration is reported through the broker's own registration line; the service's `valid()` is
-  true and `subscription()` returns the registration handle.
-- **Handler and reply.** The adapter unpacks the request with `TReq::unpack(payload)`, calls the
-  handler with the decoded request and `shuttle_meta`, then publishes the returned `TResp` through
-  `shuttle_publisher::reply(resp, meta)`: the response is a `publish_now` frame with
-  `SHUTTLE_NOW_SKIP` and the request's `corr_id`. Thus nonblocking responders answer on the
-  requester's stack before `send_now` returns; blocking responders answer from the background
-  chain. A blocking entry subscribed on the response topic is never a reply target (`skipped()`).
-- **Cleanup hook.** `::with_cleanup` registers a blocking entry carrying
-  `shuttle_cleanup_responder::cleanup(TReq req, shuttle_meta meta)`; the adapter decodes the
-  request before calling it, so the hook receives the same typed request the handler got. It runs
-  in the revoking process before the handler task is cancelled at its next in-weave blocking
-  point, must not block and must be idempotent. No nonblocking cleanup twin exists.
-- **Revoked requests.** A blocking adapter checks the broker's frame-revoked flag before
-  publishing: if the request frame was revoked, the answer computed by the handler is dropped and
-  never published to a requester that already gave up. A nonblocking handler is a function entry
-  with no blocking point at which cancellation could land, so it always finishes inline. The handler is invoked only through the
-  service; a revoked frame's target still settles `revoked` from broker state.
-- **Failures.** There are no SV exceptions. Handler failures are recorded by the broker as the
-  request target's failure (SV has no exception to propagate); `shuttle_serve` itself reports only
-  construction/registration failures through `valid()` / `last_error()`. `last_error()` is the
-  service's own validation/registration reason.
+- **Entry shape.** `shuttle_subscribe` registers the blocking entry (`task invoke`), which may
+  consume simulation time and runs on the background chain. `shuttle_subscribe_nb` registers the
+  nonblocking entry (`function void invoke_nb`), invoked inline on the caller's stack (including
+  inside `send_now`), which must not reach a blocking point. `shuttle_subscribe_with_cleanup`
+  registers a blocking entry with a cleanup hook. One registration is one entry; register the same
+  object twice if it needs both blocking and nonblocking entries.
+- **Answering.** `shuttle_publisher #(TResp)::reply(resp, meta)` publishes on the response topic
+  with `publish_now` + `SHUTTLE_NOW_SKIP`, echoes `meta.corr_id` into the response frame's
+  `shuttle_meta::corr_id`, and returns the response's `shuttle_publication`. A nonblocking callback
+  therefore answers on the requester's stack before `send_now` returns; a blocking callback answers
+  from the background chain. Blocking entries subscribed on the response topic are never reply
+  targets and are counted `skipped()`. A null return with a debug line (no error) means the request
+  frame was revoked and the answer was withheld; a failed publish logs an error and returns null.
+- **Validation.** The subscription validates the request pattern and the response publisher
+  validates the response topic through the ordinary paths. Request and response topics must differ:
+  publishing a reply from inside the request callback on the same topic would deadlock the serial
+  chain. A `shuttle_requester` rejects an equal pair at construction; a hand-written responder
+  chooses distinct names itself.
+- **Cleanup hook.** Register a `shuttle_cleanup_sink` through
+  `shuttle_subscribe_with_cleanup`. Its `cleanup(payload, meta)` receives the raw request payload and
+  metadata, runs in the revoking process before the callback is cancelled at its next in-weave
+  blocking point, and must not block and must be idempotent; it decodes the payload itself when it
+  needs the typed request. No nonblocking cleanup hook exists.
+- **Failures.** SV has no exceptions. Registration and publish failures are reported through the
+  ordinary subscription and publisher paths; the callback returns no status to the framework.
 
 ### Requester and call
 
@@ -682,17 +670,23 @@ endclass
 ### Request/response example
 
 ```systemverilog
-class Doubler implements shuttle_responder #(XRqReq, XRqResp);
-  virtual task respond(input XRqReq req, input shuttle_meta meta, output XRqResp resp);
-    #(10ns);                        // a blocking responder may consume time
-    resp      = new();
+class Doubler implements shuttle_sink;
+  local shuttle_publisher #(XRqResp) pub_;
+  function new(string resp_topic);
+    pub_ = new (resp_topic);
+  endfunction
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    XRqReq  req  = XRqReq::unpack(payload);
+    XRqResp resp = new();
+    #(10ns);                        // a blocking entry may consume time
     resp.data = req.op * 2;
+    void'(pub_.reply(resp, meta));
   endtask
 endclass
 
-shuttle_serve #(XRqReq, XRqResp) svc =
-    shuttle_serve #(XRqReq, XRqResp)::blocking("sv.rq.req", "sv.rq.resp", new Doubler());
-if (!svc.valid()) $fatal(1, "%s", svc.last_error());
+shuttle_subscription svc = shuttle_subscribe("sv.rq.req", new Doubler("sv.rq.resp"),
+                                             XRqReq::type_tag);
+if (svc == null) $fatal(1, "%s", shuttle_c_last_error_());
 
 shuttle_requester #(XRqReq, XRqResp) rq = new("sv.rq.req", "sv.rq.resp");
 if (!rq.valid()) $fatal(1, "%s", rq.last_error());
@@ -704,13 +698,13 @@ if (call != null) begin
   if (!ok) $fatal(1, "no reply");
 end
 
-// Nonblocking service and cleanup service
-shuttle_serve #(XRqReq, XRqResp) svc_nb =
-    shuttle_serve #(XRqReq, XRqResp)::nonblocking("sv.rq2.req", "sv.rq2.resp",
-                                                   new FastDoubler());
-shuttle_serve #(XRqReq, XRqResp) svc_clean =
-    shuttle_serve #(XRqReq, XRqResp)::with_cleanup("sv.rq3.req", "sv.rq3.resp",
-                                                   new CleanDoubler());
+// A nonblocking responder implements shuttle_sink_nb and registers with
+// shuttle_subscribe_nb; a cleanup responder implements shuttle_cleanup_sink and
+// registers with shuttle_subscribe_with_cleanup.
+shuttle_subscription svc_nb = shuttle_subscribe_nb(
+    "sv.rq2.req", new FastDoubler("sv.rq2.resp"), XRqReq::type_tag);
+shuttle_subscription svc_clean = shuttle_subscribe_with_cleanup(
+    "sv.rq3.req", new CleanDoubler("sv.rq3.resp"), XRqReq::type_tag);
 ```
 
 ## Object references
@@ -761,7 +755,7 @@ The class has the ordinary `type_tag`, `pack`, `pack_obj`, `unpack_into` and `un
 - The tag is the ordinary reflection tag, the class token `"FObj"` here. `T` is used with the
   standard entries exactly as any other message type: `shuttle_publisher #(T)`,
   `shuttle_mailbox #(T)::new(topic, ...)`, `shuttle_subscribe*(topic, sink, T::type_tag)`
-  and `shuttle_requester #(TReq, TResp)` / `shuttle_serve #(TReq, TResp)`. A cross-language peer
+  and `shuttle_requester #(TReq, TResp)` / a response publisher's `reply`. A cross-language peer
   must use that same tag spelling (or filter it on the subscription side); there is no separate
   tag override on the handle form.
 - A sink receives raw `byte payload[]` and calls `T::unpack(payload)`; a cleanup hook gets the
@@ -772,8 +766,8 @@ The class has the ordinary `type_tag`, `pack`, `pack_obj`, `unpack_into` and `un
   mailbox is single-tag by construction. There is no typed reference sink family and no reference
   publisher/mailbox/subscription flavour.
 - A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
-  no typedef is needed. Request/response uses the ordinary `shuttle_requester` / `shuttle_serve`
-  and may carry handles next to data this way.
+  no typedef is needed. Request/response uses the ordinary `shuttle_requester`, a plain sink and
+  `shuttle_publisher::reply`, and may carry handles next to data this way.
 - `shuttle_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight or retained
   frame still needs to decode that object. A frame whose id was freed resolves to `null` and logs
   an error when decoded (never a silent alias); encoding `null` logs an error and writes id `0`,
@@ -894,7 +888,7 @@ not from an arbitrary SV process. Typed message classes use their own `unpack(pa
 | Independent callbacks, no ordering requirement | `publish_unordered` (one independent task per target, no chain) |
 | Callback runs inline before `publish_now` returns | `publish_now` with nonblocking registrations (`shuttle_subscribe_nb`) |
 | Decouple producer and consumer / poll or block for the next frame | `shuttle_mailbox #(T)` (decoded item) or `shuttle_mailbox_bytes` (raw bytes) |
-| Request followed by one or more replies | `shuttle_requester` + `shuttle_serve` (correlation by `corr_id`) |
+| Request followed by one or more replies | `shuttle_requester` + a sink and `shuttle_publisher::reply` (correlation by `corr_id`) |
 | Start a frame later, or on an edge / publication / task | `shuttle_trigger` (`after_delay`, `after_pub`, `after_edge`, or an SV-side subclass / watch wrapper) |
 | Manual release in addition to a condition | C++ `Gate`; in SV race a manual `shuttle_trigger::new()` with `after_any`-style conditions in a custom trigger |
 | Send a class handle with queues/interfaces | Reflect with `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, then `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox #(T)` |

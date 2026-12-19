@@ -130,17 +130,26 @@ class shuttle_publisher #(type T = byte);
                 "unordered", 1'b1);
   endfunction
 
-  // Responder shorthand: publish `msg` as the answer to `request`. The frame inherits
-  // request.corr_id, which is what lets the C++ side route it to its Call. This is the SV
-  // counterpart of serve() and the *only* place correlation is visible; publish_now /
-  // publish_serial / publish_ordered / publish_unordered stay unaware of it (they leave corr_id 0), so a
-  // publisher never has to think about correlation.
+  // Responder answer: publish `msg` as the answer to `request`. The frame inherits
+  // request.corr_id, which is what lets the C++ side route it to its Call. This is the *only*
+  // place correlation is visible; publish_now / publish_serial / publish_ordered /
+  // publish_unordered stay unaware of it (they leave corr_id 0), so a publisher never has to
+  // think about correlation.
   //
   // It goes out through publish_now so that a nonblocking C++ requester has the answer on
   // its stack before this call returns (no task switch). `skip` keeps the rule that a blocking
   // entry on the response topic is simply never a reply target (counted in skipped()).
+  //
+  // A revoked request is never answered: when reply() runs inside the callback of a request
+  // frame whose revocation has been accepted, the answer is withheld and null is returned
+  // without an error-level log. A callback that could not be interrupted at all (out-of-weave
+  // blocking such as a plain SV #delay) therefore cannot answer a requester that already gave up.
   function shuttle_publication reply(T msg, shuttle_meta request);
     byte payload[];
+    if (shuttle_c_frame_revoked_() != 0) begin
+      trace_pub_().debug($sformatf("reply withheld: request frame revoked (topic='%s')", topic_));
+      return null;
+    end
     pack_payload_(msg, payload);
     return wrap_(
         shuttle_c_publish_now_(topic_, T::type_tag, payload, SHUTTLE_NOW_SKIP, request.corr_id),
