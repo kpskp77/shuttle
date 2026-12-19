@@ -41,20 +41,15 @@ wait kind.
 
 ### Topic and type tag
 
-A **topic** is a dotted name (`uart0.tx`). Publishers use concrete names only.
-A subscription may use a pattern with NATS-style wildcards. Both wildcards
-occupy a whole segment: `*` matches exactly one segment and may appear in any
-segment, more than once; `>` must be the last segment and matches one or more
-trailing segments (`uart0.*`, `uart.*.rx`, `uart.>`). A wildcard in a
-publish/declare name throws `TopicPatternError`.
+A **topic** is a dotted name (`uart0.tx`). A publication uses a concrete name; a
+subscription may use a pattern with NATS-style wildcards (`*` for one segment,
+`>` for a trailing tail). A wildcard is not valid in a published or declared
+topic name.
 
-Each topic binds one **type tag** at first declaration; a publisher or
-subscriber declaring the same topic with a different tag throws
-`TypeMismatchError`. The tag is the string given to `SHUTTLE_REFLECT` on the
-C++ side; a type without reflection falls back to `typeid(T).name()`
-(compiler-dependent, fit only for pure-C++ topics). On the SV side it is the
-`localparam type_tag` / `type_tag` argument — the two must agree for
-cross-language delivery.
+Each topic binds one **type tag** at first declaration, naming the message type
+published there. A conflicting declaration or subscription is rejected; a typed
+subscriber never receives a frame of another type. Cross-language delivery
+requires both sides to agree on the tag string.
 
 ### Subscriber and entry
 
@@ -105,18 +100,7 @@ Ordering across flavors is not promised: an `ordered` frame and a `serial`
 frame of the same topic may overtake each other, and `unordered` units may
 overlap or be overtaken by either kind.
 
-**Self-wait trap.** In `serial` and `ordered`, publishing to your own topic
-from inside a callback and `wait()`ing on the new frame deadlocks by
-construction (the inner frame queues behind the frame that waits for it).
-Shuttle diagnoses this at the wait site and ends the run through
-`weave::fatal`. `unordered` joins no chain, so its inner unit can complete
-while the callback waits and this diagnosis does not fire. Publishing without
-waiting (relay) is legal in every flavor; use a different topic or a
-`Mailbox`. The batch waits below obey the same rule: `wait_all()` from any
-delivery callback includes the frame being delivered, and `wait_topic()` does
-when its pattern names that frame.
-
-### NowPolicy
+#### NowPolicy
 
 What `publish_now` does about subscribers whose entry is blocking (they cannot
 be called on the publisher's stack):
@@ -130,9 +114,8 @@ be called on the publisher's stack):
 
 ### Publication: every frame is accounted
 
-Each target subscriber has exactly one of **six outcomes**, identical in both
-languages. Five are terminal; `deferred` is a transient routing outcome that
-later resolves into one of them:
+Each target subscriber ends in exactly one of **five terminal outcomes**, identical in both
+languages:
 
 | State | Meaning |
 |---|---|
@@ -141,14 +124,16 @@ later resolves into one of them:
 | `retired` | unsubscribed after the snapshot, before the callback |
 | `revoked` | the revocation was accepted while this target was still in flight: it never started, or it was active and unfinished |
 | `skipped` | publisher's policy chose not to deliver (`NowPolicy::skip` only) |
-| `deferred` | not terminal: handed to the background serial chain by `publish_now` (`NowPolicy::defer`), and later resolves to `delivered`, `failed`, `retired` or `revoked` |
 
-The `Publication` handle exposes all of them as counters with three invariants:
-`finished() ≤ subscriber_count()`, `done() ≡ finished() == subscriber_count()`,
-and `subscriber_count() + skipped()` equals the frame's full target set.
-One subscriber's failure never stops the others; `result()` waits and rethrows
-the first failure. A `wait()` that returns is a statement about counter
-values — read `failures()` (C++) or `first_error()` (SV) before trusting it.
+`deferred` is not a terminal outcome: under `publish_now` with `NowPolicy::defer`, a blocking target
+is counted as deferred while it is handed to the background chain, then settles as `delivered`,
+`failed`, `retired` or `revoked`.
+
+The `Publication` handle exposes those outcomes and the transient deferred count as counters with
+three invariants: `finished() ≤ subscriber_count()`, `done() ≡ finished() == subscriber_count()`,
+and `subscriber_count() + skipped()` equals the frame's full target set. One subscriber's failure
+never stops the others, and completion of all targets does not by itself mean every delivery
+succeeded.
 
 ### Revoking a frame in flight
 
@@ -156,78 +141,42 @@ values — read `failures()` (C++) or `first_error()` (SV) before trusting it.
 are orthogonal: a revocation targets a `Publication`, an unsubscription targets a `Subscriber`, and a
 revoked frame still counts an unsubscribed subscriber's target as `retired`, not `revoked`.
 
-Revocation is nonblocking and idempotent: it returns false once the frame is done or already revoking.
-What it does to a target depends on where that target is when the call lands:
+Revocation is nonblocking and idempotent, acts only on frames still in flight (never future publishes
+or retained values), and is best effort rather than rollback: the callback may already have changed
+application state when the revocation takes effect.
 
-| Target was | What happens | Counted |
-|---|---|---|
-| queued, not started | never called; the chain tail is released anyway | `revoked` |
-| parked at an in-weave blocking point | interrupted there: `CancelledError` (C++), `SHUTTLE_WAIT_CANCELLED` (SV) | `revoked` |
-| in out-of-weave blocking (a plain SV `#delay`, a foreign or third-party blocking call), or past its last in-weave blocking point | runs to the end of that region; a later in-weave blocking point still throws | `revoked` |
-| already finished | untouched | `delivered` |
+What matters is when the revocation is accepted. A target still queued or running at that moment
+settles `revoked`, whether or not its callback later returns normally or observes the cancellation.
+Only targets that had already finished settle `delivered`. Cancellation interrupts a callback only at
+an in-weave blocking point; out-of-weave blocking and shielded spans may run to completion while the
+target still settles `revoked`.
 
-**Revocation outranks completion.** The two middle rows are one rule: a target that was inside its
-callback when the revocation was accepted is counted `revoked` whatever that callback then does —
-return normally, swallow the `CancelledError`, or read the cleanup hook's effects as "we are being
-torn down" and exit early. That early exit is the cooperative shape the hook exists to support, so it
-is a revoked delivery, not a completed one. `delivered` therefore means "finished *before* the
-revocation was accepted", and no API in either language lets a callback claim the opposite.
+The cleanup hook belongs to the registration (`subscribe_with_cleanup<T>` on the C++ side,
+`shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup` on the SV side) and runs once, before
+cancellation, only for targets active at revocation time. It must not block and must be idempotent,
+and it must tolerate its callback still running.
 
-Revocation is **best effort, not a rollback**. By the time it takes effect, the callback may already have
-popped a queue slot, written a scoreboard entry or driven an SV signal. `revoked` says the frame was
-withdrawn; it does not say its side effects were undone, so a retry after a revocation still has to
-be idempotent in your design.
-
-What revocation cannot reach:
-
-- **A shielded span.** `weave::shield(inner)` returns a proxy: cancelling the callback's wait on the
-  proxy interrupts the callback there while `inner` keeps running — weave's supported way to keep a
-  span atomic. The span finishes underneath.
-- **Out-of-weave blocking.** A blocking call inside a DPI export, an SV `#delay` or `@`, a
-  third-party or HLS blocking call: the cancel stays armed and lands at the callback's next
-  in-weave blocking point.
-- **Work the callback awaits.** `Task::await` never propagates a cancellation to the task being
-  awaited, so the child keeps running; cascade deliberately with a `TaskGroup` or a cancelled
-  `gather` inside the callback's own frame.
-- **A callback that refuses.** Catching `CancelledError` and returning is legal, and so is stopping
-  early after reading the hook's effects. The callback runs on; the target is still `revoked`.
-
-The cleanup hook is the cooperative half of this. It belongs to the registration
-(`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), so it is
-statically known and one-shot, and only a blocking entry can carry one — a nonblocking callback never
-reaches a blocking point for cancellation to land at. The revoking process runs it synchronously
-*before* the cancel, with the frame payload and `Meta`, and only for targets that are active at
-revocation time. It must therefore not block, must be idempotent, and must tolerate its callback
-still running. It runs before the cancel, so it may already have released the frame's residue while a
-shielded span is still using it — keep the two disjoint (the hook owns what is outside the span, the
-span owns what is inside) or make the release advisory. A C++ responder carries the same hook through `serve_with_cleanup`, and an SV responder registers
-a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup`. A revoked request is never
-answered: `shuttle_publisher::reply` withholds an answer computed after the revocation.
-
-`revoke_topic(pattern)` / `revoke_all()` act on the frames that are in flight when the call is made —
-never on future publishes or retained values — return how many frames this call moved into revoking
-(0 on a repeat call), and do not wait. `revoke_requested()` is the latched "a revocation was accepted
-for this frame" flag; `revoked()` counts the targets it caught.
+Bulk revocation (`revoke_topic` / `revoke_all`) follows the same rule: it moves only in-flight frames
+into revoking and returns how many this call moved.
 
 ### Frame identity and Meta
 
-Every delivery carries a `Meta` (C++) / `shuttle_meta` (SV) with identical
-content on both sides:
+Every delivery carries a `Meta` (C++) / `shuttle_meta` (SV) with the same
+fields on both sides:
 
 | Field | Meaning |
 |---|---|
 | `topic_name` | the concrete topic published to (never a wildcard, even for pattern subscribers) |
 | `type_tag` | the message type tag |
-| `topic_seq` | per-topic counter from 1, assigned by the broker, continuous across both languages and all publishers — `(topic_name, topic_seq)` is the frame's identity |
-| `corr_id` | correlation id, allocated by a `Requester` and echoed by responders; 0 = uncorrelated. Rides in the header; payloads need no extra field |
-| `stamp` | simulation time at publish, from `weave::now()`. C++ types it as a `weave::time_point` (compare with `weave::now()` or subtract them directly); SV carries the same instant as a `longint` femtosecond count |
+| `topic_seq` | per-topic counter from 1, assigned by the broker, shared by both languages and all publishers — `(topic_name, topic_seq)` is the frame's identity |
+| `corr_id` | correlation id for request/response; 0 = uncorrelated, and it rides in the header rather than the payload |
+| `stamp` | simulation time at publication |
 
 ### Retained topics
 
 `set_retained(true)` makes the broker latch the latest frame per topic and
-replay it to new subscribers at registration time (asynchronously for SV
-blocking entries, synchronously for everything else). There is no retained
-history and no QoS levels.
+replay it to new subscribers at registration. Only the latest frame is kept;
+there is no retained history and no QoS level.
 
 ### Mailbox
 
@@ -238,16 +187,14 @@ fills a mailbox synchronously. A mailbox is an ordinary subscriber: it counts
 in `subscriber_count()`, receives retained replays, and honours wildcard
 patterns.
 
-Bounded mailboxes (`SubOptions{max_pending, overflow}`) must choose
-`drop_oldest`, `drop_newest`, or `reject` — `block` is rejected at
-construction because a delivery callback must never block. Overflow accounting
-is separate from subscription accounting: `overflowed()` counts frames dropped
-from the queue, `Subscription::dropped()` counts frames that never reached the
-subscriber.
+Bounded mailboxes choose an overflow policy — drop the oldest frame, drop the
+newest frame, or reject new frames — and reject blocking policies because a
+delivery callback must never block. Queue overflow is tracked separately from
+subscription drops.
 
 ### Requester and response
 
-Request/response sugar over the same primitives: one request topic, one
+Request/response is sugar over the same primitives: one request topic, one
 response topic, and the correlation id in the frame header. `Requester`
 allocates `corr_id`, subscribes to the response topic, and demultiplexes
 replies into per-`Call` queues. On the responder side, C++ `serve` subscribes
@@ -257,29 +204,25 @@ with `shuttle_publisher::reply`, which echoes the id. Request and response
 topics must differ (the responder publishes from inside its request callback
 — the same topic would deadlock the serial chain).
 
-`wait_all(timeout)` assumes the convention "every target subscriber replies
-exactly once" (`n = subscriber_count()`); use `wait_for(n, timeout)` or
-`recv(timeout)` when responders may stay silent.
+A request may target several subscribers. The reply convention is one answer
+per target; a caller that tolerates silence must bound how many replies it
+waits for.
 
 ### Trigger
 
-A `Trigger` defers when a background (`serial`/`ordered`/`unordered`) publish *starts*;
-the snapshot is still taken at the call, so the trigger decides *when*, never
-*to whom* or *what*. A deferred `serial` or `ordered` frame does not hold its
-chain while waiting — it joins at trigger time, so a delayed `publish_serial`
-never blocks later frames (delivery order for such frames is join order, not
-publish order). `unordered` joins no chain at all; its trigger gates only that
-unit's own start.
+A `Trigger` defers when a background (`serial`/`ordered`/`unordered`) publish
+*starts*; the snapshot is still taken at the call, so the trigger decides
+*when*, never *to whom* or *what*. A deferred `serial` or `ordered` frame does
+not hold its chain while waiting — it joins at trigger time, so a delayed
+`publish_serial` never blocks later frames (delivery order for such frames is
+join order, not publish order). `unordered` joins no chain at all; its trigger
+gates only that unit's own start.
 
-A `Gate` (gate.hpp) adds the manual release: `shuttle::Gate gate(shuttle::after(10_us))`
-publishes with `gate.trigger()`, and `gate.fire()` starts those frames at once — condition or
-not. The latch is sticky (a later frame on the same gate starts immediately), broadcast (one
-`fire()` releases every pending frame of that gate) and idempotent, and a released frame is an
-ordinary delivery: only `Publication::revoke()` settles a frame without delivering it. It holds
-no broker state — just a `weave::Event` raced with the condition — and, like `after_any`, it
-schedules its racing tasks at construction: call it from a task context, never from a nonblocking
-callback. The condition keeps running after its frames are revoked:
-a revocation settles the frames, it does not retire a condition that never settles.
+A `Gate` adds manual release on top of a condition: firing it releases every
+pending frame of that gate immediately, and the release is sticky, broadcast
+and idempotent. A released frame is an ordinary delivery; only revocation
+settles a frame without delivering it. Revoking a frame does not stop the
+underlying condition.
 
 ## Terminology
 
@@ -294,7 +237,7 @@ a revocation settles the frames, it does not retire a condition that never settl
 | target set | subscribers matching a frame by name ∩ type, fixed at snapshot |
 | snapshot | message copy + target set, locked at the publish call |
 | chain | per-topic (`serial`) or per-subscriber (`ordered`) FIFO of pending frames; `unordered` uses no chain |
-| outcome | one target's disposition: delivered / failed / retired / revoked / skipped, or the transient deferred |
+| outcome | one target's terminal disposition: delivered / failed / retired / revoked / skipped |
 | publication | the handle for one frame's completion and counters |
 | retained | per-topic latch of the latest frame, replayed at subscribe time |
 | mailbox | a nonblocking subscriber with its own bounded/unbounded queue |

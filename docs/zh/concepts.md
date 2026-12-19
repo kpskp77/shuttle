@@ -20,9 +20,9 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 
 ### topic 和 type tag
 
-**topic** 是用点分隔的名字，比如 `uart0.tx`。发布方只能写具体名字。订阅方可以写 NATS 风格的通配 pattern：两种通配符都必须独占一个完整段。`*` 匹配恰好一段，可以放在任意位置，也可以出现多次；`>` 只能放在最后一段，匹配其后的一个或多个非空段。比如 `uart0.*`、`uart.*.rx`、`uart.>`。发布名或声明名里带通配符，会抛 `TopicPatternError`。
+**topic** 是用点分隔的名字，比如 `uart0.tx`。发布方只能写具体名字；订阅方可以写 NATS 风格的通配 pattern，其中 `*` 匹配一段，`>` 匹配结尾的一段或多段。发布名或声明名里不能出现通配符。
 
-每个 topic 在第一次声明时绑定一个 **type tag**。同一个 topic 换成另一个 tag 再声明，会抛 `TypeMismatchError`。C++ 侧的 tag 就是 `SHUTTLE_REFLECT` 给出的字符串；没写反射的类型退化为 `typeid(T).name()`，结果依赖编译器，只适合纯 C++ 的 topic。SV 侧用 `localparam type_tag` 或 `type_tag` 实参。跨语言投递要求两边一致。
+每个 topic 在第一次声明时绑定一个 **type tag**，用来表示发布到该 topic 的消息类型。换用另一个 tag 声明或订阅会冲突并被拒绝；带类型的订阅者不会收到其他类型的帧。跨语言投递要求两边使用相同的 tag 字符串。
 
 ### 订阅者和入口
 
@@ -57,9 +57,7 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 
 不同发布方式之间不保证顺序。同一 topic 上，一个 `ordered` 帧和一个 `serial` 帧可能互相超车；`unordered` 单元既可能重叠，也可能被这两类帧越过。
 
-**自等待陷阱。** 用 `serial` 或 `ordered` 时，在回调里向自己的 topic 发布，再对新帧调用 `wait()`，这样写本身就会死锁：新帧排在当前帧后面，而当前帧正等着新帧。shuttle 会在等待调用进入阻塞点之前诊断出这种情况，经 `weave::fatal` 结束运行。`unordered` 不加入任何链，它的内层单元可以在回调等待时完成，因此不会触发这项诊断。只发布、不等待（也就是转发）在任何方式下都没有问题；需要等待时就换一个 topic，或者改用 `Mailbox`。下面的批量等待同样遵循这条规则：回调里的 `wait_all()` 总会包含正在投递的帧；`wait_topic()` 只有在 pattern 命中该帧时才会出问题。
-
-### NowPolicy
+#### NowPolicy
 
 `publish_now` 碰到 blocking 入口的订阅者时——它们不能在发布者栈上调用——按 `NowPolicy` 处理：
 
@@ -69,7 +67,7 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 
 ### Publication：每一帧的投递结果都可查
 
-每个目标订阅者只会有六种结果中的一种，两种语言一致。其中五种是终态；`deferred` 只是临时的调度结果，之后会归到前五种：
+每个目标订阅者最终只会有五种终态之一，两种语言一致：
 
 | 结果 | 含义 |
 |---|---|
@@ -78,71 +76,56 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 | `retired` | 取快照之后、回调开始之前，订阅者退订了 |
 | `revoked` | 撤销被接受时目标还没结束：尚未启动，或者回调已经启动但还没跑完 |
 | `skipped` | 发布者策略决定不投递；只在 `NowPolicy::skip` 下出现 |
-| `deferred` | 不是终态：`publish_now` 在 `NowPolicy::defer` 下把它交给后台串行链，之后会变成 `delivered`、`failed`、`retired` 或 `revoked` |
 
-`Publication` 句柄把这些结果都暴露成计数器，并保证三条不变式：`finished() ≤ subscriber_count()`，`done() ≡ finished() == subscriber_count()`，且 `subscriber_count() + skipped()` 等于本帧的完整目标集。一个订阅者失败，不会影响其他订阅者。`result()` 等所有目标结束后，重新抛出第一个失败。`wait()` 返回只说明计数器已经到位；下结论前先看 `failures()`（C++）或 `first_error()`（SV）。
+`deferred` 不是终态：`publish_now` 在 `NowPolicy::defer` 下把 blocking 目标交给后台链时，会先把它记为 deferred，之后它再结算为 `delivered`、`failed`、`retired` 或 `revoked`。
+
+`Publication` 句柄把这些终态和临时的 deferred 计数都暴露出来，并保证三条不变式：`finished() ≤ subscriber_count()`，`done() ≡ finished() == subscriber_count()`，且 `subscriber_count() + skipped()` 等于本帧的完整目标集。一个订阅者失败，不会影响其他订阅者；所有目标都结束，也不代表每次投递都成功。
 
 ### 撤销一帧的语义
 
-`unsubscribe()` 的意思是“这个订阅者退出”，`revoke()` 的意思是“这一帧不要送到”。两者互不干扰：撤销针对 `Publication`，退订针对 `Subscriber`。一个已经退订的订阅者即使被撤销扫到，记的仍是 `retired`，不是 `revoked`。
+`unsubscribe()` 表示“这个订阅者退出”，`revoke()` 表示“这一帧不要送到”。两者针对的对象不同：撤销作用于 `Publication`，退订作用于订阅者；已经退订的目标即使被撤销扫到，仍记 `retired`，不记 `revoked`。
 
-撤销不阻塞，可以重复调用。帧已经结束或已经在撤销，返回 false。它对各个目标的影响取决于调用发生时目标在哪里：
+撤销不阻塞、可重复调用，只处理调用时仍在途的帧，不影响之后发布的帧或 retained 值。它尽力而为，不回滚：撤销生效时，回调可能已经改过应用状态。
 
-| 目标当时 | 发生什么 | 记作 |
-|---|---|---|
-| 排队中，尚未启动 | 不再调用；链尾照常释放 | `revoked` |
-| 停在 weave 内阻塞点 | 在该点被打断：C++ 抛 `CancelledError`，SV 返回 `SHUTTLE_WAIT_CANCELLED` | `revoked` |
-| 处于 weave 外阻塞（普通 SV 的 `#delay`、外部或第三方阻塞调用），或者已经走过最后一个阻塞点 | 先把这一段跑完；之后到达 weave 内阻塞点时仍会抛取消 | `revoked` |
-| 已经结束 | 不受影响 | `delivered` |
+关键在撤销被接受的时刻。当时目标还在排队或正在运行，最终都记 `revoked`，不管回调随后正常返回还是观察到取消。只有在撤销被接受前已经结束的目标才记 `delivered`。取消只在一个 weave 内阻塞点打断回调；处于 weave 外阻塞或 shield 保护的段落可能继续跑完，但目标仍记 `revoked`。
 
-**撤销优先于完成。** 中间两行遵循同一条规则：撤销被接受时目标还在回调里，那么无论回调接下来做什么——正常返回、吞掉 `CancelledError`，还是看到清理钩子的副作用后提前退出——都记 `revoked`。提前退出正是清理钩子鼓励的配合方式，因此这算撤销，不算完成。`delivered` 只表示“在撤销被接受之前就已经结束”；两种语言都不提供让回调声称相反结果的 API。
+清理钩子属于注册（C++ 的 `subscribe_with_cleanup<T>`，SV 的 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`）。撤销时它只在目标仍处于活动状态时运行一次，且在取消之前同步执行。钩子不能阻塞，必须幂等，还要允许回调仍在运行。
 
-撤销尽力而为，但不回滚。撤销生效时，回调可能已经取走队列元素、写过 scoreboard、驱动过 SV 信号。`revoked` 只说明这一帧被撤回，不说明副作用被撤销。至于撤销之后要不要重试、怎么保证幂等，仍由使用方自己决定。
-
-撤销够不到的地方：
-
-- **受 shield 保护的段落。** `weave::shield(inner)` 返回一个代理。回调在等这个代理时被撤销，取消在代理这次等待处打断回调，`inner` 继续执行并跑完。这是 weave 提供的不可打断段落。
-- **weave 外阻塞。** DPI export 里的阻塞调用、SV 的 `#delay` 或 `@`、第三方或 HLS 阻塞调用。这属于 weave 外阻塞，不是阻塞点；取消保持有效，等回调到达下一个 weave 内阻塞点才落地。
-- **回调在等的工作。** `Task::await` 不会把取消传给被等待的任务，子任务会继续运行。要让取消在回调自己的帧里继续向下传，得用 `TaskGroup` 或已经取消的 `gather` 主动级联。
-- **拒绝取消的回调。** 捕获 `CancelledError` 后返回是合法行为；读了钩子副作用后提前退出也一样。回调继续运行，目标仍记 `revoked`。
-
-清理钩子是配合撤销的另一半。它属于注册（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知，只执行一次，并且只有 blocking 入口能带——nonblocking 回调没有阻塞点可供取消落地。撤销方进程会在取消之前同步调用它，传入帧的 payload 和 `Meta`。它只在目标处于 active 状态时触发，也就是撤销发生时还没结束的目标。因此钩子不能阻塞，必须幂等，还要允许自己的回调仍在运行。钩子在取消前执行，可能已经释放了帧的资源，而受 shield 保护的段落还在使用它们。两者都需要时，就把职责分开：钩子清 shield 外面的东西，段落管里面的东西；或者让钩子的释放只作为提示。C++ 应答方经 `serve_with_cleanup` 带同一个钩子，SV 应答方用 `shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`。被撤销的请求永远不会得到应答：撤销之后才计算出来的回执会被 `shuttle_publisher::reply` 扣下。
-
-`revoke_topic(pattern)` 和 `revoke_all()` 只作用于调用时还在途的帧，不会影响之后发布的帧，也不影响 retained 值。它们返回本次新进入撤销状态的帧数，重复调用返回 0，并且都不等待。`revoke_requested()` 记录这一帧是否接受过撤销，状态会一直锁存；`revoked()` 给出被撤销的目标数。
+批量撤销 `revoke_topic` / `revoke_all` 遵循同一规则：只把调用时仍在途的帧转入撤销，并返回本次新转入的数量。
 
 ### 帧标识与 Meta
 
-每次投递都带一份 `Meta`（C++）或 `shuttle_meta`（SV），两边内容一致：
+每次投递都带一份 `Meta`（C++）或 `shuttle_meta`（SV），两边字段一致：
 
 | 字段 | 含义 |
 |---|---|
 | `topic_name` | 实际发布的具体 topic。通配订阅收到的也是真名，不是 pattern |
 | `type_tag` | 消息类型 tag |
 | `topic_seq` | 每个 topic 一个从 1 开始的计数器，由 broker 分配。两种语言和所有 publisher 共用同一条序列；`(topic_name, topic_seq)` 就是帧的身份 |
-| `corr_id` | 关联 id，由 `Requester` 分配，应答方回显。0 表示无关联。它放在帧头里，payload 不用加字段 |
-| `stamp` | 发布时的仿真时间，取自 `weave::now()`。C++ 侧类型是 `weave::time_point`，可以直接和 `weave::now()` 比较或相减；SV 侧是同一时刻的 `longint` 飞秒数 |
+| `corr_id` | 请求/应答的关联 id，0 表示无关联；它放在帧头里，payload 不用加字段 |
+| `stamp` | 发布时的仿真时间 |
 
 ### retained topic
 
-`set_retained(true)` 让 broker 为每个 topic 锁存最新一帧。新订阅者在注册时立刻收到重放：C++ 和 SV nonblocking 入口在注册调用内同步重放，SV blocking 入口在后台仿真进程里异步重放。只有最新一帧，没有历史，也没有 QoS 等级。
+`set_retained(true)` 让 broker 为每个 topic 锁存最新一帧。新订阅者在注册时会收到这份 retained 帧。broker 只保留最新一帧，没有历史，也没有 QoS 等级。
 
 ### Mailbox
 
 **Mailbox** 是有队列的订阅：用来“等下一帧”，而不是“每来一帧都执行回调”。它注册的是 nonblocking 入口，内部回调只把帧拷进队列，所以 `publish_now` 可以同步把帧填进 mailbox。Mailbox 仍然是普通订阅者：计入 `subscriber_count()`，会收到 retained 重放，也支持通配 pattern。
 
-有界 mailbox（`SubOptions{max_pending, overflow}`）必须选择 `drop_oldest`、`drop_newest` 或 `reject`。构造时会拒绝 `block`，因为投递回调绝不能阻塞。溢出记账和订阅记账分开：`overflowed()` 统计已经进队又被丢掉的帧，`Subscription::dropped()` 统计根本没送到订阅者的帧。
+有界 mailbox 要选择溢出策略：丢弃最旧帧、丢弃最新帧或拒绝新帧。它不接受阻塞式策略，因为投递回调绝不能阻塞。队列溢出和订阅层丢帧分开计数。
 
 ### Requester 与应答
 
 请求/应答是一层语法糖，底下还是同一组原语：一个请求 topic、一个应答 topic，`corr_id` 放在帧头。`Requester` 分配 `corr_id`，订阅应答 topic，再按 id 把应答分派到各个 `Call` 的队列。应答方一侧，C++ 的 `serve` 订阅请求 topic，调用 handler，并把返回值连回显的 id 一起发出去；SV 注册普通 sink，在回调里用 `shuttle_publisher::reply` 应答，由它回显 id。请求 topic 和应答 topic 必须不同：应答方在请求回调里发应答，如果两边共用一个 topic，串行链必然死锁。
 
-`wait_all(timeout)` 假设每个目标订阅者恰好应答一次（`n = subscriber_count()`）。应答方可能不回复时，改用 `wait_for(n, timeout)` 或 `recv(timeout)`。
+一个请求可以有多个目标订阅者。约定每个目标回应一次；如果允许某些目标沉默，调用方就要限定自己等待的回包数量。
 
 ### Trigger
 
-`Trigger` 推迟后台发布（`serial`/`ordered`/`unordered`）的启动时间。快照仍在发布调用时完成，所以 trigger 只决定什么时候开始，不决定发给谁，也不决定发什么。延迟的 `serial` 或 `ordered` 帧在等待期间不占用链，条件满足后才入链，因此延迟的 `publish_serial` 不会堵住同一 topic 后到的帧（这类帧的投递顺序看入链顺序，不看发布时间）。`unordered` 根本不入链；它的触发器只决定该单元自己的启动时间。
+`Trigger` 推迟后台发布（`serial`/`ordered`/`unordered`）的启动时刻。快照仍在发布调用时完成，所以触发器只决定什么时候开始，不决定发给谁，也不决定发什么。延迟的 `serial` 或 `ordered` 帧在等待期间不占用链，条件满足后才入链，因此延迟的 `publish_serial` 不会堵住同一 topic 后到的帧（这类帧的投递顺序看入链顺序，不看发布时间）。`unordered` 根本不入链；它的触发器只决定该单元自己的启动时间。
 
-`Gate`（`gate.hpp`）在条件之外再加手动放行。`shuttle::Gate gate(shuttle::after(10_us))` 生成 trigger，用这个 trigger 发布后，`gate.fire()` 会让这些帧立刻启动，不管条件是否成立。放行状态是粘滞的（同一个 gate 上后到的帧直接启动），也是广播的（一次 `fire()` 放行该 gate 上所有等待中的帧），并且幂等。被放行的帧正常投递；只有 `Publication::revoke()` 会让一帧结算而不投递。Gate 不保存 broker 状态，只是把 `weave::Event` 和原来的条件放在一起等待。和 `after_any` 一样，它需要在任务上下文里构造。帧被撤销后，条件本身还在运行：撤销只结算帧，不会停掉可能永远不会满足的条件。
+`Gate` 在条件之外提供手动放行：触发一次就立即放行该 gate 的所有待发帧；放行状态粘滞、广播且幂等。放行后的帧正常投递；只有撤销会让帧结算而不投递。撤销帧不会停掉底层条件。
 
 ## 术语表
 
@@ -157,7 +140,7 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 | target set | 按名字和类型匹配出、属于本帧的订阅者集合，快照时定死 |
 | snapshot | 报文拷贝和目标集合，在发布调用时锁定 |
 | chain | 待投递帧的 FIFO：`serial` 每 topic 一条，`ordered` 每订阅者一条；`unordered` 不用链 |
-| outcome | 一个目标的投递结果：delivered / failed / retired / revoked / skipped，或者临时的 deferred |
+| outcome | 一个目标的终态：delivered / failed / retired / revoked / skipped |
 | publication | 一帧的完成句柄和计数器 |
 | retained | 每个 topic 锁存最新一帧，订阅时重放 |
 | mailbox | 自带队列（有界或无界）的 nonblocking 订阅者 |
