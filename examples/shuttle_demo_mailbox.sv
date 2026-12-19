@@ -14,12 +14,12 @@ module shuttle_demo_mailbox;
   import shuttle_demo_msgs::*;
 
   task automatic run();
-    automatic shuttle_mailbox              mbox = new("mbox.demo", UartTx::type_tag);
+    automatic shuttle_mailbox #(UartTx)   mbox = new("mbox.demo");
     automatic shuttle_publisher #(UartTx)  mpub = new("mbox.demo");
-    automatic shuttle_mailbox              cap  = new("mbox.cap", UartTx::type_tag, 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
+    automatic shuttle_mailbox #(UartTx)   cap  = new("mbox.cap", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
     automatic shuttle_publisher #(UartTx)  cpub = new("mbox.cap");
     automatic UartTx                       tx   = new();
-    automatic shuttle_mailbox_item         item;
+    automatic shuttle_mailbox_item #(UartTx) item;
     automatic UartTx                       got;
     automatic shuttle_publication               hm;
     automatic bit                          got_ok;
@@ -32,7 +32,7 @@ module shuttle_demo_mailbox;
       $error("mailbox: publish_now did not fill the queue synchronously");
     if (!mbox.try_recv(item))
       $error("mailbox: try_recv found nothing");
-    got = UartTx::unpack(item.value);
+    got = item.value;
     $display("[mbox] addr=0x%08h data=0x%08h topic=%0s received=%0d", got.addr, got.data,
              item.meta.topic_name, mbox.received());
 
@@ -53,7 +53,7 @@ module shuttle_demo_mailbox;
     // close(): queued frames stay readable (drop_newest kept the first two), then recv reports
     // ok == 0 once the queue is drained — no exception channel in SV, the output flag is the signal.
     cap.close();
-    if (cap.try_recv(item)) got = UartTx::unpack(item.value);
+    if (cap.try_recv(item)) got = item.value;
     if (got.addr != 32'h31) $error("mailbox: queued frame must survive close()");
     cap.recv(got_ok, item, 0);  // second queued frame is still delivered
     cap.recv(got_ok, item, 0);  // now drained and closed

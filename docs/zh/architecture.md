@@ -278,7 +278,7 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 
 `Mailbox<T>` 把两样现成的东西拼在一起：经普通 `detail::sub_typed` / `sub_raw` 注册得到的订阅者身份（入口**固定为 nonblocking**），加上自己的 `std::deque` 和 `weave::Event`。broker 不增加状态，也不增加导出符号，所以它能做成纯头文件。入口必须 nonblocking，因为邮箱回调只做一次拷贝入队，而它运行在 `publish_now` 的同步段（发布者栈）里；blocking 的邮箱回调会把发布者锁死。这里有个有用的推论：`publish_now` 能同步把邮箱填满，所以对一个纯 nonblocking 对端的请求是零往返时延完成的。
 
-有界邮箱必须在构造时选好 `drop_oldest` / `drop_newest` / `reject`；`OverflowPolicy::block` 在构造时就被拒绝，因为阻塞投递者等于锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。一次收信交出一个 `shuttle_mailbox_item`（编码后的载荷字节 + `shuttle_meta`），对应 `MailboxItem<T>`。引用也是普通编解码，读信时用 `T::unpack(item.value)` 解出句柄。
+有界邮箱必须在构造时选好 `drop_oldest` / `drop_newest` / `reject`；`OverflowPolicy::block` 在构造时就被拒绝，因为阻塞投递者等于锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。SV 侧提供与 C++ `Mailbox<T>` / `mailbox_bytes` 成对的两套接口：`shuttle_mailbox #(T)` 用 `T::type_tag` 注册，nonblocking 回调先用 `T::unpack` 解码再入队，读取方拿到 `shuttle_mailbox_item #(T)`（`T value` 加 `shuttle_meta`），对应 `MailboxItem<T>`；`shuttle_mailbox_bytes` 用 `"*"` 注册，队列里保存原始载荷字节。解码归 mailbox 管，反射类句柄到读取方时已经解出对象。
 
 邮箱是时序原语，不是 RPC 原语：无关联号的单响应者交换可以在它上面搭（示例正是这么做的），但 `Requester` 是它的*兄弟*，不是它的用户。requester 直接复用同样的订阅原语，不 include `mailbox.hpp`。
 
@@ -326,7 +326,7 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 
 动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。引用类照常用三件套反射宏，块里只放一个入口：`shuttle_this(shuttle_ref #(T))`。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个句柄，不经过成员名；`shuttle_ref #(T)` 与 `shuttle_u32` 同属字段编解码器，负责把 4 字节大端表 id 写进帧，再把它解析回句柄。对象留在 SV 侧按 `T` 特化的表里，类照常得到 `type_tag`、`pack`、`pack_obj` / `unpack_into`、`unpack` 这套反射消息接口，标签取宏的默认类名。
 
-编解码之后的部分不需要知道引用这回事。类拿到的是普通消息类和字段编解码接口，所以 `FObj` 可以直接当 `shuttle_publisher #(FObj)`、`shuttle_requester #(FObj, Rsp)`、`shuttle_serve #(FObj, Rsp)`、`shuttle_mailbox`、`shuttle_subscribe*` 的载荷类型，也可以写成 `shuttle_field(obj, FObj)`。框架里没有引用分支，也没有额外的引用包装类。sink 或邮箱读取方拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。需要处理多个标签的接收方按 `meta.type_tag` 选分支，`"*"` 邮箱直接把原始字节排进队列。不存在 `shuttle_ref_publisher`、`shuttle_ref_subscription`、`shuttle_ref_mailbox` 或 `shuttle_ref_sink` 家族。句柄为 `null` 时记一条 error 并编码 id 0，解码 id 0 得到 `null`。
+编解码之后的部分不需要知道引用这回事。类拿到的是普通消息类和字段编解码接口，所以 `FObj` 可以直接当 `shuttle_publisher #(FObj)`、`shuttle_requester #(FObj, Rsp)`、`shuttle_serve #(FObj, Rsp)`、`shuttle_mailbox #(FObj)`、`shuttle_subscribe*` 的载荷类型，也可以写成 `shuttle_field(obj, FObj)`。框架里没有引用分支，也没有额外的引用包装类。sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码；有类型的 mailbox 在投递回调里解码，`shuttle_mailbox_bytes` 用 `"*"` 把原始字节排进队列。需要处理多个标签的接收方按 `meta.type_tag` 选分支。不存在 `shuttle_ref_publisher`、`shuttle_ref_subscription`、`shuttle_ref_mailbox` 或 `shuttle_ref_sink` 家族。句柄为 `null` 时记一条 error 并编码 id 0，解码 id 0 得到 `null`。
 
 ```systemverilog
 class FObj;
@@ -353,7 +353,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 - `T` 在每个提到它的对端都必须是同一个类类型（声明在 package 里，或放进两侧共同 include 的文件）。表和生成的标签都按 `T` 特化，也没有运行时注册步骤。标签就是普通反射宏给出的类名：C++ 镜像结构体换了名字时，要么让订阅方过滤那个拼写，要么把结构体命名成与标签一致。
 - id 单调分配，永不复用。过期引用在解码时解析为 `null` 并写一条 error，绝不会静默指到新对象上。
-- 表持有强引用。持有方要等所有携带该引用的在途帧和 retained 帧都解码完，再调用 `shuttle_ref #(T)::free(obj)` 或 `shuttle_ref #(T)::clear()`。邮箱项直到读取时才解码 retained 帧，所以发布后改字段对迟到读者可见；过早 `free` 也会留下看得见的错误，不会读到悬空对象。
+- 表持有强引用。持有方要等所有携带该引用的在途帧和 retained 帧都解码完，再调用 `shuttle_ref #(T)::free(obj)` 或 `shuttle_ref #(T)::clear()`。有类型的 mailbox 在投递时解码：retained 重放在订阅者注册时送达，所以注册前改过的对象会出现在这份重放里；已经入队的项保存投递当时解出的句柄。如果后面的解码还没发生就提前 `free`，解码方会记一条可见的错误，不会读到悬空对象。
 - 同一个对象发布两次只占一个引用，高频发布方不会逐帧撑大表；表只随不同对象增长，`free` 是唯一的收缩途径。`clear()` 删除 `T` 的全部绑定。
 
 机制是纯 SV：没有 DPI 入口，也没有 broker 状态，因为只有持有方去解析，另一侧把引用当数据。它不是第二条消息通路：帧照旧走 broker，带 broker 的计数、顺序与完成语义，引用只决定载荷里那个数字是什么意思。整张对象图这样搬运，是用户自己把几样东西拼起来用，与 `Mailbox` / `Requester` 同一个思路。

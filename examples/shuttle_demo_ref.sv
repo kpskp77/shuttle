@@ -94,7 +94,7 @@ module shuttle_demo_ref;
 
   task automatic run();
     automatic shuttle_publisher #(Sample)        pub = new ("ref.demo.req");
-    automatic shuttle_mailbox                    box = new ("ref.demo.resp", Sample::type_tag);
+    automatic shuttle_mailbox #(Sample)          box = new ("ref.demo.resp");
     automatic SampleWatch                        watch = new ();
     automatic ReadyWatch                         ready = new ();
     automatic shuttle_subscription               hit = shuttle_subscribe_nb("ref.demo.req", watch,
@@ -103,7 +103,7 @@ module shuttle_demo_ref;
                                                                               ready, "Sample");
     automatic Sample                             obj = new (3);
     automatic Sample                             got = null;
-    automatic shuttle_mailbox_item               item;
+    automatic shuttle_mailbox_item #(Sample)     item;
     automatic shuttle_publication                h;
     automatic shuttle_publisher #(Sample)        fin = new ("ref.demo.done");
 
@@ -118,7 +118,7 @@ module shuttle_demo_ref;
 
     for (int i = 0; i < 5000 && box.size() == 0; i++) #(10us);
     if (!box.try_recv(item)) $error("reference demo: the echoed reference never came back");
-    got = Sample::unpack(item.value);
+    got = item.value;
     if (got != obj) $error("reference demo: the echo resolved to another object");
     if (got != null && got.hist.size() != 1)
       $error("reference demo: the object lost its state");

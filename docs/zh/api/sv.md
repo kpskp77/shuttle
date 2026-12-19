@@ -118,7 +118,7 @@ class shuttle_subscription;
 endclass
 ```
 
-`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox`、`shuttle_serve` 和 `shuttle_requester` 也会持有它。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
+`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox #(T)`、`shuttle_serve` 和 `shuttle_requester` 也会持有它。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
 
 ### 发布者
 
@@ -313,19 +313,36 @@ s.fire();                                 // release now; sticky and idempotent
 
 ## Mailbox {#mailbox}
 
-SV 的 mailbox 是纯 SV 的订阅队列：通过 `shuttle_subscribe_nb` 注册（推入从不阻塞），自己持有 SV 队列和一个 `weave_notify` 唤醒，不需要任何 DPI mailbox 入口。
+SV 的 mailbox 是纯 SV 的订阅队列：通过 `shuttle_subscribe_nb` 注册（推入从不阻塞），自己持有 SV 队列和一个 `weave_notify` 唤醒，不需要任何 DPI mailbox 入口。类型化与原始字节两套接口分别对应 C++ 的 `Mailbox<T>` 和 `mailbox_bytes`：
 
 ```systemverilog
-class shuttle_mailbox_item;
-  byte         value[];
+typedef byte shuttle_bytes_t[];
+
+class shuttle_mailbox_item #(type T = shuttle_bytes_t);
+  T            value;
   shuttle_meta meta;
-  function new(input byte d[], input shuttle_meta m);
+  function new(input T d, input shuttle_meta m);
 endclass
 
-class shuttle_mailbox;
-  function new(string pattern, string type_tag, int capacity = 0,
+class shuttle_mailbox #(type T);
+  function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
 
+  function bit valid();
+  function bit try_recv(output shuttle_mailbox_item #(T) item);
+  task automatic recv(output bit ok, output shuttle_mailbox_item #(T) item,
+                      input longint timeout_fs = 0);
+
+  function int size();
+  function longint received();
+  function longint overflowed();
+  function bit closed();
+  function void close();
+endclass
+
+class shuttle_mailbox_bytes;
+  function new(string pattern, int capacity = 0,
+               int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
   function bit valid();
   function bit try_recv(output shuttle_mailbox_item item);
   task automatic recv(output bit ok, output shuttle_mailbox_item item,
@@ -341,8 +358,8 @@ endclass
 
 | 成员 | 挂起 | 契约 |
 |---|---|---|
-| `new(pattern, type_tag, capacity, overflow)` | 否 | 用显式 `type_tag` 注册 nonblocking 订阅者（`"*"` 匹配所有 tag；`""` 被拒绝）。`capacity == 0` 表示无界。`overflow` 取 `SHUTTLE_OVERFLOW_DROP_OLDEST`（默认）或 `SHUTTLE_OVERFLOW_DROP_NEWEST`。模式或类型失败会让 mailbox 不可用，DPI 会记录原因。 |
-| `valid()` | 否 | 构造时注册成功为 true；它是句柄检查，不是“是否打开”的检查——`close()` 之后仍为 true。打开状态看 `closed()`。 |
+| `new(pattern, capacity, overflow)` | 否 | 注册 nonblocking 订阅者。`shuttle_mailbox #(T)` 用 `T::type_tag`，`shuttle_mailbox_bytes` 用 `"*"`，收下所有 tag。`capacity == 0` 表示无界。`overflow` 取 `SHUTTLE_OVERFLOW_DROP_OLDEST`（默认）或 `SHUTTLE_OVERFLOW_DROP_NEWEST`。模式或类型失败会让 mailbox 不可用，DPI 会记录原因。 |
+| `valid()` | 否 | 构造成功并完成注册时为 true。它只检查句柄，不表示 mailbox 处于打开状态：`close()` 之后仍为 true。要查打开状态，看 `closed()`。 |
 | `try_recv(item)` | 否 | 成功则返回 `1` 并弹出最早一项；为空则返回 `0`，且 `item = null`。不阻塞，对已关闭的 mailbox 也能用来排空剩下的项。 |
 | `recv(ok, item, timeout_fs)` | 是，最多等 `timeout_fs` | 阻塞到有项可取、截止时间到，或者 mailbox 关闭且排空。成功时 `ok = 1`，`item` 是最早一项；超时或关闭排空时 `ok = 0`、`item = null`。`timeout_fs = 0` 一直等。队列先于截止时间检查，已经投递的帧不会变成超时。 |
 | `size()` | 否 | 当前队列中的项数。 |
@@ -353,7 +370,7 @@ endclass
 
 - **顺序。** 队列顺序 = 回调调用顺序：`publish_serial` 是加入顺序，`publish_ordered` 是每个订阅者链上的顺序（发布顺序），`publish_now` 是 nonblocking 入口之间的注册顺序；`publish_unordered` 不保证顺序。跨发布方式不承诺顺序。
 - **计数器。** 队列层的 `received()` / `overflowed()` / `size()` 与底层订阅的投递层 `dropped` 计数器分开统计；mailbox 是普通订阅者，也像其他订阅一样收到 retained 重放。`try_recv` / `recv` / `recv(timeout)` 把项移出队列；`close()` 不会清空它们。
-- **Mailbox 项。** `shuttle_mailbox_item` 带着原始编码 payload 字节 `value[]` 和帧的 `shuttle_meta`；它是 `shuttle::MailboxItem<T>` 的无类型 SV 镜像。引用载荷在读取时用 `T::unpack(item.value)` 解码。
+- **Mailbox 项。** `shuttle_mailbox_item #(T)` 保存类型为 `T` 的 `value` 和帧的 `shuttle_meta`，对应 `shuttle::MailboxItem<T>`。有类型的 mailbox 在 nonblocking 投递回调里调用 `T::unpack(payload)` 解码，然后才入队，所以 `try_recv` / `recv` 直接交出解码后的值；反射类载荷交出的就是对象句柄。`shuttle_mailbox_bytes` 使用默认的 `shuttle_mailbox_item`（`T = shuttle_bytes_t`），`value` 是原始编码载荷字节。
 - **失败报告。** SV 没有异常：模式/类型注册错误经订阅路径记日志；`drop_*` 下的队列溢出计入 `overflowed`；关闭后的空 `recv` 由 `ok == 0` 报告，不抛异常。对 null mailbox 句柄调用 `recv` 是空对象解引用；构造后先检查 `valid()`。
 
 ## 请求与应答 {#request-and-response}
@@ -513,12 +530,16 @@ class FObj;
 endclass
 
 shuttle_publisher #(FObj) pub = new ("demo.obj");
-shuttle_mailbox box = new ("demo.obj", FObj::type_tag);
+shuttle_mailbox #(FObj) box = new ("demo.obj");
 FObj obj = new ();
 pub.publish_serial(obj);
 
-// sink / 邮箱读取方：
-FObj got = FObj::unpack(item.value);
+// sink：FObj got = FObj::unpack(payload);
+// 有类型的 mailbox 读取方：item.value 已经是解出的 FObj。
+shuttle_mailbox_item #(FObj) item;
+if (box.try_recv(item)) begin
+  FObj got = item.value;
+end
 
 // 反射值消息里的字段：
 class AskObj;
@@ -534,9 +555,9 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 类本身具备普通的 `type_tag`、`pack`、`pack_obj`、`unpack_into` 和 `unpack` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
 
-- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T)`、`shuttle_mailbox::new(topic, T::type_tag, ...)`、`shuttle_subscribe*(topic, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp)` / `shuttle_serve #(TReq, TResp)`。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
-- sink 或邮箱读取方拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。邮箱项直到读取时才解码。
-- 多类型接收方实现一次无类型 sink，按 `meta.type_tag` 选解码分支；用 `"*"` 创建的邮箱会收下所有标签的帧。不存在类型化引用 sink 家族，也没有引用专用的发布者、邮箱或订阅入口。
+- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T)`、`shuttle_mailbox #(T)::new(topic, ...)`、`shuttle_subscribe*(topic, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp)` / `shuttle_serve #(TReq, TResp)`。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
+- sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，项里存的就是 `T` 值（或对象句柄），读取方不需要再解。
+- 需要处理多个标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用 `"*"` 订阅，把每个标签的原始字节排进队列。有类型的 mailbox 在构造上只收一个标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、邮箱或订阅入口。
 - 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester` / `shuttle_serve`，句柄可以和普通数据一起放在字段里。
 - `shuttle_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧和 retained 帧都不再需要解出该对象后再调用。被释放的 id 解码时解析为 `null` 并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
 
@@ -619,11 +640,11 @@ endclass
 | 扇出，各回调时序独立 | `publish_ordered`（每个订阅者一个后台任务） |
 | 回调彼此独立，不要求顺序 | `publish_unordered`（每个目标一个独立任务，不挂链） |
 | 回调在 `publish_now` 返回前内联运行 | `publish_now` 配 nonblocking 注册（`shuttle_subscribe_nb`） |
-| 解耦生产者与消费者，轮询或阻塞等下一帧 | `shuttle_mailbox`（句柄用 `T::unpack` 解码） |
+| 解耦生产者与消费者，轮询或阻塞等下一帧 | `shuttle_mailbox #(T)`（项已解码）或 `shuttle_mailbox_bytes`（原始字节） |
 | 一次请求后收到一个或多个回复 | `shuttle_requester` + `shuttle_serve`（靠 `corr_id` 关联） |
 | 延后开始一帧，或在边沿 / 发布 / 任务上开始 | `shuttle_trigger`（`after_delay`、`after_pub`、`after_edge`，或 SV 侧子类 / watch 包装类） |
 | 在条件之外再要一个手动释放口 | C++ 用 `Gate`；SV 里在自定义触发器中让手动 `shuttle_trigger::new()` 与 `after_any` 风格的条件竞争 |
-| 发送带队列或接口的类句柄 | 用 `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) `` 反射，再配 `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox` |
+| 发送带队列或接口的类句柄 | 用 `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) `` 反射，再配 `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox #(T)` |
 | 声明消息类型并编解码 | 反射宏 + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
 
 ## 失败与诊断

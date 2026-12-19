@@ -54,7 +54,7 @@ SystemVerilog 侧只有包 `sv/shuttle/shuttle_pkg.sv`。两边共用 topic 名�
 | --- | --- | --- |
 | `shuttle_pkg` 核心 | `shuttle_meta`、常量、`shuttle_publisher #(T)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` | [发布与订阅](sv.md#publishing-and-subscribing) |
 | 触发器 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [延迟触发](sv.md#triggers) |
-| mailbox | `shuttle_mailbox`、`shuttle_mailbox_item` | [Mailbox](sv.md#mailbox) |
+| mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](sv.md#mailbox) |
 | 请求 / 应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_serve #(TReq, TResp)`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder` | [请求与应答](sv.md#request-and-response) |
 | 对象引用 | `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_ref #(T)::free` / `clear` | [对象引用](sv.md#object-references) |
 | 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string` | [编解码](sv.md#codec) |
@@ -69,7 +69,7 @@ SystemVerilog 侧只有包 `sv/shuttle/shuttle_pkg.sv`。两边共用 topic 名�
 | 同步类组合等待 | `Publication::wait` / `result`、批量 `wait_*` 与 `quiesce_*`、`Mailbox::recv` / `recv(timeout)`、`Call::recv` / `wait_for` / `wait_all`，以及 `Trigger::wait` 等待上述触发器 | 合法；经由叶子等待停住。无主调用不能被取消。 |
 | 任务生命周期类组合等待 | `Trigger::wait` 等待 `after(const weave::Task&)`（`Task::await`） | **致命**：这种等待持有任务状态，没有无主形式。 |
 | 不进入阻塞点的 C++ 调用 | `publish_now` 的同步段、`publish_serial` / `publish_ordered` / `publish_unordered`（立即返回）、`revoke*`、`cancel`、`unsubscribe`、`close`、`try_recv`、计数器、`set_retained`、`subscribe*`、`after(duration/Event/Pulse/Edge/Task)`、`after_all`、零个或一个触发器的 `after_any` | 合法。 |
-| SV 等待 | `shuttle_publication::wait_done`、`shuttle_wait_topic`、`shuttle_wait_all`、`shuttle_quiesce_topic`、`shuttle_quiesce_all`、`shuttle_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all` | 跨 DPI 的同步类组合等待。在普通 SV 进程里它们是无主等待；在 SV 订阅者或应答方任务里，它们运行在该任务上下文中，取消以 `SHUTTLE_WAIT_CANCELLED` 送达。 |
+| SV 等待 | `shuttle_publication::wait_done`、`shuttle_wait_topic`、`shuttle_wait_all`、`shuttle_quiesce_topic`、`shuttle_quiesce_all`、`shuttle_mailbox #(T)::recv` / `shuttle_mailbox_bytes::recv`、`shuttle_call::recv` / `wait_for` / `wait_all` | 跨 DPI 的同步类组合等待。在普通 SV 进程里它们是无主等待；在 SV 订阅者或应答方任务里，它们运行在该任务上下文中，取消以 `SHUTTLE_WAIT_CANCELLED` 送达。 |
 | 不进入阻塞点的 SV 调用 | `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` / `reply`（除 `publish_now` 的同步回调外立即返回）、`revoke`、`cancel`、`unsubscribe`、`close`、`try_recv`、`fire`、计数器、`set_retained`、`shuttle_subscribe*` | 合法。`shuttle_sink` 的 `invoke` 任务在后台投递任务里运行，可以消耗仿真时间；`shuttle_sink_nb::invoke_nb` 是 function，不得到达阻塞点。 |
 
 blocking 订阅入口由后台投递任务调用，所以它的等待都在任务上下文中。带两个或更多触发器的 `after_any`，以及带非立即条件的 `Gate`，本身都不是等待：它们在构造时就调度竞争任务，所以要在任务上下文里调用，不能放在 nonblocking 回调里。

@@ -170,7 +170,7 @@ class shuttle_subscription;
 endclass
 ```
 
-`shuttle_subscription` is returned by `shuttle_subscribe*` and is also held by `shuttle_mailbox`,
+`shuttle_subscription` is returned by `shuttle_subscribe*` and is also held by `shuttle_mailbox #(T)`,
 `shuttle_serve` and `shuttle_requester`. There is no `valid()`
 method; check the handle for `null`. `id()` returns the registration's SV id (also useful in
 diagnostics). `unsubscribe()` is explicit and idempotent; it does not wait for in-flight
@@ -459,18 +459,36 @@ s.fire();                                 // release now; sticky and idempotent
 
 An SV mailbox is a pure-SV subscription queue: it registers through `shuttle_subscribe_nb` (its
 push never blocks), owns an SV queue and a `weave_notify` wakeup, and needs no DPI mailbox entry.
+The typed and raw classes mirror C++ `Mailbox<T>` and `mailbox_bytes`:
 
 ```systemverilog
-class shuttle_mailbox_item;
-  byte         value[];
+typedef byte shuttle_bytes_t[];
+
+class shuttle_mailbox_item #(type T = shuttle_bytes_t);
+  T            value;
   shuttle_meta meta;
-  function new(input byte d[], input shuttle_meta m);
+  function new(input T d, input shuttle_meta m);
 endclass
 
-class shuttle_mailbox;
-  function new(string pattern, string type_tag, int capacity = 0,
+class shuttle_mailbox #(type T);
+  function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
 
+  function bit valid();
+  function bit try_recv(output shuttle_mailbox_item #(T) item);
+  task automatic recv(output bit ok, output shuttle_mailbox_item #(T) item,
+                      input longint timeout_fs = 0);
+
+  function int size();
+  function longint received();
+  function longint overflowed();
+  function bit closed();
+  function void close();
+endclass
+
+class shuttle_mailbox_bytes;
+  function new(string pattern, int capacity = 0,
+               int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
   function bit valid();
   function bit try_recv(output shuttle_mailbox_item item);
   task automatic recv(output bit ok, output shuttle_mailbox_item item,
@@ -486,7 +504,7 @@ endclass
 
 | Member | Suspends | Contract |
 |---|---|---|
-| `new(pattern, type_tag, capacity, overflow)` | no | Registers a nonblocking subscriber with the given explicit `type_tag` (`"*"` matches every tag; `""` is rejected). `capacity == 0` is unbounded. `overflow` is `SHUTTLE_OVERFLOW_DROP_OLDEST` (default) or `SHUTTLE_OVERFLOW_DROP_NEWEST`. Pattern/type failures leave the mailbox unusable; DPI logs the reason. |
+| `new(pattern, capacity, overflow)` | no | Registers a nonblocking subscriber: `shuttle_mailbox #(T)` uses `T::type_tag`, while `shuttle_mailbox_bytes` uses `"*"` (every tag). `capacity == 0` is unbounded. `overflow` is `SHUTTLE_OVERFLOW_DROP_OLDEST` (default) or `SHUTTLE_OVERFLOW_DROP_NEWEST`. Pattern/type failures leave the mailbox unusable; DPI logs the reason. |
 | `valid()` | no | True when construction registered successfully; it is a handle check, not an "open" check — after `close()` it remains true. Check `closed()` for open state. |
 | `try_recv(item)` | no | Returns `1` and pops the oldest item, or `0` with `item = null` when empty. Does not block and works on a closed mailbox to drain queued items. |
 | `recv(ok, item, timeout_fs)` | queued, at most `timeout_fs` | Blocks until an item is available, the deadline expires, or the mailbox is closed and drained. On success `ok = 1` and `item` is the oldest item; `ok = 0`, `item = null` on timeout or closed+drained. `timeout_fs = 0` waits forever. The queue is checked before the deadline, so an already-delivered frame never turns into a timeout. |
@@ -504,9 +522,12 @@ endclass
   subscription's delivery-level `dropped` counters (a mailbox is a normal subscriber and receives
   retained replay like any other). `try_recv` / `recv`/ `recv(timeout)` move items out of the
   queue; `close()` does not erase them.
-- **Mailbox item.** `shuttle_mailbox_item` carries the raw encoded payload bytes in `value[]` and
-  the frame's `shuttle_meta`; it is the untyped SV mirror of `shuttle::MailboxItem<T>`. A reference
-  payload is decoded when read with `T::unpack(item.value)`.
+- **Mailbox item.** `shuttle_mailbox_item #(T)` carries `value` of type `T` and the frame's
+  `shuttle_meta`; it mirrors `shuttle::MailboxItem<T>`. A typed mailbox decodes each frame with
+  `T::unpack(payload)` inside its nonblocking delivery callback, so `try_recv` / `recv` hand back
+  the decoded value (for a reflected class, the object handle) directly. `shuttle_mailbox_bytes`
+  uses the default `shuttle_mailbox_item` (`T = shuttle_bytes_t`): its `value` is the raw encoded
+  payload bytes.
 - **Failure reporting.** No SV exceptions: pattern/type registration errors log through the
   subscription path; queue overflow under `drop_*` counts `overflowed`; an empty `recv` after close
   is reported by `ok == 0` (not an exception). A `recv` on a `null` mailbox handle is a null object
@@ -710,12 +731,16 @@ class FObj;
 endclass
 
 shuttle_publisher #(FObj) pub = new ("demo.obj");
-shuttle_mailbox box = new ("demo.obj", FObj::type_tag);
+shuttle_mailbox #(FObj) box = new ("demo.obj");
 FObj obj = new ();
 pub.publish_serial(obj);
 
-// sink / mailbox reader:
-FObj got = FObj::unpack(item.value);
+// sink: FObj got = FObj::unpack(payload);
+// typed mailbox reader: item.value is already the decoded FObj.
+shuttle_mailbox_item #(FObj) item;
+if (box.try_recv(item)) begin
+  FObj got = item.value;
+end
 
 // field inside a reflected value message:
 class AskObj;
@@ -735,15 +760,17 @@ The class has the ordinary `type_tag`, `pack`, `pack_obj`, `unpack_into` and `un
 
 - The tag is the ordinary reflection tag, the class token `"FObj"` here. `T` is used with the
   standard entries exactly as any other message type: `shuttle_publisher #(T)`,
-  `shuttle_mailbox::new(topic, T::type_tag, ...)`, `shuttle_subscribe*(topic, sink, T::type_tag)`
+  `shuttle_mailbox #(T)::new(topic, ...)`, `shuttle_subscribe*(topic, sink, T::type_tag)`
   and `shuttle_requester #(TReq, TResp)` / `shuttle_serve #(TReq, TResp)`. A cross-language peer
   must use that same tag spelling (or filter it on the subscription side); there is no separate
   tag override on the handle form.
-- A sink or mailbox reader receives raw `byte payload[]` and calls `T::unpack(payload)`; a
-  cleanup hook gets the same payload and decodes it there. A mailbox item is decoded when read.
-- Multi-type receivers use one untyped sink and select the decoder arm on `meta.type_tag`; a
-  mailbox created with `"*"` queues frames of every tag. There is no typed reference sink family
-  and no reference publisher/mailbox/subscription flavour.
+- A sink receives raw `byte payload[]` and calls `T::unpack(payload)`; a cleanup hook gets the
+  same payload and decodes it there. A typed mailbox decodes inside its nonblocking delivery
+  callback, so its item already holds the `T` value (or handle) and the reader does not unpack.
+- Multi-type receivers use one untyped sink and select the decoder arm on `meta.type_tag`; a raw
+  `shuttle_mailbox_bytes` subscribes with `"*"` and queues raw bytes of every tag. A typed
+  mailbox is single-tag by construction. There is no typed reference sink family and no reference
+  publisher/mailbox/subscription flavour.
 - A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
   no typedef is needed. Request/response uses the ordinary `shuttle_requester` / `shuttle_serve`
   and may carry handles next to data this way.
@@ -866,11 +893,11 @@ not from an arbitrary SV process. Typed message classes use their own `unpack(pa
 | Fan-out with independent callback timing | `publish_ordered` (one background task per subscriber) |
 | Independent callbacks, no ordering requirement | `publish_unordered` (one independent task per target, no chain) |
 | Callback runs inline before `publish_now` returns | `publish_now` with nonblocking registrations (`shuttle_subscribe_nb`) |
-| Decouple producer and consumer / poll or block for the next frame | `shuttle_mailbox` (decode handles with `T::unpack`) |
+| Decouple producer and consumer / poll or block for the next frame | `shuttle_mailbox #(T)` (decoded item) or `shuttle_mailbox_bytes` (raw bytes) |
 | Request followed by one or more replies | `shuttle_requester` + `shuttle_serve` (correlation by `corr_id`) |
 | Start a frame later, or on an edge / publication / task | `shuttle_trigger` (`after_delay`, `after_pub`, `after_edge`, or an SV-side subclass / watch wrapper) |
 | Manual release in addition to a condition | C++ `Gate`; in SV race a manual `shuttle_trigger::new()` with `after_any`-style conditions in a custom trigger |
-| Send a class handle with queues/interfaces | Reflect with `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, then `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox` |
+| Send a class handle with queues/interfaces | Reflect with `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, then `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox #(T)` |
 | Declare a message type and encode it | Reflection macros + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
 
 ## Failures and diagnostics

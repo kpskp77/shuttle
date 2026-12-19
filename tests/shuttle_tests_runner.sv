@@ -36,7 +36,7 @@ package shuttle_tests_runner;
   // xlang_barrier("<case>") call on each side and no call-list timing to reason about.
   task automatic xlang_barrier(input string name);
     automatic shuttle_publisher #(XHs) mine = new({"xlang.hs.sv.", name});
-    automatic shuttle_mailbox peer = new({"xlang.hs.cpp.", name}, "XHs");
+    automatic shuttle_mailbox #(XHs) peer = new({"xlang.hs.cpp.", name});
     automatic XHs m = new();
     automatic bit seen = 0;
     mine.set_retained(1);

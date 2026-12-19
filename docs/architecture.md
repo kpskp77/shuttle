@@ -658,9 +658,12 @@ the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_
 SV over `shuttle_subscribe_nb` and weave's SV-only notification (`weave_notify`: `notify()` /
 `wait_notify()` / `wait_notify_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
-SV time* section of [backends.md](backends.md)). A receive hands back one `shuttle_mailbox_item`
-(encoded payload bytes + `shuttle_meta`), the SV mirror of `MailboxItem<T>`; a reference item
-is the same bytes, decoded when read with `T::unpack(item.value)`.
+SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T)`
+registers with `T::type_tag`, decodes each frame with `T::unpack` inside its nonblocking delivery
+callback, and hands back `shuttle_mailbox_item #(T)` (`T value` + `shuttle_meta`), the SV mirror
+of `MailboxItem<T>`; `shuttle_mailbox_bytes` registers with `"*"` and queues raw payload bytes as
+a default `shuttle_mailbox_item`. Decoding belongs to the mailbox, so a reflected class handle
+arrives at the reader already decoded.
 
 The mailbox is a timing primitive, not an RPC primitive: a single-responder exchange without a
 correlation id can be built on it (and the demo shows exactly that), but `Requester` is its
@@ -825,11 +828,11 @@ and the tag is the macro's default class token.
 
 Nothing downstream of the codec learns about references. The generated surface is the ordinary
 message-class and field-codec surface, so `FObj` is a payload type for `shuttle_publisher #(FObj)`,
-`shuttle_requester #(FObj, Rsp)`, `shuttle_serve #(FObj, Rsp)`, `shuttle_mailbox`, the
+`shuttle_requester #(FObj, Rsp)`, `shuttle_serve #(FObj, Rsp)`, `shuttle_mailbox #(FObj)`, the
 `shuttle_subscribe*` entries and `shuttle_field(obj, FObj)`; the framework has no reference branch
-and no external ref wrapper. A sink or mailbox reader gets the raw `byte payload[]` and calls
-`T::unpack(payload)`; a receiver that handles several tags selects the arm on `meta.type_tag`, and
-a mailbox under `"*"` queues raw bytes. There is no `shuttle_ref_publisher`,
+and no external ref wrapper. A sink gets the raw `byte payload[]` and calls `T::unpack(payload)`;
+a typed mailbox decodes inside its delivery callback, while `shuttle_mailbox_bytes` under `"*"`
+queues raw bytes. A receiver that handles several tags selects the arm on `meta.type_tag`. There is no `shuttle_ref_publisher`,
 `shuttle_ref_subscription`, `shuttle_ref_mailbox` or `shuttle_ref_sink` family. A null handle logs
 an error and encodes id 0; decoding id 0 yields null.
 
@@ -866,10 +869,11 @@ Four constraints follow from the reference being a table index:
 - ids are allocated monotonically and never reused, so a stale reference resolves to null with a
   loud error line when the frame is decoded and never a silent alias onto a newer object.
 - the table holds a strong reference, so the owner calls `shuttle_ref #(T)::free(obj)` (or `clear()`)
-  only after every in-flight and retained frame carrying that reference has been decoded. A
-  retained frame in a mailbox is decoded when the item is read — which is what makes a post-publish
-  mutation visible to a late reader, and also what turns an early free into a loud failure instead
-  of a dangling read.
+  only after every in-flight and retained frame carrying that reference has been decoded. A typed
+  mailbox decodes on delivery: a retained replay is delivered when a subscriber registers, so a
+  mutation made before that registration is visible, while an already-queued item holds the
+  handle decoded at delivery. Freeing before a later decode still turns an early free into a
+  loud failure instead of a dangling read.
 - the same object published twice keeps one reference, so a hot publisher does not grow the table
   per frame; growth follows distinct objects, and `free` is the only way it shrinks. `clear()`
   drops every binding for that `T`.

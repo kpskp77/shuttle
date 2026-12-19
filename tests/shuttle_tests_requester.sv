@@ -375,7 +375,7 @@ module shuttle_tests_requester;
   // ── Cross-language request/response, SV requester side: the C++ responder is case9 of
   //    tests/shuttle_tests_xlang.cpp (serve() with an nb handler plus a retained ready frame) ─────────────
   task automatic case_rq_sv_requester();
-    automatic shuttle_mailbox                      ready = new ("xlang.rqsv.ready", "XMsg");
+    automatic shuttle_mailbox #(XMsg)               ready = new ("xlang.rqsv.ready");
     automatic shuttle_requester #(XRqReq, XRqResp) rq = new ("xlang.rqsv.req", "xlang.rqsv.resp");
     automatic XRqReq                  req = new();
     automatic XRqResp                 all[$];

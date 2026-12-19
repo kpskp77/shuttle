@@ -17,36 +17,37 @@
 // registration order).
 // Capacity: capacity == 0 is unbounded; a bounded mailbox drops the oldest or
 // the newest item and counts it in overflowed() (no blocking, no exceptions).
-// The type_tag is required, exactly as on the subscription entry points: a tag
-// filters by type, "*" accepts every frame under the pattern, and an empty tag
-// is rejected at the DPI boundary.
 //
-// try_recv / recv hand back one shuttle_mailbox_item: the encoded payload bytes plus the
-// publication metadata. It is the SV mirror of shuttle::MailboxItem<T> — the payload field
-// is `value` on both sides, and only its type differs: C++ holds the decoded T, this
-// untyped mailbox holds the raw encoded bytes. A reference frame is decoded at read time
-// with T::unpack(item.value).
-class shuttle_mailbox_item;
-  byte         value[];
+// Typed and raw twins of the C++ pair: shuttle_mailbox #(T) is Mailbox<T> — it
+// registers with T::type_tag and decodes each frame through T::unpack inside the
+// nonblocking callback, so try_recv / recv hand back a shuttle_mailbox_item #(T)
+// whose value is already the T (MailboxItem<T> on the C++ side).
+// shuttle_mailbox_bytes is mailbox_bytes: it registers with "*" and keeps the
+// encoded payload bytes for wildcard readers or types without an SV counterpart.
+
+typedef byte shuttle_bytes_t[];
+
+class shuttle_mailbox_item #(type T = shuttle_bytes_t);
+  T value;
   shuttle_meta meta;
-  function new(input byte d[], input shuttle_meta m);
+  function new(input T d, input shuttle_meta m);
     value = d;  // dynamic array assignment copies
     meta = m;
   endfunction
 endclass
 
-// The queue, the counters and the wakeup carrier. This is also the adapter for
-// the nonblocking entry: pushing never blocks, so it is a legal export function
-// body.
-class shuttle_mailbox_sink_ implements shuttle_sink_nb;
-  local weave_notify         wake_;  // wakeup carrier; not latched: the queue is the state
-  local shuttle_mailbox_item q_[$];
-  local int             capacity_;
-  local int             overflow_;
-  local string          pattern_;  // diagnostics only: the pattern this queue subscribes to
-  local bit             closed_;
-  local longint         received_;
-  local longint         overflowed_;
+// The queue, the counters and the wakeup carrier. A sink subclass adds only the
+// byte-to-value conversion, so the typed and bytes mailboxes share the whole
+// queue implementation.
+class shuttle_mailbox_queue_ #(type T);
+  local weave_notify              wake_;  // wakeup carrier; not latched: the queue is the state
+  local shuttle_mailbox_item #(T) q_[$];
+  local int                       capacity_;
+  local int                       overflow_;
+  local string                    pattern_;  // diagnostics only: the pattern this queue subscribes to
+  local bit                       closed_;
+  local longint                   received_;
+  local longint                   overflowed_;
 
   function new(int capacity, int overflow, string pattern);
     capacity_ = capacity;
@@ -56,11 +57,7 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
     wake_     = new ();
   endfunction
 
-  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    push_(payload, meta);
-  endfunction
-
-  function void push_(input byte payload[], input shuttle_meta meta);
+  function void push_(input T value, input shuttle_meta meta);
     if (closed_) return;  // closed: no new frames (queued ones stay readable)
     if (capacity_ > 0 && q_.size() >= capacity_) begin
       if (overflow_ == SHUTTLE_OVERFLOW_DROP_NEWEST) begin
@@ -77,14 +74,14 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
           pattern_, capacity_, overflowed_));
     end
     begin
-      shuttle_mailbox_item it = new(payload, meta);
+      shuttle_mailbox_item #(T) it = new(value, meta);
       q_.push_back(it);
     end
     received_++;
     wake_.notify();  // schedules the waiters present now, never runs them inline
   endfunction
 
-  function bit try_recv(output shuttle_mailbox_item item);
+  function bit try_recv(output shuttle_mailbox_item #(T) item);
     if (q_.size() == 0) begin
       item = null;
       return 0;
@@ -98,7 +95,7 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
   // closed and drained. ok == 0 reports the two latter cases. The bound is
   // femtoseconds (weave_ns/weave_us/...), the simulation-wide unit, so a caller
   // in any timescale reads the same number.
-  task automatic recv(output bit ok, output shuttle_mailbox_item item,
+  task automatic recv(output bit ok, output shuttle_mailbox_item #(T) item,
                       input longint timeout_fs = 0);
     bit     hit;
     bit     has_deadline;
@@ -155,14 +152,85 @@ class shuttle_mailbox_sink_ implements shuttle_sink_nb;
   endfunction
 endclass
 
-class shuttle_mailbox;
-  local shuttle_subscription         sub_;   // nonblocking registration
-  local shuttle_mailbox_sink_ sink_; // owns the queue; must outlive the registration
+// Typed nonblocking entry: decode happens here, on the delivery stack, so the
+// queue stores T values and a reader never touches payload bytes.
+class shuttle_mailbox_sink_ #(type T) extends shuttle_mailbox_queue_ #(T)
+    implements shuttle_sink_nb;
+  function new(int capacity, int overflow, string pattern);
+    super.new(capacity, overflow, pattern);
+  endfunction
 
-  function new(string pattern, string type_tag, int capacity = 0,
+  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    push_(T::unpack(payload), meta);
+  endfunction
+endclass
+
+// Raw nonblocking entry: the payload bytes are the queue item.
+class shuttle_mailbox_sink_bytes_ extends shuttle_mailbox_queue_ #(shuttle_bytes_t)
+    implements shuttle_sink_nb;
+  function new(int capacity, int overflow, string pattern);
+    super.new(capacity, overflow, pattern);
+  endfunction
+
+  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    push_(payload, meta);
+  endfunction
+endclass
+
+class shuttle_mailbox #(type T);
+  local shuttle_subscription         sub_;   // nonblocking registration
+  local shuttle_mailbox_sink_ #(T) sink_; // owns the queue; must outlive the registration
+
+  function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
     sink_ = new(capacity, overflow, pattern);
-    sub_  = shuttle_subscribe_nb(pattern, sink_, type_tag);
+    sub_  = shuttle_subscribe_nb(pattern, sink_, T::type_tag);
+  endfunction
+
+  function bit valid();
+    return sub_ != null;
+  endfunction
+
+  function bit try_recv(output shuttle_mailbox_item #(T) item);
+    return sink_.try_recv(item);
+  endfunction
+
+  task automatic recv(output bit ok, output shuttle_mailbox_item #(T) item,
+                      input longint timeout_fs = 0);
+    sink_.recv(ok, item, timeout_fs);
+  endtask
+
+  function int size();
+    return sink_.size();
+  endfunction
+
+  function longint received();
+    return sink_.received();
+  endfunction
+
+  function longint overflowed();
+    return sink_.overflowed();
+  endfunction
+
+  function bit closed();
+    return sink_.closed();
+  endfunction
+
+  // Idempotent: unsubscribe and wake every waiter. Queued frames stay readable.
+  function void close();
+    if (sub_ != null) sub_.unsubscribe();
+    sink_.close();
+  endfunction
+endclass
+
+class shuttle_mailbox_bytes;
+  local shuttle_subscription         sub_;   // nonblocking registration
+  local shuttle_mailbox_sink_bytes_ sink_;
+
+  function new(string pattern, int capacity = 0,
+               int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
+    sink_ = new(capacity, overflow, pattern);
+    sub_  = shuttle_subscribe_nb(pattern, sink_, "*");
   endfunction
 
   function bit valid();

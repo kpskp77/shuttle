@@ -75,8 +75,8 @@ module shuttle_tests_ref;
 
   task automatic case_ref_basic();
     automatic shuttle_publisher #(FObj) pub = new ("ref.basic");
-    automatic shuttle_mailbox          box = new ("ref.basic", FObj::type_tag);
-    automatic shuttle_mailbox_item     item;
+    automatic shuttle_mailbox #(FObj)  box = new ("ref.basic");
+    automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                     obj = null;
     automatic FObj                     got = null;
     automatic shuttle_publication      h = null;
@@ -86,7 +86,7 @@ module shuttle_tests_ref;
     if (h != null) h.wait_done();
     check(box.size() == 1, "ref.basic_frame");
     check(box.try_recv(item), "ref.basic_recv");
-    got = FObj::unpack(item.value);
+    got = item.value;
     check(got == obj, "ref.same_handle");
     check(got != null && got.v == 7 && got.s == "seven", "ref.fields");
     check(box.try_recv(item) == 0 && item == null, "ref.basic_drained_item");
@@ -116,8 +116,8 @@ module shuttle_tests_ref;
 
   task automatic case_ref_modes();
     automatic shuttle_publisher #(FObj) pub = new ("ref.modes");
-    automatic shuttle_mailbox          box = new ("ref.modes", FObj::type_tag);
-    automatic shuttle_mailbox_item     item;
+    automatic shuttle_mailbox #(FObj)  box = new ("ref.modes");
+    automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                     obj = null;
     automatic FObj                     got = null;
     automatic shuttle_publication      h = null;
@@ -128,8 +128,8 @@ module shuttle_tests_ref;
     h = pub.publish_ordered(obj);
     if (h != null) h.wait_done();
     check(box.size() == 2, "ref.modes_frames");
-    check(box.try_recv(item) && FObj::unpack(item.value) == obj, "ref.modes_same_handle");
-    check(box.try_recv(item) && FObj::unpack(item.value) == obj, "ref.modes_same_handle_2");
+    check(box.try_recv(item) && item.value == obj, "ref.modes_same_handle");
+    check(box.try_recv(item) && item.value == obj, "ref.modes_same_handle_2");
     shuttle_ref #(FObj)::free(obj);
   endtask
 
@@ -251,8 +251,8 @@ module shuttle_tests_ref;
 
   task automatic case_ref_retained();
     automatic shuttle_publisher #(FObj) pub = new ("ref.retained");
-    automatic shuttle_mailbox          box = null;
-    automatic shuttle_mailbox_item     item;
+    automatic shuttle_mailbox #(FObj)  box = null;
+    automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                     obj = null;
     automatic FObj                     got = null;
     automatic shuttle_publication      h = null;
@@ -262,19 +262,19 @@ module shuttle_tests_ref;
     h = pub.publish_serial(obj);
     if (h != null) h.wait_done();
     // A subscriber that arrives after the publish still resolves: the retained frame carries
-    // the reference, and the table lookup happens when the item is read.
-    box = new ("ref.retained", FObj::type_tag);
+    // the reference, and the table lookup happens when the retained frame is delivered.
+    box = new ("ref.retained");
     check(box.size() == 1, "ref.retained_replayed");
     check(box.try_recv(item), "ref.retained_recv");
-    got = FObj::unpack(item.value);
+    got = item.value;
     check(got == obj && got.hist.size() == 1, "ref.retained_same_handle");
     shuttle_ref #(FObj)::free(obj);
   endtask
 
   task automatic case_ref_lifetime();
     automatic shuttle_publisher #(FObj) pub = new ("ref.lifetime");
-    automatic shuttle_mailbox          box = new ("ref.lifetime", FObj::type_tag);
-    automatic shuttle_mailbox_item     item;
+    automatic shuttle_mailbox #(FObj)  box = new ("ref.lifetime");
+    automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                     obj = null;
     automatic FObj                     other = null;
     automatic FObj                     got = null;
@@ -285,7 +285,7 @@ module shuttle_tests_ref;
     if (h != null) h.wait_done();
     check(box.size() == 1, "ref.lifetime_frames");
     check(box.try_recv(item), "ref.lifetime_first_recv");
-    got = FObj::unpack(item.value);
+    got = item.value;
     check(got == obj, "ref.lifetime_first");
     // shuttle_ref #(FObj)::free drops the reference binding; publishing the same object again
     // binds a fresh one
@@ -297,17 +297,17 @@ module shuttle_tests_ref;
     if (h != null) h.wait_done();
     check(box.size() == 2, "ref.lifetime_frames_2");
     check(box.try_recv(item), "ref.lifetime_after_free_recv");
-    got = FObj::unpack(item.value);
+    got = item.value;
     check(got == obj, "ref.lifetime_after_free");
     check(box.try_recv(item), "ref.lifetime_other_recv");
-    got = FObj::unpack(item.value);
+    got = item.value;
     check(got == other, "ref.lifetime_other");
     // shuttle_ref #(FObj)::clear() drops every binding for this type; the next publish rebinds.
     shuttle_ref #(FObj)::clear();
     h = pub.publish_serial(other);
     if (h != null) h.wait_done();
     check(box.try_recv(item), "ref.lifetime_after_clear_recv");
-    got = FObj::unpack(item.value);
+    got = item.value;
     check(got == other, "ref.lifetime_after_clear");
     shuttle_ref #(FObj)::clear();
   endtask
@@ -370,8 +370,8 @@ module shuttle_tests_ref;
   task automatic case_ref_xlang();
     // Cross-language: the default tag is the class token "FObj", the C++ mirror's spelling.
     automatic shuttle_publisher #(FObj) pub = new ("ref.echo.req");
-    automatic shuttle_mailbox           box = new ("ref.echo.resp", FObj::type_tag);
-    automatic shuttle_mailbox_item      item;
+    automatic shuttle_mailbox #(FObj)   box = new ("ref.echo.resp");
+    automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                      obj = null;
     automatic FObj                       got = null;
     automatic shuttle_publication        h = null;
@@ -386,7 +386,7 @@ module shuttle_tests_ref;
     end
     check(box.size() == 1, "ref.xlang_echo_frame");
     check(box.try_recv(item), "ref.xlang_recv");
-    got = FObj::unpack(item.value);
+    got = item.value;
     check(got == obj, "ref.xlang_same_handle");
     check(got != null && got.v == 11 && got.s == "eleven", "ref.xlang_fields");
     shuttle_ref #(FObj)::free(obj);

@@ -17,14 +17,14 @@ module shuttle_tests_mailbox;
 
   // ── Mailbox: subscription + queue, pure SV (weave's weave_notify only) ────────────────
   task automatic case_mailbox();
-    automatic shuttle_mailbox     box    = new("sv.t.mbox", XMsg::type_tag);
+    automatic shuttle_mailbox #(XMsg)   box    = new("sv.t.mbox");
     automatic shuttle_publisher #(XMsg) pub    = new("sv.t.mbox");
     automatic XMsg                m      = new();
-    automatic shuttle_mailbox_item item;
+    automatic shuttle_mailbox_item #(XMsg) item;
     automatic bit                 ok;
     automatic XMsg                got;
     automatic shuttle_publication      h;
-    automatic shuttle_mailbox     cap_box = new("sv.t.mboxcap", XMsg::type_tag, 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
+    automatic shuttle_mailbox #(XMsg)   cap_box = new("sv.t.mboxcap", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
     automatic shuttle_publisher #(XMsg) pub2  = new("sv.t.mboxcap");
 
     // nonblocking fill: publish_now delivers to the nonblocking entry synchronously
@@ -35,7 +35,7 @@ module shuttle_tests_mailbox;
     check(box.size() == 1, "mbox.now_fills_synchronously");
 
     check(box.try_recv(item) != 0, "mbox.try_recv_ok");
-    got = XMsg::unpack(item.value);
+    got = item.value;
     check(got.addr == 32'h701 && got.data == 32'h702, "mbox.payload");
     check(item.meta.topic_name == "sv.t.mbox", "mbox.meta_topic");
     check(box.try_recv(item) == 0, "mbox.try_recv_empty");
@@ -68,6 +68,23 @@ module shuttle_tests_mailbox;
     check(ok == 0, "mbox.recv_after_close");
     check(item == null, "mbox.recv_after_close_item");
     check(box.try_recv(item) == 0, "mbox.try_recv_after_close");
+
+    // Raw bytes twin: wildcard subscription, undecoded payload bytes in item.value.
+    begin
+      automatic shuttle_mailbox_bytes raw_box = new("sv.t.mboxbytes");
+      automatic shuttle_publisher #(XMsg) raw_pub = new("sv.t.mboxbytes");
+      automatic shuttle_mailbox_item raw_item;
+      automatic XMsg raw_msg = new();
+      raw_msg.addr = 32'h801;
+      raw_msg.data = 32'h802;
+      h = raw_pub.publish_now(raw_msg, SHUTTLE_NOW_SKIP);
+      check(raw_box.size() == 1, "mbox.bytes_now");
+      check(raw_box.try_recv(raw_item), "mbox.bytes_recv");
+      got = XMsg::unpack(raw_item.value);
+      check(got.addr == 32'h801 && got.data == 32'h802, "mbox.bytes_payload");
+      check(raw_item.meta.topic_name == "sv.t.mboxbytes", "mbox.bytes_meta");
+      raw_box.close();
+    end
   endtask
 
 endmodule

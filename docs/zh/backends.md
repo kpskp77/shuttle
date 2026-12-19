@@ -32,7 +32,7 @@ svdpi 后端是唯一带外部订阅者通道的构建，由几块职责严格�
 | `src/backend/svdpi/facade.cpp` | 外部门面：`ext_*`（字节帧发布、外部订阅者注册）与 `pub_*`（按 `pub_id` 的查询/等待）。只做 broker 编排；不认识 DPI。 |
 | `src/backend/svdpi/bridge.cpp` | `detail::backend` 实现：`available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`，以及 `FrameScope` 与帧拉取通道。 |
 | `src/backend/svdpi/svdpi_internal.hpp` | 目录私有头：`SvScopeGuard`、`FrameContext`、`g_frame`、协议常量、`ext_*`/`pub_*` 声明。 |
-| `sv/shuttle/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 宏（各写一个持 vif 的接口包装对象，它的 `after(n)` 返回生成的 `_<CLASS>_trigger_`——一个带次数的 `shuttle_trigger` 子类）、`shuttle_mailbox` / `shuttle_mailbox_item`，以及反射宏与 `shuttle_ref #(T)` 句柄编解码器。 |
+| `sv/shuttle/shuttle_pkg.sv` | SV 侧包：DPI import/export 声明、常量、订阅注册表与用户 API（`shuttle_publisher`、`shuttle_requester`、`shuttle_call`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder`、`shuttle_serve`、`shuttle_subscription`、`shuttle_publication`、`shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` 宏（各写一个持 vif 的接口包装对象，它的 `after(n)` 返回生成的 `_<CLASS>_trigger_`——一个带次数的 `shuttle_trigger` 子类）、`shuttle_mailbox #(T)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`，以及反射宏与 `shuttle_ref #(T)` 句柄编解码器。 |
 
 声明与定义按“谁调用谁”切开：SV 调进 `dpi.cpp`，后者再调 `facade.cpp` 的 `shuttle::detail::*` 函数；broker 经 `src/backend/backend.hpp` 的七入口契约调用 `bridge.cpp`；`bridge.cpp` 通过 `sv/shuttle/shuttle_pkg.sv` 声明的 `shuttle_sv_*` export 回调 SV。
 
@@ -163,7 +163,7 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 
 ### SV 侧的等待与时间都走 weave，单位是飞秒
 
-`shuttle_pkg` 不读仿真器提供的时间。绝对时间来自 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都按飞秒计数。`Meta::stamp` 一直使用这个单位，`shuttle_c_wait_pub_` 的 `timeout_fs` 也一直按它接收。改用 `time` 实参做不到这件事：跨作用域时它只是一个裸 tick 数，按调用方的 timeunit 解释。`timeunit 1ns` 的 testbench 把 `1_000_000` 传给 `timeunit 1ps` 的包，本意是一毫秒；从截止时间那一刻起，两个单位就被混在一起算了。所以所有跨边界传递的时限参数都改成 `longint timeout_fs`，0 表示一直等：`shuttle_mailbox::recv`、`shuttle_call::recv` / `wait_for` / `wait_all`。SV 代码里的 `#delay` 仍然带自己的单位后缀。
+`shuttle_pkg` 不读仿真器提供的时间。绝对时间来自 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都按飞秒计数。`Meta::stamp` 一直使用这个单位，`shuttle_c_wait_pub_` 的 `timeout_fs` 也一直按它接收。改用 `time` 实参做不到这件事：跨作用域时它只是一个裸 tick 数，按调用方的 timeunit 解释。`timeunit 1ns` 的 testbench 把 `1_000_000` 传给 `timeunit 1ps` 的包，本意是一毫秒；从截止时间那一刻起，两个单位就被混在一起算了。所以所有跨边界传递的时限参数都改成 `longint timeout_fs`，0 表示一直等：`shuttle_mailbox #(T)::recv` / `shuttle_mailbox_bytes::recv`、`shuttle_call::recv` / `wait_for` / `wait_all`。SV 代码里的 `#delay` 仍然带自己的单位后缀。
 
 两个唤醒载体（邮箱队列、一次 call 的回复槽）都用 `weave_notify`，这是 weave 只在 SystemVerilog 侧提供的按对象通知，没有 C++ 绑定：投递侧调 `notify()`，等待侧调 `wait_notify()` 或 `wait_notify_for(fs, hit)`。通知不闩锁，没有等待者时 `notify()` 直接消失，状态保存在队列本身或 call 的 `cancelled_` 标志里；等待循环每次被唤醒都重新检查状态，并用 `weave_now()` 比较截止时间。所以 `hit` 只回答“等待提前结束”，不回答“来了一帧”：一次 push 和截止可能落在同一个时间槽，旧的 status 标志分不出这两种情况。
 
