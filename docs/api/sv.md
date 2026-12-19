@@ -171,7 +171,7 @@ endclass
 ```
 
 `shuttle_subscription` is returned by `shuttle_subscribe*` and is also held by `shuttle_mailbox`,
-`shuttle_serve`, `shuttle_requester` and `shuttle_ref_subscription`. There is no `valid()`
+`shuttle_serve` and `shuttle_requester`. There is no `valid()`
 method; check the handle for `null`. `id()` returns the registration's SV id (also useful in
 diagnostics). `unsubscribe()` is explicit and idempotent; it does not wait for in-flight
 deliveries. There is no automatic unsubscribe when the SV object is garbage-collected — call
@@ -193,9 +193,11 @@ class shuttle_publisher #(type T = byte);
 endclass
 ```
 
-`T` must follow the message-class convention: a `localparam string type_tag` and a
-`function void pack(output byte q[$])` (the reflection macros generate both plus `unpack` and the
-nested codec surface). `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` mirror the C++
+`T` must follow the message-class convention: a `localparam string type_tag` plus the static
+`pack_obj(ref byte q[$], input T o)`, `unpack_into(const ref byte b[], ref int pos, ref T o)` and
+`unpack(const ref byte b[])` (the reflection macros generate all of them, plus the instance
+`pack(output byte q[$])` shorthand). The framework packs through `T::pack_obj`, so a handle class
+can be null without dereferencing `this`. `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` mirror the C++
 flavors one for one; the method name carries scheduling, with no mode argument.
 
 | Method | Suspends | Returns immediately | Failure reporting |
@@ -503,8 +505,8 @@ endclass
   retained replay like any other). `try_recv` / `recv`/ `recv(timeout)` move items out of the
   queue; `close()` does not erase them.
 - **Mailbox item.** `shuttle_mailbox_item` carries the raw encoded payload bytes in `value[]` and
-  the frame's `shuttle_meta`; it is the untyped SV mirror of `shuttle::MailboxItem<T>`. The typed
-  reference-owned variant is `shuttle_ref_mailbox #(T)` with `shuttle_ref_mailbox_item #(T)`.
+  the frame's `shuttle_meta`; it is the untyped SV mirror of `shuttle::MailboxItem<T>`. A reference
+  payload is decoded when read with `T::unpack(item.value)`.
 - **Failure reporting.** No SV exceptions: pattern/type registration errors log through the
   subscription path; queue overflow under `drop_*` counts `overflowed`; an empty `recv` after close
   is reported by `ok == 0` (not an exception). A `recv` on a `null` mailbox handle is a null object
@@ -692,147 +694,71 @@ shuttle_serve #(XRqReq, XRqResp) svc_clean =
 
 ## Object references
 
-Reference messaging sends an object handle across frames without adding a new transport. The
-payload is a 4-byte big-endian `u32` id; the type tag defaults to `$typename(T)`. The frame is an
-ordinary value frame, so name ∩ type targeting, retained replay, triggers, ordering and
-cross-language routing behave exactly as for a reflected message. The id table is internal and
-per `#(T)` specialization; only the owning side resolves an id. Ids are allocated monotonically,
-never reused; the table holds a strong reference.
-
-### Reference interfaces and codecs
+A reference is a field codec, not a separate messaging path: a reference frame carries a 4-byte
+big-endian `u32` id, exactly like a reflected `logic [31:0]` field, and the id table is internal
+to the owning side. `shuttle_ref #(T)` is used like `shuttle_u8`; a handle class uses the ordinary
+reflection block and hands the whole handle to its only codec entry with
+`` `shuttle_this(shuttle_ref #(T)) ``. `shuttle_this(k)` is the whole-object counterpart of
+`` `shuttle_base(T) ``: the codec receives the class handle instead of a member:
 
 ```systemverilog
-interface class shuttle_ref_sink #(type T);
-  pure virtual task invoke_ref(input T value, input shuttle_meta meta);
+class FObj;
+  int unsigned hist[$];      // state an encoding cannot carry
+  `shuttle_reflect_begin(FObj)
+    `shuttle_this(shuttle_ref #(FObj))
+  `shuttle_reflect_end
 endclass
 
-interface class shuttle_ref_sink_nb #(type T);
-  pure virtual function void invoke_ref_nb(input T value, input shuttle_meta meta);
-endclass
+shuttle_publisher #(FObj) pub = new ("demo.obj");
+shuttle_mailbox box = new ("demo.obj", FObj::type_tag);
+FObj obj = new ();
+pub.publish_serial(obj);
 
-interface class shuttle_ref_cleanup_sink #(type T) extends shuttle_ref_sink #(T);
-  pure virtual function void cleanup_ref(input T value, input shuttle_meta meta);
-endclass
+// sink / mailbox reader:
+FObj got = FObj::unpack(item.value);
 
-class shuttle_ref_msg #(type T);
-  static function T unpack(input byte payload[]);
+// field inside a reflected value message:
+class AskObj;
+  FObj         obj;          // 4 bytes in the encoding
+  logic [31:0] mode;
+  `shuttle_reflect_begin(AskObj)
+    `shuttle_field(obj, FObj)
+    `shuttle_field(mode, shuttle_u32)
+  `shuttle_reflect_end
 endclass
-
-class shuttle_ref_codec #(type T);  // for use as a nested field codec
-endclass
+shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchanged
 ```
 
-- `invoke_ref` is a task: a blocking receiver may consume simulation time (it runs on the serial
-  chain). `invoke_ref_nb` is a function and must not suspend (also used inline by `publish_now`).
-  `cleanup_ref` is the hook flavour: it runs in the revoking process before the delivery task is
-  cancelled and receives the resolved handle. `cleanup_ref` must not block or throw and must be
-  idempotent.
-- A class cannot implement `shuttle_ref_sink #(A)` and `shuttle_ref_sink #(B)` at once: both
-  declare `invoke_ref`, and the compiler reports a duplicate declaration. Choose one shape:
-  implement the untyped `shuttle_sink` / `shuttle_sink_nb` once and dispatch on
-  `meta.type_tag`, using `shuttle_ref_msg #(T)::unpack(payload)` per arm; use one
-  `shuttle_ref_sink #(Base)` for a hierarchy and `$cast` down inside `invoke_ref`; or use one
-  `shuttle_ref_mailbox #(T)` per type drained by a service loop.
-- `shuttle_ref_codec #(T)` is the codec for a field inside a reflected value message: declare
-  `typedef shuttle_ref_codec #(FObj) FObj_link;` then
-  `` `shuttle_field(obj, FObj_link) ``. The codec encodes the reference as a `shuttle_u32` id
-  (matching C++ `Reader`/`Writer` big-endian `u32`), and resolves through the same per-`T`
-  table. Request/response needs no reference flavour: `shuttle_requester` / `shuttle_serve` carry
-  any reflected message, and a message can embed references via this codec.
+The class has the ordinary `type_tag`, `pack`, `pack_obj`, `unpack_into` and `unpack` surface;
+`shuttle_ref #(T)` provides the two lifetime verbs, `static function void free(T obj)` and
+`static function void clear()`:
 
-### Reference publisher
+- The tag is the ordinary reflection tag, the class token `"FObj"` here. `T` is used with the
+  standard entries exactly as any other message type: `shuttle_publisher #(T)`,
+  `shuttle_mailbox::new(topic, T::type_tag, ...)`, `shuttle_subscribe*(topic, sink, T::type_tag)`
+  and `shuttle_requester #(TReq, TResp)` / `shuttle_serve #(TReq, TResp)`. A cross-language peer
+  must use that same tag spelling (or filter it on the subscription side); there is no separate
+  tag override on the handle form.
+- A sink or mailbox reader receives raw `byte payload[]` and calls `T::unpack(payload)`; a
+  cleanup hook gets the same payload and decodes it there. A mailbox item is decoded when read.
+- Multi-type receivers use one untyped sink and select the decoder arm on `meta.type_tag`; a
+  mailbox created with `"*"` queues frames of every tag. There is no typed reference sink family
+  and no reference publisher/mailbox/subscription flavour.
+- A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
+  no typedef is needed. Request/response uses the ordinary `shuttle_requester` / `shuttle_serve`
+  and may carry handles next to data this way.
+- `shuttle_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight or retained
+  frame still needs to decode that object. A frame whose id was freed resolves to `null` and logs
+  an error when decoded (never a silent alias); encoding `null` logs an error and writes id `0`,
+  which decodes back to `null`. `shuttle_ref #(T)::clear()` drops every binding for `T`. There is
+  no `alloc`, id→object lookup, id-table access or lookup DPI entry. `free` is named so because
+  VCS 2018.09 reserves `release`.
 
-```systemverilog
-class shuttle_ref_publisher #(type T);
-  function new(string topic, string type_tag = $typename(T));
-
-  function shuttle_publication publish_now(T obj, int policy = SHUTTLE_NOW_DEFER);
-  function shuttle_publication publish_serial(T obj, shuttle_trigger trig = null);
-  function shuttle_publication publish_ordered(T obj, shuttle_trigger trig = null);
-  function shuttle_publication publish_unordered(T obj, shuttle_trigger trig = null);
-  function void set_retained(bit r);
-
-  function void free(T obj);
-  function void clear();
-endclass
-```
-
-- `new(topic, type_tag)` uses `$typename(T)` by default. The tag must never be empty and must
-  never be `"*"`: wildcards belong to subscriptions. For a cross-language peer, pass the mirror's
-  spelling explicitly (the default includes the declaring scope, e.g. `my_module.FObj`); the C++
-  peer reflects a struct with one `u32` field.
-- `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` have the same
-  scheduling contracts as `shuttle_publisher`; they encode the object's id and return `null` on
-  failure (error channel for `now`, error log for `serial`/`ordered`/`unordered`). A `null` handle logs an error and returns `null`
-  without publishing. `set_retained(bit r)` enables/clears the retained latch for the topic.
-- `free(obj)` drops the id bound to `obj`: call it once no in-flight or retained frame carries
-  the object. A later delivery of a frame carrying the freed id logs an error and resolves to
-  `null` (never a silent alias); a reference mailbox counts it in `unresolved()`. `clear()` drops
-  every id this publisher handed out (teardown). There is no `alloc`, id→object lookup, id-table
-  access or lookup DPI entry. `free` is named so because VCS 2018.09 reserves `release`.
-
-### Reference subscription
-
-```systemverilog
-class shuttle_ref_subscription #(type T);
-  static function shuttle_ref_subscription blocking(string topic,
-                                                    shuttle_ref_sink #(T) sink,
-                                                    string type_tag = $typename(T));
-  static function shuttle_ref_subscription nonblocking(string topic,
-                                                       shuttle_ref_sink_nb #(T) sink,
-                                                       string type_tag = $typename(T));
-  static function shuttle_ref_subscription with_cleanup(string topic,
-                                                        shuttle_ref_cleanup_sink #(T) sink,
-                                                        string type_tag = $typename(T));
-
-  function bit valid();
-  function int id();
-  function void unsubscribe();
-endclass
-```
-
-- `blocking` / `nonblocking` / `with_cleanup` choose the entry by the factory name, mirroring
-  `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup`. A null sink
-  logs an error and returns an invalid handle (`valid() == false`). `with_cleanup` is blocking
-  only; a nonblocking function entry never reaches a blocking point for a hook.
-- `type_tag` defaults to `$typename(T)`; pass `"*"` to receive every tag under the topic pattern
-  (C++ `subscribe_bytes` counterpart), or the mirror's spelling for a cross-language type. An
-  empty tag is rejected at the DPI boundary. `valid()`, `id()` and `unsubscribe()` have the same
-  semantics as `shuttle_subscription`.
-
-### Reference mailbox
-
-```systemverilog
-class shuttle_ref_mailbox_item #(type T);
-  T            value;
-  shuttle_meta meta;
-  function new(T value, shuttle_meta meta);
-endclass
-
-class shuttle_ref_mailbox #(type T);
-  function new(string topic, string type_tag = $typename(T), int capacity = 0,
-               int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
-
-  function bit valid();
-  function bit try_recv(output shuttle_ref_mailbox_item #(T) item);
-  task automatic recv(output bit ok, output shuttle_ref_mailbox_item #(T) item,
-                      input longint timeout_fs = 0);
-
-  function int size();
-  function longint received();
-  function longint overflowed();
-  function longint unresolved();
-  function bit closed();
-  function void close();
-endclass
-```
-
-The reference mailbox has the same queue semantics as `shuttle_mailbox`, with items holding the
-resolved handle `value` instead of raw bytes. `unresolved()` counts frames whose payload was not a
-4-byte id (`0`) or whose id is unknown to the `#(T)` table (freed, or sent by another type); such
-a frame is not queued and logs an error. `recv`/`try_recv`/`close`/`closed`/`size`/`received`/
-`overflowed` behave as for the untyped mailbox. `valid()` is the registration check; `close()`
-unsubscribes and wakes waiters, and queued items remain readable.
+The table, the encoding and the resolution stay in `sv/shuttle/ref.svh`; the broker never learns
+about references, so name ∩ type targeting, retained replay, triggers, ordering and cross-language
+routing behave exactly as for a value frame. Codec generation is the same reflection mechanism as
+the value form, so there is no reference-specific branch in the publisher, requester, mailbox or
+subscription code.
 
 ## Codec
 
@@ -880,9 +806,13 @@ The macros generate:
   for cross-language delivery);
 - `function void pack(output byte q[$])`;
 - `static function T unpack(const ref byte b[])` (whole frame, for sinks);
-- `static function void pack_obj(ref byte q[$], T o)`;
+- `static function void pack_obj(ref byte q[], input T o)`;
 - `static function void unpack_into(const ref byte b[], ref int pos, ref T o)`;
 - the internal `_codec_` dual-mode field function.
+
+A handle class used as an object reference uses the same three-piece block with
+`` `shuttle_this(shuttle_ref #(T)) `` as its only entry; `shuttle_this(k)` passes the whole
+handle to codec `k` instead of a member. See [Object references](#object-references).
 
 `shuttle_field(field, codec)` names a codec class exposing the uniform surface
 `pack_obj(ref byte q[$], input <type> v)` and
@@ -936,11 +866,11 @@ not from an arbitrary SV process. Typed message classes use their own `unpack(pa
 | Fan-out with independent callback timing | `publish_ordered` (one background task per subscriber) |
 | Independent callbacks, no ordering requirement | `publish_unordered` (one independent task per target, no chain) |
 | Callback runs inline before `publish_now` returns | `publish_now` with nonblocking registrations (`shuttle_subscribe_nb`) |
-| Decouple producer and consumer / poll or block for the next frame | `shuttle_mailbox` (or `shuttle_ref_mailbox #(T)` for object handles) |
+| Decouple producer and consumer / poll or block for the next frame | `shuttle_mailbox` (decode handles with `T::unpack`) |
 | Request followed by one or more replies | `shuttle_requester` + `shuttle_serve` (correlation by `corr_id`) |
 | Start a frame later, or on an edge / publication / task | `shuttle_trigger` (`after_delay`, `after_pub`, `after_edge`, or an SV-side subclass / watch wrapper) |
 | Manual release in addition to a condition | C++ `Gate`; in SV race a manual `shuttle_trigger::new()` with `after_any`-style conditions in a custom trigger |
-| Send a class handle with queues/interfaces | `shuttle_ref_publisher` + `shuttle_ref_subscription` / `shuttle_ref_mailbox` |
+| Send a class handle with queues/interfaces | Reflect with `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, then `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox` |
 | Declare a message type and encode it | Reflection macros + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
 
 ## Failures and diagnostics

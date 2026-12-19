@@ -25,11 +25,11 @@ using namespace weave::literals;
 // ── Message type ─────────────────────────────────────────────────────────
 // The payload field is called `data`, not `value`: MailboxItem exposes the payload
 // as `.value`, so `item->value.data` stays readable.
-struct Sample {
+struct MailSample {
   std::uint32_t ch = 0;
   std::uint32_t data = 0;
 };
-SHUTTLE_REFLECT(Sample, ch, data)
+SHUTTLE_REFLECT(MailSample, ch, data)
 
 void shuttle_demo_mailbox() {
   // ── A mailbox is an ordinary subscriber ────────────────────────────────
@@ -37,9 +37,10 @@ void shuttle_demo_mailbox() {
   // Publication::subscriber_count() and in topic subscriber counts) and honours
   // wildcards and retained replay like any other subscription. There is no
   // broker-side mailbox state and no third entry kind.
-  auto box = shuttle::mailbox<Sample>("mb.demo");
-  shuttle::Publisher<Sample> pub("mb.demo");
-  for (std::uint32_t v = 1; v <= 3; ++v) pub.publish_now(Sample{0, v}, shuttle::NowPolicy::skip);
+  auto box = shuttle::mailbox<MailSample>("mb.demo");
+  shuttle::Publisher<MailSample> pub("mb.demo");
+  for (std::uint32_t v = 1; v <= 3; ++v)
+    pub.publish_now(MailSample{0, v}, shuttle::NowPolicy::skip);
   std::printf("[mailbox] publish_now filled it synchronously: size=%zu received=%llu\n", box.size(),
               static_cast<unsigned long long>(box.received()));
   if (box.size() != 3)
@@ -62,7 +63,7 @@ void shuttle_demo_mailbox() {
   // ── Mailbox and Publication answer different questions ─────────────────
   // Publication::wait() = "every subscriber's callback has finished";
   // Mailbox::recv()     = "a frame arrived". Request/response usually needs both.
-  pub.publish_serial(Sample{0, 7}).wait();
+  pub.publish_serial(MailSample{0, 7}).wait();
   auto next = box.recv();  // already queued by the time wait() returned
   std::printf("[mailbox] recv() got data=%u seq=%llu\n", next.value.data,
               static_cast<unsigned long long>(next.meta.topic_seq));
@@ -73,11 +74,11 @@ void shuttle_demo_mailbox() {
   // max_pending == 0 (the default) is unbounded. A bounded mailbox counts frames
   // that reached it and were then dropped in overflowed() — separate from
   // Subscription::dropped(), which counts frames that never reached it at all.
-  auto capped = shuttle::mailbox<Sample>(
+  auto capped = shuttle::mailbox<MailSample>(
       "mb.cap", shuttle::SubOptions{2, shuttle::OverflowPolicy::drop_oldest});
-  shuttle::Publisher<Sample> cap_pub("mb.cap");
+  shuttle::Publisher<MailSample> cap_pub("mb.cap");
   for (std::uint32_t v = 1; v <= 5; ++v)
-    cap_pub.publish_now(Sample{0, v}, shuttle::NowPolicy::skip);
+    cap_pub.publish_now(MailSample{0, v}, shuttle::NowPolicy::skip);
   auto kept_first = capped.try_recv();
   auto kept_second = capped.try_recv();
   // received() counts frames *accepted into the queue*, so under drop_oldest it
@@ -94,11 +95,11 @@ void shuttle_demo_mailbox() {
   // drop_newest instead refuses the incoming frame, so the two counters differ:
   // with the same capacity and the same burst, received() == 2 but overflowed() == 3,
   // and the survivors are the *oldest* two.
-  auto newest = shuttle::mailbox<Sample>(
+  auto newest = shuttle::mailbox<MailSample>(
       "mb.cap2", shuttle::SubOptions{2, shuttle::OverflowPolicy::drop_newest});
-  shuttle::Publisher<Sample> cap2_pub("mb.cap2");
+  shuttle::Publisher<MailSample> cap2_pub("mb.cap2");
   for (std::uint32_t v = 1; v <= 5; ++v)
-    cap2_pub.publish_now(Sample{0, v}, shuttle::NowPolicy::skip);
+    cap2_pub.publish_now(MailSample{0, v}, shuttle::NowPolicy::skip);
   auto newest_first = newest.try_recv();
   auto newest_second = newest.try_recv();
   std::printf("[capped] drop_newest: capacity=2 received=%llu overflowed=%llu survivors=%u,%u\n",
@@ -112,11 +113,11 @@ void shuttle_demo_mailbox() {
   // ── OverflowPolicy::reject: the overflow becomes a normal delivery Failure ──
   // No new accounting channel: the frame did not reach this subscriber, so it is
   // reported like any other callback failure.
-  auto strict = shuttle::mailbox<Sample>("mb.reject",
-                                         shuttle::SubOptions{1, shuttle::OverflowPolicy::reject});
-  shuttle::Publisher<Sample> strict_pub("mb.reject");
-  strict_pub.publish_serial(Sample{0, 1}).wait();  // fills the only slot
-  auto rejected_pub = strict_pub.publish_serial(Sample{0, 2});
+  auto strict = shuttle::mailbox<MailSample>(
+      "mb.reject", shuttle::SubOptions{1, shuttle::OverflowPolicy::reject});
+  shuttle::Publisher<MailSample> strict_pub("mb.reject");
+  strict_pub.publish_serial(MailSample{0, 1}).wait();  // fills the only slot
+  auto rejected_pub = strict_pub.publish_serial(MailSample{0, 2});
   rejected_pub.wait();
   for (const auto& f : rejected_pub.failures()) {
     std::string text = "<non-std exception>";
@@ -135,13 +136,13 @@ void shuttle_demo_mailbox() {
   // publish_now delivers on the publisher's stack, so the mailbox's overflow — thrown by its
   // nonblocking entry — propagates back to the publishing process as the concrete type, instead
   // of being recorded as a delivery Failure (which is what the background flavors do).
-  auto strict_now = shuttle::mailbox<Sample>(
+  auto strict_now = shuttle::mailbox<MailSample>(
       "mb.reject.now", shuttle::SubOptions{1, shuttle::OverflowPolicy::reject});
-  shuttle::Publisher<Sample> strict_now_pub("mb.reject.now");
-  strict_now_pub.publish_now(Sample{0, 1}, shuttle::NowPolicy::skip);  // fills the only slot
+  shuttle::Publisher<MailSample> strict_now_pub("mb.reject.now");
+  strict_now_pub.publish_now(MailSample{0, 1}, shuttle::NowPolicy::skip);  // fills the only slot
   bool caught_overflow = false;
   try {
-    strict_now_pub.publish_now(Sample{0, 2}, shuttle::NowPolicy::skip);
+    strict_now_pub.publish_now(MailSample{0, 2}, shuttle::NowPolicy::skip);
   } catch (const shuttle::MailboxOverflowError& e) {
     caught_overflow = true;
     std::printf("[reject-now] overflow rethrown to the caller: %s\n", e.what());
@@ -153,8 +154,8 @@ void shuttle_demo_mailbox() {
   // The callback may run inside publish_now; blocking the deliverer there would
   // deadlock the publisher. Rejected at construction, not at delivery time.
   try {
-    auto bad = shuttle::mailbox<Sample>("mb.block",
-                                        shuttle::SubOptions{1, shuttle::OverflowPolicy::block});
+    auto bad = shuttle::mailbox<MailSample>("mb.block",
+                                            shuttle::SubOptions{1, shuttle::OverflowPolicy::block});
     (void)bad;
     throw std::logic_error(
         "shuttle_demo_mailbox: a bounded mailbox accepted OverflowPolicy::block");
@@ -164,7 +165,7 @@ void shuttle_demo_mailbox() {
 
   // ── Copies share one queue ─────────────────────────────────────────────
   auto alias = box;
-  pub.publish_now(Sample{0, 9}, shuttle::NowPolicy::skip);
+  pub.publish_now(MailSample{0, 9}, shuttle::NowPolicy::skip);
   auto taken = alias.try_recv();
   std::printf("[alias] a copy reads the same queue (data=%u, %zu left in the original)\n",
               taken->value.data, box.size());
@@ -172,7 +173,7 @@ void shuttle_demo_mailbox() {
     throw std::logic_error("shuttle_demo_mailbox: copies must share one queue");
 
   // ── close(): queued frames stay readable, then MailboxClosed ───────────
-  pub.publish_now(Sample{0, 11}, shuttle::NowPolicy::skip);
+  pub.publish_now(MailSample{0, 11}, shuttle::NowPolicy::skip);
   box.close();
   if (!box.closed()) throw std::logic_error("shuttle_demo_mailbox: closed() must report the close");
   auto after_close = box.try_recv();  // still readable: close() stops new frames only
@@ -193,13 +194,14 @@ void shuttle_demo_mailbox() {
   // fixed pair of components — reach for shuttle::Requester (requester.hpp) once
   // several requests can be in flight, because the responses then need a
   // correlation id to be told apart (Requester puts it in the frame header for you).
-  auto resps = shuttle::mailbox<Sample>("mb.resp");
-  shuttle::Publisher<Sample> resp_pub("mb.resp");
-  auto responder = shuttle::subscribe<Sample>("mb.req", [&](const Sample& s, const shuttle::Meta&) {
-    resp_pub.publish_serial(Sample{s.ch, s.data * 2});
-  });
-  shuttle::Publisher<Sample> req_pub("mb.req");
-  req_pub.publish_serial(Sample{3, 21}).wait();  // the responder's callback has returned
+  auto resps = shuttle::mailbox<MailSample>("mb.resp");
+  shuttle::Publisher<MailSample> resp_pub("mb.resp");
+  auto responder =
+      shuttle::subscribe<MailSample>("mb.req", [&](const MailSample& s, const shuttle::Meta&) {
+        resp_pub.publish_serial(MailSample{s.ch, s.data * 2});
+      });
+  shuttle::Publisher<MailSample> req_pub("mb.req");
+  req_pub.publish_serial(MailSample{3, 21}).wait();  // the responder's callback has returned
   auto resp = resps.recv(1_ms);
   if (!resp) throw std::logic_error("shuttle_demo_mailbox: no reply arrived");
   std::printf("[rpc] request data=21 -> reply ch=%u data=%u\n", resp->value.ch, resp->value.data);

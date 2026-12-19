@@ -10,7 +10,7 @@
 // data in the encoding, so a peer that only routes it needs no table, no lifetime rules and no
 // knowledge of any object.
 //
-// The tag is "RefId" because the SV publisher declares it explicitly (a cross-language peer passes
+// The tag is "Sample" because the SV publisher declares it explicitly (a cross-language peer passes
 // the mirror's spelling; the SV default $typename would carry the declaring scope). Here the plain
 // global struct name already is that spelling.
 
@@ -18,43 +18,43 @@
 #include <shuttle/shuttle.hpp>
 #include <stdexcept>
 
-struct RefId {
+struct Sample {
   std::uint32_t object = 0;
 };
 using namespace weave::literals;
 
-SHUTTLE_REFLECT(RefId, object)
+SHUTTLE_REFLECT(Sample, object)
 
 void shuttle_demo_ref() {
   // The SV half reports the finished round trip here. Waiting on it keeps the forwarding
   // subscription alive: the SV demos run on their own schedule, and a forwarding peer that
   // returned early would silently drop the request. On the systemc backend nobody publishes it,
   // so the wait simply times out (Simulated time, like the mailbox demo's recv(1ms)).
-  shuttle::Mailbox<RefId> finished = shuttle::mailbox<RefId>("ref.demo.done");
+  shuttle::Mailbox<Sample> finished = shuttle::mailbox<Sample>("ref.demo.done");
 
   // Announce: retained, so the SV half sees it whenever it gets there — it may start later than
   // this demo, and it must not publish its request before the echo topic has a subscriber.
-  shuttle::Publisher<RefId> ready("ref.demo.ready");
+  shuttle::Publisher<Sample> ready("ref.demo.ready");
   ready.set_retained(true);
-  ready.publish_serial(RefId{0}).wait();
+  ready.publish_serial(Sample{0}).wait();
 
   // Forward: receive a reference frame, publish the same bytes back on the reply topic. No
   // resolution, no lookup, no bookkeeping — an id is opaque here.
-  shuttle::Publisher<RefId> echo("ref.demo.resp");
-  auto forward = shuttle::subscribe<RefId>(
-      "ref.demo.req", [&](const RefId& r, const shuttle::Meta&) { echo.publish_now(r); });
+  shuttle::Publisher<Sample> echo("ref.demo.resp");
+  auto forward = shuttle::subscribe<Sample>(
+      "ref.demo.req", [&](const Sample& r, const shuttle::Meta&) { echo.publish_now(r); });
 
   // Self-check on a private topic pair, so this demo passes on the systemc backend too, where no
   // SV half runs and the mirror type is all there is.
-  shuttle::Publisher<RefId> loop("ref.cpp.req");
-  RefId back{};
+  shuttle::Publisher<Sample> loop("ref.cpp.req");
+  Sample back{};
   auto mirror =
-      shuttle::subscribe<RefId>("ref.cpp.req", [&](const RefId& r, const shuttle::Meta& meta) {
-        if (meta.type_tag != "RefId")
+      shuttle::subscribe<Sample>("ref.cpp.req", [&](const Sample& r, const shuttle::Meta& meta) {
+        if (meta.type_tag != "Sample")
           throw std::logic_error("shuttle_demo_ref: tag must be the struct name");
         back = r;
       });
-  loop.publish_serial(RefId{42}).wait();
+  loop.publish_serial(Sample{42}).wait();
   if (back.object != 42)
     throw std::logic_error("shuttle_demo_ref: the mirror struct did not round trip");
 

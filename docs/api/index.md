@@ -61,7 +61,7 @@ recommended default.
 | triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [Triggers](sv.md#triggers) |
 | mailbox | `shuttle_mailbox`, `shuttle_mailbox_item` | [Mailbox](sv.md#mailbox) |
 | request / response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_serve #(TReq, TResp)`, `shuttle_responder`, `shuttle_responder_nb`, `shuttle_cleanup_responder` | [Request and response](sv.md#request-and-response) |
-| references | `shuttle_ref_publisher #(T)`, `shuttle_ref_subscription #(T)`, `shuttle_ref_mailbox #(T)`, `shuttle_ref_mailbox_item #(T)`, `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink`, `shuttle_ref_msg`, `shuttle_ref_codec`, `free`, `clear` | [Object references](sv.md#object-references) |
+| references | `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_ref #(T)::free` / `clear` | [Object references](sv.md#object-references) |
 | codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string` | [Codec](sv.md#codec) |
 
 ## Blocking points and task context
@@ -122,8 +122,8 @@ is reserved for a malformed codec length that would make decoding impossible.
   publish call takes its snapshot. A type-disjoint subscriber is not a target and never affects a
   counter. The tag is the string given to `SHUTTLE_REFLECT` / the SV `type_tag`; a type without
   reflection falls back to `typeid(T).name()` on C++ and is fit only for pure-C++ topics. An SV
-  subscription requires its tag explicitly (`"*"` matches every tag; `""` is rejected) except
-  `shuttle_ref_*`, which defaults to `$typename(T)`.
+  subscription requires its tag explicitly (`"*"` matches every tag; `""` is rejected); a
+  reference class keeps its ordinary reflection tag, the class token `"T"`.
 - **Time.** Simulation time is always weave's. C++ reads `weave::now()` and `Meta::stamp` is a
   `weave::time_point`; SV reads `weave_now()` and builds durations with `weave_ns` / `weave_us` /
   `weave_ms` / `weave_s`. Every SV timeout argument is `longint ..._fs`, with `0` meaning forever.

@@ -3,21 +3,25 @@
 //
 // Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → this file.
 // The C++ twin is examples/shuttle_demo_ref.cpp: it mirrors the encoded form with `struct
-// RefId { uint32_t object; }` and forwards the frame untouched — a reference is data in the
-// encoding, only the owning side resolves it. Both frames here declare the tag "RefId"
-// explicitly: a cross-language peer passes the mirror's spelling (the SV default $typename would
-// carry the declaring scope, e.g. "shuttle_demo_ref.Sample").
+// Sample { uint32_t object; }` and forwards the frame untouched — a reference is data in the
+// encoding, only the owning side resolves it. Both sides use the class/struct token "Sample" as
+// the tag.
+//
+// A reference is one more codec: the ordinary reflection macros with
+// `shuttle_this(shuttle_ref #(Sample)) make the handle class an ordinary reflected message
+// type, so the standard publisher, mailbox, subscription and requester/serve carry a Sample
+// directly, unchanged.
 //
 // What this module shows:
 //   · a publisher, a mailbox and a callback entry over one object — the same trio the value path
 //     has, with no id in sight;
 //   · the object survives the round trip through C++ and resolves back to the *same* handle, with
 //     its state (a queue the encoding could never carry) intact;
-//   · `free(obj)` is the only lifetime verb, and an id nobody holds is a loud error, never a
-//     silent alias;
-//   · request/response carries a reference by declaring it as a field through `shuttle_ref_codec`:
-//     the ordinary `shuttle_requester` / `shuttle_serve` pair sends an object next to its data, and
-//     the responder reads that object — no reference flavour of either class exists.
+//   · `shuttle_ref #(Sample)::free(obj)` is the lifetime verb, and an id nobody holds is a loud error,
+//     never a silent alias;
+//   · request/response carries a reference by declaring a Sample field directly: the ordinary
+//     `shuttle_requester` / `shuttle_serve` pair sends an object next to its data, and the
+//     responder reads that object.
 // ============================================================================
 
 module shuttle_demo_ref;
@@ -25,22 +29,25 @@ module shuttle_demo_ref;
   import shuttle_pkg::*;
   import weave_pkg::*;  // weave_us / weave_now: durations and stamps in femtoseconds
 
-  // The object: a plain class, no reflection, free to hold anything the encoding cannot.
+  // The object: reflected with one whole-handle field; its own members stay out of the encoding.
   class Sample;
     int unsigned seq;
     int unsigned hist[$];
     function new(int unsigned seq_ = 0);
       seq = seq_;
     endfunction
+    `shuttle_reflect_begin(Sample)
+      `shuttle_this(shuttle_ref #(Sample))
+    `shuttle_reflect_end
   endclass
 
-  // Callback form of the same delivery: invoke_ref_nb receives the resolved handle, inline.
-  class SampleWatch implements shuttle_ref_sink_nb #(Sample);
+  // Callback form of the same delivery: the sink decodes the handle from the ordinary payload.
+  class SampleWatch implements shuttle_sink_nb;
     int    count = 0;
     Sample last;
-    virtual function void invoke_ref_nb(input Sample value, input shuttle_meta meta);
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       count++;
-      last = value;
+      last = Sample::unpack(payload);
     endfunction
   endclass
 
@@ -53,16 +60,14 @@ module shuttle_demo_ref;
     endfunction
   endclass
 
-  // Request/response with a reference in the request. A reflected message may declare an object
-  // field whose codec is shuttle_ref_codec (through a typedef, because `shuttle_field` takes a
-  // codec name), so the request carries 4 encoded bytes and the responder sees the same handle.
-  typedef shuttle_ref_codec #(Sample) SampleLink;
-
+  // Request/response with a reference in the request. A reflected message may declare a Sample
+  // field like any other codec, so the request carries 4 encoded bytes and the responder sees
+  // the same handle.
   class SampleAsk;
     Sample       obj;
     logic [31:0] mode;
     `shuttle_reflect_begin(SampleAsk)
-      `shuttle_field(obj, SampleLink)
+      `shuttle_field(obj, Sample)
       `shuttle_field(mode, shuttle_u32)
     `shuttle_reflect_end
   endclass
@@ -88,18 +93,19 @@ module shuttle_demo_ref;
   endclass
 
   task automatic run();
-    automatic shuttle_ref_publisher #(Sample)    pub = new ("ref.demo.req", "RefId");
-    automatic shuttle_ref_mailbox #(Sample)      box = new ("ref.demo.resp", "RefId");
+    automatic shuttle_publisher #(Sample)        pub = new ("ref.demo.req");
+    automatic shuttle_mailbox                    box = new ("ref.demo.resp", Sample::type_tag);
     automatic SampleWatch                        watch = new ();
     automatic ReadyWatch                         ready = new ();
-    automatic shuttle_ref_subscription #(Sample) hit =
-        shuttle_ref_subscription #(Sample)::nonblocking("ref.demo.req", watch, "RefId");
+    automatic shuttle_subscription               hit = shuttle_subscribe_nb("ref.demo.req", watch,
+                                                                              Sample::type_tag);
     automatic shuttle_subscription               hello = shuttle_subscribe_nb("ref.demo.ready",
-                                                                              ready, "RefId");
+                                                                              ready, "Sample");
     automatic Sample                             obj = new (3);
-    automatic shuttle_ref_mailbox_item #(Sample) item;
+    automatic Sample                             got = null;
+    automatic shuttle_mailbox_item               item;
     automatic shuttle_publication                h;
-    automatic shuttle_ref_publisher #(Sample)    fin = new ("ref.demo.done", "RefId");
+    automatic shuttle_publisher #(Sample)        fin = new ("ref.demo.done");
 
     // The echo topic must have a subscriber before the request goes out; the C++ retained frame
     // says it is there, and bounds the handshake so a broken demo fails instead of hanging.
@@ -112,12 +118,12 @@ module shuttle_demo_ref;
 
     for (int i = 0; i < 5000 && box.size() == 0; i++) #(10us);
     if (!box.try_recv(item)) $error("reference demo: the echoed reference never came back");
-    if (item.value != obj) $error("reference demo: the echo resolved to another object");
-    if (item.value != null && item.value.hist.size() != 1)
+    got = Sample::unpack(item.value);
+    if (got != obj) $error("reference demo: the echo resolved to another object");
+    if (got != null && got.hist.size() != 1)
       $error("reference demo: the object lost its state");
     if (watch.count != 1 || watch.last != obj)
       $error("reference demo: the callback entry saw another object");
-    if (box.unresolved() != 0) $error("reference demo: unknown id after the round trip");
 
     // Request/response carrying a reference: the ordinary shuttle_requester / shuttle_serve pair
     // does the work, because the reference is just a field of the request message. The responder
@@ -153,7 +159,7 @@ module shuttle_demo_ref;
 
     // Drop the binding: from here the object is unreachable by reference, which is the only
     // lifetime rule the user has to remember.
-    pub.free(obj);
+    shuttle_ref #(Sample)::free(obj);
   endtask
 
 endmodule

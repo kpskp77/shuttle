@@ -56,7 +56,7 @@ SystemVerilog 侧只有包 `sv/shuttle/shuttle_pkg.sv`。两边共用 topic 名�
 | 触发器 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [延迟触发](sv.md#triggers) |
 | mailbox | `shuttle_mailbox`、`shuttle_mailbox_item` | [Mailbox](sv.md#mailbox) |
 | 请求 / 应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_serve #(TReq, TResp)`、`shuttle_responder`、`shuttle_responder_nb`、`shuttle_cleanup_responder` | [请求与应答](sv.md#request-and-response) |
-| 对象引用 | `shuttle_ref_publisher #(T)`、`shuttle_ref_subscription #(T)`、`shuttle_ref_mailbox #(T)`、`shuttle_ref_mailbox_item #(T)`、`shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink`、`shuttle_ref_msg`、`shuttle_ref_codec`、`free`、`clear` | [对象引用](sv.md#object-references) |
+| 对象引用 | `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_ref #(T)::free` / `clear` | [对象引用](sv.md#object-references) |
 | 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string` | [编解码](sv.md#codec) |
 
 ## 阻塞点与任务上下文
@@ -102,7 +102,7 @@ SystemVerilog 侧没有异常。返回句柄的入口用 `null` 或无效对象�
 - **类型标签。** 目标集合取 topic 名称与类型标签的交集，并在发布调用取快照时固定。类型不相交
   的订阅者不是目标，不出现在任何计数器里。C++ 的标签由 `SHUTTLE_REFLECT` 给出，SV 由
   `type_tag` 给出；没有反射的 C++ 类型退回 `typeid(T).name()`，只适合纯 C++ topic。SV 订阅必须
-  显式给出标签（`"*"` 匹配所有标签；`""` 被拒绝），`shuttle_ref_*` 例外，默认 `$typename(T)`。
+  显式给出标签（`"*"` 匹配所有标签；`""` 被拒绝）；引用类沿用普通反射宏给出的类名标签。
 - **时间。** 仿真时间统一由 weave 提供。C++ 读 `weave::now()`，`Meta::stamp` 是
   `weave::time_point`；SV 读 `weave_now()`，用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s`
   构造时长。SV 的超时参数都是 `longint ..._fs`，`0` 表示无限等待。线上传递的

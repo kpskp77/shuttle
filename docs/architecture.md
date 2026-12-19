@@ -659,9 +659,8 @@ SV over `shuttle_subscribe_nb` and weave's SV-only notification (`weave_notify`:
 `wait_notify()` / `wait_notify_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
 SV time* section of [backends.md](backends.md)). A receive hands back one `shuttle_mailbox_item`
-(encoded payload bytes + `shuttle_meta`), the SV mirror of `MailboxItem<T>`; the typed SV
-counterpart is `shuttle_ref_mailbox #(T)`, whose receive hands back one `shuttle_ref_mailbox_item
-#(T)` — the resolved handle plus the same metadata.
+(encoded payload bytes + `shuttle_meta`), the SV mirror of `MailboxItem<T>`; a reference item
+is the same bytes, decoded when read with `T::unpack(item.value)`.
 
 The mailbox is a timing primitive, not an RPC primitive: a single-responder exchange without a
 correlation id can be built on it (and the demo shows exactly that), but `Requester` is its
@@ -816,97 +815,64 @@ the generated entry points have already constructed the object the handle refers
 
 The concepts page states the motivation: a class carrying a queue, a nested handle or an
 interface cannot be a value payload, and widening the codec subset is not an option — a handle
-breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection is `sv/shuttle/ref.svh`: the object stays in an SV-side table, the frame
-carries a 4-byte reference, and its type tag is `$typename(T)`. Nothing in the broker learns about
-it — serial, ordered, unordered, now, triggers, retained replays and cross-language routing apply to the
-reference frame unchanged, and a C++ peer that only routes it back sees one big-endian u32.
-The SV side encodes that u32 through `shuttle_u32` (`pack_obj` / `unpack_into`), the same codec a
-reflected `logic [31:0]` field uses, so there is one byte layout, not two.
+breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection
+is the ordinary reflection block with `shuttle_this(shuttle_ref #(T))` as its only entry.
+`shuttle_this(k)` is the whole-object counterpart of `shuttle_base(T)`: it passes the class
+handle to the codec instead of a member, and `shuttle_ref #(T)` is a field codec like
+`shuttle_u32`: it encodes a 4-byte big-endian table id and resolves it back to the handle. The object stays in an SV-side per-`T` table, the class keeps
+the ordinary reflected message surface (`type_tag`, `pack`, `pack_obj` / `unpack_into`, `unpack`),
+and the tag is the macro's default class token.
 
-The user-facing surface deliberately keeps the shapes the value path already has, so the table
-never appears in user code:
-
-| Reference path | Value path it mirrors |
-|---|---|
-| `shuttle_ref_publisher #(T)::publish_now/serial/ordered/unordered(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
-| `set_retained(bit)` | the same |
-| `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`, `try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
-| `shuttle_ref_mailbox_item #(T)` (`value` = handle, `meta`) | `shuttle_mailbox_item` / `MailboxItem<T>` |
-| `shuttle_ref_subscription #(T)::blocking/with_cleanup/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_with_cleanup` / `shuttle_subscribe_nb` |
-| `shuttle_ref_sink #(T)::invoke_ref(value, meta)` (task) | `shuttle_sink::invoke` (unpacked for you) |
-| `shuttle_ref_sink_nb #(T)::invoke_ref_nb(value, meta)` (function) | `shuttle_sink_nb::invoke_nb` |
-| `shuttle_ref_cleanup_sink #(T)::cleanup_ref(value, meta)` (function) | `shuttle_cleanup_sink::cleanup` |
-| `shuttle_ref_msg #(T)::unpack(payload)` inside an untyped sink | `T::unpack(payload)` |
-| `typedef shuttle_ref_codec #(T) MyLink;` + `` `shuttle_field(obj, MyLink) `` | a codec for a declared field (nested, vector, enum) |
-
-The entry kind fixes the sink kind, exactly as it does on the value path: `::blocking` takes a
-`shuttle_ref_sink #(T)` whose `invoke_ref` is a task and may consume simulation time (it runs inside
-the topic's background delivery task, on the serial chain), `::nonblocking` takes a
-`shuttle_ref_sink_nb #(T)` whose `invoke_ref_nb` is a function and must not suspend (it is invoked
-inline, also by `publish_now`). The method names differ, so one class may implement both and hold
-one entry of each kind. Resolving the handle itself never costs time.
-
-`::with_cleanup` is the ref twin of `shuttle_subscribe_with_cleanup`: the same blocking entry, plus
-the hook the registration carries. It takes a `shuttle_ref_cleanup_sink #(T)` — a
-`shuttle_ref_sink #(T)` that also declares `cleanup_ref` — so the receiver and the hook stay one
-object, and the hook is handed the resolved handle, the same one `invoke_ref` got. As on the value
-path, every target is revocable and the hook only says where the cleanup of a revoked frame runs;
-there is no nonblocking twin.
-
-The `_ref` spelling is not decoration: a bare `invoke` / `invoke_nb` / `cleanup` would collide with
-`shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` in any class that consumes value frames
-and reference frames at once, and SV has no overloading to separate them by parameter type.
-
-SV has no overloading, so one class cannot implement `shuttle_ref_sink #(A)` and
-`shuttle_ref_sink #(B)`: both declare `invoke_ref`, and the compiler rejects the second as already
-declared (the same holds for two `shuttle_ref_sink_nb`, which both declare `invoke_ref_nb`). A
-receiver that takes several reference types implements the untyped
-`shuttle_sink_nb::invoke_nb(payload, meta)` (or the blocking `shuttle_sink::invoke`) once and
-resolves each arm with `shuttle_ref_msg #(T)::unpack(payload)` — one line per type, and
-`meta.type_tag` picks the arm exactly as it picks a message type on the value path. A type
-hierarchy keeps the typed shape instead: implement one `shuttle_ref_sink #(Base)` (or its `_nb`
-flavour) and `$cast` down inside `invoke_ref` (the encoded tag is then the base's name, so a
-subscriber filtering on a
-derived name does not match). A queue-shaped receiver needs no adapter at all: one
-`shuttle_ref_mailbox #(T)` per type, drained by one service loop.
-
-There is no reference flavour of `shuttle_requester` / `shuttle_serve` / `shuttle_mailbox`, and
-none is needed: request/response carries any reflected message, and a message may carry an object
-next to its data. The codec is the whole mechanism — declare the field with `shuttle_ref_codec`
-(through a typedef, because `` `shuttle_field `` takes a codec name) and the request, the reply,
-the retained frame or the mailbox entry hold a reference instead of a copy:
+Nothing downstream of the codec learns about references. The generated surface is the ordinary
+message-class and field-codec surface, so `FObj` is a payload type for `shuttle_publisher #(FObj)`,
+`shuttle_requester #(FObj, Rsp)`, `shuttle_serve #(FObj, Rsp)`, `shuttle_mailbox`, the
+`shuttle_subscribe*` entries and `shuttle_field(obj, FObj)`; the framework has no reference branch
+and no external ref wrapper. A sink or mailbox reader gets the raw `byte payload[]` and calls
+`T::unpack(payload)`; a receiver that handles several tags selects the arm on `meta.type_tag`, and
+a mailbox under `"*"` queues raw bytes. There is no `shuttle_ref_publisher`,
+`shuttle_ref_subscription`, `shuttle_ref_mailbox` or `shuttle_ref_sink` family. A null handle logs
+an error and encodes id 0; decoding id 0 yields null.
 
 ```systemverilog
-typedef shuttle_ref_codec #(FObj) FObj_link;
+class FObj;
+  int unsigned hist[$];
+  `shuttle_reflect_begin(FObj)
+    `shuttle_this(shuttle_ref #(FObj))
+  `shuttle_reflect_end
+endclass
+
 class AskObj;
   FObj         obj;          // 4 bytes in the encoding
   logic [31:0] mode;
   `shuttle_reflect_begin(AskObj)
-    `shuttle_field(obj, FObj_link)
+    `shuttle_field(obj, FObj)
     `shuttle_field(mode, shuttle_u32)
   `shuttle_reflect_end
 endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchanged
 ```
 
-The two forms share one table and one encoding, so an object can enter through a reference frame,
-leave inside a value frame, and still resolve to the same handle on the far side.
+The two uses share one table and one encoding, so an object can enter as the whole payload, leave
+inside a value frame, and still resolve to the same handle on the far side. `shuttle_ref #(T)`
+also carries the lifetime verbs `free` and `clear`.
 
 Four constraints follow from the reference being a table index:
 
 - `T` must be the *same* class type on every side that names it (declare it in a package or in a
-  file both sides include): the table and the tag are per-`#(T)` specialization, and no runtime
-  registration step exists. Because the tag is `$typename(T)`, a package-scope class tags its
-  frames `pkg::T` — a C++ mirror reflects that exact spelling with a single `std::uint32_t` field.
-- ids are allocated monotonically and never reused, so a stale reference is a loud error line at
-  delivery and never a silent alias onto a newer object; the mailbox keeps such frames out of the
-  queue and counts them in `unresolved()`.
-- the table holds a strong reference, so the publisher calls `free(obj)` (or `clear()`) only
-  after every in-flight and retained frame carrying that reference has been consumed. Retained
-  frames re-resolve at replay time — which is what makes a post-publish mutation visible to a late
-  subscriber, and also what turns an early free into a loud failure instead of a dangling read.
+  file both sides include): the table and the generated tag are per-`T` specialization, and no
+  runtime registration step exists. The tag is the ordinary class token; a C++ mirror whose struct
+  has another name either spells its own tag in the subscriber filter or uses a class name that
+  matches.
+- ids are allocated monotonically and never reused, so a stale reference resolves to null with a
+  loud error line when the frame is decoded and never a silent alias onto a newer object.
+- the table holds a strong reference, so the owner calls `shuttle_ref #(T)::free(obj)` (or `clear()`)
+  only after every in-flight and retained frame carrying that reference has been decoded. A
+  retained frame in a mailbox is decoded when the item is read — which is what makes a post-publish
+  mutation visible to a late reader, and also what turns an early free into a loud failure instead
+  of a dangling read.
 - the same object published twice keeps one reference, so a hot publisher does not grow the table
-  per frame; growth follows distinct objects, and `free` is the only way it shrinks.
+  per frame; growth follows distinct objects, and `free` is the only way it shrinks. `clear()`
+  drops every binding for that `T`.
 
 The mechanism is pure SV — no DPI entry, no broker state — because only the owning side resolves;
 the other side treats the reference as data. It is not a second messaging path: the frame still
@@ -1017,7 +983,7 @@ touch, an import/export needs no `c_name` mapping because the two declarations s
 symbol, and a rename that forgets one half fails to link instead of silently binding to the wrong
 entry. What stays unsuffixed is what the concepts page shows: `shuttle_meta`'s fields, the
 `SHUTTLE_*` localparams, the interface method names (`invoke`, `invoke_nb`, `cleanup`), and the public class
-methods — including `shuttle_ref_msg::unpack()`.
+methods — including a reflected class's `T::unpack()`.
 
 ## Layering of the public surface
 

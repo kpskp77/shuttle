@@ -502,7 +502,7 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
 
   local function void pack_req_(TReq req, output byte payload[]);
     byte q[$];
-    req.pack(q);
+    TReq::pack_obj(q, req);
     shuttle_q2a_(q, payload);
   endfunction
 

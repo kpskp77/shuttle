@@ -118,7 +118,7 @@ class shuttle_subscription;
 endclass
 ```
 
-`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox`、`shuttle_serve`、`shuttle_requester` 和 `shuttle_ref_subscription` 也会持有它。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
+`shuttle_subscription` 由 `shuttle_subscribe*` 返回，`shuttle_mailbox`、`shuttle_serve` 和 `shuttle_requester` 也会持有它。它没有 `valid()` 方法；检查句柄是否为 `null`。`id()` 返回这次注册的 SV id（在诊断里也有用）。`unsubscribe()` 是显式且幂等的，不等待在途投递。SV 对象被垃圾回收时不会自动退订——要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。
 
 ### 发布者
 
@@ -136,7 +136,7 @@ class shuttle_publisher #(type T = byte);
 endclass
 ```
 
-`T` 必须遵循消息类约定：一个 `localparam string type_tag` 和一个 `function void pack(output byte q[$])`（反射宏会生成这两项，以及 `unpack` 和嵌套编解码接口）。`publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 与 C++ 的四种方式一一对应；方法名本身就表示调度方式，没有额外的模式参数。
+`T` 必须遵循消息类约定：一个 `localparam string type_tag`，以及静态的 `pack_obj(ref byte q[$], input T o)`、`unpack_into(const ref byte b[], ref int pos, ref T o)` 和 `unpack(const ref byte b[])`（反射宏会生成这几项，并附带实例方法 `pack(output byte q[$])` 作为简写）。框架通过 `T::pack_obj` 打包，所以句柄类为 `null` 时不会解引用 `this`。`publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 与 C++ 的四种方式一一对应；方法名本身就表示调度方式，没有额外的模式参数。
 
 | 方法 | 挂起 | 立即返回 | 失败报告 |
 |---|---|---|---|
@@ -353,7 +353,7 @@ endclass
 
 - **顺序。** 队列顺序 = 回调调用顺序：`publish_serial` 是加入顺序，`publish_ordered` 是每个订阅者链上的顺序（发布顺序），`publish_now` 是 nonblocking 入口之间的注册顺序；`publish_unordered` 不保证顺序。跨发布方式不承诺顺序。
 - **计数器。** 队列层的 `received()` / `overflowed()` / `size()` 与底层订阅的投递层 `dropped` 计数器分开统计；mailbox 是普通订阅者，也像其他订阅一样收到 retained 重放。`try_recv` / `recv` / `recv(timeout)` 把项移出队列；`close()` 不会清空它们。
-- **Mailbox 项。** `shuttle_mailbox_item` 带着原始编码 payload 字节 `value[]` 和帧的 `shuttle_meta`；它是 `shuttle::MailboxItem<T>` 的无类型 SV 镜像。带类型、持有引用的版本是 `shuttle_ref_mailbox #(T)`，对应项为 `shuttle_ref_mailbox_item #(T)`。
+- **Mailbox 项。** `shuttle_mailbox_item` 带着原始编码 payload 字节 `value[]` 和帧的 `shuttle_meta`；它是 `shuttle::MailboxItem<T>` 的无类型 SV 镜像。引用载荷在读取时用 `T::unpack(item.value)` 解码。
 - **失败报告。** SV 没有异常：模式/类型注册错误经订阅路径记日志；`drop_*` 下的队列溢出计入 `overflowed`；关闭后的空 `recv` 由 `ok == 0` 报告，不抛异常。对 null mailbox 句柄调用 `recv` 是空对象解引用；构造后先检查 `valid()`。
 
 ## 请求与应答 {#request-and-response}
@@ -502,108 +502,45 @@ shuttle_serve #(XRqReq, XRqResp) svc_clean =
 
 ## 对象引用 {#object-references}
 
-引用消息把对象句柄跨帧发送，不引入新的传输机制。payload 是 4 字节大端 `u32` id；类型标签默认取 `$typename(T)`。它仍是普通值帧，因此名字 ∩ 类型的目标过滤、retained 重放、触发器、顺序和跨语言路由都与反射消息一致。id 表是内部的，按 `#(T)` 特化分开；只有持有对象的一侧能解析 id。id 单调分配，永不复用；表里保存强引用。
-
-### 引用接口与编解码
+引用是一类字段编解码，不是第二条消息通路：引用帧携带 4 字节大端 `u32` id，和反射 `logic [31:0]` 字段一样，id 表只在持有对象的一侧内部。`shuttle_ref #(T)` 的用法与 `shuttle_u8` 相同。句柄类照常写反射三段块，块里只放一个入口 `` `shuttle_this(shuttle_ref #(T)) ``。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个类句柄，不经过成员名：
 
 ```systemverilog
-interface class shuttle_ref_sink #(type T);
-  pure virtual task invoke_ref(input T value, input shuttle_meta meta);
+class FObj;
+  int unsigned hist[$];      // 编码装不下的状态
+  `shuttle_reflect_begin(FObj)
+    `shuttle_this(shuttle_ref #(FObj))
+  `shuttle_reflect_end
 endclass
 
-interface class shuttle_ref_sink_nb #(type T);
-  pure virtual function void invoke_ref_nb(input T value, input shuttle_meta meta);
-endclass
+shuttle_publisher #(FObj) pub = new ("demo.obj");
+shuttle_mailbox box = new ("demo.obj", FObj::type_tag);
+FObj obj = new ();
+pub.publish_serial(obj);
 
-interface class shuttle_ref_cleanup_sink #(type T) extends shuttle_ref_sink #(T);
-  pure virtual task invoke_ref(input T value, input shuttle_meta meta);
-  pure virtual function void cleanup_ref(input T value, input shuttle_meta meta);
-endclass
+// sink / 邮箱读取方：
+FObj got = FObj::unpack(item.value);
 
-class shuttle_ref_msg #(type T);
-  static function T unpack(input byte payload[]);
+// 反射值消息里的字段：
+class AskObj;
+  FObj         obj;          // 编码里 4 字节
+  logic [31:0] mode;
+  `shuttle_reflect_begin(AskObj)
+    `shuttle_field(obj, FObj)
+    `shuttle_field(mode, shuttle_u32)
+  `shuttle_reflect_end
 endclass
-
-class shuttle_ref_codec #(type T);  // for use as a nested field codec
-endclass
+shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
 ```
 
-- `invoke_ref` 是 task：blocking 接收方可以消耗仿真时间（运行在串行链上）。`invoke_ref_nb` 是 function，不得进入阻塞点（`publish_now` 也会内联调用它）。`cleanup_ref` 是钩子形态：在撤销方进程里运行，位置在投递任务取消之前，收到解析后的句柄。`cleanup_ref` 不能阻塞、不能抛异常，且必须幂等。
-- 同一个类不能同时实现 `shuttle_ref_sink #(A)` 和 `shuttle_ref_sink #(B)`：两者都声明 `invoke_ref`，编译器会报重复声明。选一种形态：实现一次无类型 `shuttle_sink` / `shuttle_sink_nb`，在 `meta.type_tag` 上分支，每个分支用 `shuttle_ref_msg #(T)::unpack(payload)`；对继承层次用一个 `shuttle_ref_sink #(Base)`，在 `invoke_ref` 里用 `$cast` 向下转；或者每种类型配一个 `shuttle_ref_mailbox #(T)`，由服务循环排空。
-- `shuttle_ref_codec #(T)` 是反射值消息里某个字段的编解码器：声明 `typedef shuttle_ref_codec #(FObj) FObj_link;`，再用 `` `shuttle_field(obj, FObj_link) ``。它把引用编码成 `shuttle_u32` 形式的 id（与 C++ `Reader`/`Writer` 的大端 `u32` 一致），并通过同一个按 `T` 分开的表解析。请求 / 应答不需要引用版本：`shuttle_requester` / `shuttle_serve` 能承载任意反射消息，消息内部可以用这个编解码器嵌入引用。
+类本身具备普通的 `type_tag`、`pack`、`pack_obj`、`unpack_into` 和 `unpack` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
 
-### 引用发布者
+- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T)`、`shuttle_mailbox::new(topic, T::type_tag, ...)`、`shuttle_subscribe*(topic, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp)` / `shuttle_serve #(TReq, TResp)`。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
+- sink 或邮箱读取方拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。邮箱项直到读取时才解码。
+- 多类型接收方实现一次无类型 sink，按 `meta.type_tag` 选解码分支；用 `"*"` 创建的邮箱会收下所有标签的帧。不存在类型化引用 sink 家族，也没有引用专用的发布者、邮箱或订阅入口。
+- 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester` / `shuttle_serve`，句柄可以和普通数据一起放在字段里。
+- `shuttle_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧和 retained 帧都不再需要解出该对象后再调用。被释放的 id 解码时解析为 `null` 并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
 
-```systemverilog
-class shuttle_ref_publisher #(type T);
-  function new(string topic, string type_tag = $typename(T));
-
-  function shuttle_publication publish_now(T obj, int policy = SHUTTLE_NOW_DEFER);
-  function shuttle_publication publish_serial(T obj, shuttle_trigger trig = null);
-  function shuttle_publication publish_ordered(T obj, shuttle_trigger trig = null);
-  function shuttle_publication publish_unordered(T obj, shuttle_trigger trig = null);
-  function void set_retained(bit r);
-
-  function void free(T obj);
-  function void clear();
-endclass
-```
-
-- `new(topic, type_tag)` 默认用 `$typename(T)`。tag 绝不能为空，也不能是 `"*"`：通配符只属于订阅。跨语言对端要显式传镜像的拼写（默认值带有声明作用域，例如 `my_module.FObj`）；C++ 对端反射一个只含一个 `u32` 字段的结构体。
-- `publish_now` / `publish_serial` / `publish_ordered` / `publish_unordered` 的调度契约与 `shuttle_publisher` 相同；它们编码对象的 id，失败返回 `null`（`now` 走错误通道，`serial` / `ordered` / `unordered` 记 error 日志）。对象句柄为 `null` 时记一条 error，返回 `null`，不发布。`set_retained(bit r)` 打开或清除该 topic 的 retained 锁存。
-- `free(obj)` 丢弃绑定到这个对象的 id。等到没有在途帧或 retained 帧再携带这个对象之后，再调用它。之后携带已释放 id 的帧到达时，记一条 error 并解析为 `null`（绝不静默变成别名）；引用 mailbox 会把它计入 `unresolved()`。`clear()` 丢弃这个发布者发出过的所有 id（用于拆除）。没有 `alloc`、id→对象查找、id 表访问，也没有查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
-
-### 引用订阅
-
-```systemverilog
-class shuttle_ref_subscription #(type T);
-  static function shuttle_ref_subscription blocking(string topic,
-                                                    shuttle_ref_sink #(T) sink,
-                                                    string type_tag = $typename(T));
-  static function shuttle_ref_subscription nonblocking(string topic,
-                                                       shuttle_ref_sink_nb #(T) sink,
-                                                       string type_tag = $typename(T));
-  static function shuttle_ref_subscription with_cleanup(string topic,
-                                                        shuttle_ref_cleanup_sink #(T) sink,
-                                                        string type_tag = $typename(T));
-
-  function bit valid();
-  function int id();
-  function void unsubscribe();
-endclass
-```
-
-- `blocking` / `nonblocking` / `with_cleanup` 通过工厂名选择入口，与 `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` 对应。sink 为 null 时记一条 error，返回无效句柄（`valid() == false`）。`with_cleanup` 只支持 blocking；function 入口没有阻塞点，放不了钩子。
-- `type_tag` 默认取 `$typename(T)`；传 `"*"` 接收该 topic 模式下的所有 tag（对应 C++ 的 `subscribe_bytes`），跨语言类型传镜像的拼写。空 tag 在 DPI 边界被拒绝。`valid()`、`id()` 和 `unsubscribe()` 的语义与 `shuttle_subscription` 相同。
-
-### 引用 mailbox
-
-```systemverilog
-class shuttle_ref_mailbox_item #(type T);
-  T            value;
-  shuttle_meta meta;
-  function new(T value, shuttle_meta meta);
-endclass
-
-class shuttle_ref_mailbox #(type T);
-  function new(string topic, string type_tag = $typename(T), int capacity = 0,
-               int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
-
-  function bit valid();
-  function bit try_recv(output shuttle_ref_mailbox_item #(T) item);
-  task automatic recv(output bit ok, output shuttle_ref_mailbox_item #(T) item,
-                      input longint timeout_fs = 0);
-
-  function int size();
-  function longint received();
-  function longint overflowed();
-  function longint unresolved();
-  function bit closed();
-  function void close();
-endclass
-```
-
-引用 mailbox 的队列语义与 `shuttle_mailbox` 相同，只是项里保存解析后的句柄 `value`，不再保存原始字节。`unresolved()` 统计这些帧：payload 不是 4 字节 id（`0`），或者 id 对 `#(T)` 表未知（已释放，或者来自其他类型）；这类帧不入队，并记一条 error。`recv`/`try_recv`/`close`/`closed`/`size`/`received`/`overflowed` 的行为与无类型 mailbox 相同。`valid()` 是注册检查；`close()` 退订并唤醒等待者，队列中的项仍可读取。
+表、编码和解析都留在 `sv/shuttle/ref.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、retained 重放、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求者、邮箱和订阅代码里都没有引用专用分支。
 
 ## 编解码 {#codec}
 
@@ -651,7 +588,9 @@ endclass
 - `static function void unpack_into(const ref byte b[], ref int pos, ref T o)`；
 - 内部的 `_codec_` 双模字段函数。
 
-`shuttle_field(field, codec)` 指定一个编解码类，它暴露统一接口 `pack_obj(ref byte q[$], input <type> v)` 和 `unpack_into(const ref byte b[], ref int pos, output <type> v)`。内置标量编解码器：
+句柄类当对象引用时也用这个三段块，唯一入口写成 `` `shuttle_this(shuttle_ref #(T)) ``。`shuttle_this(k)` 把整个句柄交给编解码器 `k`，不经过成员名。详见[对象引用](#object-references)。
+
+`shuttle_field(field, codec)` 指定一个编解码类，它暴露统一接口 `pack_obj(ref byte q[$], input <type> v)` 和 `unpack_into(const ref byte b[], ref int pos, output <type> v)`。句柄类的编解码器是 `shuttle_ref #(T)`，接口与内置标量编解码器相同。内置标量编解码器：
 
 | 编解码器 | SV 类型 |
 |---|---|
@@ -680,11 +619,11 @@ endclass
 | 扇出，各回调时序独立 | `publish_ordered`（每个订阅者一个后台任务） |
 | 回调彼此独立，不要求顺序 | `publish_unordered`（每个目标一个独立任务，不挂链） |
 | 回调在 `publish_now` 返回前内联运行 | `publish_now` 配 nonblocking 注册（`shuttle_subscribe_nb`） |
-| 解耦生产者与消费者，轮询或阻塞等下一帧 | `shuttle_mailbox`（要对象句柄时用 `shuttle_ref_mailbox #(T)`） |
+| 解耦生产者与消费者，轮询或阻塞等下一帧 | `shuttle_mailbox`（句柄用 `T::unpack` 解码） |
 | 一次请求后收到一个或多个回复 | `shuttle_requester` + `shuttle_serve`（靠 `corr_id` 关联） |
 | 延后开始一帧，或在边沿 / 发布 / 任务上开始 | `shuttle_trigger`（`after_delay`、`after_pub`、`after_edge`，或 SV 侧子类 / watch 包装类） |
 | 在条件之外再要一个手动释放口 | C++ 用 `Gate`；SV 里在自定义触发器中让手动 `shuttle_trigger::new()` 与 `after_any` 风格的条件竞争 |
-| 发送带队列或接口的类句柄 | `shuttle_ref_publisher` + `shuttle_ref_subscription` / `shuttle_ref_mailbox` |
+| 发送带队列或接口的类句柄 | 用 `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) `` 反射，再配 `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox` |
 | 声明消息类型并编解码 | 反射宏 + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
 
 ## 失败与诊断

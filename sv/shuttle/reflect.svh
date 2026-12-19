@@ -1,10 +1,14 @@
-// shuttle_reflect_begin/shuttle_field/shuttle_reflect_end — the SV-side
+// shuttle_reflect_begin/shuttle_field/shuttle_this/shuttle_reflect_end — the SV-side
 // message-codec generator; see sv/shuttle/codec.svh for the codec surface and
 // byte layout these macros generate against.
 `ifndef SHUTTLE_REFLECT_SVH
 `define SHUTTLE_REFLECT_SVH
 
-// ── Three-piece reflection: generate the codec inside a message class ────
+// ── Reflection: generate the codec inside a message class ───────────────
+//
+// A value message uses the three-piece form (begin/field/end); a class used as an
+// object reference uses the same form, with `shuttle_this(shuttle_ref #(T))
+// as its only entry.
 //
 //   class Txn;
 //     logic [31:0] addr;
@@ -20,7 +24,9 @@
 // plus the codec-surface entry points used when this class is a nested field
 // of another message (pack_obj / unpack_into). Each FIELD is one (field,
 // codec) pair; the codec token must name a class exposing the uniform codec
-// (sv/shuttle/codec.svh builtins or another reflected message).
+// (sv/shuttle/codec.svh builtins, another reflected message, or shuttle_ref #(T)).
+// `shuttle_this(k)` passes the whole object to `k` instead of a member; it is the
+// whole-object counterpart of `shuttle_base(T)`.
 //
 // Why one dual-mode function instead of separate pack/unpack lists: SV has no
 // variadic macros, so a per-arity codec body macro would cap field counts
@@ -66,6 +72,16 @@ if (packing) begin \
   k::pack_obj(q, o.f); \
 end else begin \
   k::unpack_into(b, pos, o.f); \
+end
+
+// `shuttle_this(k) — encode/decode the whole object through k, in place of naming a member.
+// `k` is any field codec (including `shuttle_ref #(T)`); runtime state lives in `o`, so no
+// `this` keyword is involved and the dual-mode branch stays open to the compiler's folding.
+`define shuttle_this(k) \
+if (packing) begin \
+  k::pack_obj(q, o); \
+end else begin \
+  k::unpack_into(b, pos, o); \
 end
 
 // `shuttle_base(T) — encode/decode the direct base subobject as a unit through T's own codec,

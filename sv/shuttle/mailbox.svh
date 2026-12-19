@@ -24,8 +24,8 @@
 // try_recv / recv hand back one shuttle_mailbox_item: the encoded payload bytes plus the
 // publication metadata. It is the SV mirror of shuttle::MailboxItem<T> — the payload field
 // is `value` on both sides, and only its type differs: C++ holds the decoded T, this
-// untyped mailbox holds the raw encoded bytes (the typed mirror is shuttle_ref_mailbox
-// #(T), which hands back a shuttle_ref_mailbox_item #(T) holding the resolved handle).
+// untyped mailbox holds the raw encoded bytes. A reference frame is decoded at read time
+// with T::unpack(item.value).
 class shuttle_mailbox_item;
   byte         value[];
   shuttle_meta meta;

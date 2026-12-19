@@ -278,7 +278,7 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 
 `Mailbox<T>` 把两样现成的东西拼在一起：经普通 `detail::sub_typed` / `sub_raw` 注册得到的订阅者身份（入口**固定为 nonblocking**），加上自己的 `std::deque` 和 `weave::Event`。broker 不增加状态，也不增加导出符号，所以它能做成纯头文件。入口必须 nonblocking，因为邮箱回调只做一次拷贝入队，而它运行在 `publish_now` 的同步段（发布者栈）里；blocking 的邮箱回调会把发布者锁死。这里有个有用的推论：`publish_now` 能同步把邮箱填满，所以对一个纯 nonblocking 对端的请求是零往返时延完成的。
 
-有界邮箱必须在构造时选好 `drop_oldest` / `drop_newest` / `reject`；`OverflowPolicy::block` 在构造时就被拒绝，因为阻塞投递者等于锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。一次收信交出一个 `shuttle_mailbox_item`（编码后的载荷字节 + `shuttle_meta`），对应 `MailboxItem<T>`；SV 的类型化对等物是 `shuttle_ref_mailbox #(T)`，收信交出一个 `shuttle_ref_mailbox_item #(T)`：解析后的句柄，外加同一份元数据。
+有界邮箱必须在构造时选好 `drop_oldest` / `drop_newest` / `reject`；`OverflowPolicy::block` 在构造时就被拒绝，因为阻塞投递者等于锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。一次收信交出一个 `shuttle_mailbox_item`（编码后的载荷字节 + `shuttle_meta`），对应 `MailboxItem<T>`。引用也是普通编解码，读信时用 `T::unpack(item.value)` 解出句柄。
 
 邮箱是时序原语，不是 RPC 原语：无关联号的单响应者交换可以在它上面搭（示例正是这么做的），但 `Requester` 是它的*兄弟*，不是它的用户。requester 直接复用同样的订阅原语，不 include `mailbox.hpp`。
 
@@ -324,56 +324,39 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 
 ### 对象引用以内部 id 过界
 
-动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。获准的绕法是 `sv/shuttle/ref.svh`：对象留在 SV 侧的表里，帧携带 4 字节引用，类型标签是 `$typename(T)`。broker 对此一无所知：`serial`、`ordered`、`unordered`、`now`、触发器、retained 重放、跨语言路由都照常作用在这条引用帧上，只负责转发的 C++ 对端看到的就是一个普通的大端 u32。SV 侧用 `shuttle_u32`（`pack_obj` / `unpack_into`）编这个 u32，走的是与反射过的 `logic [31:0]` 字段同一条编解码通路，字节布局只有一份，没有第二份。
+动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。引用类照常用三件套反射宏，块里只放一个入口：`shuttle_this(shuttle_ref #(T))`。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个句柄，不经过成员名；`shuttle_ref #(T)` 与 `shuttle_u32` 同属字段编解码器，负责把 4 字节大端表 id 写进帧，再把它解析回句柄。对象留在 SV 侧按 `T` 特化的表里，类照常得到 `type_tag`、`pack`、`pack_obj` / `unpack_into`、`unpack` 这套反射消息接口，标签取宏的默认类名。
 
-对外接口照值通路已有的形式设计，所以用户代码里永远看不到 id：
-
-| 引用通路 | 对应的值通路 |
-|---|---|
-| `shuttle_ref_publisher #(T)::publish_now/serial/ordered/unordered(obj, trig)` | `shuttle_publisher #(T)::publish_*` |
-| `set_retained(bit)` | 同上 |
-| `shuttle_ref_mailbox #(T)::new(topic[, capacity, overflow])`、`try_recv`/`recv`/`size`/`close` | `shuttle_mailbox` |
-| `shuttle_ref_mailbox_item #(T)`（`value` 是句柄，另有 `meta`） | `shuttle_mailbox_item` / `MailboxItem<T>` |
-| `shuttle_ref_subscription #(T)::blocking/with_cleanup/nonblocking(topic, sink)` | `shuttle_subscribe` / `shuttle_subscribe_with_cleanup` / `shuttle_subscribe_nb` |
-| `shuttle_ref_sink #(T)::invoke_ref(value, meta)`（task） | `shuttle_sink::invoke`（替你解包） |
-| `shuttle_ref_sink_nb #(T)::invoke_ref_nb(value, meta)`（function） | `shuttle_sink_nb::invoke_nb` |
-| `shuttle_ref_cleanup_sink #(T)::cleanup_ref(value, meta)`（function） | `shuttle_cleanup_sink::cleanup` |
-| 非参数化 sink 里的 `shuttle_ref_msg #(T)::unpack(payload)` | `T::unpack(payload)` |
-| `typedef shuttle_ref_codec #(T) MyLink;` 配 `` `shuttle_field(obj, MyLink) `` | 声明字段的 codec（嵌套、向量、枚举同理） |
-
-入口种类决定 sink 种类，与值通路一致。`::blocking` 收 `shuttle_ref_sink #(T)`，它的 `invoke_ref` 是 task，可以消耗仿真时间（跑在该主题的后台投递任务里，也就是串行链上）；`::nonblocking` 收 `shuttle_ref_sink_nb #(T)`，它的 `invoke_ref_nb` 是 function，不得到达阻塞点（就地调用，`publish_now` 也会调到）。两个方法名不同，所以一个类可以两个都实现，各持一个入口。解析句柄本身从不耗时。
-
-`::with_cleanup` 是引用通路上的 `shuttle_subscribe_with_cleanup`：同一个阻塞入口，另带注册时声明的钩子。它收 `shuttle_ref_cleanup_sink #(T)`——即额外声明了 `cleanup_ref` 的 `shuttle_ref_sink #(T)`——所以接收方和钩子是同一个对象，钩子拿到的是解析后的句柄，与 `invoke_ref` 当初拿到的是同一个。和值通路一样：每个 target 都可撤销，钩子只决定被撤销帧的清理在哪里跑；没有非阻塞版本。
-
-`_ref` 后缀不是装饰。若直接叫 `invoke` / `invoke_nb` / `cleanup`，任何同时消费值帧与引用帧的类都会和 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` 撞名，而 SV 没有重载能按参数类型区分。
-
-SV 没有重载，一个类不能同时 implements `shuttle_ref_sink #(A)` 与 `shuttle_ref_sink #(B)`：两者都声明 `invoke_ref`，编译器把第二个当重复声明拒掉（两个 `shuttle_ref_sink_nb` 同理，都声明 `invoke_ref_nb`）。要收多种引用类型的接收方，改成实现一次非参数化的 `shuttle_sink_nb::invoke_nb(payload, meta)`（阻塞形式是 `shuttle_sink::invoke`）。每个分支用 `shuttle_ref_msg #(T)::unpack(payload)` 解一行，按 `meta.type_tag` 选分支，和值通路上靠它选消息类型是同一个动作。有继承关系时保留类型化写法：只 implements 一个 `shuttle_ref_sink #(Base)`（或它的 `_nb` 版本），在 `invoke_ref` 里 `$cast` 下转（此时编码里的 tag 是基类名，按派生类名过滤的订阅者匹配不到）。队列式的接收方什么适配类都不用：每个类型一个 `shuttle_ref_mailbox #(T)`，由一个服务循环统一取。
-
-`shuttle_requester`、`shuttle_serve`、`shuttle_mailbox` 都没有引用版本，也不需要：请求/响应本身就承载任何反射过的消息，消息可以在数据旁边捎上一个对象。机制就是 codec。用 `shuttle_ref_codec` 声明那个字段（要过一层 typedef，因为 `` `shuttle_field `` 收的是 codec 名字），请求帧、回复帧、retained 帧或 mailbox 条目里放的就是引用而不是副本：
+编解码之后的部分不需要知道引用这回事。类拿到的是普通消息类和字段编解码接口，所以 `FObj` 可以直接当 `shuttle_publisher #(FObj)`、`shuttle_requester #(FObj, Rsp)`、`shuttle_serve #(FObj, Rsp)`、`shuttle_mailbox`、`shuttle_subscribe*` 的载荷类型，也可以写成 `shuttle_field(obj, FObj)`。框架里没有引用分支，也没有额外的引用包装类。sink 或邮箱读取方拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。需要处理多个标签的接收方按 `meta.type_tag` 选分支，`"*"` 邮箱直接把原始字节排进队列。不存在 `shuttle_ref_publisher`、`shuttle_ref_subscription`、`shuttle_ref_mailbox` 或 `shuttle_ref_sink` 家族。句柄为 `null` 时记一条 error 并编码 id 0，解码 id 0 得到 `null`。
 
 ```systemverilog
-typedef shuttle_ref_codec #(FObj) FObj_link;
+class FObj;
+  int unsigned hist[$];
+  `shuttle_reflect_begin(FObj)
+    `shuttle_this(shuttle_ref #(FObj))
+  `shuttle_reflect_end
+endclass
+
 class AskObj;
   FObj         obj;          // 编码里 4 字节
   logic [31:0] mode;
   `shuttle_reflect_begin(AskObj)
-    `shuttle_field(obj, FObj_link)
+    `shuttle_field(obj, FObj)
     `shuttle_field(mode, shuttle_u32)
   `shuttle_reflect_end
 endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
 ```
 
-两种形态共用同一张表、同一套编码，所以对象可以从引用帧进来、经值帧出去，到了对端还是同一个句柄。
+两种用法共用一张表和一套编码，对象可以整帧进来、再经值帧的字段出去，到了对端仍是同一个句柄。`shuttle_ref #(T)` 还提供生命周期动词 `free` 和 `clear`。
 
-引用是表的索引，不是真引用，由此有四条约束：
+引用是表的索引，约束由此而来：
 
-- `T` 在两侧必须是同一个类类型（声明在 package 里，或放进两侧共同 include 的文件）：表与标签按 `#(T)` 特化隔离，也没有运行时注册这一步。标签既然是 `$typename(T)`，package 作用域的类发出的帧就带 `pkg::T`；C++ 对端用这个拼写反射一个只含 `std::uint32_t` 的结构体即可。
-- id 单调分配、永不复用，所以过期引用会在投递处直接记一行 error，绝不会默不作声地指到更新的对象上；mailbox 把这类帧挡在队列外，计入 `unresolved()`。
-- 表持强引用，所以发布方要等携带该引用的在途帧与 retained 帧都消费完，才能 `free(obj)` 或 `clear()`。retained 帧在重放时才重新查表：这既让发布后的字段改动对迟到的订阅者可见，也让过早的 `free` 变成一条看得见的错误，而不是读悬空。
-- 同一对象重复发布只占一个引用，所以高频发布方不会逐帧把表撑大；表只随不同对象增长，`free` 是它唯一的收缩途径。
+- `T` 在每个提到它的对端都必须是同一个类类型（声明在 package 里，或放进两侧共同 include 的文件）。表和生成的标签都按 `T` 特化，也没有运行时注册步骤。标签就是普通反射宏给出的类名：C++ 镜像结构体换了名字时，要么让订阅方过滤那个拼写，要么把结构体命名成与标签一致。
+- id 单调分配，永不复用。过期引用在解码时解析为 `null` 并写一条 error，绝不会静默指到新对象上。
+- 表持有强引用。持有方要等所有携带该引用的在途帧和 retained 帧都解码完，再调用 `shuttle_ref #(T)::free(obj)` 或 `shuttle_ref #(T)::clear()`。邮箱项直到读取时才解码 retained 帧，所以发布后改字段对迟到读者可见；过早 `free` 也会留下看得见的错误，不会读到悬空对象。
+- 同一个对象发布两次只占一个引用，高频发布方不会逐帧撑大表；表只随不同对象增长，`free` 是唯一的收缩途径。`clear()` 删除 `T` 的全部绑定。
 
-机制是纯 SV：没有 DPI 入口，没有 broker 状态，因为只有持有方去解析，另一侧把引用当数据。它不是第二条消息通路：帧照旧走 broker，带 broker 的计数、顺序与完成语义，引用只决定载荷里那个数字是什么意思。整张对象图这样搬运，是用户自己把几样东西拼起来用，与 `Mailbox` / `Requester` 同一个思路。
+机制是纯 SV：没有 DPI 入口，也没有 broker 状态，因为只有持有方去解析，另一侧把引用当数据。它不是第二条消息通路：帧照旧走 broker，带 broker 的计数、顺序与完成语义，引用只决定载荷里那个数字是什么意思。整张对象图这样搬运，是用户自己把几样东西拼起来用，与 `Mailbox` / `Requester` 同一个思路。
 
 ### `Meta` 的字符串是视图，`pubs` 只登记外部发布
 
@@ -416,7 +399,7 @@ SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 
 ## SV 包用尾下划线标出非公开的那一半
 
-SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见，包内引用更是一路通行，DPI 边界连这层遮拦都没有，C++ 侧只按名字对符号。所以 SV 这一半沿用 weave 已经定下的规矩（`weave_pkg.sv`）：凡是不属于公开面的标识符都以一个下划线收尾，包括类数据成员、包级函数、任务、类、变量、typedef，以及两侧同名的 DPI 符号。好处很直接：读用户代码的人一眼能看出某个名字该不该碰；import/export 不需要 `c_name` 映射，因为两边声明本来就写成同一个符号；改名时漏掉一侧会直接链接失败，而不是悄悄绑到错的入口。不收下划线的是概念页里出现的东西：`shuttle_meta` 的字段、`SHUTTLE_*` localparam、接口方法名（`invoke`、`invoke_nb`、`cleanup`）、公开类的方法，包括 `shuttle_ref_msg::unpack()`。
+SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见，包内引用更是一路通行，DPI 边界连这层遮拦都没有，C++ 侧只按名字对符号。所以 SV 这一半沿用 weave 已经定下的规矩（`weave_pkg.sv`）：凡是不属于公开面的标识符都以一个下划线收尾，包括类数据成员、包级函数、任务、类、变量、typedef，以及两侧同名的 DPI 符号。好处很直接：读用户代码的人一眼能看出某个名字该不该碰；import/export 不需要 `c_name` 映射，因为两边声明本来就写成同一个符号；改名时漏掉一侧会直接链接失败，而不是悄悄绑到错的入口。不收下划线的是概念页里出现的东西：`shuttle_meta` 的字段、`SHUTTLE_*` localparam、接口方法名（`invoke`、`invoke_nb`、`cleanup`）、公开类的方法，包括反射消息类的 `T::unpack()`。
 
 ## 公开面的分层
 

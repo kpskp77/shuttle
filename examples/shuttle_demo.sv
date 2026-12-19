@@ -36,7 +36,7 @@ module shuttle_demo;
     m_inherit.run();      // retained UartTagged from the C++ side
     m_namespace.run();    // retained UartCfg whose C++ type lives in namespace demo_hw
     m_ref.run();          // object references: published here, echoed by the C++ mirror, resolved here,
-                          // and carried inside a request/response through shuttle_ref_codec
+                          // and carried inside a request/response as a reflected field
     m_mailbox.run();      // pure-SV mailbox, bounded queue, close()
     m_requester.run();    // request/response with a correlation id
     m_trigger.run();      // after_delay / after_pub / after_edge deferred triggers

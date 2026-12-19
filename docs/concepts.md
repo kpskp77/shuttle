@@ -39,10 +39,10 @@ wait kind.
 
 ## Core concepts
 
-### Topic, pattern, type tag
+### Topic and type tag
 
 A **topic** is a dotted name (`uart0.tx`). Publishers use concrete names only.
-A subscription may use a **pattern** with NATS-style wildcards. Both wildcards
+A subscription may use a pattern with NATS-style wildcards. Both wildcards
 occupy a whole segment: `*` matches exactly one segment and may appear in any
 segment, more than once; `>` must be the last segment and matches one or more
 trailing segments (`uart0.*`, `uart.*.rx`, `uart.>`). A wildcard in a
@@ -66,9 +66,9 @@ exactly one **entry**, fixed at the registering call — never a runtime flag:
 | blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | yes |
 | nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | no (zero-delay) |
 
-Crossing the tag: every SV entry point that takes one requires it explicitly, except the
-`shuttle_ref_*` facades, where it may be omitted and defaults to `$typename(T)`; an empty tag is
-refused everywhere. Pass `T::type_tag` (or `$typename(T)`) to filter by type,
+Crossing the tag: every SV entry point that takes one requires it explicitly; a reference class
+gets the ordinary reflection tag (the class token `"T"`), and its owner passes that tag on like any
+other. An empty tag is refused everywhere. Pass `T::type_tag` (or `$typename(T)`) to filter by type,
 or `"*"` to match every frame under the pattern whatever its tag — the SV
 counterpart of `subscribe_bytes`. An SV publish names one type, so it accepts
 neither `""` nor `"*"`. On the C++ side the tag comes from the registered type,

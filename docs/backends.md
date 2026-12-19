@@ -79,7 +79,7 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
 | `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_responder`,
-`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox` / `shuttle_mailbox_item`, `shuttle_ref_publisher` / `shuttle_ref_mailbox` / `shuttle_ref_mailbox_item` / `shuttle_ref_subscription` / `shuttle_ref_sink` / `shuttle_ref_sink_nb` / `shuttle_ref_cleanup_sink` / `shuttle_ref_msg` / `shuttle_ref_codec`). |
+`shuttle_responder_nb`, `shuttle_cleanup_responder`, `shuttle_serve`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox` / `shuttle_mailbox_item`, the reflection macros, and the `shuttle_ref #(T)` handle codec). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -379,10 +379,10 @@ carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time`
 do that job: it crosses a scope boundary as a bare tick count in the **caller's** timeunit, so a
 `timeunit 1ns` testbench passing `1_000_000` to this `timeunit 1ps` package asked for 1 ms, and
 the deadline then mixed two units. Every shifted bound — `shuttle_mailbox::recv`,
-`shuttle_ref_mailbox::recv`, `shuttle_call::recv` / `wait_for` / `wait_all` — is therefore
+`shuttle_call::recv` / `wait_for` / `wait_all` — is therefore
 `longint timeout_fs`, 0 meaning wait forever; a `#delay` in SV code keeps its own unit suffix.
 
-The three wakeup carriers (a mailbox queue, a reference mailbox queue, one call's reply slot) are
+The two wakeup carriers (a mailbox queue, one call's reply slot) are
 `weave_notify`, weave's SystemVerilog-only per-object notification (it has no C++ binding):
 `notify()` from the delivery side, `wait_notify()` or `wait_notify_for(fs, hit)` from the waiter.
 Nothing is latched — a notification with no waiter is gone — and that is what these designs want:
