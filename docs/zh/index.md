@@ -33,7 +33,7 @@ features:
 ## 从哪里开始
 
 - [开始使用](/zh/getting-started)：安装 xmake 包、编译 SV 包，再让两个后端各跑一遍。
-- [概念](/zh/concepts)：执行模型、topic 与类型标签、四种发布方式、终态、撤销，以及术语表。
+- [概念](/zh/concepts)：执行模型、topic 与类型标签、四种发布方式、终态与撤销。
 - [常见任务](/zh/recipes)：第一帧、等待、请求/应答、mailbox、trigger、撤销和挂死诊断。
 - [API 参考](/zh/api/)：C++ 头文件与 SystemVerilog 包，列出签名，也点出契约里最容易误读的地方。
 - [架构](/zh/architecture)、[后端](/zh/backends)与[定位](/zh/positioning)：broker 为什么长成这样，后端对核心承担哪些义务，以及 shuttle 把哪些工作留给别的工具。

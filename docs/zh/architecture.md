@@ -48,7 +48,7 @@
 
 ## 术语
 
-下文使用帧、目标、入口、投递、链、终态等术语，定义见[概念的术语表](concepts.md#术语表)，各条决策直接引用这些定义。只有两个实现层术语仅在本文使用：**delivery unit** 是后台投递的执行者（`serial` 每帧一个 weave 任务，`ordered`/`unordered` 每订阅者一个）；**bookkeeping** 记录终态在每帧、每订阅者、每 topic 上的计数。`unordered` 不碰链，也不承诺顺序。
+下文使用帧、目标、入口、投递、链、终态等术语，定义见[概念](concepts.md)，各条决策直接引用这些定义。只有两个实现层术语仅在本文使用：**delivery unit** 是后台投递的执行者（`serial` 每帧一个 weave 任务，`ordered`/`unordered` 每订阅者一个）；**bookkeeping** 记录终态在每帧、每订阅者、每 topic 上的计数。`unordered` 不碰链，也不承诺顺序。
 
 ## 关键设计决策
 

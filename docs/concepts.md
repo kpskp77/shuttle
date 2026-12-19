@@ -51,6 +51,10 @@ published there. A conflicting declaration or subscription is rejected; a typed
 subscriber never receives a message of another type. Cross-language delivery
 requires both sides to agree on the tag string.
 
+A topic can optionally retain its latest published message (`set_retained(true)`).
+A new subscription then receives that message at registration; only the latest
+one is kept, with no history or QoS level.
+
 ### Frame
 
 A **frame** is one published message together with its metadata. A publish
@@ -187,12 +191,6 @@ fields on both sides:
 | `corr_id` | correlation id for request/response; 0 = uncorrelated, and it rides in the header rather than the payload |
 | `stamp` | simulation time at publication |
 
-### Retained topics
-
-`set_retained(true)` makes the broker latch the latest frame per topic and
-replay it to new subscribers at registration. Only the latest frame is kept;
-there is no retained history and no QoS level.
-
 ### Mailbox
 
 A **mailbox** is a subscription with a queue: "wait for the next frame"
@@ -238,34 +236,6 @@ pending frame of that gate immediately, and the release is sticky, broadcast
 and idempotent. A released frame is an ordinary delivery; only revocation
 settles a frame without delivering it. Revoking a frame does not stop the
 underlying condition.
-
-## Terminology
-
-| Term | Definition |
-|---|---|
-| topic | dotted message name; concrete on the publish side, may be a wildcard pattern on the subscribe side |
-| pattern | subscription name with wildcards: `*` = one segment, `>` = terminal tail |
-| type tag | string binding a topic to one message type; from `SHUTTLE_REFLECT` (falling back to the `typeid` name) / SV `type_tag` |
-| frame | one published message plus its `Meta`; identified by `(topic_name, topic_seq)` |
-| subscriber | one registered callback; one registration = one subscriber |
-| entry | the callback's capability class: blocking or nonblocking, fixed at registration |
-| target set | subscribers matching a frame by name ∩ type, fixed at snapshot |
-| snapshot | message copy + target set, locked at the publish call |
-| chain | per-topic (`serial`) or per-subscriber (`ordered`) FIFO of pending frames; `unordered` uses no chain |
-| outcome | one target's terminal disposition: delivered / failed / retired / revoked / skipped |
-| publication | the handle for one frame's completion and counters |
-| retained | per-topic latch of the latest frame, replayed at subscribe time |
-| mailbox | a nonblocking subscriber with its own bounded/unbounded queue |
-| corr_id | correlation id in the frame header; request/response demultiplexing key |
-| backend | `svdpi` (cross-language, under a simulator) or `systemc` (pure C++) |
-| blocking point | an in-weave block (leaf wait or composite wait that goes through the backend wait port) |
-| leaf wait | one intrinsic wait whose wake-up is limited to that event, its optional timeout and cancellation: Event, Pulse, Edge, sleep or wait_until |
-| synchronization composite wait | protocol state plus a leaf wait; legal ownerless, no cancellation leg |
-| task-lifecycle composite wait | task-completion state, parks through a blocking point, e.g. `Task::await`; fatal without a task context |
-| task context | a process running a weave task body, so `current_task()` has a value; only a task context receives cancellation |
-| out-of-weave blocking | time spent outside the backend wait (`#delay`, `@`, blocking foreign calls); not a blocking point |
-| ownerless wait | a leaf or synchronization composite wait entered with no task context: no cancellation leg, nothing to cancel |
-
 
 ## Choosing the right primitive
 

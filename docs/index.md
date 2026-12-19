@@ -33,7 +33,7 @@ features:
 ## Where to start
 
 - [Getting started](/getting-started) — install the xmake package, compile the SV package, run both backends.
-- [Concepts](/concepts) — the execution model, topics and type tags, the four publish flavors, terminal states, revocation, and the terminology table.
+- [Concepts](/concepts) — the execution model, topics and type tags, the four publish flavors, terminal states, and revocation.
 - [Recipes](/recipes) — first frame, waiting, request/response, mailbox, triggers, revocation, and hang diagnosis.
 - [API reference](/api/) — the C++ headers and the SystemVerilog package, signatures plus the part of the contract most often misread.
 - [Architecture](/architecture), [backends](/backends) and [positioning](/positioning) — why the broker is shaped this way, what a backend owes it, and what shuttle leaves to other tools.

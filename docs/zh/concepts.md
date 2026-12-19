@@ -24,6 +24,8 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 
 每个 topic 在第一次声明时绑定一个 **type tag**，用来表示发布到该 topic 的消息类型。换用另一个 tag 声明或订阅会冲突并被拒绝；带类型的订阅者不会收到其他类型的消息。跨语言投递要求两边使用相同的 tag 字符串。
 
+topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。新订阅在注册时会收到这条消息；broker 只保留最新一条，没有历史，也没有 QoS 等级。
+
 ### 帧
 
 **帧**是一次发布产生的消息及其元数据。发布时创建一帧，同时固定 payload 和目标订阅者集合；`(topic_name, topic_seq)` 在两种语言之间唯一标识这一帧。
@@ -111,10 +113,6 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 | `corr_id` | 请求/应答的关联 id，0 表示无关联；它放在帧头里，payload 不用加字段 |
 | `stamp` | 发布时的仿真时间 |
 
-### retained topic
-
-`set_retained(true)` 让 broker 为每个 topic 锁存最新一帧。新订阅者在注册时会收到这份 retained 帧。broker 只保留最新一帧，没有历史，也没有 QoS 等级。
-
 ### Mailbox
 
 **Mailbox** 是有队列的订阅：用来“等下一帧”，而不是“每来一帧都执行回调”。它注册的是 nonblocking 入口，内部回调只把帧拷进队列，所以 `publish_now` 可以同步把帧填进 mailbox。Mailbox 仍然是普通订阅者：计入 `subscriber_count()`，会收到 retained 重放，也支持通配 pattern。
@@ -132,33 +130,6 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 `Trigger` 推迟后台发布（`serial`/`ordered`/`unordered`）的启动时刻。快照仍在发布调用时完成，所以触发器只决定什么时候开始，不决定发给谁，也不决定发什么。延迟的 `serial` 或 `ordered` 帧在等待期间不占用链，条件满足后才入链，因此延迟的 `publish_serial` 不会堵住同一 topic 后到的帧（这类帧的投递顺序看入链顺序，不看发布时间）。`unordered` 根本不入链；它的触发器只决定该单元自己的启动时间。
 
 `Gate` 在条件之外提供手动放行：触发一次就立即放行该 gate 的所有待发帧；放行状态粘滞、广播且幂等。放行后的帧正常投递；只有撤销会让帧结算而不投递。撤销帧不会停掉底层条件。
-
-## 术语表
-
-| 术语 | 定义 |
-|---|---|
-| topic | 用点分隔的消息名；发布侧写具体名，订阅侧可以写通配 pattern |
-| pattern | 带通配符的订阅名：`*` 匹配一段，`>` 匹配结尾任意段 |
-| type tag | 把 topic 绑定到某个消息类型的字符串；来自 `SHUTTLE_REFLECT`（没有反射时退化为 `typeid` 名）或 SV 的 `type_tag` |
-| frame | 一次发布的报文加上它的 `Meta`，用 `(topic_name, topic_seq)` 标识 |
-| subscriber | 一次注册的回调；一次注册对应一个订阅者 |
-| entry | 回调的能力类别：blocking 或 nonblocking，注册时定死 |
-| target set | 按名字和类型匹配出、属于本帧的订阅者集合，快照时定死 |
-| snapshot | 报文拷贝和目标集合，在发布调用时锁定 |
-| chain | 待投递帧的 FIFO：`serial` 每 topic 一条，`ordered` 每订阅者一条；`unordered` 不用链 |
-| outcome | 一个目标的终态：delivered / failed / retired / revoked / skipped |
-| publication | 一帧的完成句柄和计数器 |
-| retained | 每个 topic 锁存最新一帧，订阅时重放 |
-| mailbox | 自带队列（有界或无界）的 nonblocking 订阅者 |
-| corr_id | 帧头里的关联 id，也是请求/应答的分派键 |
-| backend | `svdpi`（跨语言，跑在仿真器下）或 `systemc`（纯 C++） |
-| 阻塞点 | 停在后端等待端口上的 weave 内阻塞（叶子等待或组合等待）；只有 weave 内阻塞才是阻塞点 |
-| 叶子等待 | 只做一次内建等待，唤醒条件只有该事件、可选的超时和取消：Event、Pulse、Edge、sleep 或 wait_until |
-| 同步类组合等待 | 协议状态加叶子等待；可作无主等待，没有取消通道 |
-| 任务生命周期类组合等待 | 持有任务完成状态，经由阻塞点停住，例如 `Task::await`；没有任务上下文时致命 |
-| 任务上下文 | 正在执行 weave 任务体的进程，`current_task()` 有值；只有任务上下文的等待会收到取消 |
-| weave 外阻塞 | 后端等待之外花掉的时间（`#delay`、`@`、阻塞的外部调用）；不是阻塞点 |
-| 无主等待 | 没有任务上下文时发起的叶子等待或同步类组合等待，没有取消通道，也没有可取消的对象 |
 
 ## 该选哪个原语
 
