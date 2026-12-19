@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_demo_msgs.sv — message classes shared by the SV demo modules
 //
-// Compile order: weave_pkg.sv (../weave/sv) → shuttle_pkg.sv (../../sv) → this file →
+// Compile order: weave_pkg.sv (../weave/sv/weave) → shuttle_pkg.sv (../../sv) → this file →
 //                shuttle_demo_*.sv → shuttle_demo.sv
 //
 // Only message types live here, one class per message shape; the sinks that decode them belong to

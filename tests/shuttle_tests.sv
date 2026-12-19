@@ -1,7 +1,7 @@
 // ============================================================================
 // shuttle_tests.sv — the top of the SV-side test suite of shuttle (on a real simulator, VCS)
 //
-// Compile order: weave_pkg.sv (../weave/sv) → shuttle_pkg.sv (../../sv) → shuttle_tests_fixtures.sv →
+// Compile order: weave_pkg.sv (../weave/sv/weave) → shuttle_pkg.sv (../../sv) → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → shuttle_tests_publish/broker/trigger/mailbox/ref/xlang/
 //                requester.sv → this file (vcs is handed the list in this order by xmake.lua).
 // Run: xmake run shuttle_tests_svdpi_vcs (compiled and executed by tests/run-eda.sh).

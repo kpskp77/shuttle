@@ -9,7 +9,7 @@
 // / shuttle_field / shuttle_reflect_end macros (sv/shuttle_reflect.svh) are
 // included after `endpackage` because `define has compilation-unit scope.
 //
-// Depends on: weave_pkg (../weave/sv/weave_pkg.sv, compiled by the simulation
+// Depends on: weave_pkg (../weave/sv/weave/weave_pkg.sv, compiled by the simulation
 // scripts along with this file) and simlog_pkg (../simlog/sv/simlog_pkg.sv,
 // same order — see sv/shuttle_trace.svh). The DPI protocol reference is
 // docs/backends.md; the direction convention matches weave:
