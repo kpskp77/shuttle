@@ -33,8 +33,6 @@ shuttle 的 publication、mailbox、requester 以及非任务 trigger 的等待�
 | blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | 能 |
 | nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | 不能（零延迟） |
 
-SV 侧带 tag 的注册入口都要显式传 tag。引用类走普通反射宏，标签默认取类名 `"T"`，持有方像普通帧一样把这个标签传给入口。空 tag 在任何入口都会被拒绝。传 `T::type_tag`（或者 `$typename(T)`）表示按类型过滤；传 `"*"` 表示不按 tag 过滤，这个注册会收到该 pattern 下的所有帧，效果等同于 C++ 的 `subscribe_bytes`。SV 发布时必须指定类型，所以 `""` 和 `"*"` 都不能用。C++ 的 tag 跟着注册类型走，只有按字节工作的接口（`subscribe_bytes`、`mailbox_bytes`）不需要 tag。
-
 入口决定回调能在哪里运行：
 
 - `publish_serial`、`publish_ordered` 和 `publish_unordered` 按注册时的入口调用。
