@@ -6,15 +6,9 @@
 
 ## 速览
 
-| 符号 | 挂起 | 可取消 | 失败 |
-|---|---|---|---|
-| `Writer` | 否 | — | `encode` 触发长度上限时抛 `PublishError` |
-| `Reader` | 否 | — | 越界或畸形读取时抛 `DecodeError` |
-| `Codec<T>` | 否 | — | 解码时抛 `DecodeError`；编译期看 `has_codec_v` |
-| `encode<T>(v)` | 否 | — | `PublishError`（长度上限） |
-| `decode<T>(bytes)` | 否 | — | `DecodeError`（截断 / 尾部多余 / 畸形） |
-| `type_tag_of<T>()` | 否 | — | 不抛异常 |
-| `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` | 否 | — | 编译期检查字段上限和字段类型 |
+- `Writer` / `Reader`：不挂起地写入和读取线格式。
+- `Codec<T>` / `encode<T>` / `decode<T>` / `type_tag_of<T>`：定制点及其便捷函数。
+- `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED`：为反射结构体生成 `Codec<T>`。
 
 ## 字节布局
 
@@ -34,7 +28,7 @@
 
 `SHUTTLE_REFLECT` 最多支持 64 个字段。`SHUTTLE_REFLECT_DERIVED` 先经 `Codec<Base>::encode` 写基类子对象，再写派生类字段；只支持单一公开继承。继承链按 `Base` → `Derived` → `Leaf` 组合。没有自有字段的透传类型或者多继承类型，请手写 `Codec` 特化。
 
-## 签名
+## Writer
 
 ```cpp
 class Writer {
@@ -49,7 +43,13 @@ class Writer {
   [[nodiscard]] const std::vector<std::byte>& buf() const noexcept;
   [[nodiscard]] std::vector<std::byte> take();
 };
+```
 
+`Writer` 按大端追加。`raw(p, n)` 从 `p` 拷贝 `n` 个字节，`p` 必须指向至少 `n` 字节的有效数组。`reserve` 只是容量提示。`take()` 把已累积的缓冲移出，之后 writer 可以复用。它的操作都不挂起；`encode` 触发协议长度上限时抛 `PublishError`。
+
+## Reader
+
+```cpp
 class Reader {
  public:
   explicit Reader(const std::vector<std::byte>& bytes);
@@ -62,7 +62,13 @@ class Reader {
   [[nodiscard]] bool eof() const noexcept;
   [[nodiscard]] std::size_t remaining() const noexcept;
 };
+```
 
+`Reader` 持有指向调用方存储的非拥有指针；调用方必须让这段存储在每次读取期间保持有效。每次多字节读取先检查剩余长度再移动游标；长度不足时抛 `DecodeError("shuttle: decode out of bounds (byte stream too short)")`，游标不前进。`raw(dst, n)` 把字节拷贝到 `dst`。`remaining() == 0` 时 `eof()` 为真。
+
+## Codec、编码与解码
+
+```cpp
 template <typename T, typename Enable = void>
 struct Codec {
   static constexpr bool available = false;
@@ -79,22 +85,28 @@ T decode(const std::vector<std::byte>& bytes);
 
 template <typename T>
 std::string type_tag_of();
+```
 
+`Codec<T>` 是定制点。特化要提供 `available = true`、`encode(Writer&, const T&)` 和 `decode(Reader&)`。`has_codec_v<T>` 是编译期检查，`encode` / `decode` 对它做 `static_assert`。内置特化覆盖 `bool`、整数、浮点、字符串、枚举、`std::vector`、`std::array` 和已注册结构体。
+
+`encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时，抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`。内存分配失败照常抛 `std::bad_alloc`。
+
+`decode<T>(bytes)` 先默认构造 `T`，再从偏移 0 的游标解码，最后要求游标停在末尾；有多余字节就抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`。`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。
+
+`type_tag_of<T>()` 在特化定义了 `tag()` 时返回它，否则返回 `typeid(T).name()`。只有 `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 给出的标签可以移植：它是结构体名的字符串形式，SV 的 `type_tag` 必须和它一致才能跨语言投递。没有反射的类型仍可凭 `typeid` 拼写在纯 C++ topic 上工作，但这个拼写依赖编译器，不能用于跨语言边界。
+
+## 反射宏
+
+```cpp
 #define SHUTTLE_REFLECT(Type, ...)
 #define SHUTTLE_REFLECT_DERIVED(Type, BaseType, ...)
 ```
 
-## 契约
+`SHUTTLE_REFLECT(Type, fields...)` 写在 `Type` 完整定义之后的全局作用域。它生成 `Codec<Type>` 特化：`available = true`、`tag = #Type`、按声明顺序编码、`decode` 返回默认构造的 `Type`。最多 64 个字段，每个字段类型自身必须有编解码器（内置或反射）。
 
-- **`Writer`** 按大端追加。`raw(p, n)` 从 `p` 拷贝 `n` 个字节，`p` 必须指向至少 `n` 字节的有效数组。`reserve` 只是容量提示。`take()` 把已累积的缓冲移出，之后 writer 可以复用。
-- **`Reader`** 持有指向调用方存储的非拥有指针；调用方必须让这段存储在每次读取期间保持有效。每次多字节读取先检查剩余长度再移动游标；长度不足时抛 `DecodeError("shuttle: decode out of bounds (byte stream too short)")`，游标不前进。`raw(dst, n)` 把字节拷贝到 `dst`。`remaining() == 0` 时 `eof()` 为真。
-- **`Codec<T>`** 是定制点。特化要提供 `available = true`、`encode(Writer&, const T&)` 和 `decode(Reader&)`。`has_codec_v<T>` 是编译期检查，`encode` / `decode` 对它做 `static_assert`。内置特化覆盖 `bool`、整数、浮点、字符串、枚举、`std::vector`、`std::array` 和已注册结构体。
-- **`encode<T>(v)`** 返回新的 `std::vector<std::byte>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时，抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`。内存分配失败照常抛 `std::bad_alloc`。
-- **`decode<T>(bytes)`** 先默认构造 `T`，再从偏移 0 的游标解码，最后要求游标停在末尾；有多余字节就抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`。`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。
-- **`type_tag_of<T>()`** 在特化定义了 `tag()` 时返回它，否则返回 `typeid(T).name()`。只有 `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 给出的标签可以移植：它是结构体名的字符串形式，SV 的 `type_tag` 必须和它一致才能跨语言投递。没有反射的类型仍可凭 `typeid` 拼写在纯 C++ topic 上工作，但这个拼写依赖编译器，不能用于跨语言边界。
-- **`SHUTTLE_REFLECT(Type, fields...)`** 写在 `Type` 完整定义之后的全局作用域。它生成 `Codec<Type>` 特化：`available = true`、`tag = #Type`、按声明顺序编码、`decode` 返回默认构造的 `Type`。最多 64 个字段，每个字段类型自身必须有编解码器（内置或反射）。
-- **`SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)`** 同样写在两个定义之后的全局作用域，基类必须是单一公开基类。它先编码 `Codec<BaseType>::encode`，再编码列出的字段；解码先经 `static_cast<BaseType&>(obj)` 还原基类，再读自有字段。宏列表至少包含一个自有字段，空列表不是合法调用。
-- 字段的字节布局由它的编解码器决定，与 C++ 声明拼写无关。对缺少编解码器的字段使用 `SHUTTLE_REFLECT`，编译期就会失败。
+`SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)` 同样写在两个定义之后的全局作用域，基类必须是单一公开基类。它先编码 `Codec<BaseType>::encode`，再编码列出的字段；解码先经 `static_cast<BaseType&>(obj)` 还原基类，再读自有字段。宏列表至少包含一个自有字段，空列表不是合法调用。
+
+字段的字节布局由它的编解码器决定，与 C++ 声明拼写无关。对缺少编解码器的字段使用 `SHUTTLE_REFLECT`，编译期就会失败。
 
 ## 示例
 

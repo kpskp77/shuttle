@@ -1,22 +1,17 @@
 # Core types, metadata and exceptions
 
+The small vocabulary shared by the rest of the C++ surface: callback entry kinds, publishing and
+overflow policies, the frame metadata carried by every delivery, and the exception hierarchy.
+
+## At a glance
+
+- `types.hpp` — `Capability`, `NowPolicy`, `OverflowPolicy`, `SubOptions`, `nb` and `ByteCallback`.
+- `meta.hpp` — `Meta`, the frame description passed with every callback.
+- `exception.hpp` — `ShuttleError` and its derived exception classes.
+
 ## Types
 
 **Header:** `<shuttle/types.hpp>`
-
-The small vocabulary shared by the rest of the API: callback entry kind, `publish_now` policy,
-mailbox backlog options and the raw byte callback type.
-
-### At a glance
-
-| Symbol | Suspends | Cancellable | Failures |
-|---|---|---|---|
-| `enum class Capability` | no | — | — |
-| `enum class NowPolicy` | no | — | — |
-| `nb(F&&)` / `NonBlocking<F>` | no | — | — (contract violation if it reaches a blocking point inside `publish_now`) |
-| `enum class OverflowPolicy` | no | — | — |
-| `SubOptions` | no | — | — (invalid combinations are rejected by `mailbox<T>`) |
-| `ByteCallback` | no | — | — |
 
 ```cpp
 enum class Capability { blocking, nonblocking };
@@ -79,15 +74,6 @@ not use `OverflowPolicy::block`.
 **`ByteCallback`** is the stored form of a raw-byte callback: `void(const std::vector<std::byte>&,
 const Meta&)`.
 
-### Failures
-
-| Operation | Condition | Result |
-|---|---|---|
-| `subscribe<T>(topic, cb)` and friends | callback does not match the declared signature | compile-time `static_assert` |
-| `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | callback reaches a blocking point inside `publish_now` | contract violation: the publisher's process suspends |
-| `mailbox<T>(pattern, opts)` / `mailbox_bytes(pattern, opts)` | bounded mailbox with `OverflowPolicy::block` | `std::invalid_argument` (`shuttle: a bounded mailbox needs OverflowPolicy::drop_oldest, drop_newest or reject — the delivery callback must not block (OverflowPolicy::block)`) |
-| `NowPolicy::reject` with a blocking target | `publish_now` | `CapabilityError` (`shuttle: publish_now met N subscriber(s) with a blocking entry ...`) |
-
 ## Metadata
 
 **Header:** `<shuttle/meta.hpp>`
@@ -105,7 +91,7 @@ struct Meta {
 };
 ```
 
-| Field | Contract |
+| Field | Meaning |
 |---|---|
 | `topic_name` | The concrete topic name; a wildcard subscription still sees the real name, not its pattern. |
 | `type_tag` | The tag of the frame's publisher. Equals the type bound to the topic. |
@@ -113,12 +99,11 @@ struct Meta {
 | `corr_id` | `0` for an ordinary `publish_*`; assigned by `Requester`/`shuttle_requester` and echoed by `serve` and SV `shuttle_publisher::reply`. It lives in the frame header, not in the payload. |
 | `stamp` | `weave::now()` at publish time. On the wire it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
 
-**Lifetime and ABI:** both views point into the broker's topic table and type binding, which are
-stable for the process. They are not owned by `Meta` and must not be stored past the callback if
-the caller needs an owned copy. `include/shuttle/meta.hpp` is part of the ABI; an upgrade of
-`libshuttle.so` still requires recompiling translation units against the new headers.
-
-**Failures:** none. Accessing the fields never reaches a blocking point and cannot throw.
+Both string views point into the broker's topic table and type binding, which are stable for the
+process. They are not owned by `Meta` and must not be stored past the callback if the caller needs
+an owned copy. `include/shuttle/meta.hpp` is part of the ABI; an upgrade of `libshuttle.so` still
+requires recompiling translation units against the new headers. Reading any field never
+suspends and cannot throw.
 
 ## Exceptions
 
@@ -139,8 +124,6 @@ class MailboxClosed : public ShuttleError { ... };
 class MailboxOverflowError : public ShuttleError { ... };
 ```
 
-### Summary
-
 | Exception | Raised when | Typical surface |
 |---|---|---|
 | `ShuttleError` | base class; catch it for any shuttle-defined failure | — |
@@ -159,7 +142,7 @@ topic pairs (`Requester` constructor, `serve`) or bounded+`block` mailbox option
 `ShuttleError`. Self-wait and unattachable waits end the run through `weave::fatal`; no exception
 class is defined for them.
 
-### Failure records
+## Failure records
 
 `Publication::failures()` returns records of the form:
 
@@ -174,7 +157,16 @@ struct Failure {
 arrives as an exception raised across the DPI boundary and is wrapped/recorded in the same list;
 an SV-side cancelled wait (`SHUTTLE_WAIT_CANCELLED`) is a revocation observation, not a `Failure`.
 
-### Related
+## Failures
+
+| Operation | Condition | Result |
+|---|---|---|
+| `subscribe<T>(topic, cb)` and friends | callback does not match the declared signature | compile-time `static_assert` |
+| `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | callback reaches a blocking point inside `publish_now` | contract violation: the publisher's process suspends |
+| `mailbox<T>(pattern, opts)` / `mailbox_bytes(pattern, opts)` | bounded mailbox with `OverflowPolicy::block` | `std::invalid_argument` (`shuttle: a bounded mailbox needs OverflowPolicy::drop_oldest, drop_newest or reject — the delivery callback must not block (OverflowPolicy::block)`) |
+| `NowPolicy::reject` with a blocking target | `publish_now` | `CapabilityError` (`shuttle: publish_now met N subscriber(s) with a blocking entry ...`) |
+
+## Related
 
 - [Concepts: terminal states and revocation](../../concepts.md) — the rules the counters and failure
   records implement.

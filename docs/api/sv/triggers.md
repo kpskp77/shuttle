@@ -1,5 +1,12 @@
 # Triggers
 
+## At a glance
+
+- `shuttle_trigger` — delayed-start trigger: built-in simulation-time, publication and edge kinds,
+  or an SV-side condition with `fire()` or an overridden `wait_ready()`.
+- `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` —
+  macros generating a watch wrapper whose `after(n)` creates an interface-edge trigger.
+
 ## Trigger class
 
 ```systemverilog
@@ -24,32 +31,50 @@ class shuttle_trigger;
 endclass
 ```
 
-| Member | Suspends | Contract |
-|---|---|---|
-| `shuttle_trigger::none()` | no | Immediate trigger (`kind = SHUTTLE_TRIG_NONE`); frame starts at once. |
-| `after_delay(fs)` | no (dispatch waits) | Starts after `fs` femtoseconds of simulation time. |
-| `after_pub(h)` | no (dispatch waits) | Starts when publication `h` completes (success or failure both count as done). `h` must be valid; `id()` is captured. |
-| `after_edge(e)` | no (dispatch waits on the edge) | Starts when the named `weave_edge` fires. Only the edge name crosses the boundary; C++ resolves it in weave's edge table. Edge semantics, not a latch: a fire before the wait is lost until the next fire. One fire: `arg_ = 0` is clamped to 1 by C++; for a counted condition use a watch wrapper's `after(n)`. A null/invalid edge logs an error. |
-| `new()` (no arguments) | no | An **SV-side condition** (`kind_ = SHUTTLE_TRIG_SV` by default), base implementation is a manual release via `fire()`. A subclass may override `wait_ready()`. |
-| `wait_ready()` | yes (in the frame's delivery process); a native `@` / `#delay` in it is out-of-weave blocking, not an in-weave blocking point | The whole extension point for an SV-side condition: write the plain wait the design needs (`repeat (3) @(posedge vif.clk);`, `@(vif.valid);`). It runs on demand inside this frame's delivery process; no background checker or per-edge DPI is armed. |
-| `wait_release()` | yes | Internal/public-for-export: races `wait_ready()` against the manual release and drops the loser. Do not call from user code. |
-| `fire()` | no | Manual release for an SV-side trigger: sets the sticky `fired_` flag and wakes every current and future frame waiting on this object. Idempotent. Calling it on a built-in trigger (delay/pub/edge) logs an error and does nothing. Delivered normally, not revoked. |
-| `fired()` | no | Whether `fire()` has latched this trigger; a late wait returns immediately once true. |
-| `drop()` | no | Removes this object's registry entry. A frame created afterwards waits on a stale id and reports a trigger failure; a wait already in flight is unaffected. Optional, bounds a long run's registry. |
-| `publish_id()` | no | Internal/public accessor: allocates and returns the SV-object registry id on first publish. Only the id crosses the DPI boundary; the object and all its state stay in SV. |
+### Built-in triggers
 
-- **SV-side conditions and `fire()`.** A default-constructed `shuttle_trigger` or a subclass of
-  it owns its wait in SV; only its registry id travels in `arg_`. `fire()` is "the condition
-  holds now" and delivers the frame normally; it is not `revoke()` (which settles the frame
-  without delivery). `wait_release()` runs the override and the manual-release wait side by
-  side so a `fire()` abandons an overriding wait (even a native `@`) promptly.
-- **Built-in vs SV-side.** `after_delay`, `after_pub` and `after_edge` are built-in kinds
-  evaluated by C++/weave; `new()`/a subclass is the SV-side kind. `fire()` is valid only for the
-  SV-side kind. `shuttle_trigger` objects created by the watch macros are SV-side conditions.
-- **Snapshot first.** Like C++, a trigger only delays the frame's background start; the payload
-  copy and subscriber set are fixed at publish time. A pending trigger does not hold the topic's
-  serial chain; frames join the chain when released. A trigger may be shared by several frames,
-  each waiting independently on the same object/condition; `fire()` releases all of them.
+`none()` returns an immediate trigger whose frame starts at once; publishing without a trigger has
+the same effect. `after_delay(fs)` starts the frame after `fs` femtoseconds of simulation time.
+
+`after_pub(h)` starts when publication `h` completes, whether it succeeds or fails; `h` must be
+valid and its `id()` is captured at construction. `after_edge(e)` starts when the named
+`weave_edge` fires. Only the edge name crosses the boundary; C++ resolves it in weave's edge table.
+This is edge semantics, not a latch: a fire before the wait is established is lost until the next
+fire. C++ clamps `arg_ = 0` to 1 for a single fire; use a watch wrapper's `after(n)` for a counted
+condition. A null or invalid edge logs an error.
+
+### SV-side conditions
+
+A `new()` with no arguments constructs an SV-side condition (`kind_ = SHUTTLE_TRIG_SV`). The base
+implementation releases manually through `fire()`; a subclass may override `wait_ready()` to
+perform the wait the design needs. `wait_ready()` is the whole extension point: write plain waits
+such as `repeat (3) @(posedge vif.clk);` or `@(vif.valid);`. It runs on demand inside this frame's
+delivery process; no background checker or per-edge DPI is armed. `wait_release()` races
+`wait_ready()` against the manual release and drops the loser; it is public only for the DPI
+export and must not be called from user code.
+
+`fire()` sets the sticky `fired_` flag and wakes every current and future frame waiting on this
+object. It is idempotent and delivers the frame normally; it is not `revoke()`, which settles the
+frame without delivery. Calling it on a built-in trigger logs an error and does nothing.
+`fired()` reports whether `fire()` has latched; a late wait returns immediately once true. Because
+`wait_release()` runs the override and the manual-release wait side by side, `fire()` abandons an
+overriding wait promptly, even a native `@`.
+
+`publish_id()` allocates and returns the SV-object registry id on first publish. Only that id
+crosses the DPI boundary; the object and all its state remain in SV. `drop()` removes the object's
+registry entry. A frame created afterwards waits on a stale id and reports a trigger failure; a
+wait already in flight is unaffected. Dropping is optional and bounds the registry in long runs.
+
+### Sharing and scheduling
+
+A trigger only delays a frame's background start; the payload copy and subscriber set are fixed
+at publish time. A pending trigger does not hold the topic's serial chain; frames join the chain
+when released. One trigger may be shared by several frames, each waiting independently on the
+same object or condition; `fire()` releases all of them.
+
+Built-in triggers (`after_delay`, `after_pub`, `after_edge`) are evaluated by C++/weave.
+`new()` and its subclasses are SV-side conditions, and `fire()` is valid only for them. Triggers
+created by the watch macros are SV-side conditions.
 
 ## Interface-edge watch wrappers
 
@@ -74,27 +99,38 @@ pub.publish_serial(tx, w.after());       // one posedge
 pub.publish_serial(tx, w.after(3));      // three posedges
 ```
 
-- Both generated classes live at package or compilation-unit scope, side by side; the trigger
-  class is emitted first because the wrapper's `after()` names it.
-- `after(n)` returns a new `shuttle_trigger` subclass whose `wait_ready()` performs
-  `repeat(n) @(...)`; `n < 1` is clamped to 1. The count is an argument, not a class: one wrapper
-  serves every count, and each trigger is its own condition with its own `fire()` and sticky
-  flag. Hoist the result (`shuttle_trigger t = w.after(3);`) when publishing repeatedly; each
-  call allocates a trigger and a registry id.
-- Polarity is the macro name, never a runtime parameter. Gating
-  (`@(posedge vif.clk iff vif.ready)`) and multi-signal conditions are a custom
-  `shuttle_trigger` subclass overriding `wait_ready()`.
-- **Revocation boundary for native waits.** A native `@` wait is out-of-weave blocking: a revoked
-  frame is settled immediately and never delivered (dispatch re-checks the target's terminal
-  state when the wait returns), but that delivery's SV process stays parked until the edge (or
-  `fire()`) arrives. This is the same boundary as a bare `#delay` in an SV callback. A C++ waiter
-  using `after(weave::sv::Edge)` or an SV condition built on `weave_edge` has a cancellable
-  `Edge::wait()` instead.
-- VCS 2018.09 treats `edge` as a reserved word (Verilog-AMS); use `edge_name_` internally and
-  choose user signal names accordingly. Class methods cannot be overloaded in this simulator
-  vintage, hence the separate `after_edge` / wrapper `after(n)` names.
+Both generated classes live at package or compilation-unit scope, side by side; the trigger
+class is emitted first because the wrapper's `after()` names it. `after(n)` returns a new
+`shuttle_trigger` subclass whose `wait_ready()` performs `repeat(n) @(...)`; `n < 1` is clamped
+to 1. The count is an argument, not a class: one wrapper serves every count, and each trigger is
+its own condition with its own `fire()` and sticky flag. Hoist the result
+(`shuttle_trigger t = w.after(3);`) when publishing repeatedly; each call allocates a trigger and
+a registry id.
 
-## Trigger example
+Polarity is the macro name, never a runtime parameter. Gating
+(`@(posedge vif.clk iff vif.ready)`) and multi-signal conditions are a custom `shuttle_trigger`
+subclass overriding `wait_ready()`.
+
+A native `@` wait is out-of-weave blocking: a revoked frame is settled immediately and never
+delivered (dispatch re-checks the target's terminal state when the wait returns), but that
+delivery's SV process stays parked until the edge or `fire()` arrives. This is the same boundary
+as a bare `#delay` in an SV callback. A C++ waiter using `after(weave::sv::Edge)` or an SV
+condition built on `weave_edge` has a cancellable `Edge::wait()` instead.
+
+VCS 2018.09 treats `edge` as a reserved word (Verilog-AMS); use `edge_name_` internally and
+choose user signal names accordingly. Class methods cannot be overloaded in this simulator
+vintage, hence the separate `after_edge` / wrapper `after(n)` names.
+
+## Failures
+
+| Operation | Outcome |
+|---|---|
+| `after_edge` with a null or invalid edge | Logs an error; the frame does not wait on an edge. |
+| `fire()` on a built-in trigger | Logs an error and leaves the trigger unchanged. |
+| A frame using a dropped trigger object | Waits on a stale id and reports a trigger failure. |
+| `fire()` / `wait_ready()` on an SV-side trigger | Normal delivery, never a revocation. |
+
+## Example
 
 ```systemverilog
 shuttle_publisher #(Txn) pub = new("uart0.tx");

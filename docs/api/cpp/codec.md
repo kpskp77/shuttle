@@ -8,15 +8,10 @@ a mailbox must be encodable. The codec is the byte-for-byte contract between C++
 
 ## At a glance
 
-| Symbol | Suspends | Cancellable | Failures |
-|---|---|---|---|
-| `Writer` | no | — | `PublishError` when `encode` hits a length limit |
-| `Reader` | no | — | `DecodeError` on an out-of-bounds or malformed read |
-| `Codec<T>` | no | — | `DecodeError` on decode; compile-time `has_codec_v` |
-| `encode<T>(v)` | no | — | `PublishError` (length limit) |
-| `decode<T>(bytes)` | no | — | `DecodeError` (truncated / trailing / malformed) |
-| `type_tag_of<T>()` | no | — | never throws |
-| `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` | no | — | compile-time field limit / invalid field type |
+- `Writer` / `Reader` — append and consume the wire format without suspending.
+- `Codec<T>` / `encode<T>` / `decode<T>` / `type_tag_of<T>` — the customization point and its
+  convenience helpers.
+- `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` — generate a `Codec<T>` for a reflected struct.
 
 ## Byte layout
 
@@ -39,7 +34,7 @@ first through `Codec<Base>::encode`, then the derived fields; single public inhe
 chain composes as `Base` → `Derived` → `Leaf`. For a pass-through type with no own fields or
 multiple inheritance, write a `Codec` specialization by hand.
 
-## Signatures
+## Writer
 
 ```cpp
 class Writer {
@@ -54,7 +49,16 @@ class Writer {
   [[nodiscard]] const std::vector<std::byte>& buf() const noexcept;
   [[nodiscard]] std::vector<std::byte> take();
 };
+```
 
+`Writer` appends in big-endian order. `raw(p, n)` copies `n` bytes from `p`; `p` must point to a
+valid array of at least `n` bytes. `reserve` is a capacity hint only. `take()` moves the
+accumulated buffer out; the writer is then reusable for a new buffer. None of its operations
+suspend; an `encode` that hits a protocol length limit throws `PublishError`.
+
+## Reader
+
+```cpp
 class Reader {
  public:
   explicit Reader(const std::vector<std::byte>& bytes);
@@ -67,7 +71,17 @@ class Reader {
   [[nodiscard]] bool eof() const noexcept;
   [[nodiscard]] std::size_t remaining() const noexcept;
 };
+```
 
+`Reader` holds a non-owning pointer to the caller's storage; the caller must keep that storage
+alive for every read. Each multi-byte read checks the remaining size before advancing and throws
+`DecodeError("shuttle: decode out of bounds (byte stream too short)")`; the cursor does not
+advance on a failed read. `raw(dst, n)` copies into `dst`. `eof()` is true when
+`remaining() == 0`.
+
+## Codec, encoding and decoding
+
+```cpp
 template <typename T, typename Enable = void>
 struct Codec {
   static constexpr bool available = false;
@@ -84,51 +98,50 @@ T decode(const std::vector<std::byte>& bytes);
 
 template <typename T>
 std::string type_tag_of();
+```
 
+`Codec<T>` is the customization point. A specialization sets `available = true`,
+`encode(Writer&, const T&)` and `decode(Reader&)`. `has_codec_v<T>` is the compile-time check;
+`encode` / `decode` `static_assert` it. Built-in specializations cover `bool`, integral types,
+floating point, strings, enums, `std::vector`, `std::array` and registered structs.
+
+`encode<T>(v)` writes a fresh `std::vector<std::byte>`. A string longer than `UINT32_MAX` bytes or
+a vector with more than `UINT32_MAX` elements throws `PublishError` with the
+`shuttle: string length exceeds uint32 length limit` or `shuttle: vector element count exceeds
+uint32 length limit` message. Allocation failure is the usual `std::bad_alloc`.
+
+`decode<T>(bytes)` constructs a default `T`, decodes from a cursor at offset 0, then requires the
+cursor to be at the end: trailing bytes throw `DecodeError("shuttle: trailing extra bytes after
+decode")`. A truncated read, a vector count larger than the remaining bytes, an unknown enum
+value with no valid representation, and a malformed nested message throw `DecodeError`. For
+`std::string`, a declared length greater than `remaining()` throws
+`DecodeError("shuttle: string length exceeds remaining bytes")`.
+
+`type_tag_of<T>()` returns `Codec<T>::tag()` when the specialization defines a tag, else
+`typeid(T).name()`. Only the `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` tag is portable: it is
+the stringified struct name, and the SV `type_tag` must equal it for cross-language delivery. A
+type without reflection still works on pure-C++ topics through its `typeid` spelling, but that
+spelling is compiler-dependent and must not be used across a language boundary.
+
+## Reflection macros
+
+```cpp
 #define SHUTTLE_REFLECT(Type, ...)
 #define SHUTTLE_REFLECT_DERIVED(Type, BaseType, ...)
 ```
 
-## Contracts
+`SHUTTLE_REFLECT(Type, fields...)` must appear at global scope after the complete definition of
+`Type`. It generates the `Codec<Type>` specialization with `available = true`, `tag = #Type`,
+`encode` in declaration order and `decode` producing a default-constructed `Type`. Up to 64
+fields are supported. Each field type must itself have a codec (built-in or reflected).
 
-- **`Writer`** appends in big-endian order. `raw(p, n)` copies `n` bytes from `p`; `p` must point
-  to a valid array of at least `n` bytes. `reserve` is a capacity hint only. `take()` moves the
-  accumulated buffer out; the writer is then reusable for a new buffer.
-- **`Reader`** holds a non-owning pointer to the caller's storage; the caller must keep that
-  storage alive for every read. Each multi-byte read checks the remaining size before advancing
-  and throws `DecodeError("shuttle: decode out of bounds (byte stream too short)")`; the cursor
-  does not advance on a failed read. `raw(dst, n)` copies into `dst`. `eof()` is true when
-  `remaining() == 0`.
-- **`Codec<T>`** is the customization point. A specialization sets `available = true`,
-  `encode(Writer&, const T&)` and `decode(Reader&)`. `has_codec_v<T>` is the compile-time check;
-  `encode` / `decode` `static_assert` it. Built-in specializations cover `bool`, integral types,
-  floating point, strings, enums, `std::vector`, `std::array` and registered structs.
-- **`encode<T>(v)`** writes a fresh `std::vector<std::byte>`. A string longer than `UINT32_MAX`
-  bytes or a vector with more than `UINT32_MAX` elements throws `PublishError` with the
-  `shuttle: string length exceeds uint32 length limit` or `shuttle: vector element count exceeds
-  uint32 length limit` message. Allocation failure is the usual `std::bad_alloc`.
-- **`decode<T>(bytes)`** constructs a default `T`, decodes from a cursor at offset 0, then
-  requires the cursor to be at the end: trailing bytes throw `DecodeError("shuttle: trailing extra
-  bytes after decode")`. A truncated read, a vector count larger than the remaining bytes, an
-  unknown enum value with no valid representation, and a malformed nested message throw
-  `DecodeError`. For `std::string`, a declared length greater than `remaining()` throws
-  `DecodeError("shuttle: string length exceeds remaining bytes")`.
-- **`type_tag_of<T>()`** returns `Codec<T>::tag()` when the specialization defines a tag, else
-  `typeid(T).name()`. Only the `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` tag is portable:
-  it is the stringified struct name, and the SV `type_tag` must equal it for cross-language
-  delivery. A type without reflection still works on pure-C++ topics through its `typeid` spelling,
-  but that spelling is compiler-dependent and must not be used across a language boundary.
-- **`SHUTTLE_REFLECT(Type, fields...)`** must appear at global scope after the complete definition
-  of `Type`. It generates the `Codec<Type>` specialization with `available = true`,
-  `tag = #Type`, `encode` in declaration order and `decode` producing a default-constructed
-  `Type`. Up to 64 fields are supported. Each field type must itself have a codec (built-in or
-  reflected).
-- **`SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)`** also appears at global scope after both
-  definitions, with a single public base. It encodes `Codec<BaseType>::encode` first and then the
-  listed fields, and decodes the base through `static_cast<BaseType&>(obj)` before the own fields.
-  It requires at least one own field in the macro list; an empty list is not a valid invocation.
-- A field's byte layout is fixed by its codec, not by its C++ declaration spelling. Using
-  `SHUTTLE_REFLECT` on a field whose codec is missing fails at compile time.
+`SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)` also appears at global scope after both
+definitions, with a single public base. It encodes `Codec<BaseType>::encode` first and then the
+listed fields, and decodes the base through `static_cast<BaseType&>(obj)` before the own fields.
+It requires at least one own field in the macro list; an empty list is not a valid invocation.
+
+A field's byte layout is fixed by its codec, not by its C++ declaration spelling. Using
+`SHUTTLE_REFLECT` on a field whose codec is missing fails at compile time.
 
 ## Example
 

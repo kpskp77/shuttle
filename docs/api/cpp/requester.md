@@ -11,21 +11,13 @@ request pattern and publishes the handler's answer through `publish_now` with
 
 ## At a glance
 
-| Symbol | Suspends | Cancellable | Failures |
-|---|---|---|---|
-| `Requester<TReq, TResp>(req_topic, resp_topic)` | no | — | `std::invalid_argument` (empty/identical topics); `TopicPatternError`; `TypeMismatchError` |
-| `Requester::valid()` / `req_topic()` / `resp_topic()` / `next_corr_id()` / `inflight()` / `stale_responses()` | no | — | never throw (valid handle) |
-| `Requester::send_serial(req, trig)` / `send_ordered(req, trig)` / `send_unordered(req, trig)` / `send_now(req, policy)` | no (returns a `Call`; `send_now` runs the synchronous section) | — | `std::logic_error` on invalid handle; publish errors propagate for `send_now`; background failures on the call's publication |
-| `Call<TResp>()` | no | — | invalid handle (queries safe) |
-| `Call::valid()` / `corr_id()` / `publication()` / `queued()` / `cancelled()` | no | — | never throw |
-| `Call::recv()` | yes, until a reply / cancel | yes | `std::logic_error`? no — invalid returns `nullopt`; `weave::CancelledError` if task cancelled |
-| `Call::recv(timeout)` | bounded | yes | `std::nullopt` on timeout/cancel; `weave::CancelledError` |
-| `Call::wait_for(n, timeout)` / `wait_all(timeout)` | bounded | yes | returns fewer replies on timeout/cancel; `weave::CancelledError` |
-| `Call::cancel()` | no | — | idempotent; safe on invalid handle |
-| `Call::revoke()` | no | — | returns `false` if frame terminal/already revoking; idempotent |
-| `serve<TReq, TResp>(pattern, resp_topic, handler, opts)` | no | — | `std::invalid_argument`; `TopicPatternError`; `TypeMismatchError` |
-| `serve<TReq, TResp>(..., nb(handler), opts)` | no | — | same (nonblocking registration) |
-| `serve_with_cleanup<TReq, TResp>(..., handler, on_cleanup, opts)` | no | — | same; hook failure recorded at revocation |
+- `Requester<TReq, TResp>` — owns the request publisher and response subscription for one
+  request/response pair, and tracks live calls.
+- `Call<TResp>` — one outstanding request and its reply queue.
+- `serve` / `serve_with_cleanup` — register the responder's request handler and publish each
+  answer on a response topic.
+
+## Requester
 
 ```cpp
 template <typename TReq, typename TResp>
@@ -45,7 +37,55 @@ class Requester {
   Call<TResp> send_unordered(TReq req, Trigger trig = {}) const;
   Call<TResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
 };
+```
 
+### Construction
+
+Both topic names are required and must differ; otherwise `std::invalid_argument` is thrown before
+any state is created (`shuttle: request/response needs two non-empty topic names`,
+`shuttle: request/response topics must differ`). The request topic is validated as a concrete
+topic and bound to `TReq` through the internal request publisher; the response topic is subscribed
+as a nonblocking typed subscription of `TResp`, and a concrete response topic is type-bound to
+`TResp`. Malformed names throw `TopicPatternError`; tag conflicts throw `TypeMismatchError`.
+Construction has no meaningful invalid-handle state: a successful construction leaves
+`valid() == true`.
+
+### Correlation and sending
+
+`corr_id` is allocated from a process-global broker counter, skipping 0 (`next_corr_id()` reports
+the next value). The same sequence serves C++ and SV requesters, so a shared response topic cannot
+hand one id to two live calls. The id is written into the request frame's `Meta::corr_id`; `serve`
+echoes it into the response frame. `send_*` returns a `Call` whose `corr_id()` is the allocated id.
+
+`send_serial` / `send_ordered` / `send_unordered` publish through the matching background flavor
+and return immediately; `send_now` runs `publish_now` with the given policy (default `defer`) on
+the caller's stack. In all four, the call slot is registered before the frame is published, so a
+nonblocking responder answering inside `publish_now` already finds its call and queues the reply;
+after `send_now` returns, `queued()` is already 1 for such a reply. The returned call's
+`publication()` is the request frame handle and covers completion, failures and
+`subscriber_count()`. If publishing throws (for example `send_now` under `NowPolicy::reject` or a
+callback exception), the exception propagates to the caller and no usable call is returned.
+
+### Reply routing
+
+The response subscription is a nonblocking entry with type `TResp`. A reply frame is unpacked to
+`TResp` and routed by `corr_id` to the matching call's queue. Frames whose id has no live call
+(timed-out or erased calls, cancelled calls, or replies published after cancellation) are counted
+in `stale_responses()`, never silently dropped; the receive path does not throw for them. A
+response with a wrong type never reaches this requester because it is not a target. `inflight()`
+reports the number of live call slots (expired slots are pruned on send). `stale_responses()` counts
+every reply that found no live, non-cancelled call.
+
+### Lifetime
+
+A `Call` keeps its slot alive through the requester's table; a response subscription stays
+registered as long as the requester/table is alive. Dropping a `Call` without cancelling leaves
+its slot to expire; later replies are counted stale once the slot is pruned. Call `cancel()` or
+`revoke()` explicitly when a call is no longer waited for.
+
+## Call
+
+```cpp
 template <typename TResp>
 class Call {
  public:
@@ -64,7 +104,59 @@ class Call {
   bool revoke();
   void cancel();
 };
+```
 
+### Queries
+
+`valid()` is false for a default-constructed call; `corr_id()` is 0, `publication()` is invalid,
+`queued()` is 0 and `cancelled()` is true for an invalid call. `recv()`, `wait_for()` and
+`wait_all()` on an invalid call return `std::nullopt` / an empty vector without blocking.
+`queued()` is the number of unread replies queued for this call. `cancelled()` is the sticky
+cancellation flag.
+
+### Receiving
+
+`recv()` blocks until a reply is queued or the call is cancelled, then returns the oldest reply in
+FIFO order. It never converts an already-queued reply into a timeout or cancellation error: the
+queue and cancellation flag are checked before any blocking point. Cancellation of the owning task
+throws `weave::CancelledError`; `cancel()` on the call makes it return `std::nullopt`.
+
+`recv(timeout)` checks the queue first, then waits at most `timeout`; it returns `std::nullopt` on
+timeout or if the call was cancelled. `timeout <= 0` is an immediate query.
+
+`wait_for(n, timeout)` collects up to `n` replies within one deadline shared by the whole call, not
+a deadline per reply. It returns as soon as `n` replies are collected, or earlier when the call is
+cancelled or the deadline expires (then fewer than `n`, with a debug log). The queue is checked
+before the wait; already delivered replies are never lost to a deadline.
+
+`wait_all(timeout)` is `wait_for(subscriber_count(), timeout)`: the expected count is the request
+frame's `subscriber_count()` (0 if no publication handle), fixed at publish time. It assumes every
+target answers exactly once; a responder that may not answer needs `recv` or `wait_for`. A revoked
+frame still has its fixed snapshot count; missing answers surface as a timeout rather than an
+endless wait.
+
+### Cancelling and revoking
+
+`cancel()` is nonblocking and idempotent. It sets the cancelled flag, clears queued replies, wakes
+any parked `recv` or wait (which return empty) and erases the call slot from the requester table;
+replies arriving later count `stale_responses()`. It does not revoke the request frame.
+
+`revoke()` is the composition `publication().revoke()` + `cancel()`: it tries to revoke the
+request frame (returning the frame's `revoke()` answer: `true` only if this call newly accepted
+revocation; `false` if already terminal or revoking, or if there is no publication), then cancels
+the call regardless. It is nonblocking and idempotent; calling `cancel()` first and `revoke()`
+later still attempts the frame revocation (C++ does not short-circuit on the call's cancelled
+flag; SV does — see [SV API](../sv/requester.md#request-and-response)). A revoked request is
+settled by the broker and its later replies, if any, are discarded or counted stale.
+
+### Publication
+
+`publication()` returns the request frame's `Publication`; use it for `failures()`,
+`subscriber_count()` and `revoke_requested()`. Once the request frame is done, `done()` is true.
+
+## serve
+
+```cpp
 template <typename TReq, typename TResp, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler,
                    SubOptions opts = {});
@@ -76,111 +168,47 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
                                 F&& handler, R&& on_cleanup, SubOptions opts = {});
 ```
 
-## Contracts
+### Topics and handler
 
-### Requester
+The request `req_pattern` may be a subscription pattern (wildcards allowed); the response
+`resp_topic` is a concrete topic. Both must be non-empty and must differ as strings; otherwise
+`std::invalid_argument` is thrown before any subscription or publisher is created. A response
+topic equal to the request pattern would deadlock the serial chain, hence the rejection.
 
-- **Construction.** Both topic names are required and must differ; otherwise
-  `std::invalid_argument` is thrown before any state is created (`shuttle: request/response needs
-  two non-empty topic names`, `shuttle: request/response topics must differ`). The request topic
-  is validated as a concrete topic and bound to `TReq` through the internal request publisher;
-  the response topic is subscribed as a nonblocking typed subscription of `TResp` (and a concrete
-  response topic is type-bound to `TResp`). Malformed names throw `TopicPatternError`; tag
-  conflicts throw `TypeMismatchError`. Construction has no meaningful "invalid handle" state; a
-  successful construction leaves `valid() == true`.
-- **Correlation.** `corr_id` is allocated from a process-global broker counter, skipping 0
-  (`next_corr_id()` reports the next value). The same sequence serves C++ and SV requesters, so a
-  shared response topic cannot hand one id to two live calls. The id is written into the request
-  frame's `Meta::corr_id`; `serve` echoes it into the response frame. `send_*` returns a `Call`
-  whose `corr_id()` is the allocated id.
-- **Sending.** `send_serial` / `send_ordered` / `send_unordered` publish through the matching
-  background flavor and return immediately; `send_now` runs `publish_now` with the given policy
-  (default `defer`) on the caller's stack. In all four, the call slot is registered before the
-  frame is published, so
-  a nonblocking responder answering inside `publish_now` already finds its call and queues the
-  reply; after `send_now` returns, `queued()` is already 1 for such a reply. The returned call's
-  `publication()` is the request frame handle (covers completion, failures and `subscriber_count()`).
-  If publishing throws (for example `send_now` under `NowPolicy::reject` or a callback
-  exception), the exception propagates to the caller and no usable call is returned.
-- **Reply routing.** The response subscription is a nonblocking entry with type `TResp`. A reply
-  frame is unpacked to `TResp` and routed by `corr_id` to the matching call's queue. Frames whose
-  id has no live call (timed-out/erased/cancelled or published after cancellation) are counted in
-  `stale_responses()`, never silently dropped; the receive path never throws for them. A response
-  with a wrong type never reaches this requester (type-disjoint target). `inflight()` reports the
-  number of live call slots (expired slots are pruned on send). `stale_responses()` counts every
-  reply that found no live, non-cancelled call.
-- **Lifetime.** A `Call` keeps its slot alive through the requester's table; a response subscription
-  stays registered as long as the requester/table is alive. Dropping a `Call` without cancelling
-  leaves its slot to expire; subsequent replies are counted stale once the slot is pruned. Call
-  `cancel()` or `revoke()` explicitly when a call is no longer waited for.
+`serve<TReq, TResp>(req_pattern, resp_topic, handler)` requires
+`handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. The nonblocking
+overload takes `nb(handler)` and invokes it synchronously on the publisher's stack; that handler
+must not block. `serve_with_cleanup` requires both
+`handler(const TReq&, const Meta&) -> TResp` and
+`on_cleanup(const TReq&, const Meta&) -> void`; it registers the blocking entry plus the cleanup
+hook, mirroring `subscribe_with_cleanup`.
 
-### Call
+### Registration and reply
 
-- **Queries.** `valid()` is false for a default-constructed call; `corr_id()` is 0, `publication()`
-  invalid, `queued()` 0, `cancelled()` true for an invalid call. `recv()` / `wait_for()` /
-  `wait_all()` on an invalid call return `std::nullopt` / an empty vector without blocking.
-  `queued()` is the number of unread replies queued for this call. `cancelled()` is the sticky
-  cancellation flag.
-- **`recv()`** blocks until a reply is queued or the call is cancelled, then returns the oldest
-  reply (FIFO). It never converts an already-queued reply into a timeout or cancellation error: the
-  queue and cancellation flag are checked before any blocking point. Cancellation of the owning
-  task throws `CancelledError`; `cancel()` on the call makes it return `std::nullopt`.
-- **`recv(timeout)`** checks the queue first, then waits at most `timeout`; returns `std::nullopt`
-  on timeout or if the call was cancelled. `timeout <= 0` is an immediate query.
-- **`wait_for(n, timeout)`** collects up to `n` replies within one deadline shared by the whole
-  call, not a deadline per reply. It returns as soon as `n` replies are collected, or earlier when
-  the call is cancelled or the deadline expires (then fewer than `n`, with a debug log). The
-  queue is checked before the wait; already delivered replies are never lost to a deadline.
-- **`wait_all(timeout)`** is `wait_for(subscriber_count(), timeout)`: the expected count is the
-  request frame's `subscriber_count()` (0 if no publication handle), fixed at publish time. It
-  assumes every target answers exactly once; a responder that may not answer needs `recv` or
-  `wait_for`. A revoked frame still has its fixed snapshot count; missing answers surface as
-  timeout rather than an endless wait.
-- **`cancel()`** is nonblocking and idempotent. It sets the cancelled flag, clears queued replies,
-  wakes any parked `recv`/wait (which return empty), and erases the call slot from the requester
-  table; replies arriving later count `stale_responses()`. It does not revoke the request frame.
-- **`revoke()`** is the composition `publication().revoke()` + `cancel()`: it tries to revoke the
-  request frame (returning the frame's `revoke()` answer: `true` only if this call newly accepted
-  revocation; `false` if already terminal/revoking or no publication), then cancels the call
-  regardless. It is nonblocking and idempotent; calling `cancel()` first and `revoke()` later still
-  attempts the frame revocation (C++ does not short-circuit on the call's cancelled flag; SV does
-  — see [SV API](../sv/requester.md#request-and-response)). A revoked request is settled by the broker and its
-  later replies, if any, are discarded/stale.
-- **`publication()`** returns the request frame's `Publication`; use it for `failures()`,
-  `subscriber_count()` and `revoke_requested()`. Once the request frame is done, `done()` is true.
+The returned `Subscription` is the request registration; the response publisher is created for
+`TResp` on `resp_topic`, validating the concrete name and binding `TResp` (throwing
+`TopicPatternError` / `TypeMismatchError` on failure). Each request invokes the handler with the
+unpacked `TReq` and metadata; the returned `TResp` is published on `resp_topic` through
+`publish_now` with `NowPolicy::skip` and the request's `corr_id`, so blocking subscribers on the
+response topic are never reply targets (`skipped()`). Responses to a revoked request follow the
+revocation rules: the broker settles the request target, and a response computed after revocation
+is not delivered as a reply because the request frame's terminal state is authoritative. Handler
+exceptions follow normal delivery failure rules: they become that request target's `Failure` and
+are not thrown to the requester.
 
-### serve
+### Cleanup hook
 
-- **Topics.** Request `req_pattern` may be a subscription pattern (wildcards allowed); response
-  `resp_topic` is a concrete topic. Both must be non-empty and must differ as strings; otherwise
-  `std::invalid_argument` is thrown before any subscription or publisher is created. A response
-  topic equal to the request pattern deadlocks the serial chain, hence the rejection.
-- **Handler shape.** `serve<TReq, TResp>(req_pattern, resp_topic, handler)` requires
-  `handler(const TReq&, const Meta&) -> TResp` (a blocking handler: it may suspend). The
-  nonblocking overload takes `nb(handler)` and invokes it synchronously on the publisher's stack;
-  the handler must not block. `serve_with_cleanup` requires both
-  `handler(const TReq&, const Meta&) -> TResp` and
-  `on_cleanup(const TReq&, const Meta&) -> void`; it registers the blocking entry plus the cleanup
-  hook, mirroring `subscribe_with_cleanup`.
-- **Registration and reply.** The returned `Subscription` is the request registration; the
-  response publisher is created for `TResp` on `resp_topic` (validating the concrete name and
-  binding `TResp`, throwing `TopicPatternError` / `TypeMismatchError` on failure). Each request
-  invokes the handler with the unpacked `TReq` and metadata; the returned `TResp` is published on
-  `resp_topic` through `publish_now` with `NowPolicy::skip` and the request's `corr_id`, so
-  blocking subscribers on the response topic are never reply targets (`skipped()`). Responses to
-  a revoked request follow the revocation rules: the broker settles the request target, and a
-  response computed after revocation is not delivered as a reply (the request frame's terminal
-  state is authoritative). Handler exceptions follow normal delivery failure rules: they become
-  that request target's `Failure` and are not thrown to the requester.
-- **Cleanup hook.** `serve_with_cleanup` carries `on_cleanup(const TReq&, const Meta&)`, called in
-  the revoking process before the handler task is cancelled at its next in-weave blocking point,
-  with the decoded request and metadata; it must not block, must be idempotent, and releases what
-  the handler acquired. There is no nonblocking cleanup variant. A hook exception is recorded as
-  that target's `Failure`.
-- **No requester side.** `serve` never waits for request completion or manages `Call` objects;
-  requesters own their calls. The responder's response frame's own counters are internal (its
-  `Publication` is not exposed); failures of response delivery are logged/recorded on that internal
-  frame, while the request target itself settles normally unless the handler throws.
+`serve_with_cleanup` carries `on_cleanup(const TReq&, const Meta&)`, called in the revoking process
+before the handler task is cancelled at its next in-weave blocking point, with the decoded request
+and metadata. It must not block, must be idempotent, and releases what the handler acquired. There
+is no nonblocking cleanup variant. A hook exception is recorded as that target's `Failure`.
+
+### Responder scope
+
+`serve` never waits for request completion or manages `Call` objects; requesters own their calls.
+The responder's response frame has internal counters and does not expose its `Publication`.
+Failures of response delivery are logged or recorded on that internal frame, while the request
+target settles normally unless the handler throws.
 
 ## Failures
 
