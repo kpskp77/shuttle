@@ -275,7 +275,7 @@ Mailbox<T> mailbox(std::string pattern, SubOptions opts = {}) {
       [state](const void* payload, const Meta& meta) {
         detail::mailbox_push(*state, T{*static_cast<const T*>(payload)}, meta);
       },
-      Capability::nonblocking,
+      detail::Capability::nonblocking,
       // The queue belongs to the mailbox, not to the broker, so the broker's
       // subscription options stay at their defaults.
       SubOptions{});
@@ -292,7 +292,7 @@ inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOpt
       [state](const std::vector<std::byte>& bytes, const Meta& meta) {
         detail::mailbox_push(*state, bytes, meta);
       },
-      Capability::nonblocking, SubOptions{});
+      detail::Capability::nonblocking, SubOptions{});
   return detail::MailboxAccess::make<std::vector<std::byte>>(std::move(state), std::move(sub));
 }
 

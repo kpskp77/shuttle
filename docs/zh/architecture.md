@@ -54,11 +54,11 @@
 
 ### 一次注册 = 一个订阅者 = 一个入口
 
-订阅者从哪个入口进入，由注册时调用的函数决定：C++ 的 `subscribe(fn)` 和 SV 的 `shuttle_subscribe` 注册 blocking 入口；`subscribe(nb(fn))` 和 `shuttle_subscribe_nb` 注册 nonblocking 入口；`serve(...)` 同样分成两个。公开 API 没有运行时的 `Capability` 参数，也不会用 `$cast` 试探类实现了哪些 interface class，再顺手登记两个入口。
+订阅者从哪个入口进入，由注册时调用的函数决定：C++ 的 `subscribe(fn)` 和 SV 的 `shuttle_subscribe` 注册 blocking 入口；`subscribe(nb(fn))` 和 `shuttle_subscribe_nb` 注册 nonblocking 入口；`serve(...)` 同样分成两个。公开 API 没有运行时的入口参数，也不会用 `$cast` 试探类实现了哪些 interface class，再顺手登记两个入口。
 
 入口属于*注册*，不属于类，而且调用处要能一眼看出用的是哪个入口。若做成运行时参数，调用处就看不出入口类型，两种语言的 `subscriber_count()` / `publish_now` 也会跟着错位。同一个对象需要两种入口，就注册两次。另一个方案是按类自动登记两个入口，已经删掉，因为它把能力变成类级属性，在 C++ 模型里说不通。
 
-可观察的结果是：`Subscriber` 只保存一个 `Capability cap`，`deliver` 只读它。SV 桥的 `caps` 参数只接受 1 或 2，其他值一律拒绝。
+可观察的结果是：`Subscriber` 只保存一个内部 `detail::Capability cap`，`deliver` 只读它。SV 桥的 `caps` 参数只接受 1 或 2，其他值一律拒绝。
 
 ### blocking / nonblocking 说的是回调，不是调用
 
@@ -406,7 +406,7 @@ SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见
 依赖只向下指；`shuttle.hpp` 是伞头，它规定了什么算公开：
 
 ```
-shuttle/types.hpp        Capability / NowPolicy / OverflowPolicy
+shuttle/types.hpp        NowPolicy / OverflowPolicy
 shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
                          TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}

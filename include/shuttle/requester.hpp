@@ -387,7 +387,7 @@ private:
             const TResp& msg = *static_cast<const TResp*>(payload);
             t->deliver(msg, meta.corr_id);  // correlation comes from the frame header
           },
-          Capability::nonblocking, SubOptions{});
+          detail::Capability::nonblocking, SubOptions{});
     }
 
     Publisher<TReq> pub;
@@ -432,7 +432,7 @@ private:
 //
 // The entry is chosen exactly like subscribe(): a plain handler registers the
 // blocking entry (a responder usually consumes simulation time), nb(handler) the
-// nonblocking one. Deliberately no runtime `Capability` flag: one registration =
+// nonblocking one. Deliberately no runtime entry flag: one registration =
 // one entry, and the entry must be visible at the call site (on the SV side that is
 // a task `shuttle_sink::invoke` vs a function `shuttle_sink_nb::invoke_nb`).
 //

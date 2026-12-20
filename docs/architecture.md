@@ -90,7 +90,7 @@ terminal states. `unordered` skips the chain entirely and therefore has no order
 The entry a subscriber is invoked through is decided by the function called at registration: C++
 `subscribe(fn)` / SV `shuttle_subscribe` = blocking entry; C++ `subscribe(nb(fn))` / SV
 `shuttle_subscribe_nb` = nonblocking entry; `serve(...)` follows the same split. There is no
-runtime `Capability` parameter anywhere in the public API, and a class is never probed (e.g. with
+runtime entry parameter anywhere in the public API, and a class is never probed (e.g. with
 `$cast` against interface classes) to auto-register both entries.
 
 Why: the entry is a property of the *registration*, not of the class, and it must be visible at the
@@ -100,7 +100,7 @@ both entries registers twice. The rejected alternative — auto-registration of 
 class — was removed precisely because it turned capability into a class-level property, which is a
 category error against the C++ model.
 
-Observable consequence: `Subscriber` stores exactly one `Capability cap`, and `deliver` reads only
+Observable consequence: `Subscriber` stores exactly one internal `detail::Capability cap`, and `deliver` reads only
 that. The SV bridge's `caps` argument accepts exactly 1 or 2 and rejects everything else.
 
 ### Blocking vs nonblocking describes the callback, not the call
@@ -989,7 +989,7 @@ methods — including a reflected class's `T::unpack()`.
 Dependencies point downwards; `shuttle.hpp` is the umbrella and defines what is public:
 
 ```
-shuttle/types.hpp        Capability / NowPolicy / OverflowPolicy
+shuttle/types.hpp        NowPolicy / OverflowPolicy
 shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
                          TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}

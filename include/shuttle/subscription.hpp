@@ -55,7 +55,6 @@ public:
 
   // the subscribed topic (wildcards preserved verbatim)
   [[nodiscard]] const std::string& topic() const;
-  [[nodiscard]] Capability capability() const;
 
   // Diagnostic counters (invariant: received + dropped == number of frames
   // whose name∩type matched this subscription)
@@ -84,11 +83,11 @@ private:
   std::shared_ptr<Impl> impl_;
 
   friend Subscription detail::sub_typed(std::string, const detail::TypeOps*, detail::ErasedCallback,
-                                        Capability, SubOptions);
-  friend Subscription detail::sub_raw(std::string, ByteCallback, Capability, SubOptions);
+                                        detail::Capability, SubOptions);
+  friend Subscription detail::sub_raw(std::string, ByteCallback, detail::Capability, SubOptions);
   friend Subscription detail::sub_typed_with_cleanup(std::string, const detail::TypeOps*,
                                                      detail::ErasedCallback, detail::ErasedCallback,
-                                                     Capability, SubOptions);
+                                                     detail::Capability, SubOptions);
 };
 
 // ── Typed subscription ──────────────────────────────────────────────────
@@ -102,10 +101,10 @@ Subscription subscribe(std::string topic, F&& cb, SubOptions opts = {}) {
       [fn = std::forward<F>(cb)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
-      Capability::blocking, std::move(opts));
+      detail::Capability::blocking, std::move(opts));
 }
 
-// Nonblocking capability (`publish_now`): the user guarantees the callback
+// Nonblocking callback (`publish_now`): the user guarantees the callback
 // never blocks; see the nb() notes in types.hpp
 template <typename T, typename F>
 Subscription subscribe(std::string topic, NonBlocking<F> cb, SubOptions opts = {}) {
@@ -116,21 +115,21 @@ Subscription subscribe(std::string topic, NonBlocking<F> cb, SubOptions opts = {
       [fn = std::move(cb.fn)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
-      Capability::nonblocking, std::move(opts));
+      detail::Capability::nonblocking, std::move(opts));
 }
 
 // ── Raw-byte subscription ───────────────────────────────────────────────
 // Consume the raw byte stream directly: for debugging / pass-through,
 // or for topics published from SV whose type is not registered on the C++ side.
 // Same two overloads as subscribe<T>: the entry follows the argument type, so
-// nb(cb) is the nonblocking entry and no runtime Capability is ever passed.
+// nb(cb) is the nonblocking entry and no runtime entry flag is ever passed.
 template <typename F>
 Subscription subscribe_bytes(std::string topic, F&& cb, SubOptions opts = {}) {
   static_assert(std::is_invocable_v<F&, const std::vector<std::byte>&, const Meta&>,
                 "shuttle: byte callback signature should be void(const std::vector<std::byte>&, "
                 "const shuttle::Meta&)");
-  return detail::sub_raw(std::move(topic), ByteCallback(std::forward<F>(cb)), Capability::blocking,
-                         std::move(opts));
+  return detail::sub_raw(std::move(topic), ByteCallback(std::forward<F>(cb)),
+                         detail::Capability::blocking, std::move(opts));
 }
 
 template <typename F>
@@ -138,8 +137,8 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
   static_assert(std::is_invocable_v<F&, const std::vector<std::byte>&, const Meta&>,
                 "shuttle: byte callback signature should be void(const std::vector<std::byte>&, "
                 "const shuttle::Meta&)");
-  return detail::sub_raw(std::move(topic), ByteCallback(std::move(cb.fn)), Capability::nonblocking,
-                         std::move(opts));
+  return detail::sub_raw(std::move(topic), ByteCallback(std::move(cb.fn)),
+                         detail::Capability::nonblocking, std::move(opts));
 }
 
 // ── Typed subscription with a cleanup hook ─────────────────────────────
@@ -160,7 +159,7 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // the *revoking* process: it must not block and must not throw (a throw is
 // recorded as a Failure and the target settles as failed).
 //
-// The capability is blocking, and only a blocking registration can carry this
+// This registration is blocking, and only a blocking registration can carry this
 // hook; why that follows from cancellation (and not from the registration
 // surface) is in `docs/architecture.md`, "Revocation is a decision taken while the
 // frame is in flight". One registration = one entry still holds: this overload is
@@ -180,7 +179,7 @@ Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
       [fn = std::forward<R>(on_cleanup)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
-      Capability::blocking, std::move(opts));
+      detail::Capability::blocking, std::move(opts));
 }
 
 }  // namespace shuttle

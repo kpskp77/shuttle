@@ -12,7 +12,7 @@ contract, failure modes and counters.
 
 | Header | Public surface | Reference |
 | --- | --- | --- |
-| `<shuttle/types.hpp>` | `Capability`, `NowPolicy`, `NonBlocking` / `nb`, `OverflowPolicy`, `SubOptions`, `ByteCallback` | [Types](cpp/core.md#types) |
+| `<shuttle/types.hpp>` | `NowPolicy`, `NonBlocking` / `nb`, `OverflowPolicy`, `SubOptions`, `ByteCallback` | [Types](cpp/core.md#types) |
 | `<shuttle/meta.hpp>` | `Meta` — `topic_name`, `type_tag`, `topic_seq`, `corr_id`, `stamp` | [Metadata](cpp/core.md#metadata) |
 | `<shuttle/codec.hpp>` | `Writer`, `Reader`, `Codec<T>`, `has_codec_v`, `encode` / `decode`, `type_tag_of`, `SHUTTLE_REFLECT`, `SHUTTLE_REFLECT_DERIVED` | [Codec](cpp/codec.md) |
 | `<shuttle/trigger.hpp>` | `Trigger`, `after(...)`, `after_all`, `after_any` | [Triggers](cpp/triggers.md#triggers) |

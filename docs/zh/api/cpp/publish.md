@@ -160,7 +160,6 @@ class Subscription {
   void unsubscribe();
 
   [[nodiscard]] const std::string& topic() const;
-  [[nodiscard]] Capability capability() const;
   [[nodiscard]] std::uint64_t received() const;
   [[nodiscard]] std::uint64_t dropped() const;
   [[nodiscard]] std::uint64_t revoked() const;

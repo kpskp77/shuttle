@@ -79,9 +79,6 @@ void Subscription::unsubscribe() {
 const std::string& Subscription::topic() const {
   return impl_->sub->pattern;
 }
-Capability Subscription::capability() const {
-  return impl_->sub->cap;
-}
 std::uint64_t Subscription::received() const {
   return impl_->sub->received;
 }

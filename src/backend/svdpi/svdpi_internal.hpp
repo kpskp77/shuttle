@@ -123,8 +123,8 @@ void wait_sv_trigger(int trig_id);
 // SV asks for these with bare ints, so every family gets a name on this side
 // too: the numbers are part of the DPI protocol (constant table in
 // docs/backends.md) and must not drift. Convert once at the boundary,
-// compare enums inside. Codes that already have a public enum in shuttle
-// (`NowPolicy`, `Capability`) use that one instead of a second spelling — the
+// compare enums inside. Codes with an enum on the C++ side
+// (`NowPolicy`, internal `detail::Capability`) use that one instead of a second spelling — the
 // protocol table pins their numeric values.
 
 // Trigger kinds (SHUTTLE_TRIG_*): how a background frame waits for its release.

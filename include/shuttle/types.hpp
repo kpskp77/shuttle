@@ -1,7 +1,7 @@
 #pragma once
 
-// Common foundation types: callback capability, overflow policy, `publish_now`
-// policy, subscription options, and callback signature wrappers.
+// Common foundation types: `publish_now` policy, overflow policy,
+// subscription options, and callback signature wrappers.
 
 #include <cstddef>
 #include <functional>
@@ -11,30 +11,6 @@
 namespace shuttle {
 
 struct Meta;
-
-// ── Callback entry points ────────────────────────────────────────────────
-// A subscriber declares which **callback entry points** it provides:
-//   blocking    — blocking entry (SV export task): the callback may consume
-//                 simulation time, so it can only be invoked from background
-//                 scheduling
-//   nonblocking — nonblocking entry (SV export function): the callback is
-//                 guaranteed not to block, so it may be invoked synchronously
-//                 on the publisher's stack
-// These two words describe "whether the callback may consume simulation
-// time", not "whether the entry blocks the caller" (`publish_now` never
-// invokes blocking entries at all).
-// Rule: the publish flavor only decides *scheduling* (now / serial /
-// ordered / unordered); the entry is decided by the function called at registration:
-//   publish_now only invokes nonblocking entries (targets with a blocking
-//   entry are handled per NowPolicy);
-//   publish_serial/ordered/unordered invoke whichever entry that registration used
-//   (blocking or nonblocking) — there is no "preferred entry": one
-//   registration has exactly one entry; for both, register twice (on the SV
-//   side, call shuttle_subscribe and shuttle_subscribe_nb on the same object).
-enum class Capability {
-  blocking,
-  nonblocking,
-};
 
 // What publish_now does when it meets a subscriber whose entry is blocking
 // (such subscribers cannot be called on the publisher's stack). The policy

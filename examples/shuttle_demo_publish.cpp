@@ -112,7 +112,7 @@ void shuttle_demo_publish() {
   if (last.addr != 0x15)
     throw std::logic_error("shuttle_demo_publish: multi-publisher did not deliver");
 
-  // ── Meta::stamp, capability(), the publication counters, and the topic list ──
+  // ── Meta::stamp, the publication counters, and the topic list ──
   // Isolated on a fresh topic so the counts stay deterministic.
   {
     weave::time_point seen_time{};
@@ -120,9 +120,8 @@ void shuttle_demo_publish() {
     auto nb_sub = shuttle::subscribe<UartTx>(
         "meta.probe",
         shuttle::nb([&](const UartTx&, const shuttle::Meta& m) { seen_time = m.stamp; }));
-    if (blk.capability() != shuttle::Capability::blocking ||
-        nb_sub.capability() != shuttle::Capability::nonblocking)
-      throw std::logic_error("shuttle_demo_publish: capability() must report the registered entry");
+    if (!blk.valid() || !nb_sub.valid())
+      throw std::logic_error("shuttle_demo_publish: meta probe subscription failed");
 
     shuttle::Publisher<UartTx> mpub("meta.probe");
     const weave::time_point t0 = weave::now();

@@ -25,7 +25,7 @@
 //   with a single memcpy). Relies on the simulator's single-active-process
 //   invariant (the same premise as weave).
 //
-// Callback entry model (corresponds to shuttle::Capability on the C++ side):
+// Callback entry model (matches the registration-entry rule on the C++ side):
 //   shuttle_sink    — blocking entry (export task, may consume simulation time),
 //                     registered via shuttle_subscribe
 //   shuttle_sink_nb — nonblocking entry (export function, zero delay),

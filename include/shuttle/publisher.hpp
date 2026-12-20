@@ -19,7 +19,7 @@
 //
 // Naming rule: method names express **scheduling** only (now / serial /
 // ordered / unordered); the subscriber declaration decides the **entry** (blocking /
-// nonblocking) — see Capability in types.hpp.
+// nonblocking) — the callback entry is chosen by the subscribe overload.
 //
 // One-to-many: a topic may have multiple Publisher instances publishing
 // concurrently, and arbitrarily many subscribers (many-to-many); each

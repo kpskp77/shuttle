@@ -1,12 +1,12 @@
 # Core types, metadata and exceptions
 
-The shared types, policies and exception hierarchy used across the rest of the C++ API: callback
-entry kinds, publishing and overflow policies, the frame metadata carried by every delivery, and
-the exception classes.
+The shared types, policies and exception hierarchy used across the rest of the C++ API:
+publishing and overflow policies, callback markers, the frame metadata carried by every
+delivery, and the exception classes.
 
 ## At a glance
 
-- `types.hpp` — `Capability`, `NowPolicy`, `OverflowPolicy`, `SubOptions`, `nb` and `ByteCallback`.
+- `types.hpp` — `NowPolicy`, `OverflowPolicy`, `SubOptions`, `nb` and `ByteCallback`.
 - `meta.hpp` — `Meta`, the frame description passed with every callback.
 - `exception.hpp` — `ShuttleError` and its derived exception classes.
 
@@ -15,7 +15,6 @@ the exception classes.
 **Header:** `<shuttle/types.hpp>`
 
 ```cpp
-enum class Capability { blocking, nonblocking };
 enum class NowPolicy { reject = 0, skip = 1, defer = 2 };
 enum class OverflowPolicy { block, drop_oldest, drop_newest, reject };
 
@@ -31,13 +30,6 @@ struct SubOptions {
 
 using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
 ```
-
-**`Capability`** names the entry of one registration. `blocking` means the callback may consume
-simulation time and runs only from a background delivery task (`publish_serial`,
-`publish_ordered`, `publish_unordered`, or the defer leg of `publish_now`). `nonblocking` means
-the callback is a plain function that must not suspend; it is invoked inline by `publish_now`'s
-synchronous section and also by `publish_serial` / `publish_ordered` / `publish_unordered`. The
-entry is fixed by the registering call, not stored in `SubOptions`.
 
 **`NowPolicy`** describes what `publish_now` does with targets whose entry is `blocking` (they
 cannot be called on the publisher's stack):

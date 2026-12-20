@@ -30,7 +30,7 @@ package's timeunit/timeprecision is `1ps/1ps`; time values still cross as femtos
 ### Shared constants
 
 ```systemverilog
-// Entry capability (mirrors C++ Capability)
+// Callback entry selector (registration-time; matches the C++ entry rule)
 localparam int SHUTTLE_CAP_BLOCKING    = 1;
 localparam int SHUTTLE_CAP_NONBLOCKING = 2;
 

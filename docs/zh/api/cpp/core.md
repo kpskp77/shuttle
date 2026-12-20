@@ -1,10 +1,10 @@
 # 基础类型、元数据与异常
 
-C++ API 其余部分共用的类型、策略和异常：回调入口种类、发布与溢出策略、每次投递携带的帧元数据，以及异常类层次。
+C++ API 其余部分共用的类型、策略和异常：发布与溢出策略、回调标记、每次投递携带的帧元数据，以及异常类层次。
 
 ## 速览
 
-- `types.hpp`：`Capability`、`NowPolicy`、`OverflowPolicy`、`SubOptions`、`nb`、`ByteCallback`。
+- `types.hpp`：`NowPolicy`、`OverflowPolicy`、`SubOptions`、`nb`、`ByteCallback`。
 - `meta.hpp`：随每次回调传递的 `Meta` 帧描述。
 - `exception.hpp`：`ShuttleError` 及其派生异常类。
 
@@ -13,7 +13,6 @@ C++ API 其余部分共用的类型、策略和异常：回调入口种类、发
 **头文件：** `<shuttle/types.hpp>`
 
 ```cpp
-enum class Capability { blocking, nonblocking };
 enum class NowPolicy { reject = 0, skip = 1, defer = 2 };
 enum class OverflowPolicy { block, drop_oldest, drop_newest, reject };
 
@@ -29,8 +28,6 @@ struct SubOptions {
 
 using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
 ```
-
-**`Capability`** 标明一次注册使用的入口。`blocking` 回调可以消耗仿真时间，只由后台投递任务调用（`publish_serial`、`publish_ordered`、`publish_unordered`，或 `publish_now` 的 defer 分支）。`nonblocking` 回调是普通函数，不得进入阻塞点；`publish_now` 的同步段直接调用它，`publish_serial` / `publish_ordered` / `publish_unordered` 也会调用。注册调用决定入口，`SubOptions` 不保存入口。
 
 **`NowPolicy`** 描述 `publish_now` 如何处理入口为 `blocking` 的目标（这些目标无法在发布方栈上调用）：
 
