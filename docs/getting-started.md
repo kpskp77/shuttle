@@ -70,9 +70,10 @@ On a machine without VCS, `tests/run-eda.sh` prints `[svdpi-test] skipped` and e
 
 ## C++ standard and ABI
 
-The only language switch is `set_languages("c++17")`. `Meta::topic_name` and `Meta::type_tag` are
-`std::string_view`s into broker-owned storage: upgrading `libshuttle.so` requires recompiling user
-translation units against the new headers. Semantics do not change; layout does.
+The build uses `set_languages("c++17")`; the public headers require C++17 and no C++20 feature.
+`include/shuttle/detail/abi.hpp` is installed for the public templates, not as a user entry point;
+changing it is an ABI change. Upgrading `libshuttle.so` requires recompiling user translation units
+against the new headers: semantics do not change, layout does.
 
 ## Next
 

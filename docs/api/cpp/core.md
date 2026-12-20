@@ -1,7 +1,8 @@
 # Core types, metadata and exceptions
 
-The small vocabulary shared by the rest of the C++ surface: callback entry kinds, publishing and
-overflow policies, the frame metadata carried by every delivery, and the exception hierarchy.
+The shared types, policies and exception hierarchy used across the rest of the C++ API: callback
+entry kinds, publishing and overflow policies, the frame metadata carried by every delivery, and
+the exception classes.
 
 ## At a glance
 

@@ -61,7 +61,7 @@ just test-all      # 两个后端的完整测试套件
 
 ## C++ 标准与 ABI
 
-语言标准只有一个开关：`set_languages("c++17")`。`Meta::topic_name` 和 `Meta::type_tag` 是指向 broker 自有存储的 `std::string_view`。所以升级 `libshuttle.so` 后，用户翻译单元必须用新头文件重新编译。语义不变，布局会变。
+构建只用 `set_languages("c++17")` 这一个语言开关；公开头文件按 C++17 编译，不需要 C++20 特性。`include/shuttle/detail/abi.hpp` 随包安装，供公开模板使用，不是用户入口；改动它就是 ABI 变更。升级 `libshuttle.so` 后，用户翻译单元必须用新头文件重新编译：语义不变，布局会变。
 
 ## 接下来
 
