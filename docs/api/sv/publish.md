@@ -1,5 +1,33 @@
 # Publishing and subscribing
 
+## Entry, policy, and constants
+
+- One registration = one subscriber = one entry. `shuttle_subscribe` registers a blocking entry
+  (`shuttle_sink`, a task); `shuttle_subscribe_nb` registers a nonblocking entry
+  (`shuttle_sink_nb`, a function); `shuttle_subscribe_with_cleanup` registers a blocking entry
+  with a cleanup hook (`shuttle_cleanup_sink`). Do not infer the entry from which interfaces a
+  class implements; register the object through the function that states the entry. If one object
+  needs both entries, implement both interfaces and register it twice (two handles, two entries).
+- SV has no closures. To put two behaviours behind one entry, create two objects; to get both a
+  blocking and a nonblocking entry for the same object, register it twice.
+
+```systemverilog
+// Callback entry selector (registration-time)
+localparam int SHUTTLE_CAP_BLOCKING    = 1;
+localparam int SHUTTLE_CAP_NONBLOCKING = 2;
+
+// publish_now policy when a blocking target is met
+localparam int SHUTTLE_NOW_REJECT = 0;  // fail: frame not published, error in last_error
+localparam int SHUTTLE_NOW_SKIP   = 1;  // skip blocking targets; counted in skipped()
+localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's background serial chain
+
+// Wait status
+localparam int SHUTTLE_WAIT_OK        = 0;
+localparam int SHUTTLE_WAIT_TIMEOUT   = 1;
+localparam int SHUTTLE_WAIT_FAILED    = 2;  // subscriber failure (see first_error/last_error)
+localparam int SHUTTLE_WAIT_CANCELLED = 3;  // frame revoked while the wait was parked
+```
+
 ## At a glance
 
 - `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` and `shuttle_subscribe*` — register
@@ -74,6 +102,34 @@ block and must be idempotent, and it must release what `invoke` acquired. Every 
 revocable whether or not it has a hook; the hook only says where cleanup runs. A revoked frame's
 target is settled `revoked` by the broker whether or not its callback observed
 `SHUTTLE_WAIT_CANCELLED`. There is no nonblocking cleanup hook.
+
+## Metadata
+
+`shuttle_meta` is the SV mirror of `shuttle::Meta`:
+
+```systemverilog
+class shuttle_meta;
+  string       topic_name;
+  string       type_tag;
+  longint      topic_seq;
+  longint      stamp;      // simulation time at publish, femtoseconds
+  int unsigned corr_id;    // publisher-assigned correlation id, 0 = uncorrelated
+
+  function new(string topic_name, string type_tag, longint topic_seq, longint stamp,
+               int unsigned corr_id = 0);
+endclass
+```
+
+`stamp` is `weave_now()` at publish time, the same instant as the C++ `weave::time_point`.
+`topic_name` is the concrete topic, never the subscription pattern; `(topic_name, topic_seq)`
+identifies the frame; `type_tag` is the publisher's tag. Subscriptions receive a copy of this
+object per delivery.
+
+Inside a dispatch callback (`shuttle_sink::invoke` or `shuttle_sink_nb::invoke_nb`), the helper
+`shuttle_frame_bytes_(output byte b[])` pulls the current frame payload as a dynamic byte array.
+It is valid only during the dispatch body under the single-active-process invariant; do not call
+it from arbitrary SV processes. Typed message callbacks normally use their `unpack(payload)`
+method instead.
 
 ## Subscription handle
 
@@ -280,3 +336,21 @@ not cancel or revoke frames.
 | `publish_serial` / `publish_ordered` / `publish_unordered` | Returns `null` and logs an error when DPI returns no pub id. |
 | `wait_done` | Logs `error` on timeout/failure, `trace` on normal/cancelled completion; returns no status. |
 | `shuttle_wait_*` / `shuttle_quiesce_*` timeout | Logs an error; timed quiesce returns after the deadline. |
+
+Error-level lines mark failures the caller might otherwise miss: failed registration,
+`publish_serial` / `publish_ordered` / `publish_unordered` failure, `wait_done` timeout/failure,
+batch wait/quiesce timeout/failure, mailbox decode/free errors, `fire()` on a built-in trigger.
+`debug`/`trace` lines cover lifecycle and hot-path events; enable them with
+`SIMLOG_LEVEL="shuttle*=debug"`.
+
+A self-wait (`shuttle_wait_all` / `shuttle_quiesce_all` inside a delivery callback, or a matching
+topic) is diagnosed before the first blocking point and ends the run through `weave::fatal`; no SV
+status represents it. `shuttle_sink_nb::invoke_nb` reaching a blocking point inside `publish_now`
+suspends the publisher's process, violating the nonblocking entry contract. A revoked frame's
+targets settle `revoked` regardless of whether their callback observed the cancellation;
+`SHUTTLE_WAIT_CANCELLED` is not a failure.
+
+Terminal accounting: `finished() = delivered + failed + retired + revoked`;
+`dropped = retired + skipped + failed + revoked` at subscription and topic level. A type mismatch
+is not a target and never appears in any counter. Subscriber handles in diagnostics are `sv sid N`;
+C++ handles are `cpp sub N`.

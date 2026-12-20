@@ -1,4 +1,4 @@
-# Requester
+# Request and response
 
 **Header:** `<shuttle/requester.hpp>`
 

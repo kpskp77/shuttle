@@ -1,4 +1,4 @@
-# 编解码与对象引用
+# 编解码 {#codec}
 
 ## 对象引用 {#object-references}
 
@@ -46,7 +46,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 表、编码和解析都留在 `sv/shuttle/codec.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、retained 重放、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求者、邮箱和订阅代码里都没有引用专用分支。
 
-## 编解码 {#codec}
+## 编码规则
 
 SV 编解码器与 `<shuttle/codec.hpp>` 逐字节兼容：
 

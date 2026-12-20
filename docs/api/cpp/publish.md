@@ -1,4 +1,4 @@
-# Publishing, delivery and introspection
+# Publishing and subscribing
 
 The publishing surface has three handles and one read-only query namespace: a `Publisher<T>`
 creates frames, a `Publication` tracks one frame to completion, a `Subscription` owns one
@@ -165,7 +165,39 @@ targets and hands the defer section to the background chain before rethrowing th
 to the publisher. No handle is returned to the caller, but the deferred targets still complete.
 `publish_serial`, `publish_ordered` and `publish_unordered` never throw a subscriber failure to the
 caller; it is recorded in `failures()` and counted in `failed`. `result()` rethrows only the first
-record; the rest remain visible in `failures()` and the counters.
+record; the rest remain visible in `failures()` and the counters. An SV-side cancelled wait
+(`SHUTTLE_WAIT_CANCELLED`) is a revocation observation, not a `Failure`.
+
+## Frame metadata
+
+**Header:** `<shuttle/meta.hpp>`
+
+`Meta` travels with every delivery and describes the frame. It is a small copyable value; the two
+string views point into broker-owned storage.
+
+```cpp
+struct Meta {
+  std::string_view topic_name;  // the concrete topic published to, never a pattern
+  std::string_view type_tag;    // message type tag (SHUTTLE_REFLECT name / typeid name)
+  std::uint64_t topic_seq = 0;  // per-topic sequence number, starts at 1
+  std::uint32_t corr_id = 0;    // publisher-assigned correlation id, 0 = uncorrelated
+  weave::time_point stamp{};    // weave::now() at publish
+};
+```
+
+| Field | Meaning |
+|---|---|
+| `topic_name` | The concrete topic name; a wildcard subscription still sees the real name, not its pattern. |
+| `type_tag` | The tag of the frame's publisher. Equals the type bound to the topic. |
+| `topic_seq` | Starts at 1 for each topic and increments once per published frame. All publishers and both languages share one sequence; `(topic_name, topic_seq)` identifies a frame. |
+| `corr_id` | `0` for an ordinary `publish_*`; assigned by `Requester`/`shuttle_requester` and echoed by `serve` and SV `shuttle_publisher::reply`. It lives in the frame header, not in the payload. |
+| `stamp` | `weave::now()` at publish time. On the wire it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
+
+Both string views point into the broker's topic table and type binding, which are stable for the
+process. They are not owned by `Meta` and must not be stored past the callback if the caller needs
+an owned copy. `include/shuttle/meta.hpp` is part of the ABI; an upgrade of `libshuttle.so` still
+requires recompiling translation units against the new headers. Reading any field never
+suspends and cannot throw.
 
 ## Subscription
 
@@ -234,8 +266,30 @@ delivery task and can be cancelled at its in-weave blocking points when the fram
 nonblocking overload via `nb(cb)` stores the same signature but invokes it synchronously inside
 `publish_now`'s synchronous section; that callback must not reach a blocking point.
 
+`nb(f)` / `NonBlocking<F>` marks a callback as nonblocking for overload resolution: the
+`NonBlocking<F>` overload is more specialized than the unconstrained `F&&` overload, so the entry
+is carried by the argument's type.
+
+```cpp
+template <typename F>
+struct NonBlocking { F fn; };
+template <typename F>
+NonBlocking<std::decay_t<F>> nb(F&& f);
+```
+
+The "never blocks" promise is not checked at compile time or at run time. If a nonblocking
+callback reaches a blocking point inside `publish_now`, it suspends the publisher's own process;
+that is a contract violation.
+
 `subscribe_bytes` takes `cb(const std::vector<std::byte>&, const Meta&)` and passes the frame's
-encoded bytes; it never reinterprets them as `T`. Delivering a typed frame to a byte subscriber
+encoded bytes; it never reinterprets them as `T`. `ByteCallback` is the stored form of a raw-byte
+callback: `void(const std::vector<std::byte>&, const Meta&)`.
+
+```cpp
+using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
+```
+
+Delivering a typed frame to a byte subscriber
 requires the publisher type to have a codec. A type without a codec still delivers directly to
 typed C++ subscribers, but delivering it to a byte subscriber or an SV subscriber throws
 `PublishError` ("frame ... was not materialized as a C++ object"). For `publish_now` this reaches
@@ -315,12 +369,21 @@ remove the topic binding, retained frame or sequence.
 nonblocking-entry targets are invoked there, in registration order. Blocking-entry targets are
 partitioned out before the loop and handled per `policy`:
 
-- `defer` — hand them to the topic's background serial chain; the returned handle covers them.
-- `skip` — remove them from this frame's target set and count them in `skipped()`.
-- `reject` — throw `CapabilityError` before publishing, leaving type binding, sequence and retained
-  state untouched.
+```cpp
+enum class NowPolicy { reject = 0, skip = 1, defer = 2 };
+```
 
-The nonblocking part is complete when the call returns. If synchronous targets fail, the broker
+- `reject` — throw `CapabilityError` before the frame is published; type binding, topic sequence
+  number and retained state stay untouched.
+- `skip` — remove those targets from this frame's target set; they are not in
+  `subscriber_count()`, are counted only in `skipped()` and in the `skipped` component of
+  `dropped()`. The frame is still delivered to the remaining targets.
+- `defer` (the default) — hand those targets to the topic's background serial chain (shared with
+  `publish_serial`); the returned `Publication` covers their completion, and per-topic background
+  order remains publish-call order.
+
+The policy looks only at the entry; it applies whether or not the same topic also has
+nonblocking subscribers. The nonblocking part is complete when the call returns. If synchronous targets fail, the broker
 records every failure, continues attempting the remaining targets and hands the defer section to
 the background chain; only then is the first exception rethrown to the publisher, and no handle is
 returned.

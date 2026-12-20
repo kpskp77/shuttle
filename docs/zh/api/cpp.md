@@ -8,8 +8,8 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 
 | 头文件 | 公开内容 | 参考 |
 | --- | --- | --- |
-| `<shuttle/types.hpp>` | `NowPolicy`、`NonBlocking` / `nb`、`ByteCallback` | [基础类型与策略](cpp/core.md#types) |
-| `<shuttle/meta.hpp>` | `Meta`：`topic_name`、`type_tag`、`topic_seq`、`corr_id`、`stamp` | [元数据](cpp/core.md#metadata) |
+| `<shuttle/types.hpp>` | `NowPolicy`、`NonBlocking` / `nb`、`ByteCallback` | [发布与订阅](cpp/publish.md) |
+| `<shuttle/meta.hpp>` | `Meta`：`topic_name`、`type_tag`、`topic_seq`、`corr_id`、`stamp` | [帧元数据](cpp/publish.md#frame-metadata) |
 | `<shuttle/codec.hpp>` | `Writer`、`Reader`、`Codec<T>`、`has_codec_v`、`encode` / `decode`、`type_tag_of`、`SHUTTLE_REFLECT`、`SHUTTLE_REFLECT_DERIVED` | [编解码](cpp/codec.md) |
 | `<shuttle/trigger.hpp>` | `Trigger`、`after(...)`、`after_all`、`after_any` | [延迟触发](cpp/triggers.md#triggers) |
 | `<shuttle/gate.hpp>` | `Gate`：一个触发器加一个手动释放口 | [Gate](cpp/triggers.md#gate) |
@@ -19,7 +19,15 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`、`Mailbox<T>`、`MailboxItem<T>`、`mailbox`、`mailbox_bytes` | [Mailbox](cpp/mailbox.md) |
 | `<shuttle/requester.hpp>` | `Requester<TReq, TResp>`、`Call<TResp>`、`serve`、`serve_with_cleanup` | [请求与应答](cpp/requester.md) |
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`、`broker::topics()`、`broker::topic_info()` | [内省](cpp/publish.md#introspection) |
-| `<shuttle/exception.hpp>` | `ShuttleError`、`PublishError`、`CapabilityError`、`TypeMismatchError`、`TopicPatternError`、`DecodeError`、`MailboxClosed`、`MailboxOverflowError` | [异常](cpp/core.md#exceptions) |
+| `<shuttle/exception.hpp>` | `ShuttleError`、`PublishError`、`CapabilityError`、`TypeMismatchError`、`TopicPatternError`、`DecodeError`、`MailboxClosed`、`MailboxOverflowError` | [异常](cpp.md#exceptions) |
+
+## 异常 {#exceptions}
+
+**头文件：** `<shuttle/exception.hpp>`
+
+shuttle 定义的异常类都继承 `ShuttleError`，`ShuttleError` 继承 `std::runtime_error`。每个类都有一个非内联的析构函数 / 关键函数，保证 `libshuttle.so` 抛出的异常在 `simv` 里可以跨 DSO 边界捕获。
+
+标准库异常也会出现：`std::logic_error` 对应空句柄（`Publication::wait`/`result`、`Mailbox::recv`/`try_recv`），`std::invalid_argument` 对应非法的 topic 组合（`Requester` 构造、`serve`）。weave 的 `CancelledError` 在任务被取消时于 weave 内阻塞点抛出，它不是 `ShuttleError`。自等待和无法挂载的等待通过 `weave::fatal` 结束运行，没有对应的异常类。各类接口会在自己的失败表里列出可能抛出的异常。
 | `<shuttle/detail/abi.hpp>` | 公开模板依赖的稳定第二层；不属于用户 API | — |
 | `<shuttle/detail/trace.hpp>` | simlog 模块日志器 | — |
 | `<shuttle/detail/wait.hpp>` | `detail::wait_wake`，由 mailbox、requester 和 `Publication::wait` 共用 | — |

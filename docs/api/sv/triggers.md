@@ -7,6 +7,16 @@
 - `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` —
   macros generating a watch wrapper whose `after(n)` creates an interface-edge trigger.
 
+## Trigger kinds
+
+```systemverilog
+localparam int SHUTTLE_TRIG_NONE  = 0;  // immediate
+localparam int SHUTTLE_TRIG_DELAY = 1;  // trig_arg = delay in femtoseconds
+localparam int SHUTTLE_TRIG_PUB   = 2;  // trig_arg = pub_id of another publication
+localparam int SHUTTLE_TRIG_EDGE  = 3;  // trig_name = weave_edge name; trig_arg = fires to wait
+localparam int SHUTTLE_TRIG_SV    = 4;  // trig_arg = SV-side trigger registry id
+```
+
 ## Trigger class
 
 ```systemverilog

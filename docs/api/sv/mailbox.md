@@ -12,6 +12,15 @@ The typed and raw classes mirror C++ `Mailbox<T>` and `mailbox_bytes`.
 - `shuttle_mailbox_bytes` — raw mailbox using the `"*"` filter; its item value is the encoded
   payload bytes.
 
+## Overflow policy constants
+
+```systemverilog
+localparam int SHUTTLE_OVERFLOW_DROP_OLDEST = 0;
+localparam int SHUTTLE_OVERFLOW_DROP_NEWEST = 1;
+```
+
+`SHUTTLE_OVERFLOW_REJECT` has no SV counterpart: SV has no exception to reject with.
+
 ## Classes
 
 ```systemverilog

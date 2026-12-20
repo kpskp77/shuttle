@@ -4,14 +4,18 @@ SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖
 
 SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败，或者返回一个 `valid()` 为 false 的对象；原因记在所属 simlog logger 的 `error` 级日志里，`shuttle_requester` 还通过 `last_error()` 暴露它。等待则通过 `ok == 0` 输出或 trace 日志报告超时和失败。
 
+## 约定
+
+所有 SV 超时都是 `longint ..._fs` 参数，单位为飞秒，这是整个仿真统一的单位；`0` 表示一直等。构建时间界用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s`，不要写裸整数字面量去赌某个 timescale；读当前时间用 `weave_now()`。包自己的 timeunit/timeprecision 是 `1ps/1ps`，时间值过边界时仍然一律用飞秒。
+
+topic 模式沿用 NATS 语法：`*` 匹配一段，`>` 匹配末尾的剩余部分。通配符只属于订阅模式；畸形模式或者发布名称里带通配符，都会被 DPI 层拒绝，报成失败调用或 trace 错误。元数据、共享常量和 payload 辅助放在实际用到它们的页面上。
+
 ## 包内单元
 
 | 单元 | 公开内容 | 参考 |
 | --- | --- | --- |
-| 核心约定 | `shuttle_meta`、共享常量、元数据与载荷辅助 | [约定与诊断](sv/core.md) |
-| 发布与订阅 | `shuttle_publisher #(T)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` | [发布与订阅](sv/publish.md) |
-| 触发器 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [延迟触发](sv/triggers.md) |
-| mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
-| 请求 / 应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_publisher #(T)::reply` | [请求与应答](sv/requester.md) |
-| 对象引用 | `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_ref #(T)::free` / `clear` | [对象引用](sv/codec-and-refs.md#object-references) |
-| 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string` | [编解码](sv/codec-and-refs.md#codec) |
+| 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string`、`` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_ref #(T)::free` / `clear` | [编解码](sv/codec.md) |
+| 发布与订阅 | `shuttle_publisher #(T)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup`、`shuttle_meta` | [发布与订阅](sv/publish.md) |
+| 延迟触发 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [延迟触发](sv/triggers.md) |
+| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
+| 请求与应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_publisher #(T)::reply` | [请求与应答](sv/requester.md) |

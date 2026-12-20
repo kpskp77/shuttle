@@ -22,9 +22,8 @@ const apiEn = [
     text: 'C++',
     link: '/api/cpp',
     items: [
-      { text: 'Core types, metadata and exceptions', link: '/api/cpp/core' },
       { text: 'Codec', link: '/api/cpp/codec' },
-      { text: 'Publishing, delivery and introspection', link: '/api/cpp/publish' },
+      { text: 'Publishing and subscribing', link: '/api/cpp/publish' },
       { text: 'Triggers and Gate', link: '/api/cpp/triggers' },
       { text: 'Mailbox', link: '/api/cpp/mailbox' },
       { text: 'Request and response', link: '/api/cpp/requester' },
@@ -34,12 +33,11 @@ const apiEn = [
     text: 'SystemVerilog',
     link: '/api/sv',
     items: [
-      { text: 'Conventions and diagnostics', link: '/api/sv/core' },
+      { text: 'Codec', link: '/api/sv/codec' },
       { text: 'Publishing and subscribing', link: '/api/sv/publish' },
       { text: 'Triggers', link: '/api/sv/triggers' },
       { text: 'Mailbox', link: '/api/sv/mailbox' },
       { text: 'Request and response', link: '/api/sv/requester' },
-      { text: 'Codec and object references', link: '/api/sv/codec-and-refs' },
     ],
   },
 ]
@@ -49,9 +47,8 @@ const apiZh = [
     text: 'C++',
     link: '/zh/api/cpp',
     items: [
-      { text: '基础类型、元数据与异常', link: '/zh/api/cpp/core' },
       { text: '编解码', link: '/zh/api/cpp/codec' },
-      { text: '发布、投递与内省', link: '/zh/api/cpp/publish' },
+      { text: '发布与订阅', link: '/zh/api/cpp/publish' },
       { text: '延迟触发与 Gate', link: '/zh/api/cpp/triggers' },
       { text: 'Mailbox', link: '/zh/api/cpp/mailbox' },
       { text: '请求与应答', link: '/zh/api/cpp/requester' },
@@ -61,12 +58,11 @@ const apiZh = [
     text: 'SystemVerilog',
     link: '/zh/api/sv',
     items: [
-      { text: '约定与诊断', link: '/zh/api/sv/core' },
+      { text: '编解码', link: '/zh/api/sv/codec' },
       { text: '发布与订阅', link: '/zh/api/sv/publish' },
       { text: '延迟触发', link: '/zh/api/sv/triggers' },
       { text: 'Mailbox', link: '/zh/api/sv/mailbox' },
       { text: '请求与应答', link: '/zh/api/sv/requester' },
-      { text: '编解码与对象引用', link: '/zh/api/sv/codec-and-refs' },
     ],
   },
 ]

@@ -1,4 +1,4 @@
-# 发布、投递与内省
+# 发布与订阅
 
 发布相关的接口由三个句柄和一个只读查询命名空间组成：`Publisher<T>` 创建帧，`Publication`
 追踪单帧到完成，`Subscription` 持有一个注册，`shuttle::broker` 提供每个 topic 的快照。
@@ -142,7 +142,37 @@ topic 时致命。在回调里等待无关 topic 合法。
 然后才向发布方重抛第一条异常。调用方拿不到返回句柄，但被 defer 的目标仍会完成。
 `publish_serial`、`publish_ordered` 和 `publish_unordered` 不会把订阅者失败抛给调用方；失败记录在
 `failures()`，并计入 `failed`。`result()` 只重抛第一条记录，其余记录仍能在 `failures()` 和计数器里
-看到。
+看到。SV 侧的取消等待（`SHUTTLE_WAIT_CANCELLED`）属于撤销观察，不是 `Failure`。
+
+## 帧元数据 {#metadata}
+
+**头文件：** `<shuttle/meta.hpp>`
+
+每一帧的投递都带一份 `Meta`，用来描述这一帧。它是可拷贝的小值类型，两个字符串视图指向
+broker 自有存储。
+
+```cpp
+struct Meta {
+  std::string_view topic_name;  // the concrete topic published to, never a pattern
+  std::string_view type_tag;    // message type tag (SHUTTLE_REFLECT name / typeid name)
+  std::uint64_t topic_seq = 0;  // per-topic sequence number, starts at 1
+  std::uint32_t corr_id = 0;    // publisher-assigned correlation id, 0 = uncorrelated
+  weave::time_point stamp{};    // weave::now() at publish
+};
+```
+
+| 字段 | 含义 |
+|---|---|
+| `topic_name` | 发布时使用的具体 topic 名称；通配符订阅看到的也是真实名称，不是订阅模式。 |
+| `type_tag` | 该帧发布方的类型标签，等于 topic 绑定的类型标签。 |
+| `topic_seq` | 每个 topic 从 1 开始，每发布一帧加 1。所有发布方和两种语言共用一个序号；`(topic_name, topic_seq)` 标识一帧。 |
+| `corr_id` | 普通 `publish_*` 为 `0`；`Requester`/`shuttle_requester` 分配它，C++ 的 `serve` 和 SV 的 `shuttle_publisher::reply` 回显它。它位于帧头，不在 payload 里。 |
+| `stamp` | 发布时的 `weave::now()`。跨语言时以飞秒计表示同一时刻；`shuttle_meta::stamp` 就是这个 `longint` 值。 |
+
+两个视图指向 broker 的 topic 表和类型绑定，它们在进程生命周期内保持稳定。`Meta` 不拥有
+这两段字符串；回调若需要长期保存，必须自行拷贝。`include/shuttle/meta.hpp` 属于 ABI 的一部分；
+升级 `libshuttle.so` 后仍要用新头文件重新编译用户翻译单元。读取字段不进入阻塞点，也不会抛
+异常。
 
 ## 订阅 {#subscription}
 
@@ -205,8 +235,28 @@ Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
 不复制 `T`。blocking 回调可以消耗时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到
 取消。`nb(cb)` 重载保存同样的签名，但在 `publish_now` 的同步段里同步调用；这个回调不得进入阻塞点。
 
+`nb(f)` / `NonBlocking<F>` 让重载决议把回调认作 nonblocking：`NonBlocking<F>` 重载比无约束的
+`F&&` 更特化，入口由实参类型携带。
+
+```cpp
+template <typename F>
+struct NonBlocking { F fn; };
+template <typename F>
+NonBlocking<std::decay_t<F>> nb(F&& f);
+```
+
+“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内遇到
+阻塞点时，发布方自己的进程就会挂起，这违反了契约。
+
 `subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，绝不会
-按 `T` 重新解释。把带类型帧投递给字节订阅者时，发布类型必须有编解码器。没有编解码器的类型仍可
+按 `T` 重新解释。`ByteCallback` 是原始字节回调的存储形态：
+`void(const std::vector<std::byte>&, const Meta&)`。
+
+```cpp
+using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
+```
+
+把带类型帧投递给字节订阅者时，发布类型必须有编解码器。没有编解码器的类型仍可
 直接投递给带类型的 C++ 订阅者，但投递给字节订阅者或 SV 订阅者会抛 `PublishError`，错误文本为
 `frame ... was not materialized as a C++ object`。在 `publish_now` 中，这个异常会到达发布方；
 在后台发布中，它记录为对应目标的 `Failure`，并计入 `failed`。
@@ -276,11 +326,18 @@ class Publisher {
 `publish_now(msg, policy)` 在调用方栈上执行同步段。只有 nonblocking 入口的目标会在同步段被调用，
 顺序为注册顺序。blocking 入口的目标在循环前被分离出来，按 `policy` 处理：
 
-- `defer`：把它们交给该 topic 的后台串行链，返回的句柄覆盖这些目标。
-- `skip`：把它们从本次目标集合里移除，并计入 `skipped()`。
-- `reject`：在发布前抛出 `CapabilityError`，类型绑定、序号和 retained 状态都保持不变。
+```cpp
+enum class NowPolicy { reject = 0, skip = 1, defer = 2 };
+```
 
-调用返回时，nonblocking 部分已经完成。同步目标失败时，broker 记录每次失败，继续尝试剩余目标，
+- `reject`：在发布前抛出 `CapabilityError`；类型绑定、topic 序号和 retained 状态都不改动。
+- `skip`：把这类目标从本次目标集合里拿掉；它们不计入 `subscriber_count()`，只计入 `skipped()` 和
+  `dropped()` 的 `skipped` 分量。帧仍会投递给其余目标。
+- `defer`（默认）：把这类目标交给该 topic 的后台串行链（与 `publish_serial` 共用）；返回的
+  `Publication` 覆盖它们的完成，同一 topic 的后台顺序仍然是发布调用顺序。
+
+策略只看入口；同一 topic 上是否还有 nonblocking 订阅者不影响判断。调用返回时，nonblocking 部分
+已经完成。同步目标失败时，broker 记录每次失败，继续尝试剩余目标，
 并把 defer 分支交给后台链；之后才向发布方重抛第一条异常，此时不返回句柄。
 
 ### 后台方式与顺序

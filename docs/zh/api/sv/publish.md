@@ -1,5 +1,27 @@
 # 发布与订阅 {#publishing-and-subscribing}
 
+## 入口、策略与常量 {#entry-policy-constants}
+
+- 一次注册 = 一个订阅者 = 一个入口。`shuttle_subscribe` 注册 blocking 入口（`shuttle_sink`，task）；`shuttle_subscribe_nb` 注册 nonblocking 入口（`shuttle_sink_nb`，function）；`shuttle_subscribe_with_cleanup` 注册带清理钩子的 blocking 入口（`shuttle_cleanup_sink`）。不要根据类实现了哪个接口来推断入口；要用声明入口的那个函数注册对象。同一个对象需要两种入口时，两个接口都实现，并注册两次：两个句柄、两个入口。
+- SV 没有闭包。要把两种行为放进一个入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就注册两次。
+
+```systemverilog
+// Callback entry selector (registration-time)
+localparam int SHUTTLE_CAP_BLOCKING    = 1;
+localparam int SHUTTLE_CAP_NONBLOCKING = 2;
+
+// publish_now policy when a blocking target is met
+localparam int SHUTTLE_NOW_REJECT = 0;  // fail: frame not published, error in last_error
+localparam int SHUTTLE_NOW_SKIP   = 1;  // skip blocking targets; counted in skipped()
+localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's background serial chain
+
+// Wait status
+localparam int SHUTTLE_WAIT_OK        = 0;
+localparam int SHUTTLE_WAIT_TIMEOUT   = 1;
+localparam int SHUTTLE_WAIT_FAILED    = 2;  // subscriber failure (see first_error/last_error)
+localparam int SHUTTLE_WAIT_CANCELLED = 3;  // frame revoked while the wait was parked
+```
+
 ## 速览
 
 - `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` 和 `shuttle_subscribe*` — 注册
@@ -67,6 +89,27 @@ broker 从不会替 SV 接收方重新解释 payload 字节，因此 `"*"` 过�
 只在本次调用期间有效。它不能阻塞，必须幂等，还要释放 `invoke` 获取的资源。每个目标都能被撤销，
 无论有没有钩子；钩子只规定清理在哪里运行。无论回调是否观察到 `SHUTTLE_WAIT_CANCELLED`，broker
 都会把被撤销帧的目标结算为 `revoked`。没有 nonblocking 清理钩子。
+
+## 元数据 {#metadata}
+
+`shuttle_meta` 是 `shuttle::Meta` 的 SV 镜像：
+
+```systemverilog
+class shuttle_meta;
+  string       topic_name;
+  string       type_tag;
+  longint      topic_seq;
+  longint      stamp;      // simulation time at publish, femtoseconds
+  int unsigned corr_id;    // publisher-assigned correlation id, 0 = uncorrelated
+
+  function new(string topic_name, string type_tag, longint topic_seq, longint stamp,
+               int unsigned corr_id = 0);
+endclass
+```
+
+`stamp` 是发布时的 `weave_now()`，与 C++ 的 `weave::time_point` 是同一个时刻。`topic_name` 是具体 topic，绝不是订阅模式；`(topic_name, topic_seq)` 标识一帧；`type_tag` 是发布方的标签。每次投递都会给订阅者一份这个对象的副本。
+
+在分发回调内部（`shuttle_sink::invoke` 或 `shuttle_sink_nb::invoke_nb`），辅助函数 `shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定；不要从任意 SV 进程里调用它。带类型的消息回调通常改用自己的 `unpack(payload)`。
 
 ## 订阅句柄
 
@@ -247,3 +290,9 @@ error；被撤销的帧仍然会完成并满足等待。失败不会汇总：需
 | `publish_serial` / `publish_ordered` / `publish_unordered` | DPI 没有返回 pub id 时返回 `null` 并记 error。 |
 | `wait_done` | 超时或失败记 `error`，正常或取消完成记 `trace`；不返回状态。 |
 | `shuttle_wait_*` / `shuttle_quiesce_*` 超时 | 记 error；带时限的静默在截止后返回。 |
+
+`error` 级日志标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_ordered` / `publish_unordered` 失败、`wait_done` 超时/失败、批量等待或静默超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。
+
+自等待（在投递回调里调用 `shuttle_wait_all` / `shuttle_quiesce_all`，或者模式覆盖当前 topic）会在第一个阻塞点之前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内遇到阻塞点，发布方自己的进程会挂起，违反 nonblocking 入口的契约。被撤销帧的目标无论回调是否观察到取消，都会结算为 `revoked`；`SHUTTLE_WAIT_CANCELLED` 不是失败。
+
+终态记账：`finished() = delivered + failed + retired + revoked`；订阅者级和 topic 级都满足 `dropped = retired + skipped + failed + revoked`。类型不匹配不算目标，不会出现在任何计数器里。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。

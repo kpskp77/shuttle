@@ -1,4 +1,4 @@
-# Codec and object references
+# Codec
 
 ## Object references
 
@@ -74,7 +74,7 @@ routing behave exactly as for a value frame. Codec generation is the same reflec
 the value form, so there is no reference-specific branch in the publisher, requester, mailbox or
 subscription code.
 
-## Codec
+## Encoding rules
 
 The SV codec is byte-for-byte compatible with `<shuttle/codec.hpp>`:
 

@@ -12,8 +12,8 @@ contract, failure modes and counters.
 
 | Header | Public surface | Reference |
 | --- | --- | --- |
-| `<shuttle/types.hpp>` | `NowPolicy`, `NonBlocking` / `nb`, `ByteCallback` | [Types](cpp/core.md#types) |
-| `<shuttle/meta.hpp>` | `Meta` — `topic_name`, `type_tag`, `topic_seq`, `corr_id`, `stamp` | [Metadata](cpp/core.md#metadata) |
+| `<shuttle/types.hpp>` | `NowPolicy`, `NonBlocking` / `nb`, `ByteCallback` | [Publishing and subscribing](cpp/publish.md) |
+| `<shuttle/meta.hpp>` | `Meta` — `topic_name`, `type_tag`, `topic_seq`, `corr_id`, `stamp` | [Frame metadata](cpp/publish.md#frame-metadata) |
 | `<shuttle/codec.hpp>` | `Writer`, `Reader`, `Codec<T>`, `has_codec_v`, `encode` / `decode`, `type_tag_of`, `SHUTTLE_REFLECT`, `SHUTTLE_REFLECT_DERIVED` | [Codec](cpp/codec.md) |
 | `<shuttle/trigger.hpp>` | `Trigger`, `after(...)`, `after_all`, `after_any` | [Triggers](cpp/triggers.md#triggers) |
 | `<shuttle/gate.hpp>` | `Gate` — a trigger plus a manual release | [Gate](cpp/triggers.md#gate) |
@@ -21,9 +21,24 @@ contract, failure modes and counters.
 | `<shuttle/subscription.hpp>` | `Subscription`, `subscribe`, `subscribe_bytes`, `subscribe_with_cleanup` | [Subscription](cpp/publish.md#subscription) |
 | `<shuttle/publisher.hpp>` | `Publisher<T>` — `publish_now`, `publish_serial`, `publish_ordered`, `publish_unordered`, retained | [Publisher](cpp/publish.md#publisher) |
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`, `Mailbox<T>`, `MailboxItem<T>`, `mailbox`, `mailbox_bytes` | [Mailbox](cpp/mailbox.md) |
-| `<shuttle/requester.hpp>` | `Requester<TReq, TResp>`, `Call<TResp>`, `serve`, `serve_with_cleanup` | [Requester](cpp/requester.md) |
+| `<shuttle/requester.hpp>` | `Requester<TReq, TResp>`, `Call<TResp>`, `serve`, `serve_with_cleanup` | [Request and response](cpp/requester.md) |
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`, `broker::topics()`, `broker::topic_info()` | [Introspection](cpp/publish.md#introspection) |
-| `<shuttle/exception.hpp>` | `ShuttleError`, `PublishError`, `CapabilityError`, `TypeMismatchError`, `TopicPatternError`, `DecodeError`, `MailboxClosed`, `MailboxOverflowError` | [Exceptions](cpp/core.md#exceptions) |
+| `<shuttle/exception.hpp>` | `ShuttleError`, `PublishError`, `CapabilityError`, `TypeMismatchError`, `TopicPatternError`, `DecodeError`, `MailboxClosed`, `MailboxOverflowError` | [Exceptions](cpp.md#exceptions) |
+
+## Exceptions
+
+**Header:** `<shuttle/exception.hpp>`
+
+All shuttle-defined exception classes derive from `ShuttleError`, which derives from
+`std::runtime_error`. Every class has an out-of-line destructor/key function so exceptions thrown in
+`libshuttle.so` can be caught across a DSO boundary in `simv`.
+
+Standard-library exceptions also appear: `std::logic_error` for an empty handle
+(`Publication::wait`/`result`, `Mailbox::recv`/`try_recv`), `std::invalid_argument` for invalid
+topic pairs (`Requester` constructor, `serve`). Weave's `CancelledError` is thrown at in-weave
+blocking points when a task is cancelled; it is not a `ShuttleError`. Self-wait and unattachable
+waits end the run through `weave::fatal`; no exception class is defined for them. Each operation
+page lists the failure conditions and exceptions its API raises.
 | `<shuttle/detail/abi.hpp>` | Stable second layer used by the public templates; not part of the user API | — |
 | `<shuttle/detail/trace.hpp>` | The simlog module loggers | — |
 | `<shuttle/detail/wait.hpp>` | `detail::wait_wake`, shared by mailbox, requester and `Publication::wait` | — |

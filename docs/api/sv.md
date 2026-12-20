@@ -11,14 +11,24 @@ returning `null` or an object whose `valid()` is false; the reason is logged at 
 owning simlog logger, and `shuttle_requester` also exposes it through `last_error()`. Waits report
 failure/timeout through an `ok == 0` output or a trace log.
 
+## Conventions
+
+All SV timeouts are `longint ..._fs` arguments in femtoseconds, the simulation-wide unit; `0`
+means wait forever. Build a bound with `weave_ns` / `weave_us` / `weave_ms` / `weave_s` (not bare
+integer literals in an arbitrary timescale) and read the current time with `weave_now()`. The
+package's timeunit/timeprecision is `1ps/1ps`; time values still cross as femtoseconds.
+
+Topic patterns follow the NATS syntax: `*` matches one segment and `>` a terminal tail. Wildcards
+belong to subscription patterns only; a malformed pattern or a wildcard in a publish name is
+rejected by the DPI layer and reported as a failed call or trace error. Metadata, shared constants
+and payload helpers are documented on the pages that use them.
+
 ## Package units
 
 | Unit | Public surface | Reference |
 | --- | --- | --- |
-| Core conventions | `shuttle_meta`, shared constants, metadata and payload helpers | [Conventions and diagnostics](sv/core.md) |
-| Publishing and subscribing | `shuttle_publisher #(T)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` | [Publishing and subscribing](sv/publish.md) |
-| triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [Triggers](sv/triggers.md) |
-| mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
-| request / response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_publisher #(T)::reply` | [Request and response](sv/requester.md) |
-| references | `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_ref #(T)::free` / `clear` | [Object references](sv/codec-and-refs.md#object-references) |
-| codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string` | [Codec](sv/codec-and-refs.md#codec) |
+| Codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string`, `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_ref #(T)::free` / `clear` | [Codec](sv/codec.md) |
+| Publishing and subscribing | `shuttle_publisher #(T)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup`, `shuttle_meta` | [Publishing and subscribing](sv/publish.md) |
+| Triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [Triggers](sv/triggers.md) |
+| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
+| Request and response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_publisher #(T)::reply` | [Request and response](sv/requester.md) |

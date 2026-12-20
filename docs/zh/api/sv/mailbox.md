@@ -10,6 +10,15 @@ SV 队列和一个 `weave_notify` 唤醒，不需要任何 DPI mailbox 入口。
 - `shuttle_mailbox #(T)` — 类型化 mailbox，使用 `T::type_tag`。
 - `shuttle_mailbox_bytes` — 原始 mailbox，使用 `"*"` 过滤器；它的项值就是编码后的 payload 字节。
 
+## 溢出策略常量 {#overflow-policy}
+
+```systemverilog
+localparam int SHUTTLE_OVERFLOW_DROP_OLDEST = 0;
+localparam int SHUTTLE_OVERFLOW_DROP_NEWEST = 1;
+```
+
+`SHUTTLE_OVERFLOW_REJECT` 在 SV 侧没有对应项：SV 也没有异常可以用来拒绝。
+
 ## 类
 
 ```systemverilog
