@@ -88,21 +88,6 @@ It is valid only during the dispatch body under the single-active-process invari
 it from arbitrary SV processes. Typed message callbacks normally use their `unpack(payload)`
 method instead.
 
-## Choosing a primitive
-
-| Need | Use |
-|---|---|
-| Fire and forget, immediate, no ordering requirement | `shuttle_publisher::publish_serial` (one FIFO per topic) |
-| Fan-out with independent callback timing | `publish_ordered` (one background task per subscriber) |
-| Independent callbacks, no ordering requirement | `publish_unordered` (one independent task per target, no chain) |
-| Callback runs inline before `publish_now` returns | `publish_now` with nonblocking registrations (`shuttle_subscribe_nb`) |
-| Decouple producer and consumer / poll or block for the next frame | `shuttle_mailbox #(T)` (decoded item) or `shuttle_mailbox_bytes` (raw bytes) |
-| Request followed by one or more replies | `shuttle_requester` + a sink and `shuttle_publisher::reply` (correlation by `corr_id`) |
-| Start a frame later, or on an edge / publication / task | `shuttle_trigger` (`after_delay`, `after_pub`, `after_edge`, or an SV-side subclass / watch wrapper) |
-| Manual release in addition to a condition | C++ `Gate`; in SV race a manual `shuttle_trigger::new()` with `after_any`-style conditions in a custom trigger |
-| Send a class handle with queues/interfaces | Reflect with `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, then `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox #(T)` |
-| Declare a message type and encode it | Reflection macros + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
-
 ## Failures and diagnostics
 
 - **No exceptions.** Construction and registration failures are `null` handles or `valid() == false`

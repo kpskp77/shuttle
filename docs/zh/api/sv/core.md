@@ -66,21 +66,6 @@ endclass
 
 在分发回调内部（`shuttle_sink::invoke` 或 `shuttle_sink_nb::invoke_nb`），辅助函数 `shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定；不要从任意 SV 进程里调用它。带类型的消息回调通常改用自己的 `unpack(payload)`。
 
-## 选择原语
-
-| 需求 | 使用 |
-|---|---|
-| 发后不管、立即执行、对顺序无要求 | `shuttle_publisher::publish_serial`（每个 topic 一条 FIFO） |
-| 扇出，各回调时序独立 | `publish_ordered`（每个订阅者一个后台任务） |
-| 回调彼此独立，不要求顺序 | `publish_unordered`（每个目标一个独立任务，不挂链） |
-| 回调在 `publish_now` 返回前内联运行 | `publish_now` 配 nonblocking 注册（`shuttle_subscribe_nb`） |
-| 解耦生产者与消费者，轮询或阻塞等下一帧 | `shuttle_mailbox #(T)`（项已解码）或 `shuttle_mailbox_bytes`（原始字节） |
-| 一次请求后收到一个或多个回复 | `shuttle_requester` + sink 与 `shuttle_publisher::reply`（靠 `corr_id` 关联） |
-| 延后开始一帧，或在边沿 / 发布 / 任务上开始 | `shuttle_trigger`（`after_delay`、`after_pub`、`after_edge`，或 SV 侧子类 / watch 包装类） |
-| 在条件之外再要一个手动释放口 | C++ 用 `Gate`；SV 里在自定义触发器中让手动 `shuttle_trigger::new()` 与 `after_any` 风格的条件竞争 |
-| 发送带队列或接口的类句柄 | 用 `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) `` 反射，再配 `shuttle_publisher #(T)` / `shuttle_subscribe*` / `shuttle_mailbox #(T)` |
-| 声明消息类型并编解码 | 反射宏 + `shuttle_publisher #(T)` / `sv/shuttle/codec.svh` |
-
 ## 失败与诊断
 
 - **没有异常。** 构造和注册失败表现为 `null` 句柄或 `valid() == false`；类提供 `last_error()` 时从那里读原因，否则失败记在所属 logger 的 `error` 级日志里。等待通过 `ok == 0` 报告超时或取消，或者写 trace 日志；`wait_done` 不返回状态，超时/失败写 `error`，取消写 `trace`。

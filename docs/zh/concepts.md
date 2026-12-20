@@ -10,6 +10,22 @@ shuttle 的所有规则都来自一个前提：**仿真进程是协程，不是�
 
 任务、时间、事件这些并发编排全部交给 weave。shuttle 不另行实现仿真时间，也没有调度器；仿真时间一律读 `weave::now()`。
 
+### 等待与挂起
+
+shuttle 不新增等待种类，也不新增调度规则。只有 weave 内阻塞点能被时间、取消或撤销打断；weave 外阻塞只会让出仿真时间，不算阻塞点。分类和相关术语——叶子等待、组合等待、任务上下文、无主等待——来自 [weave 的等待模型](https://kpskp77.github.io/weave/zh/concepts#等待类型与挂起位置的界定)，shuttle 不重复解释。
+
+shuttle 用到的部分：
+
+- publication、批量等待、mailbox、call 和非任务 trigger 的等待属于同步类。没有任务上下文也能用，但此时是无主等待，不能被取消。在任务上下文里，取消以 `CancelledError` 到达；SV 回调看到 `SHUTTLE_WAIT_CANCELLED`。
+- `after(const Task&)` 是 shuttle 唯一暴露的任务生命周期类等待。经 `Trigger::wait` 等待它需要任务上下文，没有任务上下文时直接致命。
+- blocking 订阅入口在后台投递任务里运行，所以它的等待有任务上下文。nonblocking 回调不等待，也不得在 `publish_now` 的同步段里到达阻塞点。
+- 只能靠调用者自己完成的等待，会在等待调用处、进入第一次阻塞点之前被判为致命错误。例子包括：等待的发布于排在当前任务所在的链后面，在投递回调里调用 `wait_all` / `quiesce_all`，以及 `wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。
+
+调用一旦到达阻塞点，另一个进程就可能运行并检查调用方写过的全部共享状态。进入阻塞点之前，
+先把这些状态保持一致。
+
+各个 shuttle 成员的等待行为见 API 参考。
+
 ## 核心概念
 
 ### topic 和 type tag
@@ -122,33 +138,3 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 请求/应答是一层语法糖，底下还是同一组原语：一个请求 topic、一个应答 topic，`corr_id` 放在帧头。`Requester` 分配 `corr_id`，订阅应答 topic，再按 id 把应答分派到各个 `Call` 的队列。应答方一侧，C++ 的 `serve` 订阅请求 topic，调用 handler，并把返回值连回显的 id 一起发出去；SV 注册普通 sink，在回调里用 `shuttle_publisher::reply` 应答，由它回显 id。请求 topic 和应答 topic 必须不同：应答方在请求回调里发应答，如果两边共用一个 topic，串行链必然死锁。
 
 一个请求可以有多个目标订阅者。约定每个目标回应一次；如果允许某些目标沉默，调用方就要限定自己等待的回包数量。
-
-## 等待与挂起
-
-shuttle 不新增等待种类，也不新增调度规则。只有 weave 内阻塞点能被时间、取消或撤销打断；weave 外阻塞只会让出仿真时间，不算阻塞点。分类和相关术语——叶子等待、组合等待、任务上下文、无主等待——来自 [weave 的等待模型](https://kpskp77.github.io/weave/zh/concepts#等待类型与挂起位置的界定)，shuttle 不重复解释。
-
-shuttle 用到的部分：
-
-- publication、批量等待、mailbox、call 和非任务 trigger 的等待属于同步类。没有任务上下文也能用，但此时是无主等待，不能被取消。在任务上下文里，取消以 `CancelledError` 到达；SV 回调看到 `SHUTTLE_WAIT_CANCELLED`。
-- `after(const Task&)` 是 shuttle 唯一暴露的任务生命周期类等待。经 `Trigger::wait` 等待它需要任务上下文，没有任务上下文时直接致命。
-- blocking 订阅入口在后台投递任务里运行，所以它的等待有任务上下文。nonblocking 回调不等待，也不得在 `publish_now` 的同步段里到达阻塞点。
-- 只能靠调用者自己完成的等待，会在等待调用处、进入第一次阻塞点之前被判为致命错误。例子包括：等待的发布于排在当前任务所在的链后面，在投递回调里调用 `wait_all` / `quiesce_all`，以及 `wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。
-
-调用一旦到达阻塞点，另一个进程就可能运行并检查调用方写过的全部共享状态。进入阻塞点之前，
-先把这些状态保持一致。
-
-各个 shuttle 成员的等待行为见 API 参考。
-
-## 该选哪个原语
-
-| 你想要 | 用 |
-|---|---|
-| 立即投递，跑在调用者栈上，绝不进入阻塞点 | `publish_now` + nonblocking 订阅者 |
-| 混合订阅者的有序投递 | `publish_serial` |
-| 并行投递，慢订阅者不拖累别人 | `publish_ordered` |
-| 回调彼此独立，不要求顺序 | `publish_unordered` |
-| 条件满足后再投递 | 任一后台方式 + `Trigger` |
-| 在进程里等到 N 帧 | `Mailbox` |
-| 带超时的问答 | `Requester` + `serve` |
-| 迟到者也能拿到最新值 | retained topic |
-| 旁观一个 topic，不关心类型 | `subscribe_bytes`，或 SV 的 `"*"`（订阅和邮箱都行） |
