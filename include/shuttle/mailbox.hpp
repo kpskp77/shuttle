@@ -32,18 +32,19 @@
 // order, since each subscriber's chain is FIFO), `publish_now` = registration
 // order; `unordered` gives no ordering guarantee. Ordering across flavors is not promised.
 //
-// ── Capacity and overflow (SubOptions) ──────────────────────────────────
-// max_pending == 0 (default) is unbounded. A bounded mailbox must choose
-// OverflowPolicy::drop_oldest / drop_newest / reject: `block` is rejected at
-// construction because the callback may run inside `publish_now`, where blocking
-// the deliverer would deadlock the publisher. Overflow accounting is separate
-// from Subscription::dropped(): the latter counts frames that did not reach this
-// subscriber, while overflow counts frames that reached it and were then dropped
-// from the queue (Mailbox::overflowed()); under `reject` the frame is instead
-// recorded as a normal delivery Failure. Note that Mailbox::received() counts
-// frames accepted into the queue, so under drop_oldest it includes frames that
-// were later evicted — received() - size() is not the overflow count, and the two
-// counters must be read independently.
+// ── Capacity and overflow ────────────────────────────────────────────────
+// A mailbox takes its queue capacity and overflow policy at construction.
+// capacity == 0 (default) is unbounded. With capacity > 0, the overflow policy
+// decides what happens: drop_oldest / drop_newest / reject. There is no blocking
+// overflow policy because the callback may run inside `publish_now`, where
+// blocking the deliverer would deadlock the publisher. Overflow accounting is
+// separate from Subscription::dropped(): the latter counts frames that did not
+// reach this subscriber, while overflow counts frames that reached it and were
+// then dropped from the queue (Mailbox::overflowed()); under `reject` the frame
+// is instead recorded as a normal delivery Failure. Note that Mailbox::received()
+// counts frames accepted into the queue, so under drop_oldest it includes frames
+// that were later evicted — received() - size() is not the overflow count, and
+// the two counters must be read independently.
 //
 // ── Lifetime ────────────────────────────────────────────────────────────
 // Copies of a Mailbox share one queue (Subscription semantics). close() is
@@ -74,6 +75,17 @@
 
 namespace shuttle {
 
+// What a bounded mailbox does when a frame arrives with a full queue.
+// The delivery callback may run inside `publish_now`, so blocking is not a
+// policy: blocking the deliverer would deadlock the publisher.
+enum class OverflowPolicy {
+  drop_oldest,  // drop the oldest queued item and count it
+  drop_newest,  // drop the incoming item and count it
+  reject,       // throw MailboxOverflowError: the delivery is recorded as a
+                // subscriber Failure (visible in Publication::failures() and in
+                // the failed component of dropped())
+};
+
 // One queued frame: a copy of the payload plus the metadata of the publication
 // that carried it (topic / type_tag / seq / stamp).
 template <typename T>
@@ -89,8 +101,8 @@ struct MailboxAccess;  // named construction channel, defined below
 // Queue + wake event shared by all copies of one mailbox handle.
 template <typename T>
 struct MailboxState {
-  MailboxState(const SubOptions& opts, std::string mailbox_pattern)
-      : capacity(opts.max_pending), overflow(opts.overflow), pattern(std::move(mailbox_pattern)) {}
+  MailboxState(std::size_t mailbox_capacity, OverflowPolicy policy, std::string mailbox_pattern)
+      : capacity(mailbox_capacity), overflow(policy), pattern(std::move(mailbox_pattern)) {}
 
   std::deque<MailboxItem<T>> items;
   weave::Event not_empty;    // level-triggered: "the queue is non-empty"
@@ -101,15 +113,6 @@ struct MailboxState {
   std::uint64_t received = 0;
   std::uint64_t overflowed = 0;
 };
-
-// A bounded mailbox cannot honour OverflowPolicy::block: the callback may run
-// inside publish_now, where blocking the deliverer deadlocks the publisher.
-inline void check_mailbox_options(const SubOptions& opts) {
-  if (opts.max_pending == 0 || opts.overflow != OverflowPolicy::block) return;
-  throw std::invalid_argument(
-      "shuttle: a bounded mailbox needs OverflowPolicy::drop_oldest, drop_newest or reject — "
-      "the delivery callback must not block (OverflowPolicy::block)");
-}
 
 // Called from the delivery path: push one frame, never block.
 template <typename T>
@@ -135,8 +138,6 @@ void mailbox_push(MailboxState<T>& st, T value, const Meta& meta) {
                                st.pattern, st.capacity);
         throw MailboxOverflowError("shuttle: mailbox overflowed (capacity " +
                                    std::to_string(st.capacity) + ")");
-      case OverflowPolicy::block:
-        break;  // unreachable: rejected by check_mailbox_options
     }
   }
   st.items.push_back(MailboxItem<T>{std::move(value), meta});
@@ -264,35 +265,34 @@ struct MailboxAccess {
 // Typed mailbox: one copy of T per queued frame, so T must be copy
 // constructible (use mailbox_bytes for byte-only payloads).
 template <typename T>
-Mailbox<T> mailbox(std::string pattern, SubOptions opts = {}) {
+Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
+                   OverflowPolicy overflow = OverflowPolicy::drop_oldest) {
   static_assert(std::is_copy_constructible_v<T>,
                 "shuttle: mailbox<T> requires a copy-constructible T; use mailbox_bytes for "
                 "non-copyable payloads");
-  detail::check_mailbox_options(opts);
-  auto state = std::make_shared<detail::MailboxState<T>>(opts, pattern);
+  auto state = std::make_shared<detail::MailboxState<T>>(capacity, overflow, pattern);
   auto sub = detail::sub_typed(
       std::move(pattern), detail::type_ops<T>(),
       [state](const void* payload, const Meta& meta) {
         detail::mailbox_push(*state, T{*static_cast<const T*>(payload)}, meta);
       },
-      detail::Capability::nonblocking,
-      // The queue belongs to the mailbox, not to the broker, so the broker's
-      // subscription options stay at their defaults.
-      SubOptions{});
+      detail::Capability::nonblocking);
   return detail::MailboxAccess::make<T>(std::move(state), std::move(sub));
 }
 
 // Byte mailbox: the raw bytes, no codec (unregistered types, or frames
 // published from SV whose type has no C++ counterpart).
-inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOptions opts = {}) {
-  detail::check_mailbox_options(opts);
-  auto state = std::make_shared<detail::MailboxState<std::vector<std::byte>>>(opts, pattern);
+inline Mailbox<std::vector<std::byte>> mailbox_bytes(
+    std::string pattern, std::size_t capacity = 0,
+    OverflowPolicy overflow = OverflowPolicy::drop_oldest) {
+  auto state =
+      std::make_shared<detail::MailboxState<std::vector<std::byte>>>(capacity, overflow, pattern);
   auto sub = detail::sub_raw(
       std::move(pattern),
       [state](const std::vector<std::byte>& bytes, const Meta& meta) {
         detail::mailbox_push(*state, bytes, meta);
       },
-      detail::Capability::nonblocking, SubOptions{});
+      detail::Capability::nonblocking);
   return detail::MailboxAccess::make<std::vector<std::byte>>(std::move(state), std::move(sub));
 }
 

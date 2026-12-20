@@ -1,10 +1,10 @@
 # 基础类型、元数据与异常
 
-C++ API 其余部分共用的类型、策略和异常：发布与溢出策略、回调标记、每次投递携带的帧元数据，以及异常类层次。
+C++ API 其余部分共用的类型、策略和异常：`publish_now` 策略、回调标记、每次投递携带的帧元数据，以及异常类层次。
 
 ## 速览
 
-- `types.hpp`：`NowPolicy`、`OverflowPolicy`、`SubOptions`、`nb`、`ByteCallback`。
+- `types.hpp`：`NowPolicy`、`nb`、`ByteCallback`。
 - `meta.hpp`：随每次回调传递的 `Meta` 帧描述。
 - `exception.hpp`：`ShuttleError` 及其派生异常类。
 
@@ -14,17 +14,11 @@ C++ API 其余部分共用的类型、策略和异常：发布与溢出策略、
 
 ```cpp
 enum class NowPolicy { reject = 0, skip = 1, defer = 2 };
-enum class OverflowPolicy { block, drop_oldest, drop_newest, reject };
 
 template <typename F>
 struct NonBlocking { F fn; };
 template <typename F>
 NonBlocking<std::decay_t<F>> nb(F&& f);
-
-struct SubOptions {
-  std::size_t max_pending = 0;                    // 0 = unbounded
-  OverflowPolicy overflow = OverflowPolicy::block; // used only when max_pending > 0
-};
 
 using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
 ```
@@ -38,10 +32,6 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 策略只看入口；同一 topic 上是否还有 nonblocking 订阅者不影响判断。
 
 **`nb(f)` / `NonBlocking<F>`** 让重载决议把回调认作 nonblocking：`NonBlocking<F>` 重载比无约束的 `F&&` 更特化，入口由实参类型携带。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调不得在 `publish_now` 内遇到阻塞点。一旦遇到，发布方自己的进程就会挂起，这违反了契约。
-
-**`OverflowPolicy`** 只用于 mailbox；普通订阅没有逐订阅者队列，`SubOptions` 的字段传进去也不会起作用。mailbox 无法表达 `block`：有界 mailbox 构造时直接拒绝这个选项。`drop_oldest` 驱逐队首并计数；`drop_newest` 丢弃新来的项并计数；`reject` 在投递回调里抛 `MailboxOverflowError`，这个异常记为该订阅者的 `Failure`，并计入 `dropped` 的 `failed` 分量（对 `publish_now` 而言，异常还会到达发布方）。
-
-**`SubOptions`** 传给 `subscribe*` 时总是接受，只有 `mailbox` / `mailbox_bytes` 会使用 `max_pending` 和 `overflow`。`max_pending == 0` 表示无界。有界 mailbox 不能选 `OverflowPolicy::block`。
 
 **`ByteCallback`** 是原始字节回调的存储形态：`void(const std::vector<std::byte>&, const Meta&)`。
 
@@ -99,7 +89,7 @@ class MailboxOverflowError : public ShuttleError { ... };
 | `MailboxClosed` | 阻塞的 `Mailbox::recv` 发现 mailbox 已关闭且队列排空 | `Mailbox::recv()` / `recv(timeout)` |
 | `MailboxOverflowError` | 有界 mailbox 使用 `OverflowPolicy::reject` 且队列满 | 投递回调 → `Failure` / `failed`（同步 `publish_now` 下会向外传播） |
 
-标准库异常也会出现：`std::logic_error` 对应空句柄（`Publication::wait`/`result`、`Mailbox::recv`/`try_recv`），`std::invalid_argument` 对应非法的 topic 组合（`Requester` 构造、`serve`）或者有界 mailbox 加 `block` 选项。weave 的 `CancelledError` 在任务被取消时于 weave 内阻塞点抛出，它不是 `ShuttleError`。自等待和无法挂载的等待通过 `weave::fatal` 结束运行，没有对应的异常类。
+标准库异常也会出现：`std::logic_error` 对应空句柄（`Publication::wait`/`result`、`Mailbox::recv`/`try_recv`），`std::invalid_argument` 对应非法的 topic 组合（`Requester` 构造、`serve`）。weave 的 `CancelledError` 在任务被取消时于 weave 内阻塞点抛出，它不是 `ShuttleError`。自等待和无法挂载的等待通过 `weave::fatal` 结束运行，没有对应的异常类。
 
 ## 失败记录
 
@@ -120,7 +110,6 @@ struct Failure {
 |---|---|---|
 | `subscribe<T>(topic, cb)` 及同类重载 | 回调签名不匹配 | 编译期 `static_assert` |
 | `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | 回调在 `publish_now` 内遇到阻塞点 | 违反契约：发布方进程挂起 |
-| `mailbox<T>(pattern, opts)` / `mailbox_bytes(pattern, opts)` | 有界 mailbox 选择 `OverflowPolicy::block` | `std::invalid_argument`（`shuttle: a bounded mailbox needs OverflowPolicy::drop_oldest, drop_newest or reject — the delivery callback must not block (OverflowPolicy::block)`） |
 | `publish_now` 遇到 blocking 目标且策略为 `NowPolicy::reject` | 发布 | `CapabilityError`（`shuttle: publish_now met N subscriber(s) with a blocking entry ...`） |
 
 ## 相关页面

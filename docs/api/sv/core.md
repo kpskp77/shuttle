@@ -57,8 +57,7 @@ localparam int SHUTTLE_OVERFLOW_DROP_OLDEST = 0;
 localparam int SHUTTLE_OVERFLOW_DROP_NEWEST = 1;
 ```
 
-`SHUTTLE_OVERFLOW_BLOCK` and `SHUTTLE_OVERFLOW_REJECT` have no SV counterpart: a delivery
-callback must not block, and SV has no exception to reject with.
+`SHUTTLE_OVERFLOW_REJECT` has no SV counterpart: SV has no exception to reject with.
 
 ### Metadata and payload
 

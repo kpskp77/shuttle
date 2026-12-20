@@ -131,8 +131,7 @@ struct Sample {
 SHUTTLE_REFLECT(Sample, ch, data)
 
 void receive_burst() {
-  auto box = shuttle::mailbox<Sample>(
-      "adc.rx", shuttle::SubOptions{8, shuttle::OverflowPolicy::drop_newest});
+  auto box = shuttle::mailbox<Sample>("adc.rx", 8, shuttle::OverflowPolicy::drop_newest);
   shuttle::Publisher<Sample> pub("adc.rx");
 
   for (std::uint32_t i = 0; i < 20; ++i)

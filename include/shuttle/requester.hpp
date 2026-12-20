@@ -387,7 +387,7 @@ private:
             const TResp& msg = *static_cast<const TResp*>(payload);
             t->deliver(msg, meta.corr_id);  // correlation comes from the frame header
           },
-          detail::Capability::nonblocking, SubOptions{});
+          detail::Capability::nonblocking);
     }
 
     Publisher<TReq> pub;
@@ -466,24 +466,22 @@ auto serve_body(std::string resp_topic, F&& handler) {
 }  // namespace detail
 
 template <typename TReq, typename TResp, typename F>
-Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler,
-                   SubOptions opts = {}) {
+Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string resp_name = resp_topic;  // diagnostics after the move
   auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::forward<F>(handler));
-  auto sub = subscribe<TReq>(std::move(req_pattern), std::move(body), std::move(opts));
+  auto sub = subscribe<TReq>(std::move(req_pattern), std::move(body));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (blocking entry)",
                                    sub.topic(), resp_name);
   return sub;
 }
 
 template <typename TReq, typename TResp, typename F>
-Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<F> handler,
-                   SubOptions opts = {}) {
+Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<F> handler) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string resp_name = resp_topic;  // diagnostics after the move
   auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::move(handler.fn));
-  auto sub = subscribe<TReq>(std::move(req_pattern), nb(std::move(body)), std::move(opts));
+  auto sub = subscribe<TReq>(std::move(req_pattern), nb(std::move(body)));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (nonblocking entry)",
                                    sub.topic(), resp_name);
   return sub;
@@ -498,12 +496,12 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
 // flight").
 template <typename TReq, typename TResp, typename F, typename R>
 Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic, F&& handler,
-                                R&& on_cleanup, SubOptions opts = {}) {
+                                R&& on_cleanup) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string resp_name = resp_topic;  // diagnostics after the move
   auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::forward<F>(handler));
   auto sub = subscribe_with_cleanup<TReq>(std::move(req_pattern), std::move(body),
-                                          std::forward<R>(on_cleanup), std::move(opts));
+                                          std::forward<R>(on_cleanup));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (blocking entry, cleanup)",
                                    sub.topic(), resp_name);
   return sub;

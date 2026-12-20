@@ -83,17 +83,17 @@ private:
   std::shared_ptr<Impl> impl_;
 
   friend Subscription detail::sub_typed(std::string, const detail::TypeOps*, detail::ErasedCallback,
-                                        detail::Capability, SubOptions);
-  friend Subscription detail::sub_raw(std::string, ByteCallback, detail::Capability, SubOptions);
+                                        detail::Capability);
+  friend Subscription detail::sub_raw(std::string, ByteCallback, detail::Capability);
   friend Subscription detail::sub_typed_with_cleanup(std::string, const detail::TypeOps*,
                                                      detail::ErasedCallback, detail::ErasedCallback,
-                                                     detail::Capability, SubOptions);
+                                                     detail::Capability);
 };
 
 // ── Typed subscription ──────────────────────────────────────────────────
 // Callback signature: void(const T&, const Meta&)
 template <typename T, typename F>
-Subscription subscribe(std::string topic, F&& cb, SubOptions opts = {}) {
+Subscription subscribe(std::string topic, F&& cb) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   return detail::sub_typed(
@@ -101,13 +101,13 @@ Subscription subscribe(std::string topic, F&& cb, SubOptions opts = {}) {
       [fn = std::forward<F>(cb)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
-      detail::Capability::blocking, std::move(opts));
+      detail::Capability::blocking);
 }
 
 // Nonblocking callback (`publish_now`): the user guarantees the callback
 // never blocks; see the nb() notes in types.hpp
 template <typename T, typename F>
-Subscription subscribe(std::string topic, NonBlocking<F> cb, SubOptions opts = {}) {
+Subscription subscribe(std::string topic, NonBlocking<F> cb) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   return detail::sub_typed(
@@ -115,7 +115,7 @@ Subscription subscribe(std::string topic, NonBlocking<F> cb, SubOptions opts = {
       [fn = std::move(cb.fn)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
-      detail::Capability::nonblocking, std::move(opts));
+      detail::Capability::nonblocking);
 }
 
 // ── Raw-byte subscription ───────────────────────────────────────────────
@@ -124,21 +124,21 @@ Subscription subscribe(std::string topic, NonBlocking<F> cb, SubOptions opts = {
 // Same two overloads as subscribe<T>: the entry follows the argument type, so
 // nb(cb) is the nonblocking entry and no runtime entry flag is ever passed.
 template <typename F>
-Subscription subscribe_bytes(std::string topic, F&& cb, SubOptions opts = {}) {
+Subscription subscribe_bytes(std::string topic, F&& cb) {
   static_assert(std::is_invocable_v<F&, const std::vector<std::byte>&, const Meta&>,
                 "shuttle: byte callback signature should be void(const std::vector<std::byte>&, "
                 "const shuttle::Meta&)");
   return detail::sub_raw(std::move(topic), ByteCallback(std::forward<F>(cb)),
-                         detail::Capability::blocking, std::move(opts));
+                         detail::Capability::blocking);
 }
 
 template <typename F>
-Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions opts = {}) {
+Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb) {
   static_assert(std::is_invocable_v<F&, const std::vector<std::byte>&, const Meta&>,
                 "shuttle: byte callback signature should be void(const std::vector<std::byte>&, "
                 "const shuttle::Meta&)");
   return detail::sub_raw(std::move(topic), ByteCallback(std::move(cb.fn)),
-                         detail::Capability::nonblocking, std::move(opts));
+                         detail::Capability::nonblocking);
 }
 
 // ── Typed subscription with a cleanup hook ─────────────────────────────
@@ -165,8 +165,7 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions op
 // frame is in flight". One registration = one entry still holds: this overload is
 // just subscribe<T> with a hook.
 template <typename T, typename F, typename R>
-Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
-                                    SubOptions opts = {}) {
+Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   static_assert(std::is_invocable_v<R&, const T&, const Meta&>,
@@ -179,7 +178,7 @@ Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
       [fn = std::forward<R>(on_cleanup)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
-      detail::Capability::blocking, std::move(opts));
+      detail::Capability::blocking);
 }
 
 }  // namespace shuttle

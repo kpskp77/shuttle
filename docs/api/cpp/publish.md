@@ -189,16 +189,15 @@ class Subscription {
 };
 
 template <typename T, typename F>
-Subscription subscribe(std::string topic, F&& cb, SubOptions opts = {});
+Subscription subscribe(std::string topic, F&& cb);
 template <typename T, typename F>
-Subscription subscribe(std::string topic, NonBlocking<F> cb, SubOptions opts = {});
+Subscription subscribe(std::string topic, NonBlocking<F> cb);
 template <typename F>
-Subscription subscribe_bytes(std::string topic, F&& cb, SubOptions opts = {});
+Subscription subscribe_bytes(std::string topic, F&& cb);
 template <typename F>
-Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions opts = {});
+Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb);
 template <typename T, typename F, typename R>
-Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
-                                    SubOptions opts = {});
+Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
 ```
 
 ### Handle and lifetime
@@ -255,12 +254,7 @@ variant. The hook runs before cancellation, so it may race with state a shielded
 still uses; keep those resources separate or treat the release as a hint. A hook exception is
 recorded as that target's `Failure` and the target settles `failed`.
 
-### Options and storage
-
-The broker stores no per-subscriber queue for `subscribe*`; `max_pending` and `overflow` are
-accepted for interface uniformity and currently ignored. `Mailbox` / `mailbox_bytes` is the API
-that honours them. Invalid options are therefore not diagnosed by `subscribe`; they are diagnosed
-when a mailbox is constructed.
+### Storage
 
 The callback is type-erased into `std::function`-like storage and must be callable with the stated
 signature. Captures are copied or moved into the registration and live until the subscription is

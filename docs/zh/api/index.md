@@ -18,7 +18,7 @@ shuttle 在 C++ 和 SystemVerilog 两侧提供同一组消息原语。两边共�
 
 | 级别 | 类型 | 常见原因 |
 |---|---|---|
-| 可恢复的使用错误 | `std::logic_error`、`std::invalid_argument` | 空句柄（`Publication::wait`、`Mailbox::recv`、`Requester::send_*`）、有界 mailbox 选择 `OverflowPolicy::block`、请求和应答 topic 相同或为空。异常在任何状态改动之前抛出。 |
+| 可恢复的使用错误 | `std::logic_error`、`std::invalid_argument` | 空句柄（`Publication::wait`、`Mailbox::recv`、`Requester::send_*`）、请求和应答 topic 相同或为空。异常在任何状态改动之前抛出。 |
 | 运行期失败 | `ShuttleError` 家族、`weave::CancelledError`、类似 `std::optional` 的返回值通道（`false`、`null`、`std::nullopt`） | `PublishError`（编码失败 / 长度上限 / `publish_now` 重入超过上限 / 帧无法按 `T` 解码）、`CapabilityError`（`NowPolicy::reject`）、`TypeMismatchError`（同一 topic 出现两个类型标签）、`TopicPatternError`（通配符或段语法错误）、`DecodeError`（字节截断或尾部多余）、`MailboxClosed`、`MailboxOverflowError`。超时用 `false` 或 `nullopt` 表示，不抛异常。 |
 | 契约违反 | `weave::fatal`，本次运行终止 | 自等待；没有任务上下文时用 `Trigger::wait` 等待 `after(const Task&)`；`publish_now` 内 `nb(...)` / `shuttle_sink_nb` 到达阻塞点。核心打印诊断，再经 weave 的失败通道结束运行。 |
 

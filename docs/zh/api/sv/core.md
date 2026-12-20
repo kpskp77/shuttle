@@ -43,7 +43,7 @@ localparam int SHUTTLE_OVERFLOW_DROP_OLDEST = 0;
 localparam int SHUTTLE_OVERFLOW_DROP_NEWEST = 1;
 ```
 
-`SHUTTLE_OVERFLOW_BLOCK` 和 `SHUTTLE_OVERFLOW_REJECT` 在 SV 侧没有对应项：投递回调不能阻塞，SV 也没有异常可以用来拒绝。
+`SHUTTLE_OVERFLOW_REJECT` 在 SV 侧没有对应项：SV 也没有异常可以用来拒绝。
 
 ### 元数据与 payload
 

@@ -28,9 +28,7 @@ struct Subscription::Impl {
 
 namespace detail {
 
-Subscription sub_typed(std::string pattern, const TypeOps* ops, ErasedCallback cb, Capability cap,
-                       SubOptions opts) {
-  (void)opts;
+Subscription sub_typed(std::string pattern, const TypeOps* ops, ErasedCallback cb, Capability cap) {
   Broker& b = Broker::get();
   // A typed subscription to a concrete topic also declares the type; wildcard
   // binding is deferred until a byte frame is published.
@@ -43,8 +41,7 @@ Subscription sub_typed(std::string pattern, const TypeOps* ops, ErasedCallback c
 }
 
 Subscription sub_typed_with_cleanup(std::string pattern, const TypeOps* ops, ErasedCallback cb,
-                                    ErasedCallback on_cleanup, Capability cap, SubOptions opts) {
-  (void)opts;
+                                    ErasedCallback on_cleanup, Capability cap) {
   Broker& b = Broker::get();
   if (ops && !Broker::has_wildcard(pattern)) topic_declare(pattern, ops);
   const auto sub =
@@ -55,8 +52,7 @@ Subscription sub_typed_with_cleanup(std::string pattern, const TypeOps* ops, Era
   return Subscription(std::move(impl));
 }
 
-Subscription sub_raw(std::string pattern, ByteCallback cb, Capability cap, SubOptions opts) {
-  (void)opts;
+Subscription sub_raw(std::string pattern, ByteCallback cb, Capability cap) {
   Broker& b = Broker::get();
   const auto sub =
       b.register_sub(std::move(pattern), SubKind::bytes, cap, "", nullptr, {}, std::move(cb), 0);

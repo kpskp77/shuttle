@@ -9,6 +9,7 @@ of broker state.
 
 ## At a glance
 
+- `OverflowPolicy` — what a bounded queue does when a frame arrives while it is full.
 - `Mailbox<T>` / `MailboxItem<T>` — a queued subscription handle and the `{value, meta}` item it
   returns.
 - `mailbox<T>` / `mailbox_bytes` — register and return a mailbox.
@@ -17,6 +18,8 @@ of broker state.
 ## Mailbox
 
 ```cpp
+enum class OverflowPolicy { drop_oldest, drop_newest, reject };
+
 template <typename T>
 struct MailboxItem {
   T value;
@@ -43,19 +46,22 @@ class Mailbox {
 };
 
 template <typename T>
-Mailbox<T> mailbox(std::string pattern, SubOptions opts = {});
-inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOptions opts = {});
+Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
+                   OverflowPolicy overflow = OverflowPolicy::drop_oldest);
+inline Mailbox<std::vector<std::byte>> mailbox_bytes(
+    std::string pattern, std::size_t capacity = 0,
+    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 ```
 
 ### Construction
 
 `mailbox<T>` is the only way to create a handle; the constructor is private. It `static_assert`s
-that `T` is copy-constructible (use `mailbox_bytes` for byte-only payloads), validates the
-options, then registers a nonblocking typed subscriber with entry `subscribe<T>`-equivalent, so it
-joins the target set and receives retained replay like any other subscription. `mailbox_bytes`
-registers a raw-byte nonblocking subscriber (empty filter tag: matches every type tag). Both
-validate the pattern through subscription registration; `TopicPatternError` propagates. A bounded
-mailbox with `OverflowPolicy::block` throws `std::invalid_argument` before any registration.
+that `T` is copy-constructible (use `mailbox_bytes` for byte-only payloads), takes the queue
+capacity and overflow policy as arguments, then registers a nonblocking typed subscriber with
+entry `subscribe<T>`-equivalent, so it joins the target set and receives retained replay like any
+other subscription. `mailbox_bytes` registers a raw-byte nonblocking subscriber (empty filter tag:
+matches every type tag). Both validate the pattern through subscription registration;
+`TopicPatternError` propagates.
 
 ### Ordering
 
@@ -66,14 +72,16 @@ ordering is not promised.
 
 ### Capacity and overflow
 
-`max_pending == 0` is unbounded. With `max_pending > 0`: `drop_oldest` pops the front before
+`capacity == 0` is unbounded. With `capacity > 0`: `drop_oldest` pops the front before
 enqueueing the new item and increments `overflowed()`; `drop_newest` discards the incoming item,
 increments `overflowed()`, and leaves the queue untouched; `reject` throws
 `MailboxOverflowError` inside the delivery callback, which becomes that subscriber's `Failure`
 and counts in the `failed` component of `dropped` (for `publish_now` the exception also reaches
-the publisher). `block` is rejected at construction. `received()` counts frames pushed into the
-queue, including items later evicted by `drop_oldest`; it is not `size() + overflowed()`. A closed
-mailbox ignores incoming pushes (no `received` / `overflowed` increment).
+the publisher). The overflow policy has no blocking variant: the callback may run on the
+publisher's stack inside `publish_now`, and blocking there would deadlock the publisher.
+`received()` counts frames pushed into the queue, including items later evicted by `drop_oldest`;
+it is not `size() + overflowed()`. A closed mailbox ignores incoming pushes (no `received` /
+`overflowed` increment).
 
 ### Receiving
 
@@ -120,8 +128,7 @@ a mailbox fed by your own frame. Publishing into a mailbox from a nonblocking ca
 ## Example
 
 ```cpp
-auto mb = shuttle::mailbox<Resp>("dev.resp",
-                                 {16, shuttle::OverflowPolicy::drop_oldest});
+auto mb = shuttle::mailbox<Resp>("dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 
 auto item = mb.recv();                 // blocks; throws MailboxClosed if closed+drained
@@ -140,7 +147,6 @@ mb.close();                            // idempotent; queued items remain readab
 |---|---|---|
 | `mailbox<T>` / `mailbox_bytes` | malformed pattern | `TopicPatternError` |
 | `mailbox<T>` | topic already bound to another tag | `TypeMismatchError` |
-| `mailbox<T>` / `mailbox_bytes` | `max_pending > 0` with `OverflowPolicy::block` | `std::invalid_argument` |
 | `mailbox<T>` | `T` not copy-constructible | compile-time `static_assert` |
 | `recv()` / `recv(timeout)` / `try_recv()` | invalid handle | `std::logic_error` |
 | `recv()` | closed and queue drained | `MailboxClosed` |

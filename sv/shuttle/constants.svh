@@ -31,8 +31,7 @@ localparam int SHUTTLE_WAIT_CANCELLED = 3;  // the frame was revoked while this 
                                              // not a failure, and the answer this callback would
                                              // have published no longer belongs to the request
 // Overflow policy of a bounded mailbox (mirrors shuttle::OverflowPolicy).
-// `block` and `reject` have no SV counterpart: a delivery callback must not
-// block, and SV has no exceptions to reject with.
+// `reject` has no SV counterpart: SV has no exceptions to reject with.
 localparam int SHUTTLE_OVERFLOW_DROP_OLDEST = 0;
 localparam int SHUTTLE_OVERFLOW_DROP_NEWEST = 1;
 

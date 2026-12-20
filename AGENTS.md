@@ -124,7 +124,7 @@ and every bullet is checkable against a diff on its own.
   keep their in-weave waits, and `fire()` (deliver) stays distinct from `revoke()` (settle).
   `§An SV-side condition is waited on demand, never pre-armed`
 - `Mailbox` / `Requester` stay header-only with zero broker state; the mailbox entry is nonblocking,
-  bounded mailboxes reject `OverflowPolicy::block` at construction, overflow stays on `overflowed()`
+  a bounded mailbox takes its capacity and overflow policy directly, overflow stays on `overflowed()`
   vs `Subscription::dropped()`, and the SV mailbox is pure SV with no DPI entry.
   `§Mailbox is a subscriber plus a queue, not a new delivery mechanism`
 - A reference is a field codec, not a messaging path and not a macro family: a handle class uses

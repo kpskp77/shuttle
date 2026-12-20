@@ -101,28 +101,23 @@ void shuttle_tests_mailbox() {
     expect_eq(static_cast<long long>(late->value.data), 7, "and it is the expected frame");
   });
 
-  // case5: a bounded mailbox needs an explicit drop policy; OverflowPolicy::block is rejected at
-  // construction (the delivery callback may run inside publish_now and must never block)
+  // case5: a mailbox constructed with only a capacity defaults to drop_oldest
   run_case(__func__, "case5", [] {
-    shuttle::SubOptions bad;
-    bad.max_pending = 2;  // overflow defaults to block
-    bool threw = false;
-    try {
-      auto box = shuttle::mailbox<MbxResp>("mbx.block", bad);
-      (void)box;
-    } catch (const std::invalid_argument& e) {
-      threw = std::string(e.what()).find("must not block") != std::string::npos;
-    }
-    expect(threw, "a bounded mailbox with OverflowPolicy::block throws at construction");
+    auto box = shuttle::mailbox<MbxResp>("mbx.capdefault", 2);
+    shuttle::Publisher<MbxResp> pub("mbx.capdefault");
+
+    for (std::uint32_t i = 1; i <= 3; ++i) pub.publish_now(MbxResp{i});
+    expect_eq(static_cast<long long>(box.size()), 2, "capacity alone bounds the queue");
+    expect_eq(static_cast<long long>(box.overflowed()), 1, "the overflow was evicted");
+    auto a = box.try_recv();
+    expect(a.has_value() && a->value.data == 2,
+           "capacity-only construction defaults to drop_oldest");
   });
 
   // case6: drop_oldest / drop_newest accounting; overflow is a queue-level loss, distinct from
   // Subscription::dropped()
   run_case(__func__, "case6", [] {
-    shuttle::SubOptions opts;
-    opts.max_pending = 2;
-    opts.overflow = shuttle::OverflowPolicy::drop_oldest;
-    auto box = shuttle::mailbox<MbxResp>("mbx.dropold", opts);
+    auto box = shuttle::mailbox<MbxResp>("mbx.dropold", 2, shuttle::OverflowPolicy::drop_oldest);
     shuttle::Publisher<MbxResp> pub("mbx.dropold");
 
     for (std::uint32_t i = 1; i <= 4; ++i) pub.publish_now(MbxResp{i});
@@ -137,10 +132,7 @@ void shuttle_tests_mailbox() {
 
   // case7: OverflowPolicy::reject surfaces as a normal delivery failure, not as a silent drop
   run_case(__func__, "case7", [] {
-    shuttle::SubOptions opts;
-    opts.max_pending = 1;
-    opts.overflow = shuttle::OverflowPolicy::reject;
-    auto box = shuttle::mailbox<MbxResp>("mbx.reject", opts);
+    auto box = shuttle::mailbox<MbxResp>("mbx.reject", 1, shuttle::OverflowPolicy::reject);
     shuttle::Publisher<MbxResp> pub("mbx.reject");
 
     pub.publish_serial(MbxResp{1}).wait();
@@ -267,10 +259,7 @@ void shuttle_tests_mailbox() {
   // delivery callback — visible by type to a publish_now caller (the exception rethrows to the
   // publisher's stack), and the rejected frame is never queued
   run_case(__func__, "case14", [] {
-    shuttle::SubOptions opts;
-    opts.max_pending = 1;
-    opts.overflow = shuttle::OverflowPolicy::reject;
-    auto box = shuttle::mailbox<MbxResp>("mbx.rejectnow", opts);
+    auto box = shuttle::mailbox<MbxResp>("mbx.rejectnow", 1, shuttle::OverflowPolicy::reject);
     shuttle::Publisher<MbxResp> pub("mbx.rejectnow");
 
     pub.publish_now(MbxResp{1});  // fills the single slot

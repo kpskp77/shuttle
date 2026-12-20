@@ -142,14 +142,13 @@ publication 时为 `false`。无论结果如何，随后都会取消调用。它
 
 ```cpp
 template <typename TReq, typename TResp, typename F>
-Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler,
-                   SubOptions opts = {});
+Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler);
 template <typename TReq, typename TResp, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic,
-                   NonBlocking<F> handler, SubOptions opts = {});
+                   NonBlocking<F> handler);
 template <typename TReq, typename TResp, typename F, typename R>
 Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
-                                F&& handler, R&& on_cleanup, SubOptions opts = {});
+                                F&& handler, R&& on_cleanup);
 ```
 
 ### topic 与处理函数

@@ -6,6 +6,7 @@
 
 ## 速览
 
+- `OverflowPolicy`：有界队列已满又收到帧时怎么处理。
 - `Mailbox<T>` / `MailboxItem<T>`：带队列的订阅句柄，以及它返回的 `{value, meta}` 项。
 - `mailbox<T>` / `mailbox_bytes`：注册并返回 mailbox。
 - `recv()` / `recv(timeout)` / `try_recv()`：取下一项，可以等待，也可以不等待。
@@ -13,6 +14,8 @@
 ## Mailbox
 
 ```cpp
+enum class OverflowPolicy { drop_oldest, drop_newest, reject };
+
 template <typename T>
 struct MailboxItem {
   T value;
@@ -39,13 +42,16 @@ class Mailbox {
 };
 
 template <typename T>
-Mailbox<T> mailbox(std::string pattern, SubOptions opts = {});
-inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOptions opts = {});
+Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
+                   OverflowPolicy overflow = OverflowPolicy::drop_oldest);
+inline Mailbox<std::vector<std::byte>> mailbox_bytes(
+    std::string pattern, std::size_t capacity = 0,
+    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 ```
 
 ### 构造
 
-`mailbox<T>` 是唯一创建入口，构造函数私有。它 `static_assert` 要求 `T` 可拷贝构造（只传字节时改用 `mailbox_bytes`），校验选项，然后注册一个 nonblocking 带类型订阅者，与 `subscribe<T>` 等价；因此它进入目标集合，也像其他订阅一样接收 retained 重放。`mailbox_bytes` 注册 nonblocking 原始字节订阅者（过滤标签为空，匹配所有类型标签）。两者的模式都经订阅注册校验，`TopicPatternError` 向外传播。有界 mailbox 选 `OverflowPolicy::block` 时，在任何注册之前抛 `std::invalid_argument`。
+`mailbox<T>` 是唯一创建入口，构造函数私有。它 `static_assert` 要求 `T` 可拷贝构造（只传字节时改用 `mailbox_bytes`），容量和溢出策略由参数直接给出，然后注册一个 nonblocking 带类型订阅者，与 `subscribe<T>` 等价；因此它进入目标集合，也像其他订阅一样接收 retained 重放。`mailbox_bytes` 注册 nonblocking 原始字节订阅者（过滤标签为空，匹配所有类型标签）。两者的模式都经订阅注册校验，`TopicPatternError` 向外传播。
 
 ### 顺序
 
@@ -53,7 +59,7 @@ inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOpt
 
 ### 容量与溢出
 
-`max_pending == 0` 表示无界。`max_pending > 0` 时：`drop_oldest` 在入队前弹出队首，并增加 `overflowed()`；`drop_newest` 丢弃新来的项，增加 `overflowed()`，队列不变；`reject` 在投递回调里抛 `MailboxOverflowError`，它成为该订阅者的 `Failure` 并计入 `dropped` 的 `failed` 分量（`publish_now` 下异常还会到达发布方）。`block` 在构造时拒绝。`received()` 统计推入队列的帧数，包含之后被 `drop_oldest` 驱逐的项；它不等于 `size() + overflowed()`。关闭后的 mailbox 忽略新推入，`received` / `overflowed` 都不增加。
+`capacity == 0` 表示无界。`capacity > 0` 时：`drop_oldest` 在入队前弹出队首，并增加 `overflowed()`；`drop_newest` 丢弃新来的项，增加 `overflowed()`，队列不变；`reject` 在投递回调里抛 `MailboxOverflowError`，它成为该订阅者的 `Failure` 并计入 `dropped` 的 `failed` 分量（`publish_now` 下异常还会到达发布方）。溢出策略没有阻塞型：投递回调可能在 `publish_now` 里运行在发布方栈上，在那里阻塞会让发布方死锁。`received()` 统计推入队列的帧数，包含之后被 `drop_oldest` 驱逐的项；它不等于 `size() + overflowed()`。关闭后的 mailbox 忽略新推入，`received` / `overflowed` 都不增加。
 
 ### 接收
 
@@ -76,8 +82,7 @@ inline Mailbox<std::vector<std::byte>> mailbox_bytes(std::string pattern, SubOpt
 ## 示例
 
 ```cpp
-auto mb = shuttle::mailbox<Resp>("dev.resp",
-                                 {16, shuttle::OverflowPolicy::drop_oldest});
+auto mb = shuttle::mailbox<Resp>("dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 
 auto item = mb.recv();                 // blocks; throws MailboxClosed if closed+drained
@@ -96,7 +101,6 @@ mb.close();                            // idempotent; queued items remain readab
 |---|---|---|
 | `mailbox<T>` / `mailbox_bytes` | 模式畸形 | `TopicPatternError` |
 | `mailbox<T>` | topic 已绑定另一个类型标签 | `TypeMismatchError` |
-| `mailbox<T>` / `mailbox_bytes` | `max_pending > 0` 且 `OverflowPolicy::block` | `std::invalid_argument` |
 | `mailbox<T>` | `T` 不可拷贝构造 | 编译期 `static_assert` |
 | `recv()` / `recv(timeout)` / `try_recv()` | 句柄无效 | `std::logic_error` |
 | `recv()` | 已关闭且队列排空 | `MailboxClosed` |

@@ -21,7 +21,7 @@ produce.
 
 | Grade | Types | Typical cause |
 |---|---|---|
-| Recoverable misuse | `std::logic_error`, `std::invalid_argument` | Empty handle (`Publication::wait`, `Mailbox::recv`, `Requester::send_*`), bounded mailbox with `OverflowPolicy::block`, identical/empty request and response topics. Thrown before any state is mutated. |
+| Recoverable misuse | `std::logic_error`, `std::invalid_argument` | Empty handle (`Publication::wait`, `Mailbox::recv`, `Requester::send_*`), identical/empty request and response topics. Thrown before any state is mutated. |
 | Operational failure | `ShuttleError` family, `weave::CancelledError`, `std::optional`-like return channels (`false`, `null`, `std::nullopt`) | `PublishError` (encode failure / length limit / `publish_now` nesting past the reentrancy bound / frame not materialized as `T`), `CapabilityError` (`NowPolicy::reject`), `TypeMismatchError` (two type tags on one topic), `TopicPatternError` (wildcard or segment syntax), `DecodeError` (truncated/trailing bytes), `MailboxClosed`, `MailboxOverflowError`. A timeout is a `false` or `nullopt`, not an exception. |
 | Contract violation | `weave::fatal` — the run ends | A self-wait, `Trigger::wait` over `after(const Task&)` without a task context, or `nb(...)` / `shuttle_sink_nb` reaching a blocking point inside `publish_now`. The core prints the diagnosis and terminates through weave's failure channel. |
 

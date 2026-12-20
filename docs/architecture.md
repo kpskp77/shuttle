@@ -644,8 +644,9 @@ copies into the queue, and it runs inside `publish_now`'s synchronous segment (p
 a blocking mailbox callback would deadlock the publisher. The useful corollary: `publish_now`
 fills a mailbox synchronously, so a request to a purely nonblocking peer completes with zero RTT.
 
-Bounded mailboxes must pick `drop_oldest` / `drop_newest` / `reject` at construction;
-`OverflowPolicy::block` is rejected because blocking the deliverer deadlocks the publisher.
+Mailboxes take their queue capacity and overflow policy (`drop_oldest` / `drop_newest` / `reject`)
+at construction. There is no blocking overflow policy: the delivery callback may run on the
+publisher's stack inside `publish_now`, where blocking would deadlock the publisher.
 `overflowed()` ("accepted by the queue, then dropped") and `Subscription::dropped()` ("never
 delivered to this subscriber") are two different ledgers; `reject` reuses the normal `Failure`
 channel rather than inventing a new one. Closing is idempotent (unsubscribe + wake waiters), and
@@ -989,7 +990,7 @@ methods — including a reflected class's `T::unpack()`.
 Dependencies point downwards; `shuttle.hpp` is the umbrella and defines what is public:
 
 ```
-shuttle/types.hpp        NowPolicy / OverflowPolicy
+shuttle/types.hpp        NowPolicy
 shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
                          TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
@@ -999,7 +1000,7 @@ shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-on
 shuttle/publication.hpp  Publication (handle over shared Impl)
 shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription (pulls detail/abi.hpp)
 shuttle/publisher.hpp    Publisher<T> (pub_* ABI visible here; pulls detail/abi.hpp)
-shuttle/mailbox.hpp      Mailbox<T> — header-only, no broker state
+shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy — header-only, no broker state
 shuttle/requester.hpp    Requester / Call / serve — header-only, no broker state
 shuttle/broker.hpp       read-only introspection (shuttle::broker::topic_info …)
 shuttle.hpp              umbrella

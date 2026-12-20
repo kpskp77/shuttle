@@ -158,14 +158,13 @@ settled by the broker and its later replies, if any, are discarded or counted st
 
 ```cpp
 template <typename TReq, typename TResp, typename F>
-Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler,
-                   SubOptions opts = {});
+Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler);
 template <typename TReq, typename TResp, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic,
-                   NonBlocking<F> handler, SubOptions opts = {});
+                   NonBlocking<F> handler);
 template <typename TReq, typename TResp, typename F, typename R>
 Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
-                                F&& handler, R&& on_cleanup, SubOptions opts = {});
+                                F&& handler, R&& on_cleanup);
 ```
 
 ### Topics and handler

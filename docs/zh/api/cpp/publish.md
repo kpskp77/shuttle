@@ -166,16 +166,15 @@ class Subscription {
 };
 
 template <typename T, typename F>
-Subscription subscribe(std::string topic, F&& cb, SubOptions opts = {});
+Subscription subscribe(std::string topic, F&& cb);
 template <typename T, typename F>
-Subscription subscribe(std::string topic, NonBlocking<F> cb, SubOptions opts = {});
+Subscription subscribe(std::string topic, NonBlocking<F> cb);
 template <typename F>
-Subscription subscribe_bytes(std::string topic, F&& cb, SubOptions opts = {});
+Subscription subscribe_bytes(std::string topic, F&& cb);
 template <typename F>
-Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb, SubOptions opts = {});
+Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb);
 template <typename T, typename F, typename R>
-Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
-                                    SubOptions opts = {});
+Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
 ```
 
 ### 句柄与生命周期
@@ -221,11 +220,7 @@ Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup,
 变体。钩子先于取消运行，可能和仍受 `shield` 保护的回调区段并发；这些资源应分开管理，或者把释放
 当作提示。钩子抛异常时，异常记为该目标的 `Failure`，目标按 `failed` 结算。
 
-### 选项与存储
-
-broker 不会为 `subscribe*` 保存每个订阅者的队列。`max_pending` 和 `overflow` 为了接口统一而被
-接受，目前会被忽略；真正使用它们的是 `Mailbox` / `mailbox_bytes`。因此 `subscribe` 不会诊断无效
-选项，诊断发生在构造 mailbox 时。
+### 存储
 
 回调以类似 `std::function` 的方式做类型擦除，调用时必须符合声明的签名。捕获对象被复制或移动进
 注册，存活到订阅销毁或退订。

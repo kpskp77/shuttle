@@ -16,7 +16,7 @@ shuttle 是一个跑在单个仿真进程里的类型化 pub-sub broker。一帧
 - 基础模型里不做 RPC 配对。请求/应答是组合出来的语法糖，请求 topic 和应答 topic 只是约定，broker 并不认识它们。
 - 跨机器通信、持久化和回放。
 - UVM 适配层。
-- 普通订阅的背压。`SubOptions::max_pending` 和 `OverflowPolicy` 只有 `Mailbox` 遵守。
+- 普通订阅的背压。普通订阅没有逐订阅者队列；需要缓冲突发时使用有界 `Mailbox`。
 - 自己的一套仿真时间实现。仿真时间取自 weave 的 `weave::now()`；也刻意不设 `shuttle::now_fs()` 这类转发包装。
 
 ## 已知限制

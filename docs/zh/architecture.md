@@ -278,7 +278,7 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 
 `Mailbox<T>` 把两样现成的东西拼在一起：经普通 `detail::sub_typed` / `sub_raw` 注册得到的订阅者身份（入口**固定为 nonblocking**），加上自己的 `std::deque` 和 `weave::Event`。broker 不增加状态，也不增加导出符号，所以它能做成纯头文件。入口必须 nonblocking，因为邮箱回调只做一次拷贝入队，而它运行在 `publish_now` 的同步段（发布者栈）里；blocking 的邮箱回调会把发布者锁死。这里有个有用的推论：`publish_now` 能同步把邮箱填满，所以对一个纯 nonblocking 对端的请求是零往返时延完成的。
 
-有界邮箱必须在构造时选好 `drop_oldest` / `drop_newest` / `reject`；`OverflowPolicy::block` 在构造时就被拒绝，因为阻塞投递者等于锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。SV 侧提供与 C++ `Mailbox<T>` / `mailbox_bytes` 成对的两套接口：`shuttle_mailbox #(T)` 用 `T::type_tag` 注册，nonblocking 回调先用 `T::unpack` 解码再入队，读取方拿到 `shuttle_mailbox_item #(T)`（`T value` 加 `shuttle_meta`），对应 `MailboxItem<T>`；`shuttle_mailbox_bytes` 用 `"*"` 注册，队列里保存原始载荷字节。解码归 mailbox 管，反射类句柄到读取方时已经解出对象。
+邮箱在构造时直接收到队列容量和溢出策略（`drop_oldest` / `drop_newest` / `reject`）。它没有阻塞型溢出策略：投递回调可能运行在 `publish_now` 里的发布方栈上，在那里阻塞就会锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。SV 侧提供与 C++ `Mailbox<T>` / `mailbox_bytes` 成对的两套接口：`shuttle_mailbox #(T)` 用 `T::type_tag` 注册，nonblocking 回调先用 `T::unpack` 解码再入队，读取方拿到 `shuttle_mailbox_item #(T)`（`T value` 加 `shuttle_meta`），对应 `MailboxItem<T>`；`shuttle_mailbox_bytes` 用 `"*"` 注册，队列里保存原始载荷字节。解码归 mailbox 管，反射类句柄到读取方时已经解出对象。
 
 邮箱是时序原语，不是 RPC 原语：无关联号的单响应者交换可以在它上面搭（示例正是这么做的），但 `Requester` 是它的*兄弟*，不是它的用户。requester 直接复用同样的订阅原语，不 include `mailbox.hpp`。
 
@@ -406,7 +406,7 @@ SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见
 依赖只向下指；`shuttle.hpp` 是伞头，它规定了什么算公开：
 
 ```
-shuttle/types.hpp        NowPolicy / OverflowPolicy
+shuttle/types.hpp        NowPolicy
 shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
                          TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
@@ -416,7 +416,7 @@ shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-
 shuttle/publication.hpp  Publication（shared Impl 之上的句柄）
 shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription（拉入 detail/abi.hpp）
 shuttle/publisher.hpp    Publisher<T>（此处可见 pub_* ABI；拉入 detail/abi.hpp）
-shuttle/mailbox.hpp      Mailbox<T> —— 纯头文件，broker 零状态
+shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy —— 纯头文件，broker 零状态
 shuttle/requester.hpp    Requester / Call / serve —— 纯头文件，broker 零状态
 shuttle/broker.hpp       只读 introspection（shuttle::broker::topic_info …）
 shuttle.hpp              伞头

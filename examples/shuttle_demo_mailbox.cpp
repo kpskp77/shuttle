@@ -71,11 +71,10 @@ void shuttle_demo_mailbox() {
     throw std::logic_error("shuttle_demo_mailbox: recv() returned the wrong frame");
 
   // ── Bounded mailbox: the queue stops growing, the losses are counted ───
-  // max_pending == 0 (the default) is unbounded. A bounded mailbox counts frames
+  // capacity == 0 (the default) is unbounded. A bounded mailbox counts frames
   // that reached it and were then dropped in overflowed() — separate from
   // Subscription::dropped(), which counts frames that never reached it at all.
-  auto capped = shuttle::mailbox<MailSample>(
-      "mb.cap", shuttle::SubOptions{2, shuttle::OverflowPolicy::drop_oldest});
+  auto capped = shuttle::mailbox<MailSample>("mb.cap", 2, shuttle::OverflowPolicy::drop_oldest);
   shuttle::Publisher<MailSample> cap_pub("mb.cap");
   for (std::uint32_t v = 1; v <= 5; ++v)
     cap_pub.publish_now(MailSample{0, v}, shuttle::NowPolicy::skip);
@@ -95,8 +94,7 @@ void shuttle_demo_mailbox() {
   // drop_newest instead refuses the incoming frame, so the two counters differ:
   // with the same capacity and the same burst, received() == 2 but overflowed() == 3,
   // and the survivors are the *oldest* two.
-  auto newest = shuttle::mailbox<MailSample>(
-      "mb.cap2", shuttle::SubOptions{2, shuttle::OverflowPolicy::drop_newest});
+  auto newest = shuttle::mailbox<MailSample>("mb.cap2", 2, shuttle::OverflowPolicy::drop_newest);
   shuttle::Publisher<MailSample> cap2_pub("mb.cap2");
   for (std::uint32_t v = 1; v <= 5; ++v)
     cap2_pub.publish_now(MailSample{0, v}, shuttle::NowPolicy::skip);
@@ -113,8 +111,7 @@ void shuttle_demo_mailbox() {
   // ── OverflowPolicy::reject: the overflow becomes a normal delivery Failure ──
   // No new accounting channel: the frame did not reach this subscriber, so it is
   // reported like any other callback failure.
-  auto strict = shuttle::mailbox<MailSample>(
-      "mb.reject", shuttle::SubOptions{1, shuttle::OverflowPolicy::reject});
+  auto strict = shuttle::mailbox<MailSample>("mb.reject", 1, shuttle::OverflowPolicy::reject);
   shuttle::Publisher<MailSample> strict_pub("mb.reject");
   strict_pub.publish_serial(MailSample{0, 1}).wait();  // fills the only slot
   auto rejected_pub = strict_pub.publish_serial(MailSample{0, 2});
@@ -136,8 +133,8 @@ void shuttle_demo_mailbox() {
   // publish_now delivers on the publisher's stack, so the mailbox's overflow — thrown by its
   // nonblocking entry — propagates back to the publishing process as the concrete type, instead
   // of being recorded as a delivery Failure (which is what the background flavors do).
-  auto strict_now = shuttle::mailbox<MailSample>(
-      "mb.reject.now", shuttle::SubOptions{1, shuttle::OverflowPolicy::reject});
+  auto strict_now =
+      shuttle::mailbox<MailSample>("mb.reject.now", 1, shuttle::OverflowPolicy::reject);
   shuttle::Publisher<MailSample> strict_now_pub("mb.reject.now");
   strict_now_pub.publish_now(MailSample{0, 1}, shuttle::NowPolicy::skip);  // fills the only slot
   bool caught_overflow = false;
@@ -149,19 +146,6 @@ void shuttle_demo_mailbox() {
   }
   if (!caught_overflow || strict_now.size() != 1)
     throw std::logic_error("shuttle_demo_mailbox: publish_now must rethrow MailboxOverflowError");
-
-  // ── OverflowPolicy::block cannot be honoured ───────────────────────────
-  // The callback may run inside publish_now; blocking the deliverer there would
-  // deadlock the publisher. Rejected at construction, not at delivery time.
-  try {
-    auto bad = shuttle::mailbox<MailSample>("mb.block",
-                                            shuttle::SubOptions{1, shuttle::OverflowPolicy::block});
-    (void)bad;
-    throw std::logic_error(
-        "shuttle_demo_mailbox: a bounded mailbox accepted OverflowPolicy::block");
-  } catch (const std::invalid_argument& e) {
-    std::printf("[block] rejected at construction: %s\n", e.what());
-  }
 
   // ── Copies share one queue ─────────────────────────────────────────────
   auto alias = box;

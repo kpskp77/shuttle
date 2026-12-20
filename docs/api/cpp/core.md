@@ -1,12 +1,12 @@
 # Core types, metadata and exceptions
 
-The shared types, policies and exception hierarchy used across the rest of the C++ API:
-publishing and overflow policies, callback markers, the frame metadata carried by every
-delivery, and the exception classes.
+The shared types, policy and exception hierarchy used across the rest of the C++ API: the
+`publish_now` policy, callback markers, the frame metadata carried by every delivery, and the
+exception classes.
 
 ## At a glance
 
-- `types.hpp` — `NowPolicy`, `OverflowPolicy`, `SubOptions`, `nb` and `ByteCallback`.
+- `types.hpp` — `NowPolicy`, `nb` and `ByteCallback`.
 - `meta.hpp` — `Meta`, the frame description passed with every callback.
 - `exception.hpp` — `ShuttleError` and its derived exception classes.
 
@@ -16,17 +16,11 @@ delivery, and the exception classes.
 
 ```cpp
 enum class NowPolicy { reject = 0, skip = 1, defer = 2 };
-enum class OverflowPolicy { block, drop_oldest, drop_newest, reject };
 
 template <typename F>
 struct NonBlocking { F fn; };
 template <typename F>
 NonBlocking<std::decay_t<F>> nb(F&& f);
-
-struct SubOptions {
-  std::size_t max_pending = 0;                    // 0 = unbounded
-  OverflowPolicy overflow = OverflowPolicy::block; // used only when max_pending > 0
-};
 
 using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
 ```
@@ -51,18 +45,6 @@ nonblocking subscribers.
 is carried by the argument's type. The "never blocks" promise is not checked at compile time or at
 run time. If a nonblocking callback reaches a blocking point inside `publish_now`, it suspends the
 publisher's own process; that is a contract violation.
-
-**`OverflowPolicy`** is used only by mailboxes (plain subscriptions have no per-subscriber queue,
-so `SubOptions` fields are ignored there). `block` is not expressible for a mailbox and is
-rejected when a bounded mailbox is constructed; `drop_oldest` evicts the oldest queued item and
-counts it; `drop_newest` discards the incoming item and counts it; `reject` throws
-`MailboxOverflowError` from the delivery callback, which becomes that subscriber's `Failure` and
-counts in the `failed` component of `dropped` (for `publish_now` the exception also reaches the
-publisher).
-
-**`SubOptions`** is passed to `subscribe*` and always accepted; only `mailbox` / `mailbox_bytes`
-honour `max_pending` and `overflow`. `max_pending == 0` means unbounded. A bounded mailbox must
-not use `OverflowPolicy::block`.
 
 **`ByteCallback`** is the stored form of a raw-byte callback: `void(const std::vector<std::byte>&,
 const Meta&)`.
@@ -130,7 +112,7 @@ class MailboxOverflowError : public ShuttleError { ... };
 
 Standard-library exceptions also appear: `std::logic_error` for an empty handle
 (`Publication::wait`/`result`, `Mailbox::recv`/`try_recv`), `std::invalid_argument` for invalid
-topic pairs (`Requester` constructor, `serve`) or bounded+`block` mailbox options. Weave's
+topic pairs (`Requester` constructor, `serve`). Weave's
 `CancelledError` is thrown at in-weave blocking points when a task is cancelled; it is not a
 `ShuttleError`. Self-wait and unattachable waits end the run through `weave::fatal`; no exception
 class is defined for them.
@@ -156,7 +138,6 @@ an SV-side cancelled wait (`SHUTTLE_WAIT_CANCELLED`) is a revocation observation
 |---|---|---|
 | `subscribe<T>(topic, cb)` and friends | callback does not match the declared signature | compile-time `static_assert` |
 | `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | callback reaches a blocking point inside `publish_now` | contract violation: the publisher's process suspends |
-| `mailbox<T>(pattern, opts)` / `mailbox_bytes(pattern, opts)` | bounded mailbox with `OverflowPolicy::block` | `std::invalid_argument` (`shuttle: a bounded mailbox needs OverflowPolicy::drop_oldest, drop_newest or reject — the delivery callback must not block (OverflowPolicy::block)`) |
 | `NowPolicy::reject` with a blocking target | `publish_now` | `CapabilityError` (`shuttle: publish_now met N subscriber(s) with a blocking entry ...`) |
 
 ## Related

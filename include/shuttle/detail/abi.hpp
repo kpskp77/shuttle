@@ -113,14 +113,13 @@ Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> 
 // Subscribe: topic_pattern supports wildcards ("*" matches one level, ">"
 // matches at least one further level).
 Subscription sub_typed(std::string topic_pattern, const TypeOps* ops, ErasedCallback cb,
-                       Capability cap, SubOptions opts);
-Subscription sub_raw(std::string topic_pattern, ByteCallback cb, Capability cap, SubOptions opts);
+                       Capability cap);
+Subscription sub_raw(std::string topic_pattern, ByteCallback cb, Capability cap);
 // Registration with a cleanup hook: `cb` is the ordinary callback, `on_cleanup`
 // the registration's cleanup hook (same payload/meta pair), invoked
 // synchronously by the revoking process before the delivery unit is cancelled.
 Subscription sub_typed_with_cleanup(std::string topic_pattern, const TypeOps* ops,
-                                    ErasedCallback cb, ErasedCallback on_cleanup, Capability cap,
-                                    SubOptions opts);
+                                    ErasedCallback cb, ErasedCallback on_cleanup, Capability cap);
 
 // retained (latched): once enabled, new subscribers immediately receive the latest frame
 void topic_set_retained(const std::string& topic, bool on);

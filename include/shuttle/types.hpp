@@ -1,7 +1,6 @@
 #pragma once
 
-// Common foundation types: `publish_now` policy, overflow policy,
-// subscription options, and callback signature wrappers.
+// Common foundation types: `publish_now` policy and callback signature wrappers.
 
 #include <cstddef>
 #include <functional>
@@ -47,29 +46,6 @@ NonBlocking<std::decay_t<F>> nb(F&& f) {
 // them by partial ordering alone — no enable_if, no trait, no runtime flag: the
 // entry kind is carried by the *type* of the registration argument
 // (subscribe<T>(topic, nb(cb)) vs subscribe<T>(topic, cb)).
-
-// ── Subscription options ────────────────────────────────────────────────
-// The broker keeps no per-subscriber queue: delivery executes synchronously
-// inside a scheduling unit, so for a plain `subscribe` the two fields below are
-// still ignored (see "Known limitations" in docs/positioning.md). A Mailbox
-// (include/shuttle/mailbox.hpp) is the one consumer that honours them: it owns
-// the per-subscriber queue, so `max_pending` / `overflow` describe its backlog.
-enum class OverflowPolicy {
-  // Not expressible for a mailbox: a delivery callback must never block (it may
-  // run inside publish_now on the publisher's stack), so a bounded mailbox is
-  // rejected at construction instead of stalling the deliverer.
-  block,
-  drop_oldest,  // drop the oldest queued item and count it
-  drop_newest,  // drop the incoming item and count it
-  reject,       // throw MailboxOverflowError: the delivery is recorded as a
-                // subscriber Failure (visible in Publication::failures() and in
-                // the failed component of dropped())
-};
-
-struct SubOptions {
-  std::size_t max_pending = 0;  // per-subscriber pending-message limit; 0 = unbounded
-  OverflowPolicy overflow = OverflowPolicy::block;  // used only when max_pending > 0
-};
 
 // ── Callback signatures ─────────────────────────────────────────────────
 // Typed callback: void(const T&, const Meta&) — wrapped by the subscribe<T> template

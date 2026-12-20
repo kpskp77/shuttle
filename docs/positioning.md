@@ -28,8 +28,8 @@ explicit in-weave blocking points. Shuttle adds no time source, no scheduler, no
   topics are a convention, not broker knowledge.
 - Cross-machine communication, persistence or replay.
 - A UVM adaptation layer.
-- Backpressure for plain subscriptions. `SubOptions::max_pending` and `OverflowPolicy` are honored
-  only by `Mailbox`.
+- Backpressure for plain subscriptions. Plain subscriptions have no per-subscriber queue; use a
+  bounded `Mailbox` to hold a backlog.
 - A simulation-time implementation of its own. Simulation time is weave's (`weave::now()`); there is
   deliberately no `shuttle::now_fs()`-style forwarding wrapper.
 
