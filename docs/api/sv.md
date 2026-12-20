@@ -11,6 +11,17 @@ returning `null` or an object whose `valid()` is false; the reason is logged at 
 owning simlog logger, and `shuttle_requester` also exposes it through `last_error()`. Waits report
 failure/timeout through an `ok == 0` output or a trace log.
 
+## Package units
+
+| Unit | Public surface | Reference |
+| --- | --- | --- |
+| `shuttle_pkg` core | `shuttle_meta`, constants, `shuttle_publisher #(T)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` | [Publishing and subscribing](sv/publish.md) |
+| triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [Triggers](sv/triggers.md) |
+| mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
+| request / response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_publisher #(T)::reply` | [Request and response](sv/requester.md) |
+| references | `` `shuttle_reflect_begin(T) `` + `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_ref #(T)::free` / `clear` | [Object references](sv/codec-and-refs.md#object-references) |
+| codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string` | [Codec](sv/codec-and-refs.md#codec) |
+
 ## Reference by topic
 
 - [Conventions and diagnostics](sv/core.md) — timeout and scheduling rules, shared constants, metadata/payload layout, primitive selection, failures and diagnostics.
