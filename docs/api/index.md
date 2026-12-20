@@ -11,9 +11,9 @@ counters then read. The examples pin the intended use; the rules behind them are
 
 ## References
 
-- [Codec and binary layout](codec.md) — shared type mapping and binary layout for both languages.
 - [C++ API](cpp.md) — headers, public symbols and topic pages.
 - [SystemVerilog API](sv.md) — package units, public classes and topic pages.
+- [Codec and binary layout](codec.md) — shared type mapping and binary layout for both languages.
 
 ## Failures
 

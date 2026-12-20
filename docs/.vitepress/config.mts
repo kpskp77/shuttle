@@ -19,60 +19,54 @@ const githubSlug = (heading: string) =>
 // API sidebar groups, in the order the reference reads.
 const apiEn = [
   {
-    text: 'Shared',
-    items: [{ text: 'Codec and binary layout', link: '/api/codec' }],
-  },
-  {
     text: 'C++',
     link: '/api/cpp',
     items: [
-      { text: 'Codec', link: '/api/cpp/codec' },
       { text: 'Publishing and subscribing', link: '/api/cpp/publish' },
       { text: 'Triggers and Gate', link: '/api/cpp/triggers' },
       { text: 'Mailbox', link: '/api/cpp/mailbox' },
       { text: 'Request and response', link: '/api/cpp/requester' },
+      { text: 'Codec', link: '/api/cpp/codec' },
     ],
   },
   {
     text: 'SystemVerilog',
     link: '/api/sv',
     items: [
-      { text: 'Codec', link: '/api/sv/codec' },
       { text: 'Publishing and subscribing', link: '/api/sv/publish' },
       { text: 'Triggers', link: '/api/sv/triggers' },
       { text: 'Mailbox', link: '/api/sv/mailbox' },
       { text: 'Request and response', link: '/api/sv/requester' },
+      { text: 'Codec', link: '/api/sv/codec' },
     ],
   },
+  { text: 'Codec and binary layout', link: '/api/codec' },
 ]
 
 const apiZh = [
   {
-    text: '共享',
-    items: [{ text: '编解码与二进制布局', link: '/zh/api/codec' }],
-  },
-  {
     text: 'C++',
     link: '/zh/api/cpp',
     items: [
-      { text: '编解码', link: '/zh/api/cpp/codec' },
       { text: '发布与订阅', link: '/zh/api/cpp/publish' },
       { text: '延迟触发与 Gate', link: '/zh/api/cpp/triggers' },
       { text: 'Mailbox', link: '/zh/api/cpp/mailbox' },
       { text: '请求与应答', link: '/zh/api/cpp/requester' },
+      { text: '编解码', link: '/zh/api/cpp/codec' },
     ],
   },
   {
     text: 'SystemVerilog',
     link: '/zh/api/sv',
     items: [
-      { text: '编解码', link: '/zh/api/sv/codec' },
       { text: '发布与订阅', link: '/zh/api/sv/publish' },
       { text: '延迟触发', link: '/zh/api/sv/triggers' },
       { text: 'Mailbox', link: '/zh/api/sv/mailbox' },
       { text: '请求与应答', link: '/zh/api/sv/requester' },
+      { text: '编解码', link: '/zh/api/sv/codec' },
     ],
   },
+  { text: '编解码与二进制布局', link: '/zh/api/codec' },
 ]
 
 const enSidebar = [
