@@ -37,7 +37,7 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 
 策略只看入口；同一 topic 上是否还有 nonblocking 订阅者不影响判断。
 
-**`nb(f)` / `NonBlocking<F>`** 让重载决议把回调认作 nonblocking：`NonBlocking<F>` 重载比无约束的 `F&&` 更特化，入口由实参类型携带。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内到达阻塞点，停住的是发布方自己的进程，属于契约违反。
+**`nb(f)` / `NonBlocking<F>`** 让重载决议把回调认作 nonblocking：`NonBlocking<F>` 重载比无约束的 `F&&` 更特化，入口由实参类型携带。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调不得在 `publish_now` 内遇到阻塞点。一旦遇到，发布方自己的进程就会挂起，这违反了契约。
 
 **`OverflowPolicy`** 只用于 mailbox；普通订阅没有逐订阅者队列，`SubOptions` 的字段传进去也不会起作用。mailbox 无法表达 `block`：有界 mailbox 构造时直接拒绝这个选项。`drop_oldest` 驱逐队首并计数；`drop_newest` 丢弃新来的项并计数；`reject` 在投递回调里抛 `MailboxOverflowError`，这个异常记为该订阅者的 `Failure`，并计入 `dropped` 的 `failed` 分量（对 `publish_now` 而言，异常还会到达发布方）。
 
@@ -119,7 +119,7 @@ struct Failure {
 | 操作 | 条件 | 结果 |
 |---|---|---|
 | `subscribe<T>(topic, cb)` 及同类重载 | 回调签名不匹配 | 编译期 `static_assert` |
-| `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | 回调在 `publish_now` 内到达阻塞点 | 契约违反：发布方进程停住 |
+| `subscribe<T>(topic, nb(cb))` / `shuttle_sink_nb` | 回调在 `publish_now` 内遇到阻塞点 | 违反契约：发布方进程挂起 |
 | `mailbox<T>(pattern, opts)` / `mailbox_bytes(pattern, opts)` | 有界 mailbox 选择 `OverflowPolicy::block` | `std::invalid_argument`（`shuttle: a bounded mailbox needs OverflowPolicy::drop_oldest, drop_newest or reject — the delivery callback must not block (OverflowPolicy::block)`） |
 | `publish_now` 遇到 blocking 目标且策略为 `NowPolicy::reject` | 发布 | `CapabilityError`（`shuttle: publish_now met N subscriber(s) with a blocking entry ...`） |
 
