@@ -106,10 +106,9 @@ method instead.
 ## Failures and diagnostics
 
 - **No exceptions.** Construction and registration failures are `null` handles or `valid() == false`
-  with `last_error()` where the class provides it; otherwise the reason is in
-  `shuttle_c_last_error_()`. A wait reports timeout/cancel through `ok == 0` or logs through the
-  trace; `wait_done` returns no status and logs `error` for timeout/failure, `trace` for
-  cancellation.
+  with `last_error()` where the class provides it; otherwise the failure is logged at error level on
+  the owning logger. A wait reports timeout/cancel through `ok == 0` or logs through the trace;
+  `wait_done` returns no status and logs `error` for timeout/failure, `trace` for cancellation.
 - **Error-level lines** mark failures the caller might otherwise miss: failed registration,
   `publish_serial` / `publish_ordered` / `publish_unordered` failure, `wait_done` timeout/failure,
   batch wait/quiesce

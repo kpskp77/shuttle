@@ -67,7 +67,7 @@ module uart_monitor;
     UartMon mon = new();
     shuttle_subscription sub =
         shuttle_subscribe("uart0.tx", mon, UartTx::type_tag);
-    if (sub == null) $fatal(1, "%s", shuttle_c_last_error_());
+    if (sub == null) $fatal(1, "shuttle_subscribe failed");
 
     wait (mon.count == 1);
     sub.unsubscribe();
@@ -260,7 +260,7 @@ endclass
 task automatic query_device();
   shuttle_subscription svc = shuttle_subscribe(
       "reg.req", new RegBlock("reg.resp"), RegReq::type_tag);
-  if (svc == null) $fatal(1, "%s", shuttle_c_last_error_());
+  if (svc == null) $fatal(1, "shuttle_subscribe failed");
 
   shuttle_requester #(RegReq, RegResp) rq = new("reg.req", "reg.resp");
   if (!rq.valid()) $fatal(1, "%s", rq.last_error());
@@ -332,7 +332,7 @@ task automatic read_config();
   ConfigSink sink = new();
   shuttle_subscription sub =
       shuttle_subscribe_nb("soc.config", sink, Config::type_tag);
-  if (sub == null) $fatal(1, "%s", shuttle_c_last_error_());
+  if (sub == null) $fatal(1, "shuttle_subscribe failed");
   if (sink.last == null || sink.last.base != 32'h1000)
     $fatal(1, "retained configuration was not replayed");
 endtask
@@ -459,7 +459,7 @@ task automatic reset_job();
   JobWatch watch = new();
   shuttle_subscription sub =
       shuttle_subscribe_with_cleanup("dev.job", watch, Job::type_tag);
-  if (sub == null) $fatal(1, "%s", shuttle_c_last_error_());
+  if (sub == null) $fatal(1, "shuttle_subscribe failed");
 
   shuttle_publisher #(Job) pub = new("dev.job");
   Job job = new();

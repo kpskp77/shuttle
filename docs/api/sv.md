@@ -7,10 +7,9 @@ defines the public classes, interfaces and functions referenced in the pages bel
 ending in `_` are internal helpers and are not shown in this reference.
 
 There are no exceptions on this side. A handle-returning constructor or factory reports failure by
-returning `null` or an object whose `valid()` is false, with the reason in `last_error()` when the
-class has one; other failures are written to the simlog trace, and waits report failure/timeout as
-an `ok == 0` output or a `SHUTTLE_WAIT_*` status. `shuttle_c_last_error_()` is the DPI error
-channel for the immediate-return entry points that do not expose `last_error()`.
+returning `null` or an object whose `valid()` is false; the reason is logged at error level on the
+owning simlog logger, and `shuttle_requester` also exposes it through `last_error()`. Waits report
+failure/timeout through an `ok == 0` output or a trace log.
 
 ## Reference by topic
 

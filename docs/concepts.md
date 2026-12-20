@@ -222,18 +222,35 @@ A request may target several subscribers. The reply convention is one answer
 per target; a caller that tolerates silence must bound how many replies it
 waits for.
 
-## Wait kinds and where a suspension sits
+## Waiting and suspension
 
-Shuttle uses weave's wait model unchanged and adds no wait kind of its own. The definitions of leaf
-waits, composite waits (synchronization and task-lifecycle), task context, in-weave and out-of-weave
-blocking, and ownerless waits live in [weave's concepts page](https://kpskp77.github.io/weave/concepts#wait-kinds-and-where-a-suspension-sits).
+Shuttle adds no wait kind and no scheduling rule of its own. A wait can be interrupted by time,
+cancellation or revocation only at an in-weave blocking point; out-of-weave blocking yields
+simulation time without being one. The classification and the terms around it — leaf waits,
+composite waits, task context, ownerless waits — come from
+[weave's wait model](https://kpskp77.github.io/weave/concepts#wait-kinds-and-where-a-suspension-sits).
+Shuttle does not restate them.
 
-Shuttle's publication, mailbox, requester and non-task trigger waits are synchronization composite
-waits; `Task::await`, reached through `after(const Task&)`, is the only task-lifecycle composite wait
-Shuttle exposes and is fatal without a task context. A blocking subscriber entry runs in a background
-delivery task, so its waits have a task context; a nonblocking callback must never reach a blocking
-point inside `publish_now`'s synchronous section. The API reference maps each shuttle member to its
-wait kind.
+What Shuttle uses:
+
+- Publication, batch/quiesce, mailbox, call and non-task trigger waits are synchronization waits.
+  They work outside a task context, but then they are ownerless and cannot be cancelled. In a task
+  context cancellation reaches them as `CancelledError`; SV callbacks see
+  `SHUTTLE_WAIT_CANCELLED`.
+- `after(const Task&)` is the only task-lifecycle wait Shuttle exposes. `Trigger::wait` over it
+  requires a task context and is fatal without one.
+- A blocking subscriber entry runs in the background delivery task and therefore has a task
+  context. A nonblocking callback never waits, and must not reach a blocking point inside
+  `publish_now`'s synchronous section.
+- A wait that can only be completed by its own caller is fatal at the wait site, before the first
+  blocking point. Examples: waiting on a publication queued behind the caller's own chain,
+  `wait_all` / `quiesce_all` inside a delivery callback, or `wait_topic` / `quiesce_topic` covering
+  the frame being delivered. Waiting on an unrelated topic from a callback is legal.
+
+Once a wait reaches a blocking point, another process may run and inspect everything the caller
+has written. Leave shared state consistent before that blocking point.
+
+The API reference lists each member's wait behavior.
 
 ## Choosing the right primitive
 

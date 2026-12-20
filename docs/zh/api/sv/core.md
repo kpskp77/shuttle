@@ -83,7 +83,7 @@ endclass
 
 ## 失败与诊断
 
-- **没有异常。** 构造和注册失败表现为 `null` 句柄或 `valid() == false`；类提供 `last_error()` 时从那里读原因，其余情况看 `shuttle_c_last_error_()`。等待通过 `ok == 0` 报告超时或取消，或者写 trace 日志；`wait_done` 不返回状态，超时/失败写 `error`，取消写 `trace`。
+- **没有异常。** 构造和注册失败表现为 `null` 句柄或 `valid() == false`；类提供 `last_error()` 时从那里读原因，否则失败记在所属 logger 的 `error` 级日志里。等待通过 `ok == 0` 报告超时或取消，或者写 trace 日志；`wait_done` 不返回状态，超时/失败写 `error`，取消写 `trace`。
 - **`error` 级日志** 标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_ordered` / `publish_unordered` 失败、`wait_done` 超时/失败、批量等待或静默超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。
 - **会结束运行的契约调用。** 自等待（在投递回调里调用 `shuttle_wait_all` / `shuttle_quiesce_all`，或者模式覆盖当前 topic）会在第一个阻塞点之前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内到达阻塞点，会停住发布方自己的进程，违反 nonblocking 入口的契约。被撤销帧的目标无论回调是否观察到取消，都会结算为 `revoked`；`SHUTTLE_WAIT_CANCELLED` 不是失败。
 - **终态记账。** `finished() = delivered + failed + retired + revoked`；订阅者级和 topic 级都满足 `dropped = retired + skipped + failed + revoked`。类型不匹配不算目标，不会出现在任何计数器里。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。

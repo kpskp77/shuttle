@@ -49,8 +49,8 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 
 模式校验与 C++ 使用同一套规则：空模式、空段（多余的 `.`）、非通配段里嵌通配符，或者 `>` 不在
 末段，都会记一条 error 并返回 `null`，不创建订阅者。注册失败返回 `null`，并在订阅 logger 上
-写一条 `error` 级日志；具体原因可以通过 `shuttle_c_last_error_()` 读取。成功注册的生命周期日志
-只由 broker 自己的注册报告写一条，SV 包装层不再重复。
+写一条 `error` 级日志，具体原因就在这条日志里。成功注册的生命周期日志只由 broker 自己的注册
+报告写一条，SV 包装层不再重复。
 
 ### Payload 与清理钩子
 
@@ -107,7 +107,7 @@ endclass
 
 `publish_now(msg, policy)` 只在发布者栈上同步运行 nonblocking 入口。策略为
 `SHUTTLE_NOW_REJECT` 时，只要碰到 blocking 目标，调用就失败、返回 `null`，帧也不会发布（序号、
-retained 和计数器都不变；原因在 `shuttle_c_last_error_()` 里）。`SHUTTLE_NOW_SKIP` 把这些
+retained 和计数器都不变）。`SHUTTLE_NOW_SKIP` 把这些
 blocking 目标从本帧目标集合里移除，计入 `skipped()`。默认的 `SHUTTLE_NOW_DEFER` 把它们交给
 该 topic 的后台串行链；返回的句柄通过 `done()` / `wait_done()` 覆盖它们。句柄对整帧有效，
 包含被推迟的目标。`now` 的失败只写 debug 行，因为 reject 是预期内的结果。
@@ -122,8 +122,7 @@ blocking 目标从本帧目标集合里移除，计入 `skipped()`。默认的 `
 时刻。
 
 `publish_serial`、`publish_ordered` 和 `publish_unordered` 都不会挂起；传入触发器时，帧先等
-`trig`。三者都在 DPI 调用没有返回正的 pub id 时返回 `null` 并记 error，具体原因在
-`shuttle_c_last_error_()` 里。
+`trig`。三者都在 DPI 调用没有返回正的 pub id 时返回 `null` 并记 error，具体原因就在这条日志里。
 
 ### 回复
 
@@ -242,7 +241,7 @@ error；被撤销的帧仍然会完成并满足等待。失败不会汇总：需
 
 | 操作 | 失败 / 结果 |
 |---|---|
-| 注册（`shuttle_subscribe*`） | 模式非法、tag 为空或类型冲突时返回 `null` 并记 error；原因在 `shuttle_c_last_error_()`。 |
+| 注册（`shuttle_subscribe*`） | 模式非法、tag 为空或类型冲突时返回 `null` 并记 error；原因就在这条日志里。 |
 | `publish_now` 配 `SHUTTLE_NOW_REJECT` | 遇到 blocking 目标时返回 `null`，帧不发布；只写 debug 行。 |
 | `reply` 遇到已撤销请求 | 扣下应答，写 debug 行并返回 `null`。 |
 | `publish_serial` / `publish_ordered` / `publish_unordered` | DPI 没有返回 pub id 时返回 `null` 并记 error。 |

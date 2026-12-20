@@ -52,9 +52,8 @@ against the topic's type binding; a mismatch is reported by the C++ side and fai
 Pattern validation uses the same rules as C++: an empty pattern, an empty segment (stray `.`), an
 embedded wildcard in a non-wildcard segment, or a non-final `>` logs an error and returns `null`
 without creating a subscriber. Registration failure returns `null` and logs an `error`-level line
-on the subscription logger; the specific reason is available through `shuttle_c_last_error_()`.
-The broker's own registration report is the single lifecycle line for a successful registration,
-so the SV wrapper adds no duplicate line.
+on the subscription logger carrying the specific reason. The broker's own registration report is
+the single lifecycle line for a successful registration, so the SV wrapper adds no duplicate line.
 
 ### Payloads and cleanup
 
@@ -118,8 +117,8 @@ can be null without dereferencing `this`.
 
 `publish_now(msg, policy)` runs only nonblocking entries synchronously on the publisher's stack.
 With `SHUTTLE_NOW_REJECT`, meeting any blocking target fails the call, returns `null` and leaves
-the frame unpublished (no sequence, retained or counter change; reason in
-`shuttle_c_last_error_()`). `SHUTTLE_NOW_SKIP` removes blocking targets from this frame's target
+the frame unpublished (no sequence, retained or counter change). `SHUTTLE_NOW_SKIP` removes blocking
+targets from this frame's target
 set; they are counted in `skipped()`. `SHUTTLE_NOW_DEFER` (default) hands them to the topic's
 background serial chain; the returned handle covers them through `done()` / `wait_done()`. The
 returned handle is valid for the whole frame, including deferred targets. `now` failures are quiet
@@ -137,7 +136,7 @@ trigger gates only these units' own start.
 
 `publish_serial`, `publish_ordered` and `publish_unordered` never suspend; the frame waits for
 `trig` first when one is provided. All three return `null` and log an error when the DPI call
-returns no positive pub id; the reason is in `shuttle_c_last_error_()`.
+returns no positive pub id; that error line carries the reason.
 
 ### Replies
 
@@ -275,7 +274,7 @@ not cancel or revoke frames.
 
 | Operation | Failure / outcome |
 |---|---|
-| Registration (`shuttle_subscribe*`) | Invalid pattern, empty tag or type mismatch returns `null` and logs an error; reason in `shuttle_c_last_error_()`. |
+| Registration (`shuttle_subscribe*`) | Invalid pattern, empty tag or type mismatch returns `null` and logs an error; the error line carries the reason. |
 | `publish_now` with `SHUTTLE_NOW_REJECT` | Blocking target returns `null` and leaves the frame unpublished; debug line only. |
 | `publish_now` with revoked reply | `reply` withholds the answer, logs a debug line and returns `null`. |
 | `publish_serial` / `publish_ordered` / `publish_unordered` | Returns `null` and logs an error when DPI returns no pub id. |

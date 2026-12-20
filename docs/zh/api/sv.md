@@ -2,7 +2,7 @@
 
 SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖 `weave_pkg` 和 `simlog_pkg`，用 `import shuttle_pkg::*;` 引入。消息反射宏在 `sv/shuttle/reflect.svh`，在包之后、编译单元作用域里包含。包定义了下文各页引用的公开类、接口和函数；以 `_` 结尾的标识符是内部辅助项，不在这些页面中列出。
 
-SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败，或者返回一个 `valid()` 为 false 的对象；如果类有 `last_error()`，失败原因就从那里读取。其余失败写入 simlog trace，等待则通过 `ok == 0` 输出或 `SHUTTLE_WAIT_*` 状态报告超时和失败。`shuttle_c_last_error_()` 是 DPI 错误通道，供那些没有 `last_error()` 的立即返回入口使用。
+SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败，或者返回一个 `valid()` 为 false 的对象；原因记在所属 simlog logger 的 `error` 级日志里，`shuttle_requester` 还通过 `last_error()` 暴露它。等待则通过 `ok == 0` 输出或 trace 日志报告超时和失败。
 
 ## 按主题查阅
 

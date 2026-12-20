@@ -151,7 +151,7 @@ endclass
 
 shuttle_subscription svc = shuttle_subscribe("sv.rq.req", new Doubler("sv.rq.resp"),
                                              XRqReq::type_tag);
-if (svc == null) $fatal(1, "%s", shuttle_c_last_error_());
+if (svc == null) $fatal(1, "shuttle_subscribe failed");
 
 shuttle_requester #(XRqReq, XRqResp) rq = new("sv.rq.req", "sv.rq.resp");
 if (!rq.valid()) $fatal(1, "%s", rq.last_error());
