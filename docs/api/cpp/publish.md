@@ -191,7 +191,7 @@ struct Meta {
 | `type_tag` | The tag of the frame's publisher. Equals the type bound to the topic. |
 | `topic_seq` | Starts at 1 for each topic and increments once per published frame. All publishers and both languages share one sequence; `(topic_name, topic_seq)` identifies a frame. |
 | `corr_id` | `0` for an ordinary `publish_*`; assigned by `Requester`/`shuttle_requester` and echoed by `serve` and SV `shuttle_publisher::reply`. It lives in the frame header, not in the payload. |
-| `stamp` | `weave::now()` at publish time. On the wire it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
+| `stamp` | `weave::now()` at publish time. In the frame it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
 
 Both string views point into the broker's topic table and type binding, which are stable for the
 process. They are not owned by `Meta` and must not be stored past the callback if the caller needs

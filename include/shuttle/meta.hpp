@@ -26,7 +26,7 @@ struct Meta {
                               // ones included. `Requester` allocates it, `serve` echoes it
   // Simulation time at publish: compare it with weave::now() directly, or subtract the two for the
   // elapsed weave::duration. shuttle has no time source of its own, so a frame's stamp and the
-  // caller's reading cannot disagree. The wire carries the femtosecond count (SV spells it
+  // caller's reading cannot disagree. The frame carries the femtosecond count (SV spells it
   // `longint stamp`), so both sides stamp the same instant.
   weave::time_point stamp;
 };

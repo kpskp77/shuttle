@@ -19,6 +19,10 @@ const githubSlug = (heading: string) =>
 // API sidebar groups, in the order the reference reads.
 const apiEn = [
   {
+    text: 'Shared',
+    items: [{ text: 'Codec and binary layout', link: '/api/codec' }],
+  },
+  {
     text: 'C++',
     link: '/api/cpp',
     items: [
@@ -43,6 +47,10 @@ const apiEn = [
 ]
 
 const apiZh = [
+  {
+    text: '共享',
+    items: [{ text: '编解码与二进制布局', link: '/zh/api/codec' }],
+  },
   {
     text: 'C++',
     link: '/zh/api/cpp',

@@ -6,6 +6,9 @@ imported with `import shuttle_pkg::*;`. The message reflection macros live in
 defines the public classes, interfaces and functions referenced in the pages below; identifiers
 ending in `_` are internal helpers and are not shown in this reference.
 
+The type mapping and binary layout shared with C++ are in
+[Codec and binary layout](codec.md).
+
 There are no exceptions on this side. A handle-returning constructor or factory reports failure by
 returning `null` or an object whose `valid()` is false; the reason is logged at error level on the
 owning simlog logger, and `shuttle_requester` also exposes it through `last_error()`. Waits report

@@ -1,5 +1,10 @@
 # Codec
 
+**Source:** `sv/shuttle/codec.svh`, `sv/shuttle/reflect.svh`
+
+SV reflected message classes produce the shared [binary layout and type mapping](../codec.md). This
+page documents the SV reflection macros, field codecs, object references and payload helper.
+
 ## Object references
 
 A reference is a field codec, not a separate messaging path: a reference frame carries a 4-byte
@@ -74,23 +79,10 @@ routing behave exactly as for a value frame. Codec generation is the same reflec
 the value form, so there is no reference-specific branch in the publisher, requester, mailbox or
 subscription code.
 
-## Encoding rules
+## Reflected message class
 
-The SV codec is byte-for-byte compatible with `<shuttle/codec.hpp>`:
-
-- fields encode in declaration order, no names or padding;
-- integers are big-endian by width; signed values are two's complement;
-- `shortreal` / `real` use IEEE-754 bits, big-endian;
-- `bool` is one byte `0`/`1`;
-- `string` is a big-endian `u32` byte count followed by bytes;
-- vectors (`T x[$]`) are a big-endian `u32` element count followed by elements;
-- nested reflected classes expand recursively inline, with no length prefix;
-- enums are encoded by their base width through a shim codec; the SV base width must match the
-  C++ underlying type.
-
-SV packing uses `{>>{...}}` (declaration order), never `{<<{...}}`.
-
-### Reflected message class
+The [type mapping and binary layout](../codec.md) are shared with `<shuttle/codec.hpp>`. SV packing
+uses `{>>{...}}` (declaration order), never `{<<{...}}`.
 
 `` `shuttle_reflect_begin(T) `` / `` `shuttle_field(f, k) `` / `` `shuttle_base(Base) `` /
 `` `shuttle_reflect_end `` generate the message-class convention expected by
@@ -130,16 +122,9 @@ handle to codec `k` instead of a member. See [Object references](#object-referen
 
 `shuttle_field(field, codec)` names a codec class exposing the uniform surface
 `pack_obj(ref byte q[$], input <type> v)` and
-`unpack_into(const ref byte b[], ref int pos, output <type> v)`. Built-in scalar codecs:
-
-| Codec | SV type |
-|---|---|
-| `shuttle_u8` / `shuttle_u16` / `shuttle_u32` / `shuttle_u64` | unsigned `byte` / `shortint` / `int` / `longint` |
-| `shuttle_i8` / `shuttle_i16` / `shuttle_i32` / `shuttle_i64` | signed same widths |
-| `shuttle_f32` / `shuttle_f64` | `shortreal` / `real` |
-| `shuttle_bool` | `bit` |
-| `shuttle_string` | `string` |
-| `shuttle_vec_u8` … `shuttle_vec_u64`, `shuttle_vec_i8` … `shuttle_vec_i64`, `shuttle_vec_f32`, `shuttle_vec_f64`, `shuttle_vec_bool`, `shuttle_vec_string` | typed queue of the matching element |
+`unpack_into(const ref byte b[], ref int pos, output <type> v)`. Built-in scalar and vector
+codecs, their formal types and their C++ counterparts are in the shared
+[type mapping](../codec.md#type-mapping).
 
 - **Vectors** take a typed queue (`int unsigned samples[$]` with `shuttle_vec_u32`); the field
   declaration must match the element type exactly. For a custom class vector, write a shim codec
@@ -156,8 +141,8 @@ handle to codec `k` instead of a member. See [Object references](#object-referen
   counterpart supports at most 64 fields and requires declaration order to match. Decoding
   malformed data is not safe to assume: a string length beyond the array triggers
   `$fatal(1, "shuttle_codec: string length out of bounds")`; other out-of-bounds accesses are not
-  guarded (the codec is a wire contract, not a validating parser). `unpack_into` allocates a new
-  object when the target handle is `null`.
+  guarded (the codec defines a binary layout, not a validating parser). `unpack_into` allocates a
+  new object when the target handle is `null`.
 - **VCS 2018.09 notes** (reflected in the codec design): `ref` formals require the exact type;
   `input`/`output` formals copy and accept assignment-compatible actuals; an untyped formal is not
   generic and silently becomes a 1-bit `logic`; functions cannot return unpacked arrays, so vector
@@ -165,7 +150,7 @@ handle to codec `k` instead of a member. See [Object references](#object-referen
   last; class methods cannot be overloaded, which is why ref callbacks use distinct
   `invoke_ref` / `invoke_ref_nb` / `cleanup_ref` names.
 
-### Payload helper
+## Payload helper
 
 `shuttle_frame_bytes_(output byte b[])` is the only payload-pull helper: it queries the current
 dispatch context's payload length, allocates `b = new [n]`, and fills it. It is usable only inside

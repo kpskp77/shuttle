@@ -3,81 +3,14 @@
 **Header:** `<shuttle/codec.hpp>`
 
 Every message that crosses a language boundary, is delivered to a byte subscriber, or is stored in
-a mailbox must be encodable. The codec is the byte-for-byte contract between C++ and the SV
-`sv/shuttle/codec.svh` classes.
+a mailbox must be encodable. The [type mapping and binary layout](../codec.md) are shared with the
+SV `sv/shuttle/codec.svh` classes; this page covers the C++ API.
 
 ## At a glance
 
-- `Writer` / `Reader` — append and consume the wire format without suspending.
 - `Codec<T>` / `encode<T>` / `decode<T>` / `type_tag_of<T>` — the customization point and its
   convenience helpers.
 - `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` — generate a `Codec<T>` for a reflected struct.
-
-## Byte layout
-
-Fields are encoded in declaration order with no names, tags or padding:
-
-| Type | Encoding |
-|---|---|
-| `bool` | one byte, `0` or `1` |
-| `u8` / `u16` / `u32` / `u64` | big-endian unsigned integer of that width |
-| `i8` / `i16` / `i32` / `i64` | big-endian two's-complement integer |
-| `float` / `double` | IEEE-754 bit pattern, big-endian |
-| `std::string` | big-endian `u32` byte count followed by the bytes |
-| `std::vector<T>` | big-endian `u32` element count followed by the encoded elements |
-| `std::array<T, N>` | `N` elements inline, no length prefix |
-| enum | encoded by `std::underlying_type_t<T>` |
-| nested reflected struct | its fields recursively inline, no length prefix |
-
-`SHUTTLE_REFLECT` supports at most 64 fields. `SHUTTLE_REFLECT_DERIVED` adds the base subobject
-first through `Codec<Base>::encode`, then the derived fields; single public inheritance only. A
-chain composes as `Base` → `Derived` → `Leaf`. For a pass-through type with no own fields or
-multiple inheritance, write a `Codec` specialization by hand.
-
-## Writer
-
-```cpp
-class Writer {
- public:
-  void u8(std::uint8_t v);
-  void u16(std::uint16_t v);
-  void u32(std::uint32_t v);
-  void u64(std::uint64_t v);
-  void raw(const std::byte* p, std::size_t n);
-  void reserve(std::size_t n);
-  [[nodiscard]] std::size_t size() const noexcept;
-  [[nodiscard]] const std::vector<std::byte>& buf() const noexcept;
-  [[nodiscard]] std::vector<std::byte> take();
-};
-```
-
-`Writer` appends in big-endian order. `raw(p, n)` copies `n` bytes from `p`; `p` must point to a
-valid array of at least `n` bytes. `reserve` is a capacity hint only. `take()` moves the
-accumulated buffer out; the writer is then reusable for a new buffer. None of its operations
-suspend; an `encode` that hits a protocol length limit throws `PublishError`.
-
-## Reader
-
-```cpp
-class Reader {
- public:
-  explicit Reader(const std::vector<std::byte>& bytes);
-  Reader(const std::byte* p, std::size_t n);
-  [[nodiscard]] std::uint8_t u8();
-  [[nodiscard]] std::uint16_t u16();
-  [[nodiscard]] std::uint32_t u32();
-  [[nodiscard]] std::uint64_t u64();
-  void raw(std::byte* dst, std::size_t n);
-  [[nodiscard]] bool eof() const noexcept;
-  [[nodiscard]] std::size_t remaining() const noexcept;
-};
-```
-
-`Reader` holds a non-owning pointer to the caller's storage; the caller must keep that storage
-alive for every read. Each multi-byte read checks the remaining size before advancing and throws
-`DecodeError("shuttle: decode out of bounds (byte stream too short)")`; the cursor does not
-advance on a failed read. `raw(dst, n)` copies into `dst`. `eof()` is true when
-`remaining() == 0`.
 
 ## Codec, encoding and decoding
 
@@ -143,6 +76,22 @@ It requires at least one own field in the macro list; an empty list is not a val
 A field's byte layout is fixed by its codec, not by its C++ declaration spelling. Using
 `SHUTTLE_REFLECT` on a field whose codec is missing fails at compile time.
 
+## Custom codecs
+
+`SHUTTLE_REFLECT` covers ordinary messages; most users never name `Writer` or `Reader` directly.
+A hand-written `Codec<T>` specialization needs them because its `encode(Writer&, const T&)` and
+`decode(Reader&)` methods read and write the encoded bytes through these support types.
+
+`Writer` appends values in big-endian order through `u8`, `u16`, `u32`, `u64` and `raw`; `take`
+moves the accumulated buffer out, after which the writer is reusable. `reserve`, `size` and `buf`
+only manage that buffer and are not required for a correct codec. `Reader` is constructed from a
+byte vector or a pointer/length pair and consumes the stream through the matching methods, with
+`eof` and `remaining` for cursor checks. Its input storage is non-owning, so the caller must keep
+it alive for every read. Each read checks the remaining size before advancing and throws
+`DecodeError("shuttle: decode out of bounds (byte stream too short)")` on failure without advancing
+the cursor. Neither type suspends; an `encode` that hits a protocol length limit throws
+`PublishError`.
+
 ## Example
 
 ```cpp
@@ -158,8 +107,8 @@ struct ExtendedTx : UartTx {
 SHUTTLE_REFLECT_DERIVED(ExtendedTx, UartTx, tag)
 
 // Type tag is "ExtendedTx"; default-constructible as required by decode.
-std::vector<std::byte> wire = shuttle::encode(ExtendedTx{{0x1000, 0xdeadbeef}, "boot"});
-ExtendedTx back = shuttle::decode<ExtendedTx>(wire);
+std::vector<std::byte> bytes = shuttle::encode(ExtendedTx{{0x1000, 0xdeadbeef}, "boot"});
+ExtendedTx back = shuttle::decode<ExtendedTx>(bytes);
 ```
 
 ## Failures

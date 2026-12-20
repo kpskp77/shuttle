@@ -2,69 +2,12 @@
 
 **头文件：** `<shuttle/codec.hpp>`
 
-每一帧只要跨语言边界、要投递给字节订阅者，或者要存进 mailbox，就必须可编码。这套编解码是 C++ 与 SV `sv/shuttle/codec.svh` 之间的逐字节契约。
+每一帧只要跨语言边界、要投递给字节订阅者，或者要存进 mailbox，就必须可编码。类型映射和二进制布局与 SV 的 `sv/shuttle/codec.svh` 共用，见[编解码与二进制布局](../codec.md)；本页说明 C++ 的接口。
 
 ## 速览
 
-- `Writer` / `Reader`：不挂起地写入和读取线格式。
 - `Codec<T>` / `encode<T>` / `decode<T>` / `type_tag_of<T>`：定制点及其便捷函数。
 - `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED`：为反射结构体生成 `Codec<T>`。
-
-## 字节布局
-
-字段按声明顺序编码，不带名称、标签或填充：
-
-| 类型 | 编码 |
-|---|---|
-| `bool` | 一个字节，`0` 或 `1` |
-| `u8` / `u16` / `u32` / `u64` | 对应宽度的大端无符号整数 |
-| `i8` / `i16` / `i32` / `i64` | 对应宽度的大端二进制补码整数 |
-| `float` / `double` | IEEE-754 位模式，大端 |
-| `std::string` | 大端 `u32` 字节数，后跟字节内容 |
-| `std::vector<T>` | 大端 `u32` 元素个数，后跟各元素的编码 |
-| `std::array<T, N>` | 内联 `N` 个元素，不带长度前缀 |
-| 枚举 | 按 `std::underlying_type_t<T>` 编码 |
-| 嵌套的反射结构体 | 递归展开字段，不带长度前缀 |
-
-`SHUTTLE_REFLECT` 最多支持 64 个字段。`SHUTTLE_REFLECT_DERIVED` 先经 `Codec<Base>::encode` 写基类子对象，再写派生类字段；只支持单一公开继承。继承链按 `Base` → `Derived` → `Leaf` 组合。没有自有字段的透传类型或者多继承类型，请手写 `Codec` 特化。
-
-## Writer
-
-```cpp
-class Writer {
- public:
-  void u8(std::uint8_t v);
-  void u16(std::uint16_t v);
-  void u32(std::uint32_t v);
-  void u64(std::uint64_t v);
-  void raw(const std::byte* p, std::size_t n);
-  void reserve(std::size_t n);
-  [[nodiscard]] std::size_t size() const noexcept;
-  [[nodiscard]] const std::vector<std::byte>& buf() const noexcept;
-  [[nodiscard]] std::vector<std::byte> take();
-};
-```
-
-`Writer` 按大端追加。`raw(p, n)` 从 `p` 拷贝 `n` 个字节，`p` 必须指向至少 `n` 字节的有效数组。`reserve` 只是容量提示。`take()` 把已累积的缓冲移出，之后 writer 可以复用。它的操作都不挂起；`encode` 触发协议长度上限时抛 `PublishError`。
-
-## Reader
-
-```cpp
-class Reader {
- public:
-  explicit Reader(const std::vector<std::byte>& bytes);
-  Reader(const std::byte* p, std::size_t n);
-  [[nodiscard]] std::uint8_t u8();
-  [[nodiscard]] std::uint16_t u16();
-  [[nodiscard]] std::uint32_t u32();
-  [[nodiscard]] std::uint64_t u64();
-  void raw(std::byte* dst, std::size_t n);
-  [[nodiscard]] bool eof() const noexcept;
-  [[nodiscard]] std::size_t remaining() const noexcept;
-};
-```
-
-`Reader` 持有指向调用方存储的非拥有指针；调用方必须让这段存储在每次读取期间保持有效。每次多字节读取先检查剩余长度再移动游标；长度不足时抛 `DecodeError("shuttle: decode out of bounds (byte stream too short)")`，游标不前进。`raw(dst, n)` 把字节拷贝到 `dst`。`remaining() == 0` 时 `eof()` 为真。
 
 ## Codec、编码与解码
 
@@ -108,6 +51,12 @@ std::string type_tag_of();
 
 字段的字节布局由它的编解码器决定，与 C++ 声明拼写无关。对缺少编解码器的字段使用 `SHUTTLE_REFLECT`，编译期就会失败。
 
+## 自定义 codec
+
+一般消息用 `SHUTTLE_REFLECT` 就够，大多数用户不需要直接接触 `Writer` 或 `Reader`。手写 `Codec<T>` 特化时，这两个支撑类型会出现在 `encode(Writer&, const T&)` 和 `decode(Reader&)` 的签名里，特化代码通过它们读写编码后的字节。
+
+`Writer` 用 `u8`、`u16`、`u32`、`u64` 和 `raw` 按大端追加，`take` 取出已经累积的缓冲，之后 writer 可以继续复用。`reserve`、`size`、`buf` 只负责缓冲管理，写对一个 codec 并不依赖它们。`Reader` 可以从字节 vector 或者指针加长度构造，用对应的方法消费字节流，并用 `eof`、`remaining` 检查游标。它不拥有输入存储，调用方必须在每次读取期间保持这段内存有效。每次读取先检查剩余长度再推进游标；检查失败抛 `DecodeError("shuttle: decode out of bounds (byte stream too short)")`，游标留在原处。这两种类型都不会挂起；`encode` 碰到协议长度上限时抛 `PublishError`。
+
 ## 示例
 
 ```cpp
@@ -123,8 +72,8 @@ struct ExtendedTx : UartTx {
 SHUTTLE_REFLECT_DERIVED(ExtendedTx, UartTx, tag)
 
 // Type tag is "ExtendedTx"; default-constructible as required by decode.
-std::vector<std::byte> wire = shuttle::encode(ExtendedTx{{0x1000, 0xdeadbeef}, "boot"});
-ExtendedTx back = shuttle::decode<ExtendedTx>(wire);
+std::vector<std::byte> bytes = shuttle::encode(ExtendedTx{{0x1000, 0xdeadbeef}, "boot"});
+ExtendedTx back = shuttle::decode<ExtendedTx>(bytes);
 ```
 
 ## 失败

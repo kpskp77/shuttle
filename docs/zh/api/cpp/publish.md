@@ -167,7 +167,7 @@ struct Meta {
 | `type_tag` | 该帧发布方的类型标签，等于 topic 绑定的类型标签。 |
 | `topic_seq` | 每个 topic 从 1 开始，每发布一帧加 1。所有发布方和两种语言共用一个序号；`(topic_name, topic_seq)` 标识一帧。 |
 | `corr_id` | 普通 `publish_*` 为 `0`；`Requester`/`shuttle_requester` 分配它，C++ 的 `serve` 和 SV 的 `shuttle_publisher::reply` 回显它。它位于帧头，不在 payload 里。 |
-| `stamp` | 发布时的 `weave::now()`。跨语言时以飞秒计表示同一时刻；`shuttle_meta::stamp` 就是这个 `longint` 值。 |
+| `stamp` | 发布时的 `weave::now()`。帧里用飞秒表示同一时刻；`shuttle_meta::stamp` 就是这个 `longint` 值。 |
 
 两个视图指向 broker 的 topic 表和类型绑定，它们在进程生命周期内保持稳定。`Meta` 不拥有
 这两段字符串；回调若需要长期保存，必须自行拷贝。`include/shuttle/meta.hpp` 属于 ABI 的一部分；

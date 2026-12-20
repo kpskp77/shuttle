@@ -9,8 +9,9 @@ suspends, whether cancellation or revocation can reach it, which failures it rep
 counters then read. The examples pin the intended use; the rules behind them are in
 [Concepts](../concepts.md) and [Architecture](../architecture.md).
 
-## Language references
+## References
 
+- [Codec and binary layout](codec.md) — shared type mapping and binary layout for both languages.
 - [C++ API](cpp.md) — headers, public symbols and topic pages.
 - [SystemVerilog API](sv.md) — package units, public classes and topic pages.
 

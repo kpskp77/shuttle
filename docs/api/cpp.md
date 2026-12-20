@@ -6,7 +6,8 @@ whole surface, or one header directly. The headers are layered `types` → `exce
 `requester` → `broker`; dependencies point downwards only.
 
 The pages below together reference every public C++ symbol: signature, scheduling and cancellation
-contract, failure modes and counters.
+contract, failure modes and counters. The type mapping and binary layout shared with SV are in
+[Codec and binary layout](codec.md).
 
 ## Headers
 

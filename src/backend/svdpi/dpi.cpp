@@ -376,7 +376,7 @@ int shuttle_c_subscribe_(const char* topic_pattern, int caps, const char* type_t
 // frame"), so there is no nonblocking variant.
 int shuttle_c_subscribe_with_cleanup_(const char* topic_pattern, const char* type_tag, int sv_sid) {
   try {
-    // Same wire value as shuttle_subscribe's caps argument (1 = blocking entry).
+    // Same value as shuttle_subscribe's caps argument (1 = blocking entry).
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", /*caps=*/1,
                                     subscription_tag(type_tag), sv_sid, /*has_cleanup=*/true);
   } catch (const std::exception& e) {

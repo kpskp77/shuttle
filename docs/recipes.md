@@ -78,7 +78,7 @@ endmodule
 Compile `weave_pkg.sv`, `simlog_pkg.sv`, `sv/shuttle/shuttle_pkg.sv`, then the message package and
 monitor module. Start the monitor before the C++ driver publishes; publishing first would leave the
 monitor outside the frame's subscriber snapshot. The fields must stay in the same order and use the
-same type tag (`UartTx`); `shuttle_u32` is the SV field codec for the 32-bit wire value.
+same type tag (`UartTx`); `shuttle_u32` is the SV field codec for the 32-bit encoded value.
 
 ## Drive a scoreboard from an SV testbench
 

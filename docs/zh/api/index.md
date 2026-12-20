@@ -7,8 +7,9 @@ shuttle 在 C++ 和 SystemVerilog 两侧提供同一组消息原语。两边共�
 计数器怎么读。示例说明预期用法；规则本身在[概念](../concepts.md)和[架构](../architecture.md)
 两页。
 
-## 语言参考
+## 参考页面
 
+- [编解码与二进制布局](codec.md)：C++ 和 SV 共用的类型映射与二进制布局。
 - [C++ API](cpp.md)：头文件、公开符号和主题页面。
 - [SystemVerilog API](sv.md)：包内单元、公开类和主题页面。
 

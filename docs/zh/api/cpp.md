@@ -2,7 +2,7 @@
 
 C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` 可以拿到全部声明，也可以单独包含某个头文件。头文件层次为 `types` → `exception` → `meta` → `codec` → `trigger` → `gate` → `publication` → `subscription` → `publisher` → `mailbox` → `requester` → `broker`，依赖只向下。
 
-下面各页合起来给出每个 C++ 公开符号的签名、调度与取消契约、失败模式和计数器。
+下面各页合起来给出每个 C++ 公开符号的签名、调度与取消契约、失败模式和计数器。C++ 与 SV 共用的类型映射和二进制布局见[编解码与二进制布局](codec.md)。
 
 ## 头文件
 
