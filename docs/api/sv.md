@@ -34,4 +34,4 @@ and payload helpers are documented on the pages that use them.
 | Triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [Triggers](sv/triggers.md) |
 | Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
 | Request and response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_publisher #(T)::reply` | [Request and response](sv/requester.md) |
-| Codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string`, `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_ref #(T)::free` / `clear` | [Codec](sv/codec.md) |
+| Codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string`, `shuttle_vec_enum #(E)`, `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_ref #(T)::free` / `clear` | [Codec](sv/codec.md) |

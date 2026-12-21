@@ -80,7 +80,8 @@
 // It encodes E's underlying bit width (8/16/32/64 bits, big-endian) and casts
 // decoded bits back to E. Other widths are rejected at runtime with $fatal; no
 // enum-member validation is performed. Existing per-enum shims exposing the same
-// pack_obj/unpack_into surface remain valid.
+// pack_obj/unpack_into surface remain valid. Enum queues use the parameterized
+// shuttle_vec_enum #(E) codec (same token style as shuttle_enum #(E)).
 // This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle/shuttle_pkg.sv);
 // the three-piece macros it documents live in sv/shuttle/reflect.svh
 // (included after `endpackage`, since `define has compilation-unit scope).
@@ -370,6 +371,27 @@ endclass
 `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_f64,    real,              real,              shuttle_f64)
 `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_bool,   bit,               bit,               shuttle_bool)
 `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_string, string,            string,            shuttle_string)
+
+// Enum vectors: u32 element count followed by each enum through shuttle_enum #(E).
+// The queue field type must match the enum typedef exactly, as with other vectors.
+class shuttle_vec_enum #(type E = int);
+  static function void pack_obj(ref byte q[$], input E v[$]);
+    int count;
+    count = v.size();
+    shuttle_u32::pack_obj(q, 32'(count));
+    for (int i = 0; i < count; i++) shuttle_enum #(E)::pack_obj(q, v[i]);
+  endfunction
+  static function void unpack_into(const ref byte b[], ref int pos, output E v[$]);
+    int unsigned n;
+    shuttle_u32::unpack_into(b, pos, n);
+    v.delete();
+    for (int i = 0; i < int'(n); i++) begin
+      E e;
+      shuttle_enum #(E)::unpack_into(b, pos, e);
+      v.push_back(e);
+    end
+  endfunction
+endclass
 
 // ── Object references: a codec, not a messaging path ───────────────────
 // A broker frame is a value with declared fields, so a class holding a queue, a nested

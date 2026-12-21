@@ -59,6 +59,7 @@ module shuttle_tests;
       m_xlang.case_xlang_revoke();
     join_none
     m_codec.case_enum_codec();
+    m_codec.case_enum_vec_codec();
     m_publish.case_now_sync();
     m_publish.case_now_blocking();
     m_publish.case_publish_serial();

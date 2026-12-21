@@ -131,7 +131,7 @@ codecs, their formal types and their C++ counterparts are in the shared
   named `shuttle_vec_Inner` with `pack_obj(ref byte q[$], input Inner v[$])` and
   `unpack_into(const ref byte b[], ref int pos, output Inner v[$])`, writing a `u32` count and
   then each element through `Inner::pack_obj` / `Inner::unpack_into`.
-- **Enums** use `shuttle_enum #(E)` directly as the codec token; see [Enums](#enums).
+- **Enums** use `shuttle_enum #(E)` directly as the codec token, and enum queues use `shuttle_vec_enum #(E)`; see [Enums](#enums).
 - **`shuttle_base(Base)`** encodes/decodes the direct base subobject as a unit through the base's
   generated `pack_obj` / `unpack_into`; chains compose. The base must itself use the reflection
   macros.
@@ -173,6 +173,18 @@ A base width outside that set is rejected with
 back with `E'(bits)` and does not validate that the result is a declared enum member. For
 cross-language messages, the SV enum base width must match the C++ `std::underlying_type_t<T>`
 width.
+
+An enum queue uses `shuttle_vec_enum #(E)`. It writes a big-endian `u32` element count followed by
+each element encoded through `shuttle_enum #(E)`, matching C++ `std::vector<Enum>`:
+
+```systemverilog
+class Batch;
+  mode_t modes[$];
+  `shuttle_reflect_begin(Batch)
+    `shuttle_field(modes, shuttle_vec_enum #(mode_t))
+  `shuttle_reflect_end
+endclass
+```
 
 ## Payload helper
 

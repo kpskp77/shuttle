@@ -226,10 +226,16 @@ void shuttle_tests_codec() {
                  hex({0x0A, 0x0B, 0x0C}), "array without prefix");
   });
 
-  // case5: enums encode as their underlying type (1 byte here)
+  // case5: enums encode as their underlying type (1 byte here); enum vectors use the same
+  // element codec after the u32 element-count prefix
   run_case(__func__, "case5", [] {
     expect_bytes(shuttle::encode(Mode::run), hex({0x02}), "enum per base type");
     expect_eq(static_cast<int>(shuttle::decode<Mode>(hex({0x01}))), 1, "enum round trip");
+    expect_bytes(shuttle::encode(std::vector<Mode>{Mode::idle, Mode::run}),
+                 hex({0x00, 0x00, 0x00, 0x02, 0x01, 0x02}), "vector of enum uses element codec");
+    expect_eq(static_cast<int>(
+                  shuttle::decode<std::vector<Mode>>(hex({0x00, 0x00, 0x00, 0x02, 0x01, 0x02}))[1]),
+              2, "vector of enum round trip");
   });
 
   // case6: nested structs expand recursively (field order = declaration order)

@@ -17,7 +17,7 @@ encoded bytes.
 | `float` | `shuttle_f32` | `shortreal` | IEEE-754 32-bit bit pattern, big-endian |
 | `double` | `shuttle_f64` | `real` | IEEE-754 64-bit bit pattern, big-endian |
 | `std::string` | `shuttle_string` | `string` | big-endian `u32` byte count followed by the bytes |
-| `std::vector<T>` | `shuttle_vec_u8` … `shuttle_vec_string` or a custom shim | typed queue `T x[$]` of the matching element | big-endian `u32` element count followed by the encoded elements |
+| `std::vector<T>` | `shuttle_vec_u8` … `shuttle_vec_string`, `shuttle_vec_enum #(E)`, or a custom shim | typed queue `T x[$]` of the matching element | big-endian `u32` element count followed by the encoded elements |
 | `std::array<T, N>` | no built-in SV codec; write a matching shim | — | `N` elements inline, no length prefix |
 | enum | `shuttle_enum #(E)` | the enum's base type | width of the underlying type |
 | reflected struct / class | reflected class | reflected class | fields in declaration order, inline, no length prefix |

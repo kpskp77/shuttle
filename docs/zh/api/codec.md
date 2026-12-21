@@ -14,7 +14,7 @@ C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节�
 | `float` | `shuttle_f32` | `shortreal` | IEEE-754 32 位位模式，大端 |
 | `double` | `shuttle_f64` | `real` | IEEE-754 64 位位模式，大端 |
 | `std::string` | `shuttle_string` | `string` | 大端 `u32` 字节数，后跟字节内容 |
-| `std::vector<T>` | `shuttle_vec_u8` … `shuttle_vec_string`，或自定义 shim | 元素类型匹配的队列 `T x[$]` | 大端 `u32` 元素个数，后跟各元素的编码 |
+| `std::vector<T>` | `shuttle_vec_u8` … `shuttle_vec_string`、`shuttle_vec_enum #(E)`，或自定义 shim | 元素类型匹配的队列 `T x[$]` | 大端 `u32` 元素个数，后跟各元素的编码 |
 | `std::array<T, N>` | 无内置对应，需要手写 shim | — | 内联 `N` 个元素，不带长度前缀 |
 | 枚举 | `shuttle_enum #(E)` | 枚举的基类型 | 按底层类型的宽度编码 |
 | 反射结构体 / 类 | 反射类 | 反射类 | 按声明顺序把字段内联展开，不带长度前缀 |
