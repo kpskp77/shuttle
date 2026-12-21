@@ -51,6 +51,54 @@ module shuttle_tests_codec;
     `shuttle_reflect_end
   endclass
 
+  // Custom scalar field codec and the generic vector codec: both expose the same
+  // encode / decode surface as the built-in codecs.
+  class Xor8;
+    static function void encode(ref byte q[$], input byte v);
+      shuttle_u8::encode(q, byte'(v ^ 8'h5a));
+    endfunction
+    static function void decode(const ref byte b[], ref int pos, output byte v);
+      byte tmp;
+      shuttle_u8::decode(b, pos, tmp);
+      v = byte'(tmp ^ 8'h5a);
+    endfunction
+  endclass
+
+  // Reflection-generated encode / decode are reusable as a whole-object
+  // codec's body; PrefixCodec adds a one-byte prefix around them.
+  class Payload;
+    logic [15:0] code;
+    logic [7:0]  tag;
+    `shuttle_reflect_begin(Payload)
+      `shuttle_field(code, shuttle_u16)
+      `shuttle_field(tag, shuttle_u8)
+    `shuttle_reflect_end
+  endclass
+
+  class PrefixCodec;
+    static function void encode(ref byte q[$], input Payload v);
+      shuttle_u8::encode(q, 8'hA5);
+      Payload::encode(q, v);
+    endfunction
+    static function void decode(const ref byte b[], ref int pos, output Payload v);
+      byte prefix;
+      shuttle_u8::decode(b, pos, prefix);
+      if (prefix != 8'hA5) $fatal(1, "codec_test: bad PrefixCodec prefix");
+      Payload::decode(b, pos, v);
+    endfunction
+  endclass
+
+  class UnifiedMsg;
+    byte    xored;
+    byte    xs[$];
+    Payload payload;
+    `shuttle_reflect_begin(UnifiedMsg)
+      `shuttle_field(xored, Xor8)
+      `shuttle_field(xs, shuttle_vec #(byte, Xor8))
+      `shuttle_field(payload, PrefixCodec)
+    `shuttle_reflect_end
+  endclass
+
   task automatic case_enum_codec();
     automatic EnumMsg m = new();
     automatic byte    q[$];
@@ -128,5 +176,57 @@ module shuttle_tests_codec;
             "codec_enum_vec.roundtrip_e64s");
       check(got.empty.size() == 0, "codec_enum_vec.roundtrip_empty");
     end
+  endtask
+
+  task automatic case_unified_codecs();
+    automatic UnifiedMsg m = new();
+    automatic byte       q[$];
+    automatic byte       b[];
+    automatic UnifiedMsg got;
+    automatic Payload    p = new();
+    automatic byte       fq[$];
+    automatic byte       fb[];
+    automatic Payload    p2 = null;
+    automatic int        pos = 0;
+
+    m.xored = 8'h12;
+    m.xs.push_back(8'h01);
+    m.xs.push_back(8'h02);
+    m.payload = new();
+    m.payload.code = 16'h1234;
+    m.payload.tag = 8'h7E;
+    m.pack(q);
+    // 12^5a = 48; u32 count 2 + (01^5a=5b) + (02^5a=58); a5 + 12 34 7e
+    check(q.size() == 11, "codec_unified.size");
+    check(q[0] == 8'h48, "codec_unified.custom_scalar");
+    check(q[1] == 8'h00 && q[2] == 8'h00 && q[3] == 8'h00 && q[4] == 8'h02,
+          "codec_unified.vec_len");
+    check(q[5] == 8'h5b && q[6] == 8'h58, "codec_unified.custom_vec");
+    check(q[7] == 8'hA5 && q[8] == 8'h12 && q[9] == 8'h34 && q[10] == 8'h7e,
+          "codec_unified.whole_codec_and_fields");
+    b = new[q.size()];
+    foreach (q[i]) b[i] = q[i];
+    got = UnifiedMsg::unpack(b);
+    check(got != null, "codec_unified.unpack");
+    if (got != null) begin
+      check(got.xored == 8'h12, "codec_unified.roundtrip_scalar");
+      check(got.xs.size() == 2 && got.xs[0] == 8'h01 && got.xs[1] == 8'h02,
+            "codec_unified.roundtrip_vec");
+      check(got.payload != null, "codec_unified.roundtrip_payload");
+      if (got.payload != null)
+        check(got.payload.code == 16'h1234 && got.payload.tag == 8'h7e,
+              "codec_unified.roundtrip_payload_fields");
+    end
+
+    p.code = 16'hBEEF;
+    p.tag = 8'h42;
+    Payload::encode(fq, p);
+    check(fq.size() == 3 && fq[0] == 8'hbe && fq[1] == 8'hef && fq[2] == 8'h42,
+          "codec_unified.encode");
+    fb = new[fq.size()];
+    foreach (fq[i]) fb[i] = fq[i];
+    Payload::decode(fb, pos, p2);
+    check(p2 != null && p2.code == 16'hbeef && p2.tag == 8'h42,
+          "codec_unified.decode");
   endtask
 endmodule

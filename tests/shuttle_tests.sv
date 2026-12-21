@@ -60,6 +60,7 @@ module shuttle_tests;
     join_none
     m_codec.case_enum_codec();
     m_codec.case_enum_vec_codec();
+    m_codec.case_unified_codecs();
     m_publish.case_now_sync();
     m_publish.case_now_blocking();
     m_publish.case_publish_serial();

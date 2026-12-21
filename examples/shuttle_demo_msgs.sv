@@ -29,7 +29,7 @@ package shuttle_demo_msgs;
 
   // ── Nested message class: counterpart of `struct UartBurst` in shuttle_demo_msgs.hpp ──
   // `shuttle_field(first, UartTx)` makes the nested class itself the field codec: the macro
-  // generates UartTx::pack_obj(q, o.first) / UartTx::unpack_into(b, pos, o.first) — the same
+  // generates UartTx::encode(q, o.first) / UartTx::decode(b, pos, o.first) — the same
   // recursion Codec<UartBurst> → Codec<UartTx> runs on the C++ side, inline, no length prefix.
   class UartBurst;
     byte   count;

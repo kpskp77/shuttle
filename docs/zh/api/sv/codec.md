@@ -40,7 +40,7 @@ endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
 ```
 
-类本身具备普通的 `type_tag`、`pack`、`pack_obj`、`unpack_into` 和 `unpack` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
+类本身具备普通的 `type_tag`、`pack`、`encode`、`decode` 和 `unpack` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
 
 - 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T)`、`shuttle_mailbox #(T)::new(topic, ...)`、`shuttle_subscribe*(topic, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp)` / 应答发布者的 `reply`。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
 - sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，项里存的就是 `T` 值（或对象句柄），读取方不需要再解。
@@ -79,18 +79,47 @@ endclass
 - `localparam string type_tag = "T"`（类名的字符串形式；跨语言投递时必须等于 C++ 的结构体名）；
 - `function void pack(output byte q[$])`；
 - `static function T unpack(const ref byte b[])`（整帧，供 sink 使用）；
-- `static function void pack_obj(ref byte q[$], T o)`；
-- `static function void unpack_into(const ref byte b[], ref int pos, ref T o)`；
+- `static function void encode(ref byte q[$], input T o)`；
+- `static function void decode(const ref byte b[], ref int pos, ref T o)`；
 - 内部的 `_codec_` 双模字段函数。
+
+`encode` / `decode` 是可复用的字段列表编解码器。它们和消息类使用的是同一份 `_codec_` 字段列表，所以手写的整对象编解码器可以直接调用它们，再在字段外包一层自己的帧格式。
 
 句柄类当对象引用时也用这个三段块，唯一入口写成 `` `shuttle_this(shuttle_ref #(T)) ``。`shuttle_this(k)` 把整个句柄交给编解码器 `k`，不经过成员名。详见[对象引用](#object-references)。
 
-`shuttle_field(field, codec)` 指定一个编解码类，它暴露统一接口 `pack_obj(ref byte q[$], input <type> v)` 和 `unpack_into(const ref byte b[], ref int pos, output <type> v)`。内置标量和 vector 编解码器、它们的形参类型以及对应的 C++ 类型见共享的[类型映射](../codec.md#type-mapping)。
+`shuttle_field(field, codec)` 指定一个编解码类，它暴露统一接口 `encode(ref byte q[$], input <type> v)` 和 `decode(const ref byte b[], ref int pos, output <type> v)`。内置标量和 vector 编解码器、它们的形参类型以及对应的 C++ 类型见共享的[类型映射](../codec.md#type-mapping)。
 
-- **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_vec_u32`）；字段声明必须和元素类型完全一致。自定义类的 vector 要写一个名为 `shuttle_vec_Inner` 的 shim 编解码器，提供 `pack_obj(ref byte q[$], input Inner v[$])` 和 `unpack_into(const ref byte b[], ref int pos, output Inner v[$])`，先写 `u32` 计数，再经 `Inner::pack_obj` / `Inner::unpack_into` 逐个处理元素。
-- **枚举** 直接把 `shuttle_enum #(E)` 当成编解码器名；枚举队列使用 `shuttle_vec_enum #(E)`，详见[枚举](#enums)。
-- **`shuttle_base(Base)`** 把直接基类子对象当作一个整体，经基类生成的 `pack_obj` / `unpack_into` 编解码；继承链可以组合。基类本身也必须用反射宏。
-- **上限与失败。** SV 的单字段宏没有参数个数上限，但对应的 C++ `SHUTTLE_REFLECT` 最多支持 64 个字段，并要求声明顺序一致。不能假定畸形数据解码一定安全：字符串长度超出数组会触发 `$fatal(1, "shuttle_codec: string length out of bounds")`；其他越界访问没有保护（编解码器只规定二进制布局，不负责校验所有输入）。目标句柄为 `null` 时，`unpack_into` 会新分配一个对象。
+- **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_vec_u32`）；字段声明必须和元素类型完全一致。通用形式是 `shuttle_vec #(ElementType, ElementCodec)`：自定义类只要提供标准编解码接口，就写 `shuttle_vec #(Inner, Inner)`；也可以传入自定义元素编解码器。名字以 `shuttle_vec_` 开头的那些类是通用编解码器的预设。
+- **枚举** 直接把 `shuttle_enum #(E)` 当成编解码器名；枚举队列使用 `shuttle_vec_enum #(E)`（等价于 `shuttle_vec #(E, shuttle_enum #(E))`），详见[枚举](#enums)。
+- **自定义编解码器** 与内置编解码器使用同一个两函数接口：只要一个类提供 `static function void encode(ref byte q[$], input T v)` 和 `static function void decode(const ref byte b[], ref int pos, output T v)`，就能作为字段 token（`shuttle_field(field, MyCodec)`），也能作为 `shuttle_vec` 的元素编解码器。反射类的整对象编解码器在 `encode` / `decode` 里调用 `T::encode(q, o)` 和 `T::decode(b, pos, o)` 即可：
+
+```systemverilog
+class Xor8;
+  static function void encode(ref byte q[$], input byte v);
+    shuttle_u8::encode(q, byte'(v ^ 8'h5a));
+  endfunction
+  static function void decode(const ref byte b[], ref int pos, output byte v);
+    byte tmp;
+    shuttle_u8::decode(b, pos, tmp);
+    v = byte'(tmp ^ 8'h5a);
+  endfunction
+endclass
+
+class FramedCodec;
+  static function void encode(ref byte q[$], input Payload v);
+    shuttle_u8::encode(q, 8'ha5);
+    Payload::encode(q, v);
+  endfunction
+  static function void decode(const ref byte b[], ref int pos, output Payload v);
+    byte prefix;
+    shuttle_u8::decode(b, pos, prefix);
+    if (prefix != 8'ha5) $fatal(1, "bad FramedCodec prefix");
+    Payload::decode(b, pos, v);
+  endfunction
+endclass
+```
+- **`shuttle_base(Base)`** 把直接基类子对象当作一个整体，经基类生成的 `encode` / `decode` 编解码；继承链可以组合。基类本身也必须用反射宏。
+- **上限与失败。** SV 的单字段宏没有参数个数上限，但对应的 C++ `SHUTTLE_REFLECT` 最多支持 64 个字段，并要求声明顺序一致。不能假定畸形数据解码一定安全：字符串长度超出数组会触发 `$fatal(1, "shuttle_codec: string length out of bounds")`；其他越界访问没有保护（编解码器只规定二进制布局，不负责校验所有输入）。目标句柄为 `null` 时，`decode` 会新分配一个对象。
 - **VCS 2018.09 说明**（这些约束已体现在编解码器设计里）：`ref` 形参要求类型完全一致；`input`/`output` 形参按值拷贝，可以接受赋值兼容的实参；无类型形参不是泛型，会静默变成 1 位 `logic`；function 不能返回非压缩数组，所以 vector 编解码器写进 output 队列；多行宏体除最后一行外每行都要写反斜杠；类方法不能重载，所以引用回调使用不同名字 `invoke_ref` / `invoke_ref_nb` / `cleanup_ref`。
 
 ### 枚举 {#enums}
@@ -113,7 +142,7 @@ endclass
 编解码器用 `$bits(E)` 取宽度，按大端写出枚举的原始位模式，所以 8、16、32、64 位基类型都能用，负值也保留补码字节。基类型宽度不在这四档时会触发
 `$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")`。解码用 `E'(bits)` 转回枚举，不检查结果是不是已声明的枚举成员。跨语言消息里，SV 枚举的基类型宽度必须和 C++ `std::underlying_type_t<T>` 一致。
 
-枚举队列使用 `shuttle_vec_enum #(E)`。它先写大端 `u32` 元素个数，再经 `shuttle_enum #(E)` 逐个写出元素，线格式对应 C++ 的 `std::vector<Enum>`：
+枚举队列使用 `shuttle_vec_enum #(E)`（等价于 `shuttle_vec #(E, shuttle_enum #(E))`）。它先写大端 `u32` 元素个数，再经 `shuttle_enum #(E)` 逐个写出元素，线格式对应 C++ 的 `std::vector<Enum>`：
 
 ```systemverilog
 class Batch;

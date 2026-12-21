@@ -324,7 +324,7 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 
 ### 对象引用以内部 id 过界
 
-动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。引用类照常用三件套反射宏，块里只放一个入口：`shuttle_this(shuttle_ref #(T))`。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个句柄，不经过成员名；`shuttle_ref #(T)` 与 `shuttle_u32` 同属字段编解码器，负责把 4 字节大端表 id 写进帧，再把它解析回句柄。对象留在 SV 侧按 `T` 特化的表里，类照常得到 `type_tag`、`pack`、`pack_obj` / `unpack_into`、`unpack` 这套反射消息接口，标签取宏的默认类名。
+动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。引用类照常用三件套反射宏，块里只放一个入口：`shuttle_this(shuttle_ref #(T))`。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个句柄，不经过成员名；`shuttle_ref #(T)` 与 `shuttle_u32` 同属字段编解码器，负责把 4 字节大端表 id 写进帧，再把它解析回句柄。对象留在 SV 侧按 `T` 特化的表里，类照常得到 `type_tag`、`pack`、`encode` / `decode`、`unpack` 这套反射消息接口，标签取宏的默认类名。
 
 编解码之后的部分不需要知道引用这回事。类拿到的是普通消息类和字段编解码接口，所以 `FObj` 可以直接当 `shuttle_publisher #(FObj)`、`shuttle_requester #(FObj, Rsp)`、`shuttle_mailbox #(FObj)`、`shuttle_subscribe*` 的载荷类型，也可以写成 `shuttle_field(obj, FObj)`。框架里没有引用分支，也没有额外的引用包装类。sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码；有类型的 mailbox 在投递回调里解码，`shuttle_mailbox_bytes` 用 `"*"` 把原始字节排进队列。需要处理多个标签的接收方按 `meta.type_tag` 选分支。不存在 `shuttle_ref_publisher`、`shuttle_ref_subscription`、`shuttle_ref_mailbox` 或 `shuttle_ref_sink` 家族。句柄为 `null` 时记一条 error 并编码 id 0，解码 id 0 得到 `null`。
 

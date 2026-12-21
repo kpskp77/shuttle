@@ -112,6 +112,73 @@ using NsTx = codec_ns::NsTx;
 SHUTTLE_REFLECT(NsTx, addr, code)
 SHUTTLE_REFLECT(codec_ns::QualifiedTx, v)
 
+// A custom field codec: 16-bit little-endian instead of the built-in big-endian codec.
+struct Little16 {
+  static constexpr bool available = true;
+  static void encode(shuttle::Writer& w, const std::uint16_t& v) {
+    w.u16(static_cast<std::uint16_t>((v >> 8) | (v << 8)));
+  }
+  static std::uint16_t decode(shuttle::Reader& r) {
+    const auto v = r.u16();
+    return static_cast<std::uint16_t>((v >> 8) | (v << 8));
+  }
+};
+
+// Unified form: default field codec, custom scalar field codec, and generic container codecs.
+struct UnifiedFields {
+  std::uint8_t plain = 0;
+  std::uint16_t swapped = 0;
+  std::vector<std::uint16_t> vec;
+  std::array<std::uint16_t, 2> arr{};
+};
+SHUTTLE_REFLECT_BEGIN(UnifiedFields)
+SHUTTLE_FIELD(plain)
+SHUTTLE_FIELD_AS(swapped, Little16)
+SHUTTLE_FIELD_AS(vec, shuttle::VectorCodec<std::uint16_t, Little16>)
+SHUTTLE_FIELD_AS(arr, shuttle::ArrayCodec<std::uint16_t, 2, Little16>)
+SHUTTLE_REFLECT_END(UnifiedFields)
+
+// A whole-object custom codec that wraps the reflection-generated FieldsCodec.
+struct CustomWhole {
+  std::uint32_t id = 0;
+  std::uint16_t v = 0;
+};
+SHUTTLE_REFLECT_BEGIN(CustomWhole)
+SHUTTLE_FIELD(id)
+SHUTTLE_FIELD(v)
+SHUTTLE_REFLECT_END(CustomWhole)
+
+namespace shuttle {
+template <>
+struct Codec<CustomWhole> {
+  static constexpr bool available = true;
+  static const char* tag() { return "CustomWhole"; }
+  static void encode(Writer& w, const CustomWhole& obj) {
+    w.u8(0xA5);
+    FieldsCodec<CustomWhole>::encode(w, obj);
+  }
+  static CustomWhole decode(Reader& r) {
+    if (r.u8() != 0xA5) throw DecodeError("shuttle: bad CustomWhole prefix");
+    CustomWhole obj{};
+    FieldsCodec<CustomWhole>::decode_into(r, obj);
+    return obj;
+  }
+};
+}  // namespace shuttle
+
+// SHUTTLE_BASE inside the three-piece form: the derived codec delegates its base subobject.
+struct UnifiedBase {
+  std::uint16_t seq = 0;
+};
+SHUTTLE_REFLECT(UnifiedBase, seq)
+struct UnifiedDerived : UnifiedBase {
+  std::uint8_t tail = 0;
+};
+SHUTTLE_REFLECT_BEGIN(UnifiedDerived)
+SHUTTLE_BASE(UnifiedBase)
+SHUTTLE_FIELD(tail)
+SHUTTLE_REFLECT_END(UnifiedDerived)
+
 // A type with no codec (used by the static-capability probe)
 struct NotReflected {
   int x = 0;
@@ -379,6 +446,54 @@ void shuttle_tests_codec() {
            "reflecting the qualified name keeps the namespace in the tag");
     expect_bytes(shuttle::encode(codec_ns::QualifiedTx{0x1234}), hex({0x12, 0x34}),
                  "the qualified spelling still encodes normally");
+  });
+
+  // case14: unified field tokens — default Codec<T>, a custom scalar codec, and the generic
+  // VectorCodec / ArrayCodec presets; the wire bytes prove the token selected the custom codec.
+  run_case(__func__, "case14", [] {
+    UnifiedFields u;
+    u.plain = 0x7F;
+    u.swapped = 0x1234;
+    u.vec = {0x0102, 0x0304};
+    u.arr = {0x0506, 0x0708};
+    const bytes enc = shuttle::encode(u);
+    expect_bytes(enc,
+                 hex({0x7F, 0x34, 0x12, 0x00, 0x00, 0x00, 0x02, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05,
+                      0x08, 0x07}),
+                 "unified field tokens use the selected field codecs");
+    const UnifiedFields back = shuttle::decode<UnifiedFields>(enc);
+    expect_eq(static_cast<long long>(back.plain), 0x7F, "unified plain field");
+    expect_eq(static_cast<long long>(back.swapped), 0x1234, "unified custom scalar field");
+    expect(back.vec == u.vec, "unified custom vector field");
+    expect(back.arr == u.arr, "unified custom array field");
+  });
+
+  // case15: a hand-written Codec<T> wraps FieldsCodec<T> and still exposes the standard codec
+  // surface; SHUTTLE_BASE gives the same base-prefix layout through the new form.
+  run_case(__func__, "case15", [] {
+    CustomWhole c{0x01020304, 0xABCD};
+    const bytes enc = shuttle::encode(c);
+    expect_bytes(enc, hex({0xA5, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}),
+                 "custom whole-object codec wraps FieldsCodec");
+    const CustomWhole back = shuttle::decode<CustomWhole>(enc);
+    expect_eq(static_cast<long long>(back.id), 0x01020304, "custom codec field round trip");
+    expect_eq(static_cast<long long>(back.v), 0xABCD, "custom codec second field round trip");
+    bool threw = false;
+    try {
+      (void)shuttle::decode<CustomWhole>(hex({0x00, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}));
+    } catch (const shuttle::DecodeError&) {
+      threw = true;
+    }
+    expect(threw, "custom whole-object codec rejects a bad prefix");
+
+    UnifiedDerived d;
+    d.seq = 0x1234;
+    d.tail = 0x56;
+    const bytes encd = shuttle::encode(d);
+    expect_bytes(encd, hex({0x12, 0x34, 0x56}), "SHUTTLE_BASE prefixes the derived fields");
+    const UnifiedDerived got = shuttle::decode<UnifiedDerived>(encd);
+    expect_eq(static_cast<long long>(got.seq), 0x1234, "SHUTTLE_BASE base round trip");
+    expect_eq(static_cast<long long>(got.tail), 0x56, "SHUTTLE_BASE derived round trip");
   });
 
   report(__func__);

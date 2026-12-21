@@ -23,7 +23,7 @@ contract, failure modes and counters. The type mapping and binary layout shared 
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`, `Mailbox<T>`, `MailboxItem<T>`, `mailbox`, `mailbox_bytes` | [Mailbox](cpp/mailbox.md) |
 | `<shuttle/requester.hpp>` | `Requester<TReq, TResp>`, `Call<TResp>`, `serve`, `serve_with_cleanup` | [Request and response](cpp/requester.md) |
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`, `broker::topics()`, `broker::topic_info()` | [Introspection](cpp/publish.md#introspection) |
-| `<shuttle/codec.hpp>` | `Writer`, `Reader`, `Codec<T>`, `has_codec_v`, `encode` / `decode`, `type_tag_of`, `SHUTTLE_REFLECT`, `SHUTTLE_REFLECT_DERIVED` | [Codec](cpp/codec.md) |
+| `<shuttle/codec.hpp>` | `Writer`, `Reader`, `Codec<T>`, `FieldsCodec<T>`, `VectorCodec<T, C>`, `ArrayCodec<T, N, C>`, `has_codec_v`, `encode` / `decode`, `type_tag_of`, `SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`, `SHUTTLE_REFLECT`, `SHUTTLE_REFLECT_DERIVED` | [Codec](cpp/codec.md) |
 | `<shuttle/exception.hpp>` | `ShuttleError`, `PublishError`, `CapabilityError`, `TypeMismatchError`, `TopicPatternError`, `DecodeError`, `MailboxClosed`, `MailboxOverflowError` | [Exceptions](cpp.md#exceptions) |
 
 ## Exceptions

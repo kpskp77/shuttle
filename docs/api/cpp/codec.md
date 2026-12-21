@@ -10,7 +10,11 @@ SV `sv/shuttle/codec.svh` classes; this page covers the C++ API.
 
 - `Codec<T>` / `encode<T>` / `decode<T>` / `type_tag_of<T>` — the customization point and its
   convenience helpers.
-- `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` — generate a `Codec<T>` for a reflected struct.
+- `FieldsCodec<T>` + `SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` /
+  `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END` — generate a reusable field-list codec.
+- `VectorCodec<T, ElementCodec>` / `ArrayCodec<T, N, ElementCodec>` — container codecs whose
+  element codec is an explicit template parameter.
+- `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` — shorthand for the common field forms.
 
 ## Codec, encoding and decoding
 
@@ -33,10 +37,16 @@ template <typename T>
 std::string type_tag_of();
 ```
 
-`Codec<T>` is the customization point. A specialization sets `available = true`,
+`Codec<T>` is the whole-type customization point. A specialization sets `available = true`,
 `encode(Writer&, const T&)` and `decode(Reader&)`. `has_codec_v<T>` is the compile-time check;
 `encode` / `decode` `static_assert` it. Built-in specializations cover `bool`, integral types,
-floating point, strings, enums, `std::vector`, `std::array` and registered structs.
+floating point, strings, enums, `std::vector`, `std::array` and registered structs. A field codec
+token can also be a separate class with the same `available` / `encode` / `decode` surface;
+`SHUTTLE_FIELD_AS` selects one for a single field.
+
+`VectorCodec<T, ElementCodec, Alloc>` and `ArrayCodec<T, N, ElementCodec>` are the generic
+container codecs. `ElementCodec` defaults to `Codec<T>`; `std::vector<T>` and `std::array<T, N>`
+are presets of these templates. Passing a custom element codec encodes every element through it.
 
 `encode<T>(v)` writes a fresh `std::vector<std::byte>`. A string longer than `UINT32_MAX` bytes or
 a vector with more than `UINT32_MAX` elements throws `PublishError` with the
@@ -59,28 +69,67 @@ spelling is compiler-dependent and must not be used across a language boundary.
 ## Reflection macros
 
 ```cpp
+#define SHUTTLE_REFLECT_BEGIN(Type)
+#define SHUTTLE_FIELD(field)
+#define SHUTTLE_FIELD_AS(field, CodecToken)
+#define SHUTTLE_BASE(BaseType)
+#define SHUTTLE_REFLECT_END(Type)
+
 #define SHUTTLE_REFLECT(Type, ...)
 #define SHUTTLE_REFLECT_DERIVED(Type, BaseType, ...)
 ```
 
-`SHUTTLE_REFLECT(Type, fields...)` must appear at global scope after the complete definition of
-`Type`. It generates the `Codec<Type>` specialization with `available = true`, `tag = #Type`,
-`encode` in declaration order and `decode` producing a default-constructed `Type`. Up to 64
-fields are supported. Each field type must itself have a codec (built-in or reflected).
+The three-piece form `SHUTTLE_REFLECT_BEGIN(Type)` / field entries / `SHUTTLE_REFLECT_END(Type)`
+must appear at global scope after the complete definition of `Type`. It generates
+`FieldsCodec<Type>`, a reusable field-list codec with `available = true`, `tag = #Type`, `encode`,
+`decode_into` and `decode`; when `FieldsCodec<Type>` is available it also makes the ordinary
+`Codec<Type>` surface available unless the user supplies an explicit `Codec<Type>` specialization.
+Field entries are evaluated in declaration order and encode with the writer/reader passed through
+the generated functions. Up to 64 fields are supported.
 
-`SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)` also appears at global scope after both
-definitions, with a single public base. It encodes `Codec<BaseType>::encode` first and then the
-listed fields, and decodes the base through `static_cast<BaseType&>(obj)` before the own fields.
-It requires at least one own field in the macro list; an empty list is not a valid invocation.
+- `SHUTTLE_FIELD(field)` uses `Codec<std::decay_t<decltype(field)>>` for that field.
+- `SHUTTLE_FIELD_AS(field, CodecToken)` uses `CodecToken` instead; it can be a custom field codec
+  class or a template specialization such as `shuttle::VectorCodec<std::uint16_t, MyCodec>`.
+- `SHUTTLE_BASE(BaseType)` encodes and decodes the direct base subobject through
+  `Codec<BaseType>`; the base must itself have a codec.
 
-A field's byte layout is fixed by its codec, not by its C++ declaration spelling. Using
-`SHUTTLE_REFLECT` on a field whose codec is missing fails at compile time.
+`SHUTTLE_REFLECT(Type, fields...)` is shorthand for `BEGIN` + one `SHUTTLE_FIELD` per field +
+`END`. `SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)` is shorthand for `BEGIN` +
+`SHUTTLE_BASE(BaseType)` + one `SHUTTLE_FIELD` per field + `END`; it has a single public base and
+requires at least one own field.
+
+A field's byte layout is fixed by its codec token, not by its C++ declaration spelling. A field
+token must provide `available`, `encode(Writer&, const F&)` and `decode(Reader&)`; a missing or
+unavailable token fails at compile time.
 
 ## Custom codecs
 
 `SHUTTLE_REFLECT` covers ordinary messages; most users never name `Writer` or `Reader` directly.
 A hand-written `Codec<T>` specialization needs them because its `encode(Writer&, const T&)` and
-`decode(Reader&)` methods read and write the encoded bytes through these support types.
+`decode(Reader&)` methods read and write the encoded bytes through these support types. A
+whole-object codec can delegate the field list to `FieldsCodec<T>::encode(w, obj)` and
+`FieldsCodec<T>::decode_into(r, obj)`, then add its own framing around it:
+
+```cpp
+template <>
+struct shuttle::Codec<Framed> {
+  static constexpr bool available = true;
+  static const char* tag() { return "Framed"; }
+  static void encode(shuttle::Writer& w, const Framed& obj) {
+    w.u8(0xA5);
+    shuttle::FieldsCodec<Framed>::encode(w, obj);
+  }
+  static Framed decode(shuttle::Reader& r) {
+    if (r.u8() != 0xA5) throw shuttle::DecodeError("shuttle: bad Framed prefix");
+    Framed obj{};
+    shuttle::FieldsCodec<Framed>::decode_into(r, obj);
+    return obj;
+  }
+};
+```
+
+For a single field or container element, the token can be a smaller class with only the static
+field-codec surface; it does not need to specialize `Codec<T>`.
 
 `Writer` appends values in big-endian order through `u8`, `u16`, `u32`, `u64` and `raw`; `take`
 moves the accumulated buffer out, after which the writer is reusable. `reserve`, `size` and `buf`
@@ -121,3 +170,4 @@ ExtendedTx back = shuttle::decode<ExtendedTx>(bytes);
 | `decode<T>` | type has no codec | compile-time `static_assert` |
 | `SHUTTLE_REFLECT` | more than 64 fields, missing field codec | compile time |
 | `SHUTTLE_REFLECT_DERIVED` | no own fields, non-public/multiple base, base has no codec | compile time |
+| `SHUTTLE_FIELD_AS` / `VectorCodec` / `ArrayCodec` | field or element codec unavailable | compile time |

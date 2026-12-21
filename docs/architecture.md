@@ -819,7 +819,7 @@ is the ordinary reflection block with `shuttle_this(shuttle_ref #(T))` as its on
 `shuttle_this(k)` is the whole-object counterpart of `shuttle_base(T)`: it passes the class
 handle to the codec instead of a member, and `shuttle_ref #(T)` is a field codec like
 `shuttle_u32`: it encodes a 4-byte big-endian table id and resolves it back to the handle. The object stays in an SV-side per-`T` table, the class keeps
-the ordinary reflected message surface (`type_tag`, `pack`, `pack_obj` / `unpack_into`, `unpack`),
+the ordinary reflected message surface (`type_tag`, `pack`, `encode` / `decode`, `unpack`),
 and the tag is the macro's default class token.
 
 Nothing downstream of the codec learns about references. The generated surface is the ordinary

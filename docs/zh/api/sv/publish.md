@@ -142,9 +142,9 @@ endclass
 ```
 
 `T` 必须遵循消息类约定：一个 `localparam string type_tag`，以及静态的
-`pack_obj(ref byte q[$], input T o)`、`unpack_into(const ref byte b[], ref int pos, ref T o)`
+`encode(ref byte q[$], input T o)`、`decode(const ref byte b[], ref int pos, ref T o)`
 和 `unpack(const ref byte b[])`（反射宏会生成这几项，并附带实例方法 `pack(output byte q[$])`
-作为简写）。框架通过 `T::pack_obj` 打包，所以句柄类为 `null` 时不会解引用 `this`。
+作为简写）。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。
 
 ### 调度方法
 

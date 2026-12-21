@@ -26,12 +26,12 @@
 //   static function automatic Txn unpack(const ref byte b[]);   // whole-frame (sinks)
 // plus the codec-surface entry points used when this class appears as a
 // nested field of another message:
-//   static function automatic void pack_obj(ref byte q[$], Txn o);
-//   static function automatic void unpack_into(const ref byte b[], ref int pos, Txn o);
+//   static function automatic void encode(ref byte q[$], Txn o);
+//   static function automatic void decode(const ref byte b[], ref int pos, Txn o);
 //
 // Every codec (builtin below or macro-generated) exposes the same surface:
-//   static function void pack_obj(ref byte q[$], input <t> v);       // copy-in: any
-//   static function void unpack_into(const ref byte b[], ref int pos, output <t> v);
+//   static function void encode(ref byte q[$], input <t> v);       // copy-in: any
+//   static function void decode(const ref byte b[], ref int pos, output <t> v);
 // convertible actual type is accepted (assignment semantics), so the codec
 // name carries the width/encoding contract while the field keeps whatever
 // SV type the testbench prefers (logic[31:0], int, bit[31:0], ...). The
@@ -44,7 +44,7 @@
 //    int unsigned, signed vs unsigned, even casts); `input`/`output` formals
 //    copy and therefore accept any assignment-compatible actual. All value
 //    formals here are input/output; ref appears only on the class object of
-//    unpack_into, whose actual is exact by construction.
+//    decode, whose actual is exact by construction.
 // 2. An untyped formal is NOT generic on VCS — it silently defaults to a
 //    1-bit logic (a field's LSB). Never rely on untyped formals.
 // 3. Functions cannot return unpacked arrays, so vector codecs fill a queue
@@ -55,23 +55,8 @@
 // formal with a queue dimension gets a 1-bit element (VCS note 2), so vector
 // codecs take a TYPED queue — declare the field to match exactly (e.g.
 // `int unsigned samples[$]` with shuttle_vec_u32, `Inner items[$]` with a
-// hand-written shim codec for a custom class):
-//   class shuttle_vec_Inner;
-//     static function void pack_obj(ref byte q[$], input Inner v[$]);
-//       shuttle_u32::pack_obj(q, v.size());
-//       foreach (v[i]) Inner::pack_obj(q, v[i]);
-//     endfunction
-//     static function void unpack_into(const ref byte b[], ref int pos, output Inner v[$]);
-//       int unsigned n;
-//       shuttle_u32::unpack_into(b, pos, n);
-//       v.delete();
-//       repeat (n) begin
-//         Inner e = new();
-//         Inner::unpack_into(b, pos, e);
-//         v.push_back(e);
-//       end
-//     endfunction
-//   endclass
+// custom codec exposing encode / decode for a custom class):
+//   `shuttle_field(items, shuttle_vec #(Inner, Inner))
 //
 // Enum fields: pass shuttle_enum #(E) directly as the codec token:
 //   typedef enum logic [7:0] { ... } my_e;
@@ -80,7 +65,7 @@
 // It encodes E's underlying bit width (8/16/32/64 bits, big-endian) and casts
 // decoded bits back to E. Other widths are rejected at runtime with $fatal; no
 // enum-member validation is performed. Existing per-enum shims exposing the same
-// pack_obj/unpack_into surface remain valid. Enum queues use the parameterized
+// encode/decode surface remain valid. Enum queues use the parameterized
 // shuttle_vec_enum #(E) codec (same token style as shuttle_enum #(E)).
 // This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle/shuttle_pkg.sv);
 // the three-piece macros it documents live in sv/shuttle/reflect.svh
@@ -95,21 +80,21 @@
 // copy-back narrows/widens or reinterprets two's complement — matching the
 // C++ encode/decode of the same field types.
 class shuttle_u8;
-  static function void pack_obj(ref byte q[$], input byte v);
+  static function void encode(ref byte q[$], input byte v);
     q.push_back(v);
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output byte v);
+  static function void decode(const ref byte b[], ref int pos, output byte v);
     v = b[pos];
     pos += 1;
   endfunction
 endclass
 
 class shuttle_u16;
-  static function void pack_obj(ref byte q[$], input shortint unsigned v);
+  static function void encode(ref byte q[$], input shortint unsigned v);
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output shortint unsigned v);
+  static function void decode(const ref byte b[], ref int pos, output shortint unsigned v);
     int p;
     p = pos;
     v = (32'(b[p]) & 'hff) << 8 | (32'(b[p+1]) & 'hff);
@@ -118,13 +103,13 @@ class shuttle_u16;
 endclass
 
 class shuttle_u32;
-  static function void pack_obj(ref byte q[$], input int unsigned v);
+  static function void encode(ref byte q[$], input int unsigned v);
     q.push_back(byte'(v >> 24));
     q.push_back(byte'(v >> 16));
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output int unsigned v);
+  static function void decode(const ref byte b[], ref int pos, output int unsigned v);
     int p;
     p = pos;
     v = (32'(b[p]) & 'hff) << 24 | (32'(b[p+1]) & 'hff) << 16 |
@@ -134,7 +119,7 @@ class shuttle_u32;
 endclass
 
 class shuttle_u64;
-  static function void pack_obj(ref byte q[$], input longint unsigned v);
+  static function void encode(ref byte q[$], input longint unsigned v);
     q.push_back(byte'(v >> 56));
     q.push_back(byte'(v >> 48));
     q.push_back(byte'(v >> 40));
@@ -144,7 +129,7 @@ class shuttle_u64;
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output longint unsigned v);
+  static function void decode(const ref byte b[], ref int pos, output longint unsigned v);
     v = (64'(b[pos]) & 'hff) << 56 |
         (64'(b[pos+1]) & 'hff) << 48 |
         (64'(b[pos+2]) & 'hff) << 40 |
@@ -158,21 +143,21 @@ class shuttle_u64;
 endclass
 
 class shuttle_i8;
-  static function void pack_obj(ref byte q[$], input byte v);
+  static function void encode(ref byte q[$], input byte v);
     q.push_back(v);
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output byte v);
+  static function void decode(const ref byte b[], ref int pos, output byte v);
     v = b[pos];
     pos += 1;
   endfunction
 endclass
 
 class shuttle_i16;
-  static function void pack_obj(ref byte q[$], input shortint v);
+  static function void encode(ref byte q[$], input shortint v);
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output shortint v);
+  static function void decode(const ref byte b[], ref int pos, output shortint v);
     int p;
     p = pos;
     v = (32'(b[p]) & 'hff) << 8 | (32'(b[p+1]) & 'hff);
@@ -181,13 +166,13 @@ class shuttle_i16;
 endclass
 
 class shuttle_i32;
-  static function void pack_obj(ref byte q[$], input int v);
+  static function void encode(ref byte q[$], input int v);
     q.push_back(byte'(v >> 24));
     q.push_back(byte'(v >> 16));
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output int v);
+  static function void decode(const ref byte b[], ref int pos, output int v);
     int p;
     p = pos;
     v = (32'(b[p]) & 'hff) << 24 | (32'(b[p+1]) & 'hff) << 16 |
@@ -197,7 +182,7 @@ class shuttle_i32;
 endclass
 
 class shuttle_i64;
-  static function void pack_obj(ref byte q[$], input longint v);
+  static function void encode(ref byte q[$], input longint v);
     q.push_back(byte'(v >> 56));
     q.push_back(byte'(v >> 48));
     q.push_back(byte'(v >> 40));
@@ -207,7 +192,7 @@ class shuttle_i64;
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output longint v);
+  static function void decode(const ref byte b[], ref int pos, output longint v);
     v = (64'(b[pos]) & 'hff) << 56 |
         (64'(b[pos+1]) & 'hff) << 48 |
         (64'(b[pos+2]) & 'hff) << 40 |
@@ -221,47 +206,47 @@ class shuttle_i64;
 endclass
 
 class shuttle_f32;
-  static function void pack_obj(ref byte q[$], input shortreal v);
-    shuttle_u32::pack_obj(q, $shortrealtobits(v));
+  static function void encode(ref byte q[$], input shortreal v);
+    shuttle_u32::encode(q, $shortrealtobits(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output shortreal v);
+  static function void decode(const ref byte b[], ref int pos, output shortreal v);
     int unsigned t;
-    shuttle_u32::unpack_into(b, pos, t);
+    shuttle_u32::decode(b, pos, t);
     v = $bitstoshortreal(t);
   endfunction
 endclass
 
 class shuttle_f64;
-  static function void pack_obj(ref byte q[$], input real v);
-    shuttle_u64::pack_obj(q, $realtobits(v));
+  static function void encode(ref byte q[$], input real v);
+    shuttle_u64::encode(q, $realtobits(v));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output real v);
+  static function void decode(const ref byte b[], ref int pos, output real v);
     longint unsigned t;
-    shuttle_u64::unpack_into(b, pos, t);
+    shuttle_u64::decode(b, pos, t);
     v = $bitstoreal(t);
   endfunction
 endclass
 
 class shuttle_bool;
-  static function void pack_obj(ref byte q[$], input bit v);
+  static function void encode(ref byte q[$], input bit v);
     q.push_back(v ? 8'd1 : 8'd0);
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output bit v);
+  static function void decode(const ref byte b[], ref int pos, output bit v);
     v = b[pos] != 0;
     pos += 1;
   endfunction
 endclass
 
 class shuttle_string;
-  static function void pack_obj(ref byte q[$], input string v);
+  static function void encode(ref byte q[$], input string v);
     int n;
     n = v.len();
-    shuttle_u32::pack_obj(q, 32'(n));
+    shuttle_u32::encode(q, 32'(n));
     for (int i = 0; i < n; i++) q.push_back(byte'(v[i]));
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output string v);
+  static function void decode(const ref byte b[], ref int pos, output string v);
     int unsigned n;
-    shuttle_u32::unpack_into(b, pos, n);
+    shuttle_u32::decode(b, pos, n);
     if (n > b.size() - pos) $fatal(1, "shuttle_codec: string length out of bounds");
     v = "";
     if (n != 0) begin
@@ -279,7 +264,7 @@ endclass
 // 32- or 64-bit base types; values move as big-endian raw bits, which preserves
 // negative enum values in two's complement.
 class shuttle_enum #(type E = int);
-  static function void pack_obj(ref byte q[$], input E v);
+  static function void encode(ref byte q[$], input E v);
     logic [63:0] bits;
     bits = 64'(v);
     case ($bits(E))
@@ -308,7 +293,7 @@ class shuttle_enum #(type E = int);
     endcase
   endfunction
 
-  static function void unpack_into(const ref byte b[], ref int pos, output E v);
+  static function void decode(const ref byte b[], ref int pos, output E v);
     logic [63:0] bits;
     case ($bits(E))
       8: begin
@@ -339,23 +324,36 @@ endclass
 
 // ── Vectors (u32 element-count prefix + elements; C++ std::vector<T>) ──
 // Queue formals are typed (VCS note 2); declare the field to match exactly.
+// The generic codec takes both the element type and the element codec, so a
+// custom element codec composes exactly like a built-in one. The named
+// shuttle_vec_* classes below are presets of this generic codec.
+class shuttle_vec #(type E = int, type C = int);
+  static function void encode(ref byte q[$], input E v[$]);
+    int count;
+    count = v.size();
+    shuttle_u32::encode(q, 32'(count));
+    for (int i = 0; i < count; i++) C::encode(q, v[i]);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output E v[$]);
+    int unsigned n;
+    shuttle_u32::decode(b, pos, n);
+    v.delete();
+    for (int i = 0; i < int'(n); i++) begin
+      E e;
+      C::decode(b, pos, e);
+      v.push_back(e);
+    end
+  endfunction
+endclass
+
 `define SHUTTLE_DETAIL_VEC_CODEC(NAME, ELEM_T, VECT, ELEM_CODEC) \
 class NAME; \
-  static function void pack_obj(ref byte q[$], input VECT v[$]); \
-    int count; \
-    count = v.size(); \
-    shuttle_u32::pack_obj(q, 32'(count)); \
-    for (int i = 0; i < count; i++) ELEM_CODEC::pack_obj(q, v[i]); \
+  static function void encode(ref byte q[$], input VECT v[$]); \
+    shuttle_vec #(ELEM_T, ELEM_CODEC)::encode(q, v); \
   endfunction \
-  static function void unpack_into(const ref byte b[], ref int pos, output VECT v[$]); \
-    int unsigned n; \
-    shuttle_u32::unpack_into(b, pos, n); \
-    v.delete(); \
-    for (int i = 0; i < int'(n); i++) begin \
-      ELEM_T e; \
-      ELEM_CODEC::unpack_into(b, pos, e); \
-      v.push_back(e); \
-    end \
+  static function void decode(const ref byte b[], ref int pos, output VECT v[$]); \
+    shuttle_vec #(ELEM_T, ELEM_CODEC)::decode(b, pos, v); \
   endfunction \
 endclass
 
@@ -372,24 +370,14 @@ endclass
 `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_bool,   bit,               bit,               shuttle_bool)
 `SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_string, string,            string,            shuttle_string)
 
-// Enum vectors: u32 element count followed by each enum through shuttle_enum #(E).
-// The queue field type must match the enum typedef exactly, as with other vectors.
+// Enum vectors are the generic vector codec with shuttle_enum #(E) as element codec.
 class shuttle_vec_enum #(type E = int);
-  static function void pack_obj(ref byte q[$], input E v[$]);
-    int count;
-    count = v.size();
-    shuttle_u32::pack_obj(q, 32'(count));
-    for (int i = 0; i < count; i++) shuttle_enum #(E)::pack_obj(q, v[i]);
+  static function void encode(ref byte q[$], input E v[$]);
+    shuttle_vec #(E, shuttle_enum #(E))::encode(q, v);
   endfunction
-  static function void unpack_into(const ref byte b[], ref int pos, output E v[$]);
-    int unsigned n;
-    shuttle_u32::unpack_into(b, pos, n);
-    v.delete();
-    for (int i = 0; i < int'(n); i++) begin
-      E e;
-      shuttle_enum #(E)::unpack_into(b, pos, e);
-      v.push_back(e);
-    end
+
+  static function void decode(const ref byte b[], ref int pos, output E v[$]);
+    shuttle_vec #(E, shuttle_enum #(E))::decode(b, pos, v);
   endfunction
 endclass
 
@@ -467,8 +455,8 @@ endclass
 //     `shuttle_reflect_end
 //   endclass
 //
-// That gives Sample the standard message surface (type_tag / pack / unpack / pack_obj /
-// unpack_into), so it is a payload for publishers, subscriptions, mailboxes and
+// That gives Sample the standard message surface (type_tag / pack / unpack / encode /
+// decode), so it is a payload for publishers, subscriptions, mailboxes and
 // requesters and also a field codec for other reflected messages. A field of another
 // message names the class codec directly:
 //
@@ -488,18 +476,18 @@ endclass
 // shuttle_ref #(T)::free(obj) / clear() are the lifetime verbs: the table holds a strong
 // reference, and ids are allocated monotonically and never reused.
 class shuttle_ref #(type T);
-  static function void pack_obj(ref byte q[$], input T v);
+  static function void encode(ref byte q[$], input T v);
     if (v == null) begin
       trace_pub_().error($sformatf("packing a null reference (tag \"%s\")", $typename(T)));
-      shuttle_u32::pack_obj(q, 0);
+      shuttle_u32::encode(q, 0);
       return;
     end
-    shuttle_u32::pack_obj(q, shuttle_ref_table_ #(T)::id_of_(v));
+    shuttle_u32::encode(q, shuttle_ref_table_ #(T)::id_of_(v));
   endfunction
 
-  static function void unpack_into(const ref byte b[], ref int pos, output T v);
+  static function void decode(const ref byte b[], ref int pos, output T v);
     int unsigned id;
-    shuttle_u32::unpack_into(b, pos, id);
+    shuttle_u32::decode(b, pos, id);
     v = shuttle_ref_table_ #(T)::of_id_(id);
   endfunction
 

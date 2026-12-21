@@ -14,12 +14,14 @@ C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节�
 | `float` | `shuttle_f32` | `shortreal` | IEEE-754 32 位位模式，大端 |
 | `double` | `shuttle_f64` | `real` | IEEE-754 64 位位模式，大端 |
 | `std::string` | `shuttle_string` | `string` | 大端 `u32` 字节数，后跟字节内容 |
-| `std::vector<T>` | `shuttle_vec_u8` … `shuttle_vec_string`、`shuttle_vec_enum #(E)`，或自定义 shim | 元素类型匹配的队列 `T x[$]` | 大端 `u32` 元素个数，后跟各元素的编码 |
-| `std::array<T, N>` | 无内置对应，需要手写 shim | — | 内联 `N` 个元素，不带长度前缀 |
+| `std::vector<T>` | `shuttle_vec #(E, C)`（元素类型和元素编解码器），或预设 `shuttle_vec_u32` / `shuttle_vec_string` / `shuttle_vec_enum #(E)` | 元素类型匹配的队列 `T x[$]` | 大端 `u32` 元素个数，后跟各元素的编码 |
+| `std::array<T, N>` | 无内置对应，需自定义编解码器 | — | 内联 `N` 个元素，不带长度前缀 |
 | 枚举 | `shuttle_enum #(E)` | 枚举的基类型 | 按底层类型的宽度编码 |
 | 反射结构体 / 类 | 反射类 | 反射类 | 按声明顺序把字段内联展开，不带长度前缀 |
 
 C++ 任意 1/2/4/8 字节整数都按宽度映射到对应的编解码器。跨语言消息应使用表中的固定宽度类型，避免依赖平台上的 `int`、`long` 宽度。SV 编解码器的形参只是载体：字段可以声明成同宽度、赋值兼容的任意类型，例如用 `logic [31:0]` 配 `shuttle_u32`，具体编码由编解码器决定。
+
+内置编解码器和手写编解码器走同一套接口。C++ 侧的字段编解码器（token）提供 `available`、`encode(Writer&, const T&)` 和 `decode(Reader&)`；SV 侧的提供 `encode(ref byte q[$], input T v)` 和 `decode(const ref byte b[], ref int pos, output T v)`。字段可以用自定义 token 覆盖默认编解码器，通用容器编解码器（C++ 的 `VectorCodec` / `ArrayCodec`，SV 的 `shuttle_vec`）可以接收自定义元素编解码器；反射类型还会暴露生成的字段列表编解码器（C++ 的 `FieldsCodec<T>`，SV 的 `encode` / `decode`），手写的整对象编解码器可以直接包在它外面。
 
 SV 还有对象引用字段编解码器 `shuttle_ref #(T)`：它把 4 字节大端 `u32` id 写进帧，再在 SV 侧解析回对象。它没有 C++ 对应物，用法见 [SystemVerilog 编解码](sv/codec.md#object-references)。
 

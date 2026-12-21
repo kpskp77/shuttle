@@ -71,8 +71,8 @@ package shuttle_tests_fixtures;
 
   // ── Nested message types (mirror XPoint/XTrack in tests/shuttle_tests_xlang.cpp case7) ──
   // A track is two points plus an id. The three-piece macros recurse per field:
-  // `shuttle_field(origin, XPoint)` generates XPoint::pack_obj(q, o.origin) /
-  // XPoint::unpack_into(b, pos, o.origin) — the field's codec is the nested class itself, inline,
+  // `shuttle_field(origin, XPoint)` generates XPoint::encode(q, o.origin) /
+  // XPoint::decode(b, pos, o.origin) — the field's codec is the nested class itself, inline,
   // no length prefix, byte-for-byte the C++ Codec<XTrack> recursion into Codec<XPoint>. The
   // nested handles get field initializers so packing an unset track cannot dereference null.
   class XPoint;
