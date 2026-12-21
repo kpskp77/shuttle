@@ -84,9 +84,9 @@ The docs are a VitePress site under [`docs/`](docs/).
 | [Getting started](docs/getting-started.md) | install, build, SV compile order, simulator load path, backends |
 | [Concepts](docs/concepts.md) | execution model and vocabulary |
 | [Recipes](docs/recipes.md) | task-shaped examples |
-| [API overview](docs/api/index.md) | headers and shared contracts |
-| [C++ API](docs/api/cpp.md) | the complete C++ surface |
-| [SystemVerilog API](docs/api/sv.md) | the complete SV surface |
+| [API reference](docs/api/index.md) | concept pages shared by C++ and SystemVerilog |
+| [C++ headers](docs/api/cpp.md) | header layering and exception hierarchy |
+| [SystemVerilog package](docs/api/sv.md) | package units and conventions |
 | [Architecture](docs/architecture.md) | why the implementation is shaped this way |
 | [Backends](docs/backends.md) | DPI protocol and backend boundary |
 | [Positioning](docs/positioning.md) | what shuttle does not provide, and the limits you will hit |

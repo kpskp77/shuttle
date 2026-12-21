@@ -2,8 +2,8 @@
 
 End-to-end tasks on a running broker. Each recipe keeps the setup and teardown around the call so
 you can copy it into a component or testbench. Signatures are in the
-[C++](api/cpp.md) and [SystemVerilog](api/sv.md) references; delivery rules are in
-[Concepts](concepts.md).
+[API reference](api/index.md) (one page per concept, C++ and SV side by side); delivery rules are
+in [Concepts](concepts.md).
 
 ## Cross the language boundary
 

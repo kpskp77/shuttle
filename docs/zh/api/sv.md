@@ -1,8 +1,8 @@
 # SystemVerilog API
 
-SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖 `weave_pkg` 和 `simlog_pkg`，用 `import shuttle_pkg::*;` 引入。消息反射宏在 `sv/shuttle/reflect.svh`，在包之后、编译单元作用域里包含。包定义了下文各页引用的公开类、接口和函数；以 `_` 结尾的标识符是内部辅助项，不在这些页面中列出。
+SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖 `weave_pkg` 和 `simlog_pkg`，用 `import shuttle_pkg::*;` 引入。消息反射宏在 `sv/shuttle/reflect.svh`，在包之后、编译单元作用域里包含。包定义了主题页引用的公开类、接口和函数；以 `_` 结尾的标识符是内部辅助项，不在这些页面中列出。
 
-SV 与 C++ 共用的类型映射和二进制布局见[编解码与二进制布局](codec.md)。
+各主题页同时展示对应的 C++ 声明。SV 与 C++ 共用的类型映射和二进制布局见[编解码与二进制布局](codec.md)。
 
 SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败，或者返回一个 `valid()` 为 false 的对象；原因记在所属 simlog logger 的 `error` 级日志里，`shuttle_requester` 还通过 `last_error()` 暴露它。等待则通过 `ok == 0` 输出或 trace 日志报告超时和失败。
 
@@ -10,14 +10,14 @@ SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败
 
 所有 SV 超时都是 `longint ..._fs` 参数，单位为飞秒，这是整个仿真统一的单位；`0` 表示一直等。构建时间界用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s`，不要写裸整数字面量去赌某个 timescale；读当前时间用 `weave_now()`。包自己的 timeunit/timeprecision 是 `1ps/1ps`，时间值过边界时仍然一律用飞秒。
 
-topic 模式沿用 NATS 语法：`*` 匹配一段，`>` 匹配末尾的剩余部分。通配符只属于订阅模式；畸形模式或者发布名称里带通配符，都会被 DPI 层拒绝，报成失败调用或 trace 错误。元数据、共享常量和 payload 辅助放在实际用到它们的页面上。
+topic 模式沿用 NATS 语法：`*` 匹配一段，`>` 匹配末尾的剩余部分。通配符只属于订阅模式；畸形模式或者发布名称里带通配符，都会被 DPI 层拒绝，报成失败调用或 trace 错误。元数据、共享常量和 payload 辅助放在实际用到它们的主题页上。
 
 ## 包内单元
 
 | 单元 | 公开内容 | 参考 |
 | --- | --- | --- |
-| 发布与订阅 | `shuttle_publisher #(T)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup`、`shuttle_meta` | [发布与订阅](sv/publish.md) |
-| 延迟触发 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [延迟触发](sv/triggers.md) |
-| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
-| 请求与应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_publisher #(T)::reply` | [请求与应答](sv/requester.md) |
-| 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string`、`shuttle_vec #(E, C)`、`shuttle_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_vec_ref #(T)`、`shuttle_ref #(T)::free` / `clear` | [编解码](sv/codec.md) |
+| 发布与订阅 | `shuttle_publisher #(T)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup`、`shuttle_meta` | [发布与订阅](publish.md) |
+| 延迟触发 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [SystemVerilog 触发器](triggers.md#sv-triggers) |
+| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
+| 请求与应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_publisher #(T)::reply` | [请求与应答](requester.md) |
+| 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string`、`shuttle_vec #(E, C)`、`shuttle_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_vec_ref #(T)`、`shuttle_ref #(T)::free` / `clear` | [编解码](codec.md) |

@@ -1,0 +1,769 @@
+# Publishing and subscribing {#publishing-and-subscribing}
+
+**C++ headers:** `<shuttle/publication.hpp>`, `<shuttle/subscription.hpp>`, `<shuttle/publisher.hpp>`, `<shuttle/meta.hpp>`, `<shuttle/broker.hpp>` ·
+**SV package:** `shuttle_pkg` (`shuttle_publisher`, `shuttle_publication`, `shuttle_subscription`, `shuttle_meta`)
+
+The publishing surface has three handles and one read-only query namespace: a publisher creates
+frames, a publication tracks one frame to completion, a subscription owns one registration, and
+C++ `shuttle::broker` reports per-topic snapshots. Both languages share the same rules; the
+declarations differ. One registration = one subscriber = one entry, fixed by the registering call:
+`subscribe(fn)` vs `subscribe(nb(fn))`, `shuttle_subscribe` vs `shuttle_subscribe_nb`, bare `serve`
+vs `nb(handler)`. Do not infer the entry from which interfaces a class implements or from the
+callback's body.
+
+## At a glance
+
+| Concept | C++ | SystemVerilog |
+|---|---|---|
+| Completion handle for one frame | `Publication` | `shuttle_publication` |
+| Registration handle | `Subscription` | `shuttle_subscription` |
+| Typed publisher | `Publisher<T>` | `shuttle_publisher #(T)` |
+| Frame metadata | `Meta` | `shuttle_meta` |
+| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe<T>(topic, nb(cb))`, `subscribe_with_cleanup`, `subscribe_bytes` | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
+| Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
+| Introspection | `shuttle::broker::topics`, `topic_info` | — |
+
+## Subscribing {#subscription}
+
+### Registration, handles and lifetime
+
+::: code-group
+
+```cpp [C++]
+class Subscription {
+ public:
+  Subscription() = default;
+  ~Subscription();
+  [[nodiscard]] bool valid() const;
+  void unsubscribe();
+
+  [[nodiscard]] const std::string& topic() const;
+  [[nodiscard]] std::uint64_t received() const;
+  [[nodiscard]] std::uint64_t dropped() const;
+  [[nodiscard]] std::uint64_t revoked() const;
+};
+
+template <typename T, typename F>
+Subscription subscribe(std::string topic, F&& cb);
+template <typename T, typename F>
+Subscription subscribe(std::string topic, NonBlocking<F> cb);
+template <typename F>
+Subscription subscribe_bytes(std::string topic, F&& cb);
+template <typename F>
+Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb);
+template <typename T, typename F, typename R>
+Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
+```
+
+```systemverilog [SystemVerilog]
+interface class shuttle_sink;
+  pure virtual task invoke(input byte payload[], input shuttle_meta meta);
+endclass
+
+interface class shuttle_sink_nb;
+  pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+endclass
+
+interface class shuttle_cleanup_sink extends shuttle_sink;
+  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+endclass
+
+class shuttle_subscription;
+  function int id();
+  function void unsubscribe();
+endclass
+
+function automatic shuttle_subscription shuttle_subscribe(
+    string topic, shuttle_sink cb, string type_tag);
+function automatic shuttle_subscription shuttle_subscribe_nb(
+    string topic, shuttle_sink_nb cb, string type_tag);
+function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
+    string topic, shuttle_cleanup_sink cb, string type_tag);
+```
+
+:::
+
+`Subscription` owns a `shared_ptr<Impl>`. Copies share one registration; the last destructor
+unsubscribes. `unsubscribe()` is idempotent and explicitly ends the registration; `valid()` stays
+true after `unsubscribe()` so counters and `topic()` remain readable, while a default-constructed
+handle has `valid() == false`. All member functions other than `valid()` require a valid handle;
+the library does not guard against an empty `Subscription`.
+
+SV has no automatic unsubscribe when the object is garbage-collected: call `unsubscribe()` or let
+the owning facade's `close()` do it. `shuttle_subscription` has no `valid()` method; check for
+`null`. Each SV registration gets a local SV id (`sid`), returned by `id()` and used as the DPI
+handle; an id that was never registered is an error.
+
+`unsubscribe()` takes effect immediately in both languages. A frame already snapshotted with this
+subscriber, whose callback has not started, ends `retired`: it counts in `dropped`, never
+`delivered`, and raises no `Failure`. A callback already running finishes normally unless the frame
+is revoked separately. Removing a subscription does not remove earlier frames from their snapshots.
+
+### Patterns and type binding
+
+`subscribe*` accepts a subscription pattern: `*` matches exactly one segment, `>` is the terminal
+segment and matches one or more trailing segments. A malformed pattern (empty, empty segment,
+embedded wildcard, non-terminal `>`) is rejected before any subscriber or type binding is created.
+`topic()` returns the pattern verbatim.
+
+A typed subscription to a concrete topic also declares that topic's type binding, exactly like
+constructing `Publisher<T>`; a mismatch with an existing binding fails. A wildcard typed
+subscription is not checked early: type filtering is per frame at target-set snapshot, and a
+type-disjoint frame never targets it. A raw-byte subscription has an empty filter tag, matches every
+type tag and never declares a type binding. On the SV side the wildcard filter is spelled `"*"`;
+every registration entry requires `type_tag`, and an empty tag is rejected at the DPI boundary (no
+silent wildcard exists). A concrete tag is validated against the topic's type binding by the C++
+side.
+
+### Callbacks and payloads
+
+::: code-group
+
+```cpp [C++]
+template <typename F>
+struct NonBlocking { F fn; };
+template <typename F>
+NonBlocking<std::decay_t<F>> nb(F&& f);
+
+using ByteCallback = std::function<void(const std::vector<std::byte>&, const Meta&)>;
+```
+
+```systemverilog [SystemVerilog]
+function automatic shuttle_subscription shuttle_subscribe(
+    string topic, shuttle_sink cb, string type_tag);
+function automatic shuttle_subscription shuttle_subscribe_nb(
+    string topic, shuttle_sink_nb cb, string type_tag);
+```
+
+:::
+
+`subscribe<T>` requires `cb(const T&, const Meta&)`; the callable receives the frame's `const T&`
+and `Meta`, and does not copy `T`. A blocking callback may consume time; it runs in a background
+delivery task and can be cancelled at its in-weave blocking points when the frame is revoked. The
+nonblocking overload via `nb(cb)` stores the same signature but invokes it synchronously inside
+`publish_now`'s synchronous section; that callback must not reach a blocking point. The
+"never blocks" promise is not checked at compile time or at run time. If a nonblocking callback
+reaches a blocking point inside `publish_now`, it suspends the publisher's own process; that is a
+contract violation.
+
+`subscribe_bytes` takes `cb(const std::vector<std::byte>&, const Meta&)` and passes the frame's
+encoded bytes; it never reinterprets them as `T`. `ByteCallback` is the stored form of a raw-byte
+callback. Delivering a typed frame to a byte subscriber requires the publisher type to have a
+codec. A type without a codec still delivers directly to typed C++ subscribers, but delivering it
+to a byte subscriber or an SV subscriber throws `PublishError` ("frame ... was not materialized as
+a C++ object"). For `publish_now` this reaches the publisher; for background publishing it is
+recorded as that target's `Failure` and counted `failed`.
+
+SV has no closures. A blocking callback implements `task invoke(payload, meta)`, may consume
+simulation time, and runs on the background chain; a nonblocking callback implements
+`function void invoke_nb(payload, meta)`, must not consume time, and is also invoked inline by
+`publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
+both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
+handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` filter
+receives frames of every tag. Unpack with `T::unpack(payload)` (generated by the reflection macros)
+or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
+pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
+under the single-active-process invariant, never from an arbitrary SV process.
+
+### Cleanup hook
+
+`subscribe_with_cleanup<T>` and `shuttle_subscribe_with_cleanup` register a blocking entry plus a
+cleanup hook. The hook belongs to the registration and runs once when a frame targeting this
+subscriber is revoked while the target is active. It runs in the revoking process, synchronously,
+before the callback task is cancelled at its next in-weave blocking point, with the same payload
+and metadata the callback was handed (SV: valid only for the call's duration). It must not block,
+must be idempotent, and must release whatever the callback acquired. It is only for blocking
+entries; there is no nonblocking variant.
+
+The hook runs before cancellation, so it may run while a shielded callback span is still consuming
+resources; keep hook-owned state separate from shielded state. A hook exception is recorded as that
+target's `Failure` and the target settles `failed`. Every target is revocable whether or not it has
+a hook; the hook only says where cleanup runs.
+
+### Storage
+
+C++ erases the callback into `std::function`-like storage; it must be callable with the stated
+signature, and captures are copied or moved into the registration and live until the subscription
+is destroyed or unsubscribed.
+
+### Counters
+
+`received()` is the number of frames this subscriber received as `delivered`; `dropped()` is
+`retired + skipped + failed + revoked` for this subscriber; `received() + dropped()` counts every
+frame whose name ∩ type target set included this subscriber. `revoked()` is the `revoked`
+component of `dropped()`. A counter snapshot is read-only and does not affect delivery.
+
+## Frame metadata
+
+::: code-group
+
+```cpp [C++]
+struct Meta {
+  std::string_view topic_name;  // the concrete topic published to, never a pattern
+  std::string_view type_tag;    // message type tag (SHUTTLE_REFLECT name / typeid name)
+  std::uint64_t topic_seq = 0;  // per-topic sequence number, starts at 1
+  std::uint32_t corr_id = 0;    // publisher-assigned correlation id, 0 = uncorrelated
+  weave::time_point stamp{};    // weave::now() at publish
+};
+```
+
+```systemverilog [SystemVerilog]
+class shuttle_meta;
+  string       topic_name;
+  string       type_tag;
+  longint      topic_seq;
+  longint      stamp;      // simulation time at publish, femtoseconds
+  int unsigned corr_id;    // publisher-assigned correlation id, 0 = uncorrelated
+
+  function new(string topic_name, string type_tag, longint topic_seq, longint stamp,
+               int unsigned corr_id = 0);
+endclass
+```
+
+:::
+
+| Field | Meaning |
+|---|---|
+| `topic_name` | The concrete topic name; a wildcard subscription still sees the real name, not its pattern. |
+| `type_tag` | The tag of the frame's publisher. Equals the type bound to the topic. |
+| `topic_seq` | Starts at 1 for each topic and increments once per published frame. All publishers and both languages share one sequence; `(topic_name, topic_seq)` identifies a frame. |
+| `corr_id` | `0` for an ordinary `publish_*`; assigned by `Requester`/`shuttle_requester` and echoed by `serve` and SV `shuttle_publisher::reply`. It lives in the frame header, not in the payload. |
+| `stamp` | `weave::now()` at publish time. In the frame it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
+
+C++ `Meta` is a small copyable value; both string views point into broker-owned topic table and
+type binding storage, which are stable for the process. They are not owned by `Meta` and must not
+be stored past the callback if the caller needs an owned copy. `include/shuttle/meta.hpp` is part
+of the ABI; an upgrade of `libshuttle.so` still requires recompiling translation units against the
+new headers. Reading any field never suspends and cannot throw. SV subscriptions receive a copy of
+the `shuttle_meta` object per delivery.
+
+## Publishing {#publisher}
+
+### Publisher and construction
+
+::: code-group
+
+```cpp [C++]
+template <typename T>
+class Publisher {
+ public:
+  explicit Publisher(std::string topic);
+
+  Publication publish_now(T msg, NowPolicy policy = NowPolicy::defer) const;
+  Publication publish_serial(T msg, Trigger trig = {}) const;
+  Publication publish_ordered(T msg, Trigger trig = {}) const;
+  Publication publish_unordered(T msg, Trigger trig = {}) const;
+
+  void set_retained(bool r) const;
+  [[nodiscard]] bool retained() const;
+  [[nodiscard]] const std::string& topic() const noexcept;
+};
+```
+
+```systemverilog [SystemVerilog]
+class shuttle_publisher #(type T = byte);
+  function new(string topic);
+
+  function shuttle_publication publish_now(T msg, int policy = SHUTTLE_NOW_DEFER);
+  function shuttle_publication publish_serial(T msg, shuttle_trigger trig = null);
+  function shuttle_publication publish_ordered(T msg, shuttle_trigger trig = null);
+  function shuttle_publication publish_unordered(T msg, shuttle_trigger trig = null);
+  function shuttle_publication reply(T msg, shuttle_meta request);
+
+  function void set_retained(bit r);
+endclass
+```
+
+:::
+
+`Publisher<T>` / `shuttle_publisher #(T)` binds a concrete topic to message type `T` and publishes
+frames of that type. It owns no broker state beyond the topic name; the binding and counters live
+in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
+empty segment) through the broker's type declaration and binds it to the type tag. A topic already
+bound to another tag fails. Each copy refers to the same topic; constructing another publisher for
+the same topic is allowed because it reuses the binding, and all publishers of a topic share its
+sequence and chains.
+
+`publish_*` takes `T msg` by value, then stores one `const T` copy in the frame. A prvalue is moved
+into the parameter and then into the frame; an lvalue is copied. Subscribers receive the frame's
+`const T&` and must copy if they need one past the callback. The publisher object may be destroyed
+immediately after publishing; the frame holds its own `const T` payload and the broker owns the
+rest of the frame state. Destroying a publisher does not remove the topic binding, retained frame
+or sequence.
+
+On the SV side `T` must follow the message-class convention: a `localparam string type_tag` plus
+the static `encode(ref byte q[$], input T o)`, `decode(const ref byte b[], ref int pos, ref T o)`
+and `unpack(const ref byte b[])` (the reflection macros generate all of them, plus the instance
+`pack(output byte q[$])` shorthand). The framework packs through `T::encode`, so a handle class can
+be null without dereferencing `this`. `T::type_tag` is sent on every publish; the empty tag and
+`"*"` are rejected at the DPI boundary (wildcards belong to subscriptions only).
+
+### publish_now
+
+`publish_now(msg, policy)` performs its synchronous section on the caller's stack. Only
+nonblocking-entry targets are invoked there, in registration order. Blocking-entry targets are
+partitioned out before the loop and handled per `policy`. The policy looks only at the entry; it
+applies whether or not the same topic also has nonblocking subscribers. The nonblocking part is
+complete when the call returns.
+
+::: code-group
+
+```cpp [C++]
+enum class NowPolicy { reject = 0, skip = 1, defer = 2 };
+```
+
+```systemverilog [SystemVerilog]
+localparam int SHUTTLE_NOW_REJECT = 0;  // fail: frame not published, error in last_error
+localparam int SHUTTLE_NOW_SKIP   = 1;  // skip blocking targets; counted in skipped()
+localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's background serial chain
+```
+
+:::
+
+- `reject` / `SHUTTLE_NOW_REJECT` — fail before the frame is published; type binding, topic
+  sequence number and retained state stay untouched. C++ throws `CapabilityError`; SV returns
+  `null` and logs only a debug line (a reject is an expected outcome).
+- `skip` / `SHUTTLE_NOW_SKIP` — remove those targets from this frame's target set; they are not in
+  `subscriber_count()`, are counted only in `skipped()` and in the `skipped` component of
+  `dropped()`. The frame is still delivered to the remaining targets.
+- `defer` / `SHUTTLE_NOW_DEFER` (the default) — hand those targets to the topic's background
+  serial chain (shared with `publish_serial`); the returned handle covers their completion, and
+  per-topic background order remains publish-call order. An SV handle is valid for the whole frame,
+  including deferred targets.
+
+`publish_now`'s synchronous section records every failing target, keeps attempting the remaining
+targets and hands the defer section to the background chain before rethrowing the first exception
+to the C++ publisher. No handle is returned to the caller, but the deferred targets still complete.
+SV has no exceptions: synchronous targets do not run on blocking entries, and background target
+failures are recorded on the returned `shuttle_publication` (`first_error()`, `failed` counters),
+not returned by the publish call.
+
+### Background flavors and ordering
+
+`publish_serial(msg, trig)` enqueues a background frame on the topic's single serial FIFO chain and
+returns a handle immediately. Callbacks run one at a time per topic, in join order (publish order
+when the trigger is immediate). Blocking and nonblocking entries are both supported; a blocking
+callback runs in the delivery task and may suspend. A trigger delays when the frame joins the
+chain; frames wait without occupying the chain.
+
+`publish_ordered(msg, trig)` starts one background delivery task per target subscriber and returns
+immediately. Targets run concurrently with respect to each other; per `(topic, subscriber)` order
+is the chain order (publish order for immediate triggers). A blocking subscriber task may suspend
+independently of other subscribers.
+
+`publish_unordered(msg, trig)` starts one independent background delivery task per target and
+returns immediately. It joins no chain and records no self-wait dependency: units for the same
+subscriber may overlap and finish in any order, and an `unordered` unit may overtake or be overtaken
+by `serial` / `ordered` frames on the same topic. A trigger delays only these units' own start.
+
+`publish_serial`, `publish_ordered` and `publish_unordered` never suspend; the frame waits for
+`trig` first when one is provided. SV returns `null` and logs an error when the DPI call returns no
+positive pub id; that error line carries the reason. Failures of background delivery (callback
+exception, decode failure, trigger failure) are not exceptions of the C++ publish call either; they
+are recorded on the returned `Publication` as `Failure` records and counted in `failed`.
+
+### Retained and failure
+
+`set_retained(true)` enables latching for the topic. Once enabled, each published frame is stored as
+the topic's latest frame; new matching subscribers receive that frame on registration. Only the
+latest frame is replayed. C++ and nonblocking entries complete the replay inside the registration
+call; the SV blocking entry is replayed asynchronously through a background simulation process.
+`set_retained(false)` clears the latch and drops the cached frame. The replay obeys normal name ∩
+type targeting; retained state is not affected by topic sequence numbers or by `revoke_*`.
+`retained()` reports whether the latch is enabled (false for an unknown topic); SV has no
+`retained()` query and `set_retained` has no return value (an invalid topic logs through DPI).
+
+Cancellation of an SV wait (`SHUTTLE_WAIT_CANCELLED`) is a revocation observation, not a `Failure`.
+Subscriber failure never prevents other subscribers from being attempted.
+
+### Self-publish
+
+Under `serial` or `ordered`, publishing to your own topic from a callback and waiting on that new
+frame deadlocks by construction; use a different topic or a mailbox, or let the wait site's
+self-wait diagnosis end the run. Under `unordered` the inner unit joins no chain and can complete
+while the callback waits, so the diagnosis does not fire.
+
+### Replies (SystemVerilog)
+
+`shuttle_publisher::reply(msg, request)` publishes on the publisher's topic as the answer to
+`request`: it uses `publish_now` with `SHUTTLE_NOW_SKIP` and writes `request.corr_id` into the
+response frame's `Meta::corr_id`. It runs only nonblocking entries synchronously and returns after
+that synchronous section. This is the only SV publish path that sets a correlation id;
+`publish_now`, `publish_serial`, `publish_ordered` and `publish_unordered` leave it 0 so ordinary
+publishers do not deal with correlation.
+
+If the request frame has been revoked, `reply` withholds the answer: it publishes nothing, logs a
+debug line, and returns `null`. A failed publish logs an error and returns `null`. Blocking entries
+on the response topic are never reply targets and are counted `skipped()`. C++ answers through
+`serve` / `serve_with_cleanup` instead; see [Request and response](requester.md).
+
+## Publication {#publication}
+
+A handle returned by `publish_now`, `publish_serial`, `publish_ordered` and `publish_unordered`.
+It carries the frame's target count and per-outcome counters, its failures and its revocation verb.
+
+::: code-group
+
+```cpp [C++]
+class Publication {
+ public:
+  struct Failure {
+    std::string subscriber;       // "cpp sub N" / "sv sid N"
+    std::exception_ptr error;     // first exception thrown by the failing target
+  };
+
+  Publication() = default;
+  [[nodiscard]] bool valid() const;
+  void wait();
+  bool wait(weave::duration timeout);
+  [[nodiscard]] bool done() const;
+  void result();
+  [[nodiscard]] std::size_t subscriber_count() const;
+  [[nodiscard]] std::size_t finished() const;
+  [[nodiscard]] std::size_t skipped() const;
+  [[nodiscard]] std::size_t deferred() const;
+  [[nodiscard]] std::size_t retired() const;
+  [[nodiscard]] std::size_t revoked() const;
+
+  bool revoke();
+  [[nodiscard]] bool revoke_requested() const;
+  [[nodiscard]] std::vector<Failure> failures() const;
+};
+```
+
+```systemverilog [SystemVerilog]
+class shuttle_publication;
+  function int id();
+  function bit valid();
+  function bit done();
+  task wait_done(longint timeout_fs = 0);
+  function int subscriber_count();
+  function int finished();
+  function int skipped();
+  function int deferred();
+  function int retired();
+  function int revoked();
+  function bit revoke();
+  function bit revoke_requested();
+  function string first_error();
+endclass
+```
+
+:::
+
+### Outcomes and invariants
+
+Each target of a frame has exactly one outcome; all but `deferred` are terminal:
+
+| Outcome | Meaning |
+|---|---|
+| `delivered` | The callback ran to completion before any revocation was accepted for it. |
+| `failed` | The callback threw, the frame could not be decoded/materialized, the delivery was cancelled, or the trigger failed. |
+| `retired` | The subscriber unsubscribed after the snapshot and before its callback began; it counts in `dropped`, not `delivered`, raises no `Failure`. |
+| `revoked` | Revocation was accepted while the target was still active: not started, or started and not finished. |
+| `skipped` | `publish_now` policy excluded a blocking target (`NowPolicy::skip` / `SHUTTLE_NOW_SKIP`). |
+| `deferred` | Transient routing: `publish_now` (`defer` / `SHUTTLE_NOW_DEFER`) handed the target to the background serial chain; it later becomes one of the terminal outcomes. |
+
+The invariants are `finished() <= subscriber_count()`,
+`done() == (finished() == subscriber_count())`, and that `subscriber_count() + skipped()` is the
+complete set of name ∩ type targets at snapshot. `subscriber_count()` excludes `skipped()`;
+`finished()` counts every terminal outcome. `delivered = finished - retired - revoked - failed`.
+Topic and subscriber counters obey `dropped = retired + skipped + failed + revoked`. A revoked
+target is counted in both `finished()` and `revoked()`. A type mismatch is not a target and never
+appears in any counter.
+
+C++ `failures()` returns the recorded `Failure` records in completion order; each record carries
+the subscriber label and the exception. `wait()` returning only means the counters have settled:
+inspect `failures()` (or use `result()`) before concluding success. `result()` waits, then
+rethows the first recorded exception with `std::rethrow_exception`, or returns if none; the
+exception is rethrown as its original type. SV `first_error()` returns the text of the first
+subscriber failure, or an empty string if none or on an invalid handle. Failure aggregation is per
+handle: read `first_error()` / `failures()` from a handle you kept.
+
+### Handles and waiting
+
+C++ `Publication` owns a `shared_ptr<Impl>`; copies share one frame, so a `revoke()` through a copy
+affects the other copies. A default-constructed or moved-from handle is invalid: `valid()` is
+false, queries return 0/false/empty, and `wait` / `result` throw
+`std::logic_error("shuttle: empty Publication handle")`. SV `valid()` is false for a null or
+unpublished handle and stays true after completion; `id()` returns the numeric frame id, or `0` for
+an invalid handle; both `subscriber_count()` and `finished()` return 0 on an invalid handle.
+
+C++ `wait()` and `wait(timeout)` first observe `done()`. An already-finished frame returns
+immediately (`true` for the bounded form). Otherwise `wait()` blocks until all targets are
+terminal, while `wait(timeout)` blocks at most `timeout` and returns `false` when the deadline
+expires with targets still active. `timeout <= 0` does not park when the frame is already done; if
+the frame is not done, a non-positive deadline times out immediately.
+
+SV `wait_done(timeout_fs)` suspends until completion or the deadline; `0` waits forever. It has no
+return status: on timeout or failure it logs an `error`-level line with `first_error()` (or the DPI
+error channel when no subscriber text exists), and on a normal or cancelled completion it logs only
+a `trace` line. Internally it receives `SHUTTLE_WAIT_OK` (all targets complete, possibly with
+failures), `SHUTTLE_WAIT_TIMEOUT`, `SHUTTLE_WAIT_FAILED` (a subscriber failure or internal error)
+or `SHUTTLE_WAIT_CANCELLED` (the frame was revoked while this wait was parked). A cancelled wait is
+not an error and not a failure; the broker settles the target as revoked. To branch, call `done()`
+after it returns and inspect `first_error()` or the counters.
+
+In both languages waiting is a synchronization composite wait; when it parks it is an in-weave
+blocking point and can throw `CancelledError` (C++ `weave::CancelledError`) if the owning task is
+cancelled. Outside a task context the wait is ownerless and simply cannot be cancelled. Waiting on a
+frame whose completion depends on the waiting task is diagnosed before the first blocking point and
+ends the run through `weave::fatal`. This covers the frame's synchronous `publish_now` section, a
+frame queued behind the waiting frame's chain, and the waiting delivery task's own frame.
+
+### Revocation
+
+`revoke()` is nonblocking and idempotent. It returns `true` / `1` only when this call newly accepted
+revocation; it returns `false` / `0` if the frame is already terminal or already revoking, and on
+an invalid SV handle never waits. Accepted revocation takes effect against every active target.
+Not-started targets are dropped; running targets get their cleanup hook, if one is registered, and
+are cancelled at their next in-weave blocking point. In out-of-weave blocking (plain SV `#delay`, a
+foreign call) the cancel stays armed and lands at the callback's next in-weave blocking point, or
+the target settles `revoked` if the callback returns without another one. A `weave::shield` span is
+never cancelled: a callback awaiting its proxy is interrupted at the await while the span finishes
+underneath. A callback that never enters another blocking point still settles `revoked`.
+Revocation outranks completion; a target already finished before acceptance stays `delivered`.
+`revoke_requested()` latches true once revocation was ever accepted, including after completion.
+Any answer a revoked SV callback produces is withheld by `shuttle_publisher::reply`.
+
+The cleanup hook runs in the revoking process, synchronously, before `Task::cancel`. It must not
+block, must be idempotent, and receives the frame's payload and `Meta`. If the hook throws, that is
+recorded as the target's `Failure` and the target settles `failed`. The hook may run while a
+shielded callback span is still consuming resources; keep hook-owned state separate from shielded
+state.
+
+### Batch operations
+
+::: code-group
+
+```cpp [C++]
+std::size_t revoke_topic(std::string_view pattern);
+std::size_t revoke_all();
+
+std::size_t wait_topic(std::string_view pattern);
+std::size_t wait_all();
+bool wait_topic(std::string_view pattern, weave::duration timeout);
+bool wait_all(weave::duration timeout);
+
+void quiesce_topic(std::string_view pattern);
+void quiesce_all();
+bool quiesce_topic(std::string_view pattern, weave::duration timeout);
+bool quiesce_all(weave::duration timeout);
+```
+
+```systemverilog [SystemVerilog]
+function automatic int shuttle_revoke_topic(string pattern);
+function automatic int shuttle_revoke_all();
+
+task automatic shuttle_wait_topic(string pattern, longint timeout_fs = 0);
+task automatic shuttle_wait_all(longint timeout_fs = 0);
+
+task automatic shuttle_quiesce_topic(string pattern, longint timeout_fs = 0);
+task automatic shuttle_quiesce_all(longint timeout_fs = 0);
+```
+
+:::
+
+**Revocation.** `revoke_topic` and `revoke_all` snapshot the active frame set at the call and
+return how many frames this call newly moved into revoking. A pattern goes through the
+subscription-pattern validator; C++ throws `TopicPatternError` before any frame is touched, while
+SV returns 0 and logs an error line on the error channel. Only frames in flight at the call are
+affected: future publishes, retained values, topic sequence numbers and topic lifetimes are
+untouched. Neither function waits for cancelled deliveries to unwind. A second call over the same
+frames returns 0.
+
+**Batch waits.** `wait_topic` and `wait_all` take a snapshot of the active frames at the call and
+wait only for that snapshot; frames published after the snapshot is taken are not in it.
+`wait_topic` returns the snapshot size (0 when nothing matches) on the C++ side; the timed forms
+return `true` when the snapshot completes and `false` when the deadline expires first. SV
+`shuttle_wait_topic` / `shuttle_wait_all` suspend over the same snapshot; `0` waits forever, and
+timeout or failure logs an error. A revoked frame still completes and satisfies the wait. Failures
+are not aggregated: read `failures()` / `first_error()` from a handle you kept. `wait_all` from a
+delivery callback is fatal because the snapshot always includes the frame being delivered;
+`wait_topic` is fatal only when its pattern covers the current frame's concrete topic. Waiting for
+an unrelated topic from a callback is legal.
+
+**Quiescence.** `quiesce_topic` and `quiesce_all` are not snapshot waits. Each pass takes a fresh
+snapshot and waits for it; a new frame published while the caller was parked is picked up by the
+next pass. They return when a pass sees an empty matching set; there is no blocking point between
+that check and the return. The untimed C++ forms return `void` and can wait forever in a system
+that keeps publishing; SV timed forms return after the deadline with an error line. The timed forms
+return `false` if the deadline expires while a matching frame is still active; if that last frame
+completes at the deadline, an empty re-check makes the call quiet. Quiescence cancels and revokes
+nothing. Self-wait rules match the batch waits: `quiesce_all` from a delivery callback, or
+`quiesce_topic` covering the current frame, is fatal before the first blocking point; an unrelated
+pattern is legal.
+
+### Introspection (C++) {#introspection}
+
+**Header:** `<shuttle/broker.hpp>`
+
+Read-only broker queries. They never suspend, never mutate state and never validate the topic name
+(a malformed or unknown name simply yields no result).
+
+```cpp
+namespace shuttle::broker {
+
+struct TopicInfo {
+  std::string topic_name;
+  std::string type_tag;          // empty if no type binding has been formed yet
+  bool retained = false;
+  std::size_t subscriber_count = 0; // name-only match count, type not considered
+
+  std::uint64_t published = 0;
+  std::uint64_t delivered = 0;
+  std::uint64_t dropped = 0;
+  std::uint64_t retired = 0;
+  std::uint64_t skipped = 0;
+  std::uint64_t failed = 0;
+  std::uint64_t revoked = 0;
+  std::uint64_t deferred = 0;    // cumulative deliveries handed to the background chain
+};
+
+std::vector<TopicInfo> topics();
+std::optional<TopicInfo> topic_info(std::string_view name);
+
+}  // namespace shuttle::broker
+```
+
+`topics()` lists topics that have published at least one frame; a topic merely declared by a
+publisher or subscribed to with no publication is not included. Entries are sorted by topic name.
+Each entry is a snapshot of the topic's counters at the call; later publishes do not update a copy.
+
+`topic_info(name)` returns the same snapshot for one topic or `std::nullopt` if the topic has never
+published. `topic_name` is the concrete topic; `type_tag` is empty until a type binding is formed
+(for example by a pure wildcard subscriber without a publish). `retained` mirrors the latch state.
+
+`published` counts frames published on this topic; `delivered`, `failed`, `retired`, `skipped` and
+`revoked` count target outcomes, so a frame with several targets adds once per target.
+`dropped = retired + skipped + failed + revoked` holds. `deferred` is the cumulative number of
+target deliveries handed to the background serial chain by `publish_now` under `defer`; it is a
+routing count, not a terminal outcome, and the same delivery later also counts as one of the
+terminal outcomes. `subscriber_count` is the number of subscriptions whose pattern matches the
+topic name, without type filtering; use the frame's `Publication::subscriber_count()` when the
+type-tagged target count matters.
+
+These queries read broker state directly; they are safe from callbacks and from any simulation
+process. They do not affect tracing or counters.
+
+## Failures
+
+C++ reports errors through exceptions; SV has no exceptions. An SV handle-returning constructor or
+factory reports failure by returning `null` or an object whose `valid()` is false; the reason is
+logged at error level on the owning simlog logger (`shuttle_requester` also exposes it through
+`last_error()`), and waits report failure/timeout through an error log or an `ok == 0` output. A
+successful SV registration is reported once by the broker's `register_sub`; the SV wrapper adds no
+duplicate lifecycle line.
+
+| Operation | Condition | C++ | SystemVerilog |
+|---|---|---|---|
+| Registration | malformed pattern (empty, empty segment, embedded wildcard, non-final `>`) | `TopicPatternError` before state creation | returns `null`, logs an error |
+| Registration | empty type tag | — | returns `null`, logs an error; no silent wildcard |
+| Typed subscription on a concrete topic | topic already bound to another type tag | `TypeMismatchError` | returns `null`, error logged by the C++ side |
+| Callback registration | signature mismatch | compile-time `static_assert` | — |
+| `wait`, `result` | invalid C++ handle | `std::logic_error` | — |
+| `wait`, `result`, batch waits, quiesce | owning task cancelled while parked | `weave::CancelledError` | cancelled wait is not an error |
+| `wait(d)`, `wait_topic(..., d)`, `wait_all(d)` | deadline expires first | `false` | `wait_done` logs an error; batch waits log an error |
+| `quiesce_*` timed | deadline expires with a matching frame active | `false` | logs an error |
+| `result()` | first recorded subscriber failure | original exception rethrown | — |
+| `wait`, `result`, batch wait, quiesce | call can only be completed by its own caller | `weave::fatal` before the first blocking point | `weave::fatal` before the first blocking point |
+| `revoke_topic`, `wait_topic`, `quiesce_topic` | malformed pattern | `TopicPatternError` before touching frames | revoke returns 0, logs an error; waits log an error |
+| `revoke()` | frame terminal or already revoking | returns `false` | returns `0` |
+| callback at delivery | callback throws; frame cannot be decoded/materialized; byte subscriber on unencodable type | recorded `Failure`, counted `failed`; `publish_now` rethrows first exception to publisher | failure recorded on the publication; SV has no throw |
+| cleanup hook at revocation | hook throws | recorded `Failure`, target settles `failed` | — |
+| `unsubscribe()` | called on a running or in-flight frame | that target settles `retired`, no `Failure` | that target settles `retired`, no `Failure` |
+| `Publisher<T>(topic)` | empty, malformed or wildcard topic name | `TopicPatternError` | construction returns `null` / unusable handle, error logged |
+| `Publisher<T>(topic)` | topic already bound to another type tag | `TypeMismatchError` | construction fails, error logged |
+| `publish_now` | blocking target present with `reject` / `SHUTTLE_NOW_REJECT` | `CapabilityError` before frame publication | returns `null`, debug line |
+| `publish_now` | synchronous callback throws; nested `publish_now` deeper than `kMaxNowDepth` (8) | `PublishError` for the depth bound; otherwise first subscriber exception rethrown after all targets and defer handoff | — |
+| `publish_now` / background publish | payload cannot be encoded for a byte or SV subscriber | `PublishError` directly for `now`; recorded `Failure` for background delivery | failure recorded on the publication |
+| `publish_serial` / `publish_ordered` / `publish_unordered` | DPI returns no positive pub id | — | returns `null`, logs an error |
+| `reply` with a revoked request | request frame revoked | — | withholds the answer, logs a debug line, returns `null` |
+| `wait_done` | timeout or failure | — | logs `error`; normal/cancelled completion logs `trace` |
+| `set_retained` | malformed or wildcard topic name | `TopicPatternError` | logs through DPI; no return value |
+
+Error-level lines mark failures the caller might otherwise miss: failed registration,
+`publish_serial` / `publish_ordered` / `publish_unordered` failure, `wait_done` timeout/failure,
+batch wait/quiesce timeout/failure, mailbox decode/free errors, `fire()` on a built-in trigger.
+`debug`/`trace` lines cover lifecycle and hot-path events; enable them with
+`SIMLOG_LEVEL="shuttle*=debug"`. Subscriber handles in diagnostics are `sv sid N`; C++ handles are
+`cpp sub N`. A self-wait is diagnosed before the first blocking point and ends the run through
+`weave::fatal`; no SV status represents it. `shuttle_sink_nb::invoke_nb` reaching a blocking point
+inside `publish_now` suspends the publisher's process, violating the nonblocking entry contract.
+
+## Example
+
+::: code-group
+
+```cpp [C++]
+auto s1 = shuttle::subscribe<UartTx>("uart0.tx",
+    [](const UartTx& tx, const shuttle::Meta& m) { /* blocking entry */ });
+
+auto s2 = shuttle::subscribe<UartTx>("uart0.*",
+    shuttle::nb([](const UartTx& tx, const shuttle::Meta& m) { /* nonblocking entry */ }));
+
+auto s3 = shuttle::subscribe_bytes("uart0.>",
+    [](const std::vector<std::byte>& bytes, const shuttle::Meta& m) { /* raw */ });
+
+auto s4 = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
+    [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
+    [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
+
+shuttle::Publisher<UartTx> pub("uart0.tx");
+auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default
+auto h1 = pub.publish_now(msg, shuttle::NowPolicy::skip);
+auto h2 = pub.publish_serial(msg);                 // immediate trigger
+auto h3 = pub.publish_serial(msg, shuttle::after(ev));
+auto h4 = pub.publish_ordered(msg, shuttle::after(10_us));
+auto h5 = pub.publish_unordered(msg, shuttle::after(10_us));
+
+pub.set_retained(true);
+if (pub.retained()) { /* latch enabled */ }
+
+if (!h0.wait(1_ms)) { /* deadline */ }
+if (!h0.failures().empty()) {
+  for (const auto& f : h0.failures()) { /* f.subscriber, f.error */ }
+}
+if (h0.revoke()) { /* this call newly accepted revocation */ }
+
+// Snapshot waits and quiescence
+std::size_t n = shuttle::wait_topic("uart0.*"); // frames active at the call
+if (!shuttle::wait_all(1_ms)) { /* still busy */ }
+shuttle::quiesce_topic("uart0.*");
+
+for (const auto& info : shuttle::broker::topics()) {
+  if (info.retained) { /* ... */ }
+}
+if (auto info = shuttle::broker::topic_info("uart0.tx"); info.has_value()) {
+  // counters and topic metadata
+}
+```
+
+```systemverilog [SystemVerilog]
+class TxSink implements shuttle_sink;
+  virtual task invoke(input byte payload[], input shuttle_meta meta);
+    UartTx tx = UartTx::unpack(payload);
+    // may consume simulation time
+  endtask
+endclass
+
+shuttle_subscription s1 = shuttle_subscribe("uart0.tx", new TxSink(), UartTx::type_tag);
+if (s1 == null) $fatal(1, "shuttle_subscribe failed");
+
+shuttle_publisher #(UartTx) pub = new ("uart0.tx");
+shuttle_publication h0 = pub.publish_now(tx);       // SHUTTLE_NOW_DEFER default
+shuttle_publication h1 = pub.publish_now(tx, SHUTTLE_NOW_SKIP);
+shuttle_publication h2 = pub.publish_serial(tx);    // immediate trigger
+shuttle_publication h3 = pub.publish_serial(tx, shuttle_trigger::after_delay(weave_us(2)));
+
+pub.set_retained(1);
+if (h0 != null) begin
+  h0.wait_done(weave_ms(1));
+  if (h0.first_error() != "") begin
+    // inspect first_error()
+  end
+  void'(h0.revoke());
+end
+```
+
+:::

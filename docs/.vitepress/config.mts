@@ -18,55 +18,33 @@ const githubSlug = (heading: string) =>
 
 // API sidebar groups, in the order the reference reads.
 const apiEn = [
-  {
-    text: 'C++',
-    link: '/api/cpp',
-    items: [
-      { text: 'Publishing and subscribing', link: '/api/cpp/publish' },
-      { text: 'Triggers and Gate', link: '/api/cpp/triggers' },
-      { text: 'Mailbox', link: '/api/cpp/mailbox' },
-      { text: 'Request and response', link: '/api/cpp/requester' },
-      { text: 'Codec', link: '/api/cpp/codec' },
-    ],
-  },
-  {
-    text: 'SystemVerilog',
-    link: '/api/sv',
-    items: [
-      { text: 'Publishing and subscribing', link: '/api/sv/publish' },
-      { text: 'Triggers', link: '/api/sv/triggers' },
-      { text: 'Mailbox', link: '/api/sv/mailbox' },
-      { text: 'Request and response', link: '/api/sv/requester' },
-      { text: 'Codec', link: '/api/sv/codec' },
-    ],
-  },
+  { text: 'Publishing and subscribing', link: '/api/publish' },
+  { text: 'Triggers and Gate', link: '/api/triggers' },
+  { text: 'Mailbox', link: '/api/mailbox' },
+  { text: 'Request and response', link: '/api/requester' },
   { text: 'Codec and binary layout', link: '/api/codec' },
+  {
+    text: 'Language maps',
+    items: [
+      { text: 'C++ headers', link: '/api/cpp' },
+      { text: 'SystemVerilog package units', link: '/api/sv' },
+    ],
+  },
 ]
 
 const apiZh = [
-  {
-    text: 'C++',
-    link: '/zh/api/cpp',
-    items: [
-      { text: '发布与订阅', link: '/zh/api/cpp/publish' },
-      { text: '延迟触发与 Gate', link: '/zh/api/cpp/triggers' },
-      { text: 'Mailbox', link: '/zh/api/cpp/mailbox' },
-      { text: '请求与应答', link: '/zh/api/cpp/requester' },
-      { text: '编解码', link: '/zh/api/cpp/codec' },
-    ],
-  },
-  {
-    text: 'SystemVerilog',
-    link: '/zh/api/sv',
-    items: [
-      { text: '发布与订阅', link: '/zh/api/sv/publish' },
-      { text: '延迟触发', link: '/zh/api/sv/triggers' },
-      { text: 'Mailbox', link: '/zh/api/sv/mailbox' },
-      { text: '请求与应答', link: '/zh/api/sv/requester' },
-      { text: '编解码', link: '/zh/api/sv/codec' },
-    ],
-  },
+  { text: '发布与订阅', link: '/zh/api/publish' },
+  { text: '延迟触发与 Gate', link: '/zh/api/triggers' },
+  { text: 'Mailbox', link: '/zh/api/mailbox' },
+  { text: '请求与应答', link: '/zh/api/requester' },
   { text: '编解码与二进制布局', link: '/zh/api/codec' },
+  {
+    text: '语言索引',
+    items: [
+      { text: 'C++ 头文件', link: '/zh/api/cpp' },
+      { text: 'SystemVerilog package 单元', link: '/zh/api/sv' },
+    ],
+  },
 ]
 
 const enSidebar = [

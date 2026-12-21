@@ -79,4 +79,4 @@ against the new headers: semantics do not change, layout does.
 
 - [Concepts](concepts.md) — the execution model and the vocabulary the rest of the docs use.
 - [Recipes](recipes.md) — a first frame, waits, request/response, mailbox, triggers, revocation.
-- [C++ API](api/cpp.md) and [SystemVerilog API](api/sv.md) — the complete surface.
+- [API reference](api/index.md) — shared behavior for C++ and SV, with both spellings side by side.

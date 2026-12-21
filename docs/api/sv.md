@@ -3,11 +3,11 @@
 The SV half is the package `sv/shuttle/shuttle_pkg.sv`, compiled with `weave_pkg` and `simlog_pkg` and
 imported with `import shuttle_pkg::*;`. The message reflection macros live in
 `sv/shuttle/reflect.svh` (included after the package, at compilation-unit scope). The package
-defines the public classes, interfaces and functions referenced in the pages below; identifiers
+defines the public classes, interfaces and functions referenced in the topic pages; identifiers
 ending in `_` are internal helpers and are not shown in this reference.
 
-The type mapping and binary layout shared with C++ are in
-[Codec and binary layout](codec.md).
+Each topic page also shows the matching C++ declarations. The type mapping and binary layout shared
+with C++ are in [Codec and binary layout](codec.md).
 
 There are no exceptions on this side. A handle-returning constructor or factory reports failure by
 returning `null` or an object whose `valid()` is false; the reason is logged at error level on the
@@ -30,8 +30,8 @@ and payload helpers are documented on the pages that use them.
 
 | Unit | Public surface | Reference |
 | --- | --- | --- |
-| Publishing and subscribing | `shuttle_publisher #(T)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup`, `shuttle_meta` | [Publishing and subscribing](sv/publish.md) |
-| Triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [Triggers](sv/triggers.md) |
-| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](sv/mailbox.md) |
-| Request and response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_publisher #(T)::reply` | [Request and response](sv/requester.md) |
-| Codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string`, `shuttle_vec #(E, C)`, `shuttle_vec_enum #(E)`, generated `encode` / `decode`, `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_vec_ref #(T)`, `shuttle_ref #(T)::free` / `clear` | [Codec](sv/codec.md) |
+| Publishing and subscribing | `shuttle_publisher #(T)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup`, `shuttle_meta` | [Publishing and subscribing](publish.md) |
+| Triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [SystemVerilog triggers](triggers.md#sv-triggers) |
+| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
+| Request and response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_publisher #(T)::reply` | [Request and response](requester.md) |
+| Codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string`, `shuttle_vec #(E, C)`, `shuttle_vec_enum #(E)`, generated `encode` / `decode`, `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_vec_ref #(T)`, `shuttle_ref #(T)::free` / `clear` | [Codec](codec.md) |

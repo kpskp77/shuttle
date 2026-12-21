@@ -1,6 +1,6 @@
 # 常见任务
 
-这里按场景给出完整做法。示例保留初始化、清理和失败路径，可以直接放进组件或 testbench。完整签名见 [C++](api/cpp.md) 和 [SystemVerilog](api/sv.md) 参考页，投递规则见[概念](concepts.md)。
+这里按场景给出完整做法。示例保留初始化、清理和失败路径，可以直接放进组件或 testbench。完整签名见 [API 参考](api/index.md)，每个概念一页，C++ 与 SV 写法并列；投递规则见[概念](concepts.md)。
 
 ## 跨语言边界
 

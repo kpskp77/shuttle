@@ -67,4 +67,4 @@ just test-all      # 两个后端的完整测试套件
 
 - [概念](concepts.md)：执行模型，以及后文统一使用的术语。
 - [常见任务](recipes.md)：第一帧、等待、请求/应答、mailbox、trigger、撤销。
-- [C++ API](api/cpp.md) 与 [SystemVerilog API](api/sv.md)：完整公开接口。
+- [API 参考](api/index.md)：C++ 与 SV 共用的行为，两边写法并列。
