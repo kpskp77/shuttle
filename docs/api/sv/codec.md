@@ -134,9 +134,9 @@ codecs, their formal types and their C++ counterparts are in the shared
 - **Vectors** take a typed queue (`int unsigned samples[$]` with `shuttle_vec_u32`); the field
   declaration must match the element type exactly. The generic form is
   `shuttle_vec #(ElementType, ElementCodec)`: write `shuttle_vec #(Inner, Inner)` for a custom
-  class whose `Inner` exposes the codec surface, or pass a custom element codec. The named
-  `shuttle_vec_u8` … `shuttle_vec_string` classes are presets of this generic codec; reference
-  queues use `shuttle_vec_ref #(T)` (a preset of `shuttle_vec #(T, shuttle_ref #(T))`).
+  class whose `Inner` exposes the codec surface, or pass a custom element codec. The
+  `shuttle_vec_u8` … `shuttle_vec_string` aliases are typedef presets of this generic codec;
+  reference queues use `shuttle_vec_ref #(T)` (a preset of `shuttle_vec #(T, shuttle_ref #(T))`).
 - **Enums** use `shuttle_enum #(E)` directly as the codec token, and enum queues use
   `shuttle_vec_enum #(E)` (a preset of `shuttle_vec #(E, shuttle_enum #(E))`); see
   [Enums](#enums).

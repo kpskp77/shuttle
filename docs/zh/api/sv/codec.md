@@ -89,7 +89,7 @@ endclass
 
 `shuttle_field(field, codec)` 指定一个编解码类，它暴露统一接口 `encode(ref byte q[$], input <type> v)` 和 `decode(const ref byte b[], ref int pos, output <type> v)`。内置标量和 vector 编解码器、它们的形参类型以及对应的 C++ 类型见共享的[类型映射](../codec.md#type-mapping)。
 
-- **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_vec_u32`）；字段声明必须和元素类型完全一致。通用形式是 `shuttle_vec #(ElementType, ElementCodec)`：自定义类只要提供标准编解码接口，就写 `shuttle_vec #(Inner, Inner)`；也可以传入自定义元素编解码器。名字以 `shuttle_vec_` 开头的那些类是通用编解码器的预设；引用队列使用 `shuttle_vec_ref #(T)`（即 `shuttle_vec #(T, shuttle_ref #(T))` 的预设）。
+- **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_vec_u32`）；字段声明必须和元素类型完全一致。通用形式是 `shuttle_vec #(ElementType, ElementCodec)`：自定义类只要提供标准编解码接口，就写 `shuttle_vec #(Inner, Inner)`；也可以传入自定义元素编解码器。`shuttle_vec_u8` … `shuttle_vec_string` 这些别名是通用编解码器的 typedef 预设；引用队列使用 `shuttle_vec_ref #(T)`（即 `shuttle_vec #(T, shuttle_ref #(T))` 的预设）。
 - **枚举** 直接把 `shuttle_enum #(E)` 当成编解码器名；枚举队列使用 `shuttle_vec_enum #(E)`（等价于 `shuttle_vec #(E, shuttle_enum #(E))`），详见[枚举](#enums)。
 - **自定义编解码器** 与内置编解码器使用同一个两函数接口：只要一个类提供 `static function void encode(ref byte q[$], input T v)` 和 `static function void decode(const ref byte b[], ref int pos, output T v)`，就能作为字段 token（`shuttle_field(field, MyCodec)`），也能作为 `shuttle_vec` 的元素编解码器。反射类的整对象编解码器在 `encode` / `decode` 里调用 `T::encode(q, o)` 和 `T::decode(b, pos, o)` 即可：
 
