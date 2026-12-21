@@ -14,16 +14,12 @@ module shuttle_tests_codec;
   import shuttle_tests_runner::*;
 
   typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
-  typedef shuttle_enum #(e8_t) e8_codec;
   typedef enum logic [15:0] { E16_A = 16'h1234, E16_B = 16'hfffe } e16_t;
-  typedef shuttle_enum #(e16_t) e16_codec;
   typedef enum int { E32_NEG = -2, E32_POS = 7 } e32_t;
-  typedef shuttle_enum #(e32_t) e32_codec;
   typedef enum logic [63:0] {
     E64_A = 64'h0102030405060708,
     E64_B = 64'hfffffffffffffffe
   } e64_t;
-  typedef shuttle_enum #(e64_t) e64_codec;
 
   class EnumMsg;
     e8_t         e8;
@@ -32,10 +28,10 @@ module shuttle_tests_codec;
     e64_t        e64;
     logic [7:0]  tail;
     `shuttle_reflect_begin(EnumMsg)
-      `shuttle_field(e8, e8_codec)
-      `shuttle_field(e16, e16_codec)
-      `shuttle_field(e32, e32_codec)
-      `shuttle_field(e64, e64_codec)
+      `shuttle_field(e8, shuttle_enum #(e8_t))
+      `shuttle_field(e16, shuttle_enum #(e16_t))
+      `shuttle_field(e32, shuttle_enum #(e32_t))
+      `shuttle_field(e64, shuttle_enum #(e64_t))
       `shuttle_field(tail, shuttle_u8)
     `shuttle_reflect_end
   endclass

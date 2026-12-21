@@ -73,15 +73,14 @@
 //     endfunction
 //   endclass
 //
-// Enum fields: use shuttle_enum #(E), specialized once per enum with a typedef.
+// Enum fields: pass shuttle_enum #(E) directly as the codec token:
+//   typedef enum logic [7:0] { ... } my_e;
+//   `shuttle_field(mode, shuttle_enum #(my_e))
+// A typedef of the specialization is optional when the same codec is reused.
 // It encodes E's underlying bit width (8/16/32/64 bits, big-endian) and casts
 // decoded bits back to E. Other widths are rejected at runtime with $fatal; no
 // enum-member validation is performed. Existing per-enum shims exposing the same
-// pack_obj/unpack_into surface remain valid:
-//   typedef enum logic [7:0] { ... } my_e;
-//   typedef shuttle_enum #(my_e) my_e_codec;
-//   ...
-//   `shuttle_field(mode, my_e_codec)
+// pack_obj/unpack_into surface remain valid.
 // This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle/shuttle_pkg.sv);
 // the three-piece macros it documents live in sv/shuttle/reflect.svh
 // (included after `endpackage`, since `define has compilation-unit scope).
@@ -235,11 +234,11 @@ class shuttle_string;
 endclass
 
 // ── Enums (parameterized field codec) ─────────────────────────────────
-// shuttle_enum #(E) is the generic codec for an enum type E. Specialize it once
-// per enum with a typedef (or name the specialization inline) and use that as
-// the field codec in `shuttle_field. The width comes from $bits(E), so it works
-// for enums over 8-, 16-, 32- or 64-bit base types; values move as big-endian
-// raw bits, which preserves negative enum values in two's complement.
+// shuttle_enum #(E) is the generic codec for an enum type E. Name the
+// specialization directly in `shuttle_field` (a typedef is optional when it is
+// reused). The width comes from $bits(E), so it works for enums over 8-, 16-,
+// 32- or 64-bit base types; values move as big-endian raw bits, which preserves
+// negative enum values in two's complement.
 class shuttle_enum #(type E = int);
   static function void check_width_();
     if ($bits(E) != 8 && $bits(E) != 16 && $bits(E) != 32 && $bits(E) != 64)

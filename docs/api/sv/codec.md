@@ -131,8 +131,7 @@ codecs, their formal types and their C++ counterparts are in the shared
   named `shuttle_vec_Inner` with `pack_obj(ref byte q[$], input Inner v[$])` and
   `unpack_into(const ref byte b[], ref int pos, output Inner v[$])`, writing a `u32` count and
   then each element through `Inner::pack_obj` / `Inner::unpack_into`.
-- **Enums** use `shuttle_enum #(E)`, a parameterized codec specialized once per enum
-  (`typedef shuttle_enum #(my_e) my_e_codec;`); see [Enums](#enums).
+- **Enums** use `shuttle_enum #(E)` directly as the codec token; see [Enums](#enums).
 - **`shuttle_base(Base)`** encodes/decodes the direct base subobject as a unit through the base's
   generated `pack_obj` / `unpack_into`; chains compose. The base must itself use the reflection
   macros.
@@ -151,20 +150,21 @@ codecs, their formal types and their C++ counterparts are in the shared
 
 ### Enums {#enums}
 
-`shuttle_enum #(E)` is the generic field codec for an enum type `E`. Specialize it once per enum
-with a typedef and pass that name to `shuttle_field`:
+`shuttle_enum #(E)` is the generic field codec for an enum type `E`. Pass the specialization
+directly to `shuttle_field`:
 
 ```systemverilog
 typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
-typedef shuttle_enum #(mode_t) mode_codec;
 
 class Cmd;
   mode_t mode;
   `shuttle_reflect_begin(Cmd)
-    `shuttle_field(mode, mode_codec)
+    `shuttle_field(mode, shuttle_enum #(mode_t))
   `shuttle_reflect_end
 endclass
 ```
+
+A typedef is only a convenience when the same specialization is reused.
 
 The codec reads the width from `$bits(E)` and encodes the enum's raw bits big-endian, so 8-,
 16-, 32- and 64-bit base types work and negative enum values keep their two's-complement bytes.
