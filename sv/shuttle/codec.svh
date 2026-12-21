@@ -322,65 +322,6 @@ class shuttle_enum #(type E = int);
   endfunction
 endclass
 
-// ── Vectors (u32 element-count prefix + elements; C++ std::vector<T>) ──
-// Queue formals are typed (VCS note 2); declare the field to match exactly.
-// The generic codec takes both the element type and the element codec, so a
-// custom element codec composes exactly like a built-in one. The named
-// shuttle_vec_* classes below are presets of this generic codec.
-class shuttle_vec #(type E = int, type C = int);
-  static function void encode(ref byte q[$], input E v[$]);
-    int count;
-    count = v.size();
-    shuttle_u32::encode(q, 32'(count));
-    for (int i = 0; i < count; i++) C::encode(q, v[i]);
-  endfunction
-
-  static function void decode(const ref byte b[], ref int pos, output E v[$]);
-    int unsigned n;
-    shuttle_u32::decode(b, pos, n);
-    v.delete();
-    for (int i = 0; i < int'(n); i++) begin
-      E e;
-      C::decode(b, pos, e);
-      v.push_back(e);
-    end
-  endfunction
-endclass
-
-`define SHUTTLE_DETAIL_VEC_CODEC(NAME, ELEM_T, VECT, ELEM_CODEC) \
-class NAME; \
-  static function void encode(ref byte q[$], input VECT v[$]); \
-    shuttle_vec #(ELEM_T, ELEM_CODEC)::encode(q, v); \
-  endfunction \
-  static function void decode(const ref byte b[], ref int pos, output VECT v[$]); \
-    shuttle_vec #(ELEM_T, ELEM_CODEC)::decode(b, pos, v); \
-  endfunction \
-endclass
-
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u8,     byte,              byte,              shuttle_u8)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u16,    shortint unsigned, shortint unsigned, shuttle_u16)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u32,    int unsigned,      int unsigned,      shuttle_u32)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_u64,    longint unsigned,  longint unsigned,  shuttle_u64)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i8,     byte,              byte,              shuttle_i8)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i16,    shortint,          shortint,          shuttle_i16)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i32,    int,               int,               shuttle_i32)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_i64,    longint,           longint,           shuttle_i64)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_f32,    shortreal,         shortreal,         shuttle_f32)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_f64,    real,              real,              shuttle_f64)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_bool,   bit,               bit,               shuttle_bool)
-`SHUTTLE_DETAIL_VEC_CODEC(shuttle_vec_string, string,            string,            shuttle_string)
-
-// Enum vectors are the generic vector codec with shuttle_enum #(E) as element codec.
-class shuttle_vec_enum #(type E = int);
-  static function void encode(ref byte q[$], input E v[$]);
-    shuttle_vec #(E, shuttle_enum #(E))::encode(q, v);
-  endfunction
-
-  static function void decode(const ref byte b[], ref int pos, output E v[$]);
-    shuttle_vec #(E, shuttle_enum #(E))::decode(b, pos, v);
-  endfunction
-endclass
-
 // ── Object references: a codec, not a messaging path ───────────────────
 // A broker frame is a value with declared fields, so a class holding a queue, a nested
 // handle or an interface can never be a payload. This file treats a handle as one more
@@ -497,6 +438,174 @@ class shuttle_ref #(type T);
 
   static function void clear();
     shuttle_ref_table_ #(T)::clear_();
+  endfunction
+endclass
+
+// ── Vectors (u32 element-count prefix + elements; C++ std::vector<T>) ──
+// Queue formals are typed (VCS note 2); declare the field to match exactly.
+// The generic codec takes both the element type and the element codec, so a
+// custom element codec composes exactly like a built-in one. The named
+// shuttle_vec_* classes below are presets of this generic codec.
+class shuttle_vec #(type E = int, type C = int);
+  static function void encode(ref byte q[$], input E v[$]);
+    int count;
+    count = v.size();
+    shuttle_u32::encode(q, 32'(count));
+    for (int i = 0; i < count; i++) C::encode(q, v[i]);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output E v[$]);
+    int unsigned n;
+    shuttle_u32::decode(b, pos, n);
+    v.delete();
+    for (int i = 0; i < int'(n); i++) begin
+      E e;
+      C::decode(b, pos, e);
+      v.push_back(e);
+    end
+  endfunction
+endclass
+
+class shuttle_vec_u8;
+  static function void encode(ref byte q[$], input byte v[$]);
+    shuttle_vec #(byte, shuttle_u8)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output byte v[$]);
+    shuttle_vec #(byte, shuttle_u8)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_u16;
+  static function void encode(ref byte q[$], input shortint unsigned v[$]);
+    shuttle_vec #(shortint unsigned, shuttle_u16)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output shortint unsigned v[$]);
+    shuttle_vec #(shortint unsigned, shuttle_u16)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_u32;
+  static function void encode(ref byte q[$], input int unsigned v[$]);
+    shuttle_vec #(int unsigned, shuttle_u32)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output int unsigned v[$]);
+    shuttle_vec #(int unsigned, shuttle_u32)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_u64;
+  static function void encode(ref byte q[$], input longint unsigned v[$]);
+    shuttle_vec #(longint unsigned, shuttle_u64)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output longint unsigned v[$]);
+    shuttle_vec #(longint unsigned, shuttle_u64)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_i8;
+  static function void encode(ref byte q[$], input byte v[$]);
+    shuttle_vec #(byte, shuttle_i8)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output byte v[$]);
+    shuttle_vec #(byte, shuttle_i8)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_i16;
+  static function void encode(ref byte q[$], input shortint v[$]);
+    shuttle_vec #(shortint, shuttle_i16)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output shortint v[$]);
+    shuttle_vec #(shortint, shuttle_i16)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_i32;
+  static function void encode(ref byte q[$], input int v[$]);
+    shuttle_vec #(int, shuttle_i32)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output int v[$]);
+    shuttle_vec #(int, shuttle_i32)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_i64;
+  static function void encode(ref byte q[$], input longint v[$]);
+    shuttle_vec #(longint, shuttle_i64)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output longint v[$]);
+    shuttle_vec #(longint, shuttle_i64)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_f32;
+  static function void encode(ref byte q[$], input shortreal v[$]);
+    shuttle_vec #(shortreal, shuttle_f32)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output shortreal v[$]);
+    shuttle_vec #(shortreal, shuttle_f32)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_f64;
+  static function void encode(ref byte q[$], input real v[$]);
+    shuttle_vec #(real, shuttle_f64)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output real v[$]);
+    shuttle_vec #(real, shuttle_f64)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_bool;
+  static function void encode(ref byte q[$], input bit v[$]);
+    shuttle_vec #(bit, shuttle_bool)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output bit v[$]);
+    shuttle_vec #(bit, shuttle_bool)::decode(b, pos, v);
+  endfunction
+endclass
+
+class shuttle_vec_string;
+  static function void encode(ref byte q[$], input string v[$]);
+    shuttle_vec #(string, shuttle_string)::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output string v[$]);
+    shuttle_vec #(string, shuttle_string)::decode(b, pos, v);
+  endfunction
+endclass
+
+// Enum vectors are the generic vector codec with shuttle_enum #(E) as element codec.
+class shuttle_vec_enum #(type E = int);
+  static function void encode(ref byte q[$], input E v[$]);
+    shuttle_vec #(E, shuttle_enum #(E))::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output E v[$]);
+    shuttle_vec #(E, shuttle_enum #(E))::decode(b, pos, v);
+  endfunction
+endclass
+
+// Object-reference queues use the generic vector codec with shuttle_ref #(T) as the element
+// codec. Each element is the ordinary 4-byte reference id; null elements are encoded as id 0.
+class shuttle_vec_ref #(type T = int);
+  static function void encode(ref byte q[$], input T v[$]);
+    shuttle_vec #(T, shuttle_ref #(T))::encode(q, v);
+  endfunction
+
+  static function void decode(const ref byte b[], ref int pos, output T v[$]);
+    shuttle_vec #(T, shuttle_ref #(T))::decode(b, pos, v);
   endfunction
 endclass
 

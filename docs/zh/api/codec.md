@@ -23,7 +23,7 @@ C++ 任意 1/2/4/8 字节整数都按宽度映射到对应的编解码器。跨�
 
 内置编解码器和手写编解码器走同一套接口。C++ 侧的字段编解码器（token）提供 `available`、`encode(Writer&, const T&)` 和 `decode(Reader&)`；SV 侧的提供 `encode(ref byte q[$], input T v)` 和 `decode(const ref byte b[], ref int pos, output T v)`。字段可以用自定义 token 覆盖默认编解码器，通用容器编解码器（C++ 的 `VectorCodec` / `ArrayCodec`，SV 的 `shuttle_vec`）可以接收自定义元素编解码器；反射类型还会暴露生成的字段列表编解码器（C++ 的 `FieldsCodec<T>`，SV 的 `encode` / `decode`），手写的整对象编解码器可以直接包在它外面。
 
-SV 还有对象引用字段编解码器 `shuttle_ref #(T)`：它把 4 字节大端 `u32` id 写进帧，再在 SV 侧解析回对象。它没有 C++ 对应物，用法见 [SystemVerilog 编解码](sv/codec.md#object-references)。
+SV 还有对象引用字段编解码器 `shuttle_ref #(T)`：它把 4 字节大端 `u32` id 写进帧，再在 SV 侧解析回对象；引用队列使用 `shuttle_vec_ref #(T)`。它们没有 C++ 对应物，用法见 [SystemVerilog 编解码](sv/codec.md#object-references)。
 
 ## 布局规则
 

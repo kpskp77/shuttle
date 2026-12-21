@@ -37,7 +37,8 @@ reflected type exposes its generated field-list codec (`FieldsCodec<T>` in C++, 
 `decode` in SV) so a hand-written whole-object codec can wrap it.
 
 SV also has the object-reference field codec `shuttle_ref #(T)`: it writes a 4-byte big-endian
-`u32` id into the frame and resolves the id on the SV side. It has no C++ counterpart; see
+`u32` id into the frame and resolves the id on the SV side; a reference queue uses
+`shuttle_vec_ref #(T)`. They have no C++ counterpart; see
 [SystemVerilog Codec](sv/codec.md#object-references).
 
 ## Binary layout rules

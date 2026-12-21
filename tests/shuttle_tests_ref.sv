@@ -34,6 +34,14 @@ module shuttle_tests_ref;
     `shuttle_reflect_end
   endclass
 
+  // Queues of references are the ordinary vector codec over shuttle_ref #(T).
+  class FObjVecMsg;
+    FObj objs[$];
+    `shuttle_reflect_begin(FObjVecMsg)
+      `shuttle_field(objs, shuttle_vec_ref #(FObj))
+    `shuttle_reflect_end
+  endclass
+
   // Callback form: the sink receives the ordinary payload and decodes the handle itself.
   // One class can hold one entry of each kind — invoke is a task, invoke_nb a function.
   class FWatch implements shuttle_sink, shuttle_sink_nb;
@@ -72,6 +80,33 @@ module shuttle_tests_ref;
       n++;
     endtask
   endclass
+
+  task automatic case_ref_vector();
+    automatic FObjVecMsg m = new();
+    automatic FObj       a = new (11, "a");
+    automatic FObj       b = new (22, "b");
+    automatic byte       q[$];
+    automatic byte       raw[];
+    automatic FObjVecMsg got;
+    m.objs.push_back(a);
+    m.objs.push_back(b);
+    m.pack(q);
+    check(q.size() == 12, "ref.vec_size");
+    check(q[0] == 8'h00 && q[1] == 8'h00 && q[2] == 8'h00 && q[3] == 8'h02,
+          "ref.vec_count");
+    raw = new[q.size()];
+    foreach (q[i]) raw[i] = q[i];
+    got = FObjVecMsg::unpack(raw);
+    check(got != null, "ref.vec_unpack");
+    if (got != null) begin
+      check(got.objs.size() == 2, "ref.vec_elements");
+      if (got.objs.size() == 2) begin
+        check(got.objs[0] == a, "ref.vec_same_first_handle");
+        check(got.objs[1] == b, "ref.vec_same_second_handle");
+      end
+    end
+    shuttle_ref #(FObj)::clear();
+  endtask
 
   task automatic case_ref_basic();
     automatic shuttle_publisher #(FObj) pub = new ("ref.basic");
@@ -450,6 +485,7 @@ module shuttle_tests_ref;
   endtask
 
   task automatic run_cases();
+    case_ref_vector();
     case_ref_basic();
     case_ref_mutation();
     case_ref_modes();
