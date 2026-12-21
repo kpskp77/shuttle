@@ -44,9 +44,8 @@
 `define shuttle_reflect_begin(T) \
 localparam string type_tag = `"T`"; \
 function automatic void pack(output byte q[$]); \
-  byte q_[$]; \
-  T::pack_obj(q_, this); \
-  q = q_; \
+  q.delete(); \
+  T::pack_obj(q, this); \
 endfunction \
 static function automatic void pack_obj(ref byte q[$], input T o); \
   byte b_[]; \

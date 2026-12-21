@@ -109,8 +109,10 @@ class shuttle_u16;
     q.push_back(byte'(v));
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output shortint unsigned v);
-    v = (32'(b[pos]) & 'hff) << 8 | (32'(b[pos+1]) & 'hff);
-    pos += 2;
+    int p;
+    p = pos;
+    v = (32'(b[p]) & 'hff) << 8 | (32'(b[p+1]) & 'hff);
+    pos = p + 2;
   endfunction
 endclass
 
@@ -122,19 +124,34 @@ class shuttle_u32;
     q.push_back(byte'(v));
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output int unsigned v);
-    v = (32'(b[pos]) & 'hff) << 24 | (32'(b[pos+1]) & 'hff) << 16 |
-        (32'(b[pos+2]) & 'hff) << 8 | (32'(b[pos+3]) & 'hff);
-    pos += 4;
+    int p;
+    p = pos;
+    v = (32'(b[p]) & 'hff) << 24 | (32'(b[p+1]) & 'hff) << 16 |
+        (32'(b[p+2]) & 'hff) << 8 | (32'(b[p+3]) & 'hff);
+    pos = p + 4;
   endfunction
 endclass
 
 class shuttle_u64;
   static function void pack_obj(ref byte q[$], input longint unsigned v);
-    for (int i = 7; i >= 0; i--) q.push_back(byte'(v >> (8 * i)));
+    q.push_back(byte'(v >> 56));
+    q.push_back(byte'(v >> 48));
+    q.push_back(byte'(v >> 40));
+    q.push_back(byte'(v >> 32));
+    q.push_back(byte'(v >> 24));
+    q.push_back(byte'(v >> 16));
+    q.push_back(byte'(v >> 8));
+    q.push_back(byte'(v));
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output longint unsigned v);
-    v = 0;
-    for (int i = 0; i < 8; i++) v = v << 8 | (64'(b[pos+i]) & 'hff);
+    v = (64'(b[pos]) & 'hff) << 56 |
+        (64'(b[pos+1]) & 'hff) << 48 |
+        (64'(b[pos+2]) & 'hff) << 40 |
+        (64'(b[pos+3]) & 'hff) << 32 |
+        (64'(b[pos+4]) & 'hff) << 24 |
+        (64'(b[pos+5]) & 'hff) << 16 |
+        (64'(b[pos+6]) & 'hff) << 8 |
+        (64'(b[pos+7]) & 'hff);
     pos += 8;
   endfunction
 endclass
@@ -155,8 +172,10 @@ class shuttle_i16;
     q.push_back(byte'(v));
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output shortint v);
-    v = (32'(b[pos]) & 'hff) << 8 | (32'(b[pos+1]) & 'hff);
-    pos += 2;
+    int p;
+    p = pos;
+    v = (32'(b[p]) & 'hff) << 8 | (32'(b[p+1]) & 'hff);
+    pos = p + 2;
   endfunction
 endclass
 
@@ -168,19 +187,34 @@ class shuttle_i32;
     q.push_back(byte'(v));
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output int v);
-    v = (32'(b[pos]) & 'hff) << 24 | (32'(b[pos+1]) & 'hff) << 16 |
-        (32'(b[pos+2]) & 'hff) << 8 | (32'(b[pos+3]) & 'hff);
-    pos += 4;
+    int p;
+    p = pos;
+    v = (32'(b[p]) & 'hff) << 24 | (32'(b[p+1]) & 'hff) << 16 |
+        (32'(b[p+2]) & 'hff) << 8 | (32'(b[p+3]) & 'hff);
+    pos = p + 4;
   endfunction
 endclass
 
 class shuttle_i64;
   static function void pack_obj(ref byte q[$], input longint v);
-    for (int i = 7; i >= 0; i--) q.push_back(byte'(v >> (8 * i)));
+    q.push_back(byte'(v >> 56));
+    q.push_back(byte'(v >> 48));
+    q.push_back(byte'(v >> 40));
+    q.push_back(byte'(v >> 32));
+    q.push_back(byte'(v >> 24));
+    q.push_back(byte'(v >> 16));
+    q.push_back(byte'(v >> 8));
+    q.push_back(byte'(v));
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output longint v);
-    v = 0;
-    for (int i = 0; i < 8; i++) v = v << 8 | (64'(b[pos+i]) & 'hff);
+    v = (64'(b[pos]) & 'hff) << 56 |
+        (64'(b[pos+1]) & 'hff) << 48 |
+        (64'(b[pos+2]) & 'hff) << 40 |
+        (64'(b[pos+3]) & 'hff) << 32 |
+        (64'(b[pos+4]) & 'hff) << 24 |
+        (64'(b[pos+5]) & 'hff) << 16 |
+        (64'(b[pos+6]) & 'hff) << 8 |
+        (64'(b[pos+7]) & 'hff);
     pos += 8;
   endfunction
 endclass
@@ -209,26 +243,30 @@ endclass
 
 class shuttle_bool;
   static function void pack_obj(ref byte q[$], input bit v);
-    shuttle_u8::pack_obj(q, v ? 8'd1 : 8'd0);
+    q.push_back(v ? 8'd1 : 8'd0);
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output bit v);
-    byte t;
-    shuttle_u8::unpack_into(b, pos, t);
-    v = t != 0;
+    v = b[pos] != 0;
+    pos += 1;
   endfunction
 endclass
 
 class shuttle_string;
   static function void pack_obj(ref byte q[$], input string v);
-    shuttle_u32::pack_obj(q, v.len());
-    for (int i = 0; i < v.len(); i++) q.push_back(v.getc(i));
+    int n;
+    n = v.len();
+    shuttle_u32::pack_obj(q, 32'(n));
+    for (int i = 0; i < n; i++) q.push_back(byte'(v[i]));
   endfunction
   static function void unpack_into(const ref byte b[], ref int pos, output string v);
     int unsigned n;
     shuttle_u32::unpack_into(b, pos, n);
     if (n > b.size() - pos) $fatal(1, "shuttle_codec: string length out of bounds");
     v = "";
-    for (int i = 0; i < n; i++) v = {v, b[pos+i]};
+    if (n != 0) begin
+      v = {n{" "}};
+      for (int i = 0; i < int'(n); i++) v.putc(i, b[pos+i]);
+    end
     pos += n;
   endfunction
 endclass
@@ -240,29 +278,60 @@ endclass
 // 32- or 64-bit base types; values move as big-endian raw bits, which preserves
 // negative enum values in two's complement.
 class shuttle_enum #(type E = int);
-  static function void check_width_();
-    if ($bits(E) != 8 && $bits(E) != 16 && $bits(E) != 32 && $bits(E) != 64)
-      $fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits");
-  endfunction
-
   static function void pack_obj(ref byte q[$], input E v);
-    logic [$bits(E)-1:0] bits;
-    int n;
-    check_width_();
-    bits = v;
-    n = $bits(E) / 8;
-    for (int i = n - 1; i >= 0; i--) q.push_back(byte'(bits >> (8 * i)));
+    logic [63:0] bits;
+    bits = 64'(v);
+    case ($bits(E))
+      8: q.push_back(byte'(bits));
+      16: begin
+        q.push_back(byte'(bits >> 8));
+        q.push_back(byte'(bits));
+      end
+      32: begin
+        q.push_back(byte'(bits >> 24));
+        q.push_back(byte'(bits >> 16));
+        q.push_back(byte'(bits >> 8));
+        q.push_back(byte'(bits));
+      end
+      64: begin
+        q.push_back(byte'(bits >> 56));
+        q.push_back(byte'(bits >> 48));
+        q.push_back(byte'(bits >> 40));
+        q.push_back(byte'(bits >> 32));
+        q.push_back(byte'(bits >> 24));
+        q.push_back(byte'(bits >> 16));
+        q.push_back(byte'(bits >> 8));
+        q.push_back(byte'(bits));
+      end
+      default: $fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits");
+    endcase
   endfunction
 
   static function void unpack_into(const ref byte b[], ref int pos, output E v);
-    logic [$bits(E)-1:0] bits;
-    int n;
-    check_width_();
-    bits = '0;
-    n = $bits(E) / 8;
-    for (int i = 0; i < n; i++)
-      bits = (bits << 8) | (($bits(E))'(b[pos+i]) & 'hff);
-    pos += n;
+    logic [63:0] bits;
+    case ($bits(E))
+      8: begin
+        bits = 64'(b[pos]) & 'hff;
+        pos += 1;
+      end
+      16: begin
+        bits = (64'(b[pos]) & 'hff) << 8 | (64'(b[pos+1]) & 'hff);
+        pos += 2;
+      end
+      32: begin
+        bits = (64'(b[pos]) & 'hff) << 24 | (64'(b[pos+1]) & 'hff) << 16 |
+               (64'(b[pos+2]) & 'hff) << 8 | (64'(b[pos+3]) & 'hff);
+        pos += 4;
+      end
+      64: begin
+        bits = (64'(b[pos]) & 'hff) << 56 | (64'(b[pos+1]) & 'hff) << 48 |
+               (64'(b[pos+2]) & 'hff) << 40 | (64'(b[pos+3]) & 'hff) << 32 |
+               (64'(b[pos+4]) & 'hff) << 24 | (64'(b[pos+5]) & 'hff) << 16 |
+               (64'(b[pos+6]) & 'hff) << 8 | (64'(b[pos+7]) & 'hff);
+        pos += 8;
+      end
+      default: $fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits");
+    endcase
     v = E'(bits);
   endfunction
 endclass
@@ -272,14 +341,16 @@ endclass
 `define SHUTTLE_DETAIL_VEC_CODEC(NAME, ELEM_T, VECT, ELEM_CODEC) \
 class NAME; \
   static function void pack_obj(ref byte q[$], input VECT v[$]); \
-    shuttle_u32::pack_obj(q, v.size()); \
-    foreach (v[i]) ELEM_CODEC::pack_obj(q, v[i]); \
+    int count; \
+    count = v.size(); \
+    shuttle_u32::pack_obj(q, 32'(count)); \
+    for (int i = 0; i < count; i++) ELEM_CODEC::pack_obj(q, v[i]); \
   endfunction \
   static function void unpack_into(const ref byte b[], ref int pos, output VECT v[$]); \
     int unsigned n; \
     shuttle_u32::unpack_into(b, pos, n); \
     v.delete(); \
-    repeat (n) begin \
+    for (int i = 0; i < int'(n); i++) begin \
       ELEM_T e; \
       ELEM_CODEC::unpack_into(b, pos, e); \
       v.push_back(e); \

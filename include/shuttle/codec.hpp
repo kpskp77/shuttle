@@ -33,15 +33,44 @@
 
 namespace shuttle {
 
+template <typename T, typename Enable>
+struct Codec;
+
 // ── Writer: big-endian byte-stream writer ──────────────────────────────
 class Writer {
 public:
   void u8(std::uint8_t v) { buf_.push_back(static_cast<std::byte>(v)); }
   // Wider integers are written with a single size()/resize() pair: one capacity
   // check and one tail update instead of the recursive chain of push_backs.
-  void u16(std::uint16_t v) { put_be(v, 2); }
-  void u32(std::uint32_t v) { put_be(v, 4); }
-  void u64(std::uint64_t v) { put_be(v, 8); }
+  void u16(std::uint16_t v) {
+    const std::size_t at = buf_.size();
+    buf_.resize(at + 2);
+    std::byte* out = buf_.data() + at;
+    out[0] = static_cast<std::byte>(v >> 8);
+    out[1] = static_cast<std::byte>(v);
+  }
+  void u32(std::uint32_t v) {
+    const std::size_t at = buf_.size();
+    buf_.resize(at + 4);
+    std::byte* out = buf_.data() + at;
+    out[0] = static_cast<std::byte>(v >> 24);
+    out[1] = static_cast<std::byte>(v >> 16);
+    out[2] = static_cast<std::byte>(v >> 8);
+    out[3] = static_cast<std::byte>(v);
+  }
+  void u64(std::uint64_t v) {
+    const std::size_t at = buf_.size();
+    buf_.resize(at + 8);
+    std::byte* out = buf_.data() + at;
+    out[0] = static_cast<std::byte>(v >> 56);
+    out[1] = static_cast<std::byte>(v >> 48);
+    out[2] = static_cast<std::byte>(v >> 40);
+    out[3] = static_cast<std::byte>(v >> 32);
+    out[4] = static_cast<std::byte>(v >> 24);
+    out[5] = static_cast<std::byte>(v >> 16);
+    out[6] = static_cast<std::byte>(v >> 8);
+    out[7] = static_cast<std::byte>(v);
+  }
   void raw(const void* p, std::size_t n) {  // append verbatim (string bytes)
     const auto* b = static_cast<const std::byte*>(p);
     buf_.insert(buf_.end(), b, b + n);
@@ -56,11 +85,37 @@ public:
   std::vector<std::byte> take() { return std::move(buf_); }
 
 private:
-  void put_be(std::uint64_t v, std::size_t n) {
+  template <typename T, typename Enable>
+  friend struct Codec;
+
+  template <typename T>
+  void write_arithmetic(const T* p, std::size_t count) {
+    static_assert(std::is_arithmetic_v<T> && !std::is_same_v<T, bool>,
+                  "write_arithmetic expects a non-bool arithmetic type");
     const std::size_t at = buf_.size();
-    buf_.resize(at + n);
-    for (std::size_t i = 0; i < n; ++i)
-      buf_[at + i] = static_cast<std::byte>(v >> (8 * (n - 1 - i)));
+    buf_.resize(at + count * sizeof(T));
+    std::byte* out = buf_.data() + at;
+    for (std::size_t i = 0; i < count; ++i) {
+      if constexpr (std::is_integral_v<T>) {
+        using U = std::make_unsigned_t<T>;
+        const U u = static_cast<U>(p[i]);
+        for (std::size_t j = 0; j < sizeof(T); ++j)
+          out[i * sizeof(T) + j] =
+              static_cast<std::byte>(static_cast<std::uint8_t>(u >> (8 * (sizeof(T) - 1 - j))));
+      } else {
+        if constexpr (sizeof(T) == 4) {
+          std::uint32_t u;
+          std::memcpy(&u, &p[i], 4);
+          for (std::size_t j = 0; j < 4; ++j)
+            out[i * 4 + j] = static_cast<std::byte>(static_cast<std::uint8_t>(u >> (8 * (3 - j))));
+        } else {
+          std::uint64_t u;
+          std::memcpy(&u, &p[i], 8);
+          for (std::size_t j = 0; j < 8; ++j)
+            out[i * 8 + j] = static_cast<std::byte>(static_cast<std::uint8_t>(u >> (8 * (7 - j))));
+        }
+      }
+    }
   }
 
   std::vector<std::byte> buf_;
@@ -88,9 +143,13 @@ public:
   }
   std::uint64_t u64() {
     const std::byte* b = take(8);
-    std::uint64_t v = 0;
-    for (int i = 0; i < 8; ++i) v = (v << 8) | std::to_integer<std::uint64_t>(b[i]);
-    return v;
+    return (std::to_integer<std::uint64_t>(b[0]) << 56) |
+           (std::to_integer<std::uint64_t>(b[1]) << 48) |
+           (std::to_integer<std::uint64_t>(b[2]) << 40) |
+           (std::to_integer<std::uint64_t>(b[3]) << 32) |
+           (std::to_integer<std::uint64_t>(b[4]) << 24) |
+           (std::to_integer<std::uint64_t>(b[5]) << 16) |
+           (std::to_integer<std::uint64_t>(b[6]) << 8) | std::to_integer<std::uint64_t>(b[7]);
   }
   void raw(void* out, std::size_t n) {
     const std::byte* b = take(n);
@@ -103,6 +162,61 @@ public:
   [[nodiscard]] std::size_t remaining() const noexcept { return n_ - pos_; }
 
 private:
+  template <typename T, typename Enable>
+  friend struct Codec;
+
+  template <typename T>
+  static T load_arithmetic(const std::byte* in) {
+    static_assert(std::is_arithmetic_v<T> && !std::is_same_v<T, bool>,
+                  "load_arithmetic expects a non-bool arithmetic type");
+    if constexpr (std::is_integral_v<T>) {
+      using U = std::make_unsigned_t<T>;
+      if constexpr (sizeof(T) == 1) {
+        return static_cast<T>(std::to_integer<U>(in[0]));
+      } else if constexpr (sizeof(T) == 2) {
+        return static_cast<T>((std::to_integer<U>(in[0]) << 8) | std::to_integer<U>(in[1]));
+      } else if constexpr (sizeof(T) == 4) {
+        return static_cast<T>((std::to_integer<U>(in[0]) << 24) |
+                              (std::to_integer<U>(in[1]) << 16) | (std::to_integer<U>(in[2]) << 8) |
+                              std::to_integer<U>(in[3]));
+      } else {
+        return static_cast<T>(
+            (std::to_integer<U>(in[0]) << 56) | (std::to_integer<U>(in[1]) << 48) |
+            (std::to_integer<U>(in[2]) << 40) | (std::to_integer<U>(in[3]) << 32) |
+            (std::to_integer<U>(in[4]) << 24) | (std::to_integer<U>(in[5]) << 16) |
+            (std::to_integer<U>(in[6]) << 8) | std::to_integer<U>(in[7]));
+      }
+    } else {
+      if constexpr (sizeof(T) == 4) {
+        std::uint32_t u = (std::to_integer<std::uint32_t>(in[0]) << 24) |
+                          (std::to_integer<std::uint32_t>(in[1]) << 16) |
+                          (std::to_integer<std::uint32_t>(in[2]) << 8) |
+                          std::to_integer<std::uint32_t>(in[3]);
+        T v;
+        std::memcpy(&v, &u, 4);
+        return v;
+      } else {
+        std::uint64_t u = (std::to_integer<std::uint64_t>(in[0]) << 56) |
+                          (std::to_integer<std::uint64_t>(in[1]) << 48) |
+                          (std::to_integer<std::uint64_t>(in[2]) << 40) |
+                          (std::to_integer<std::uint64_t>(in[3]) << 32) |
+                          (std::to_integer<std::uint64_t>(in[4]) << 24) |
+                          (std::to_integer<std::uint64_t>(in[5]) << 16) |
+                          (std::to_integer<std::uint64_t>(in[6]) << 8) |
+                          std::to_integer<std::uint64_t>(in[7]);
+        T v;
+        std::memcpy(&v, &u, 8);
+        return v;
+      }
+    }
+  }
+
+  template <typename T>
+  void read_arithmetic(T* out, std::size_t count) {
+    const std::byte* in = take(count * sizeof(T));
+    for (std::size_t i = 0; i < count; ++i) out[i] = load_arithmetic<T>(in + i * sizeof(T));
+  }
+
   const std::byte* take(std::size_t n) {
     if (n > n_ - pos_) throw DecodeError("shuttle: decode out of bounds (byte stream too short)");
     const std::byte* r = p_ + pos_;
@@ -238,16 +352,28 @@ struct Codec<std::vector<T, Alloc>> {
     // Fixed-width elements have a known encoded size: grow the buffer once.
     if constexpr (std::is_arithmetic_v<T>) w.reserve(w.size() + 4 + v.size() * sizeof(T));
     w.u32(static_cast<std::uint32_t>(v.size()));
-    for (const T& e : v) Codec<T>::encode(w, e);
+    if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+      w.write_arithmetic(v.data(), v.size());
+    else
+      for (const T& e : v) Codec<T>::encode(w, e);
   }
   static std::vector<T, Alloc> decode(Reader& r) {
     const std::uint32_t n = r.u32();
-    std::vector<T, Alloc> v;
-    // Cap the reservation by the bytes actually available: a corrupt count cannot
-    // demand a multi-gigabyte allocation (the per-element read still bounds-checks).
-    v.reserve(std::min<std::size_t>(n, r.remaining()));
-    for (std::uint32_t i = 0; i < n; ++i) v.push_back(Codec<T>::decode(r));
-    return v;
+    if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) {
+      if (n > r.remaining() / sizeof(T))
+        throw DecodeError("shuttle: decode out of bounds (byte stream too short)");
+      std::vector<T, Alloc> v;
+      v.resize(n);
+      r.read_arithmetic(v.data(), n);
+      return v;
+    } else {
+      std::vector<T, Alloc> v;
+      // Cap the reservation by the bytes actually available: a corrupt count cannot
+      // demand a multi-gigabyte allocation (the per-element read still bounds-checks).
+      v.reserve(std::min<std::size_t>(n, r.remaining()));
+      for (std::uint32_t i = 0; i < n; ++i) v.push_back(Codec<T>::decode(r));
+      return v;
+    }
   }
 };
 
@@ -257,22 +383,38 @@ struct Codec<std::array<T, N>> {
   static constexpr bool available = Codec<T>::available;
   static void encode(Writer& w, const std::array<T, N>& v) {
     static_assert(Codec<T>::available, "shuttle: array element type is not encodable");
-    for (const T& e : v) Codec<T>::encode(w, e);
+    if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+      w.write_arithmetic(v.data(), N);
+    else
+      for (const T& e : v) Codec<T>::encode(w, e);
   }
   static std::array<T, N> decode(Reader& r) {
     std::array<T, N> v{};
-    for (auto& e : v) e = Codec<T>::decode(r);
+    if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+      r.read_arithmetic(v.data(), N);
+    else
+      for (auto& e : v) e = Codec<T>::decode(r);
     return v;
   }
 };
 
 // ── Top-level encode/decode entry points ────────────────────────────────
+namespace detail {
+template <typename T, typename = void>
+struct has_codec_tag : std::false_type {};
+template <typename T>
+struct has_codec_tag<T, std::void_t<decltype(Codec<T>::tag())>> : std::true_type {};
+}  // namespace detail
+
 template <typename T>
 std::vector<std::byte> encode(const T& v) {
   static_assert(has_codec_v<T>,
                 "shuttle: type has no codec registered; use SHUTTLE_REFLECT to register it (safe "
                 "to ignore on pure-C++ topics)");
   Writer w;
+  // Reflected structs have a known upper bound of small fixed fields in the common case;
+  // containers reserve their exact size themselves, so avoid a redundant first allocation.
+  if constexpr (detail::has_codec_tag<T>::value) w.reserve(64);
   Codec<T>::encode(w, v);
   return w.take();
 }
