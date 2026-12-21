@@ -131,9 +131,8 @@ codecs, their formal types and their C++ counterparts are in the shared
   named `shuttle_vec_Inner` with `pack_obj(ref byte q[$], input Inner v[$])` and
   `unpack_into(const ref byte b[], ref int pos, output Inner v[$])`, writing a `u32` count and
   then each element through `Inner::pack_obj` / `Inner::unpack_into`.
-- **Enums** need a one-line per-enum shim codec: `pack_obj(ref byte q[$], input int unsigned v)`
-  using `shuttle_u32::pack_obj`, and `unpack_into(const ref byte b[], ref int pos, output my_e v)`
-  using `shuttle_u32::unpack_into` then `v = my_e'(t)` (SV macros cannot emit the required cast).
+- **Enums** use `shuttle_enum #(E)`, a parameterized codec specialized once per enum
+  (`typedef shuttle_enum #(my_e) my_e_codec;`); see [Enums](#enums).
 - **`shuttle_base(Base)`** encodes/decodes the direct base subobject as a unit through the base's
   generated `pack_obj` / `unpack_into`; chains compose. The base must itself use the reflection
   macros.
@@ -149,6 +148,31 @@ codecs, their formal types and their C++ counterparts are in the shared
   codecs fill an output queue; multi-line macro bodies need a backslash on every line except the
   last; class methods cannot be overloaded, which is why ref callbacks use distinct
   `invoke_ref` / `invoke_ref_nb` / `cleanup_ref` names.
+
+### Enums {#enums}
+
+`shuttle_enum #(E)` is the generic field codec for an enum type `E`. Specialize it once per enum
+with a typedef and pass that name to `shuttle_field`:
+
+```systemverilog
+typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
+typedef shuttle_enum #(mode_t) mode_codec;
+
+class Cmd;
+  mode_t mode;
+  `shuttle_reflect_begin(Cmd)
+    `shuttle_field(mode, mode_codec)
+  `shuttle_reflect_end
+endclass
+```
+
+The codec reads the width from `$bits(E)` and encodes the enum's raw bits big-endian, so 8-,
+16-, 32- and 64-bit base types work and negative enum values keep their two's-complement bytes.
+A base width outside that set is rejected with
+`$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")`. Decoding casts bits
+back with `E'(bits)` and does not validate that the result is a declared enum member. For
+cross-language messages, the SV enum base width must match the C++ `std::underlying_type_t<T>`
+width.
 
 ## Payload helper
 

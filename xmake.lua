@@ -274,6 +274,7 @@ else
       local sv = {
         "tests/shuttle_tests_fixtures.sv",
         "tests/shuttle_tests_runner.sv",
+        "tests/shuttle_tests_codec.sv",
         "tests/shuttle_tests_publish.sv",
         "tests/shuttle_tests_broker.sv",
         "tests/shuttle_tests_trigger.sv",

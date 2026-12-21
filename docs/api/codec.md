@@ -19,7 +19,7 @@ encoded bytes.
 | `std::string` | `shuttle_string` | `string` | big-endian `u32` byte count followed by the bytes |
 | `std::vector<T>` | `shuttle_vec_u8` … `shuttle_vec_string` or a custom shim | typed queue `T x[$]` of the matching element | big-endian `u32` element count followed by the encoded elements |
 | `std::array<T, N>` | no built-in SV codec; write a matching shim | — | `N` elements inline, no length prefix |
-| enum | one shim per SV enum | the enum's base type | width of the underlying type |
+| enum | `shuttle_enum #(E)` | the enum's base type | width of the underlying type |
 | reflected struct / class | reflected class | reflected class | fields in declaration order, inline, no length prefix |
 
 Any 1/2/4/8-byte C++ integral type maps to the codec of that width; the fixed-width types in the
@@ -48,7 +48,7 @@ SV also has the object-reference field codec `shuttle_ref #(T)`: it writes a 4-b
 - Each side must declare fields in the same order with matching codecs and widths. C++ supports at
   most 64 fields in `SHUTTLE_REFLECT`; the SV macro has no arity cap, but a cross-language message
   is limited by the C++ side.
-- The SV base width of an enum must match the C++ `std::underlying_type_t<T>` width.
+- The SV base width of an enum must match the C++ `std::underlying_type_t<T>` width. `shuttle_enum #(E)` supports 8-, 16-, 32- and 64-bit base types.
 - SV reflection macros pack with `{>>{...}}` (declaration order), never `{<<{...}}`.
 
 ## Related

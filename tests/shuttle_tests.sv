@@ -2,8 +2,8 @@
 // shuttle_tests.sv — the top of the SV-side test suite of shuttle (on a real simulator, VCS)
 //
 // Compile order: weave_pkg.sv (../weave/sv/weave) → sv/shuttle/shuttle_pkg.sv (../../sv) → shuttle_tests_fixtures.sv →
-//                shuttle_tests_runner.sv → shuttle_tests_publish/broker/trigger/mailbox/ref/xlang/
-//                requester.sv → this file (vcs is handed the list in this order by xmake.lua).
+//                shuttle_tests_runner.sv → shuttle_tests_codec/publish/broker/trigger/mailbox/
+//                ref/xlang/requester.sv → this file (vcs is handed the list in this order by xmake.lua).
 // Run: xmake run shuttle_tests_svdpi_vcs (compiled and executed by tests/run-eda.sh).
 //
 // Composition:
@@ -30,6 +30,7 @@ module shuttle_tests;
   import shuttle_pkg::*;
   import shuttle_tests_runner::*;
 
+  shuttle_tests_codec     m_codec();
   shuttle_tests_publish   m_publish();
   shuttle_tests_broker    m_broker();
   shuttle_tests_trigger   m_trigger();
@@ -57,6 +58,7 @@ module shuttle_tests;
       m_xlang.case_xlang_raw();
       m_xlang.case_xlang_revoke();
     join_none
+    m_codec.case_enum_codec();
     m_publish.case_now_sync();
     m_publish.case_now_blocking();
     m_publish.case_publish_serial();

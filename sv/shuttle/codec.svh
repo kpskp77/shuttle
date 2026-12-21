@@ -73,18 +73,15 @@
 //     endfunction
 //   endclass
 //
-// Enum fields: SV macros cannot emit the required `e = my_enum'(...)` cast, so
-// provide a one-line per-enum shim codec (same shape as the vector shim above):
-//   class my_e_codec;
-//     static function void pack_obj(ref byte q[$], input int unsigned v);
-//       shuttle_u32::pack_obj(q, v);
-//     endfunction
-//     static function void unpack_into(const ref byte b[], ref int pos, output my_e v);
-//       int unsigned t;
-//       shuttle_u32::unpack_into(b, pos, t);
-//       v = my_e'(t);
-//     endfunction
-//   endclass
+// Enum fields: use shuttle_enum #(E), specialized once per enum with a typedef.
+// It encodes E's underlying bit width (8/16/32/64 bits, big-endian) and casts
+// decoded bits back to E. Other widths are rejected at runtime with $fatal; no
+// enum-member validation is performed. Existing per-enum shims exposing the same
+// pack_obj/unpack_into surface remain valid:
+//   typedef enum logic [7:0] { ... } my_e;
+//   typedef shuttle_enum #(my_e) my_e_codec;
+//   ...
+//   `shuttle_field(mode, my_e_codec)
 // This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle/shuttle_pkg.sv);
 // the three-piece macros it documents live in sv/shuttle/reflect.svh
 // (included after `endpackage`, since `define has compilation-unit scope).
@@ -234,6 +231,40 @@ class shuttle_string;
     v = "";
     for (int i = 0; i < n; i++) v = {v, b[pos+i]};
     pos += n;
+  endfunction
+endclass
+
+// ── Enums (parameterized field codec) ─────────────────────────────────
+// shuttle_enum #(E) is the generic codec for an enum type E. Specialize it once
+// per enum with a typedef (or name the specialization inline) and use that as
+// the field codec in `shuttle_field. The width comes from $bits(E), so it works
+// for enums over 8-, 16-, 32- or 64-bit base types; values move as big-endian
+// raw bits, which preserves negative enum values in two's complement.
+class shuttle_enum #(type E = int);
+  static function void check_width_();
+    if ($bits(E) != 8 && $bits(E) != 16 && $bits(E) != 32 && $bits(E) != 64)
+      $fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits");
+  endfunction
+
+  static function void pack_obj(ref byte q[$], input E v);
+    logic [$bits(E)-1:0] bits;
+    int n;
+    check_width_();
+    bits = v;
+    n = $bits(E) / 8;
+    for (int i = n - 1; i >= 0; i--) q.push_back(byte'(bits >> (8 * i)));
+  endfunction
+
+  static function void unpack_into(const ref byte b[], ref int pos, output E v);
+    logic [$bits(E)-1:0] bits;
+    int n;
+    check_width_();
+    bits = '0;
+    n = $bits(E) / 8;
+    for (int i = 0; i < n; i++)
+      bits = (bits << 8) | (($bits(E))'(b[pos+i]) & 'hff);
+    pos += n;
+    v = E'(bits);
   endfunction
 endclass
 
