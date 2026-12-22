@@ -325,7 +325,8 @@ it runs *before* the cancel — after the cancel the callback is in an unwinding
 that runs later would race the very code it is supposed to repair.
 
 The hook is a property of the registration, not of the frame: it is passed at subscribe time
-(`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), which makes
+(`subscribe_with_cleanup<T>(topic, cb, on_cleanup)` or
+`subscribe_bytes_with_cleanup(topic, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), which makes
 it statically known, one-shot, and visible in the subscriber's type. Every target of a frame is
 revocable whether or not its registration carries a hook; the hook decides only *where* the cleanup
 of a revoked frame runs. Consequently it is invoked *only* for targets that are `active` at
@@ -428,11 +429,12 @@ type was never its frame. Mis-typed tags are caught earlier, as `TypeMismatchErr
 `Broker::check_filter_early` at subscription and `Broker::check_bind_compat` at first bind — the
 latter exists because SV subscribers carry a tag without declaring a binding, and without it a
 wrong tag would silently exclude the subscriber from every frame depending on registration order.
-The last line of defense inside `deliver`: a `raw_ops` frame (unbound topic, pure bytes) hitting a
-typed subscriber throws `PublishError` instead of bit-casting `vector<byte>` to `T`.
+The last line of defense in the typed callback adapter: a `raw_ops` frame (unbound topic, pure
+bytes) hitting a typed subscriber throws `PublishError` instead of bit-casting `vector<byte>` to `T`.
 
 An empty `Subscriber::filter_tag` is not type-disjoint: it matches every tag under the name, which
-is what `subscribe_bytes` and the SV byte sinks register. It is internal, though — no user-facing
+is what `subscribe_bytes`, `subscribe_bytes_with_cleanup`, and the SV byte sinks register. It is
+internal, though — no user-facing
 entry point lets a caller spell it empty. The wildcard has a spelling of its own, `"*"` (the same
 `*` topic patterns use), and `svdpi` translates it to the empty filter: `subscription_tag` accepts
 `"*"`, refuses `""`, and `publication_tag` refuses both (a frame names one type). The tag is a
@@ -998,7 +1000,8 @@ shuttle/codec.hpp        Writer / Reader (big-endian) + SHUTTLE_REFLECT / SHUTTL
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
 shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)
 shuttle/publication.hpp  Publication (handle over shared Impl)
-shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription (pulls detail/abi.hpp)
+shuttle/subscription.hpp subscribe<T> / subscribe_bytes / subscribe_with_cleanup /
+                         subscribe_bytes_with_cleanup / Subscription (pulls detail/abi.hpp)
 shuttle/publisher.hpp    Publisher<T> (pub_* ABI visible here; pulls detail/abi.hpp)
 shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy — header-only, no broker state
 shuttle/requester.hpp    Requester / Call / serve — header-only, no broker state

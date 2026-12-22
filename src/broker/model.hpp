@@ -59,6 +59,12 @@ inline const std::vector<std::byte>& envelope_bytes(const Envelope& env) {
 // called at registration (the one-registration-one-entry rule in AGENTS.md).
 enum class SubKind { typed, bytes, external };
 
+// Internal callback over the immutable frame. Subscription adapters convert
+// typed and byte callbacks into this shape, so the broker dispatches both
+// without knowing which payload view the user registered for. External
+// subscribers use the backend handle and leave it empty.
+using EnvelopeCallback = std::function<void(const Envelope&)>;
+
 struct Subscriber {
   int id = 0;
   std::string pattern;  // subscription pattern (may contain wildcards)
@@ -72,9 +78,9 @@ struct Subscriber {
   // kind == typed: the operation table of the subscribed type (used to bind a
   // type to topics that have none yet, based on the subscriber's type)
   const TypeOps* ops = nullptr;
-  // kind == typed: type-erased callback; kind == bytes: byte callback
-  ErasedCallback cb;
-  ByteCallback cb_bytes;
+  // kind == typed/bytes: the callback over the envelope (the subscription
+  // adapter applies the typed or byte payload view)
+  EnvelopeCallback on_message;
   // kind == external: opaque backend-side handle (svdpi = SV registry id),
   // passed back verbatim at dispatch time
   int handle = 0;
@@ -99,7 +105,7 @@ struct Subscriber {
   // hook must be idempotent and must not block (it runs inside the revoking
   // process, not in the cancelled one).
   bool has_cleanup = false;
-  ErasedCallback on_cleanup;
+  EnvelopeCallback on_cleanup;
 };
 
 // Terminal state of one target of one publication. `none` = not settled yet;

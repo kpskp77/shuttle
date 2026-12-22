@@ -1397,5 +1397,88 @@ void shuttle_tests_publish() {
     (void)sub;
   });
 
+  // case45: a byte subscription with a cleanup hook gets the same encoded bytes in both the
+  // callback and the hook; revoking while active runs the hook synchronously and cancels the
+  // blocking unit
+  run_case(__func__, "case45", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.bytes.active");
+    weave::Event gate;
+    bool entered = false;
+    int cancelled = 0;
+    int completed = 0;
+    int hook_calls = 0;
+    std::vector<std::byte> callback_bytes;
+    std::vector<std::byte> hook_bytes;
+    std::uint64_t hook_seq = 0;
+    std::string hook_topic;
+    auto sub = shuttle::subscribe_bytes_with_cleanup(
+        "pub.rev.bytes.active",
+        [&](const std::vector<std::byte>& bytes, const shuttle::Meta&) {
+          callback_bytes = bytes;
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;
+          }
+          ++completed;
+        },
+        [&](const std::vector<std::byte>& bytes, const shuttle::Meta& meta) {
+          ++hook_calls;
+          hook_bytes = bytes;
+          hook_seq = meta.topic_seq;
+          hook_topic = std::string(meta.topic_name);
+        });
+    auto h = pub.publish_serial(PubMsg{7});
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "an in-flight frame with a byte cleanup hook can be revoked");
+    expect_eq(hook_calls, 1, "the byte cleanup hook runs synchronously inside revoke()");
+    expect(!callback_bytes.empty() && hook_bytes == callback_bytes,
+           "the hook gets the same encoded bytes the byte callback got");
+    expect_eq(static_cast<long long>(hook_seq), 1, "the hook sees the frame's metadata");
+    expect(hook_topic == "pub.rev.bytes.active", "the hook sees the topic name");
+    h.wait();
+    expect_eq(cancelled, 1, "the callback saw cancellation at its blocking point");
+    expect_eq(completed, 0, "the callback never finished");
+    expect_eq(static_cast<long long>(h.revoked()), 1, "the cancelled target is counted revoked");
+    expect(h.failures().empty(), "revocation leaves no Failure behind");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "the frame reached a terminal state");
+  });
+
+  // case46: a throwing byte cleanup hook settles the target failed and records the Failure,
+  // while the blocking unit is still cancelled
+  run_case(__func__, "case46", [] {
+    shuttle::Publisher<PubMsg> pub("pub.rev.bytes.hookfail");
+    weave::Event gate;
+    bool entered = false;
+    int cancelled = 0;
+    auto sub = shuttle::subscribe_bytes_with_cleanup(
+        "pub.rev.bytes.hookfail",
+        [&](const std::vector<std::byte>&, const shuttle::Meta&) {
+          entered = true;
+          try {
+            gate.wait();
+          } catch (const weave::CancelledError&) {
+            ++cancelled;
+            throw;
+          }
+        },
+        [&](const std::vector<std::byte>&, const shuttle::Meta&) {
+          throw std::runtime_error("byte hook blew up");
+        });
+    auto h = pub.publish_serial(PubMsg{4});
+    while (!entered) weave::sleep(1_us);
+    expect(h.revoke(), "the frame is revoked even though the byte hook throws");
+    h.wait();
+    expect_eq(cancelled, 1, "the unit is cancelled regardless of the byte hook");
+    expect_eq(static_cast<long long>(h.failures().size()), 1, "the byte hook failure is recorded");
+    expect_eq(static_cast<long long>(h.revoked()), 0,
+              "a half-released target is not a clean revocation");
+    expect_eq(static_cast<long long>(h.finished()), static_cast<long long>(h.subscriber_count()),
+              "the frame still terminates");
+  });
+
   report(__func__);
 }

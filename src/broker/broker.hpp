@@ -142,8 +142,8 @@ public:
   void retained_catchup(const std::shared_ptr<Subscriber>& sub);
   std::shared_ptr<Subscriber> register_sub(std::string pattern, SubKind kind, Capability cap,
                                            std::string filter_tag, const TypeOps* ops,
-                                           ErasedCallback cb, ByteCallback cb_bytes, int handle,
-                                           ErasedCallback on_cleanup = {},
+                                           EnvelopeCallback on_message, int handle = 0,
+                                           EnvelopeCallback on_cleanup = {},
                                            bool has_cleanup = false);
   void remove_sub(const std::shared_ptr<Subscriber>& sub);
 };

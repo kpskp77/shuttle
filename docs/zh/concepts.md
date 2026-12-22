@@ -123,7 +123,7 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 关键在撤销被接受的时刻。当时目标还在排队或正在运行，最终都记 `revoked`，不管回调随后正常返回还是观察到取消。只有在撤销被接受前已经结束的目标才记 `delivered`。取消只在一个 weave 内阻塞点打断回调；处于 weave 外阻塞或 shield 保护的段落可能继续跑完，但目标仍记 `revoked`。
 
-清理钩子是订阅注册的一部分：注册订阅者时一起提供（C++ 用 `subscribe_with_cleanup<T>`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`），作用于这个订阅者收到的每一帧。某个目标处于活动状态时，如果有帧针对它被撤销，撤销方会在发出取消之前调用钩子一次。钩子不能阻塞，必须幂等。钩子执行时，被撤销的回调可能还没有停下，因为取消只在一个 weave 内阻塞点落地；钩子必须容忍回调继续使用帧。
+清理钩子是订阅注册的一部分：注册订阅者时一起提供（C++ 用 `subscribe_with_cleanup<T>` 或 `subscribe_bytes_with_cleanup`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`），作用于这个订阅者收到的每一帧。某个目标处于活动状态时，如果有帧针对它被撤销，撤销方会在发出取消之前调用钩子一次。钩子不能阻塞，必须幂等。钩子执行时，被撤销的回调可能还没有停下，因为取消只在一个 weave 内阻塞点落地；钩子必须容忍回调继续使用帧。
 
 批量撤销 `revoke_topic` / `revoke_all` 遵循同一规则：只把调用时仍在途的帧转入撤销，并返回本次新转入的数量。
 

@@ -151,7 +151,7 @@ quiesce 不返回帧数：等待期间系统发了多少帧，它就见到多少
 
 为什么需要清理钩子：`Task::cancel` 是协作式的，只能在阻塞点停下回调，撤不回回调已经改过的东西，比如弹掉的队列槽、写进 scoreboard 的条目、驱动过的 SV 信号。钩子是收拾这一帧残留的唯一地方，而且跑在取消**之前**。取消之后回调已经在退栈，晚跑的清理会和它要修补的代码互相踩。
 
-钩子属于注册，不属于帧：订阅时传入（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次，也写进订阅者的类型。一帧的每个目标都会被撤销，有没有钩子都一样；钩子只决定这帧残留的清理从哪里跑。因此它**只**对撤销时处于 `active` 的目标调用：没启动的目标没有残留要收，已经返回的目标早就收完了。钩子拿到的是帧载荷本身（raw 帧给原始字节流，不会递空指针），不是回调解码出来的那份。
+钩子属于注册，不属于帧：订阅时传入（`subscribe_with_cleanup<T>(topic, cb, on_cleanup)` 或 `subscribe_bytes_with_cleanup(topic, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次，也写进订阅者的类型。一帧的每个目标都会被撤销，有没有钩子都一样；钩子只决定这帧残留的清理从哪里跑。因此它**只**对撤销时处于 `active` 的目标调用：没启动的目标没有残留要收，已经返回的目标早就收完了。钩子拿到的是帧载荷本身（raw 帧给原始字节流，不会递空指针），不是回调解码出来的那份。
 
 只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 内阻塞点停下回调，钩子也只有在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。nonblocking 回调没有这种点。取消注入不进去，而且它运行的时候别的协程也跑不了（单活跃进程），撤销要看到它正在运行，只可能来自压在同一个栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `ordered` / `unordered` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在继续跑的回调执行，比不挂更糟。因此能力由登记那次调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
@@ -184,9 +184,9 @@ export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，�
 
 目标选择在发布调用时一次完成：`Broker::match_subs(topic, tag)` 拿 `Subscriber::filter_tag` 和帧的 `meta.type_tag` 求交。类型不相交的订阅者不是目标：没有 `target_count`，没有投递单元，没有 `dropped`，也不出现在 `subscriber_count()` 里。所以 `deliver` 从不复检标签。
 
-这样定是因为 `subscribe<T>("uart.*")` 订阅的是 *`uart.*` 下的 T 类事件*，别的类型的帧从来不属于它。标签写错会更早暴露：订阅时由 `Broker::check_filter_early` 抛 `TypeMismatchError`，首次绑定时由 `Broker::check_bind_compat` 抛。后一个检查之所以存在，是因为 SV 订阅者带着标签却不声明绑定；没有它，写错的标签会按注册顺序把订阅者静默排除在每一帧之外。`deliver` 里还有最后一道防线：`raw_ops` 帧（topic 未绑定、纯字节）碰上 typed 订阅者时抛 `PublishError`，而不是把 `vector<byte>` 强转成 `T`。
+这样定是因为 `subscribe<T>("uart.*")` 订阅的是 *`uart.*` 下的 T 类事件*，别的类型的帧从来不属于它。标签写错会更早暴露：订阅时由 `Broker::check_filter_early` 抛 `TypeMismatchError`，首次绑定时由 `Broker::check_bind_compat` 抛。后一个检查之所以存在，是因为 SV 订阅者带着标签却不声明绑定；没有它，写错的标签会按注册顺序把订阅者静默排除在每一帧之外。`deliver` 里还有最后一道防线：typed 回调适配器碰到 `raw_ops` 帧（topic 未绑定、纯字节）时抛 `PublishError`，而不是把 `vector<byte>` 强转成 `T`。
 
-`Subscriber::filter_tag` 为空不算“类型不相交”：它对名字匹配的每一帧都成立，`subscribe_bytes` 与 SV 的字节 sink 就是这样注册的。不过它只存在于内部，用户侧没有任何入口能直接写出空 tag。通配有自己的拼写 `"*"`（与 topic pattern 里的 `*` 同一个符号），由 `svdpi` 翻成空 filter：`subscription_tag` 接受 `"*"`、拒绝 `""`，`publication_tag` 两个都拒绝（一帧只属于一个类型）。SV 的订阅入口把 tag 当必填实参，能省略的地方默认取 `$typename(T)`，绝不默认 `""`。若默认成空串，“忘了写 tag”和“要所有类型”就成了同一个表达式，下游分不出来；外部载荷又从不重新解释，错误只会在 SV 回调里以解错的数据出现，离真正写错的那行很远。
+`Subscriber::filter_tag` 为空不算“类型不相交”：它对名字匹配的每一帧都成立，`subscribe_bytes`、`subscribe_bytes_with_cleanup` 与 SV 的字节 sink 就是这样注册的。不过它只存在于内部，用户侧没有任何入口能直接写出空 tag。通配有自己的拼写 `"*"`（与 topic pattern 里的 `*` 同一个符号），由 `svdpi` 翻成空 filter：`subscription_tag` 接受 `"*"`、拒绝 `""`，`publication_tag` 两个都拒绝（一帧只属于一个类型）。SV 的订阅入口把 tag 当必填实参，能省略的地方默认取 `$typename(T)`，绝不默认 `""`。若默认成空串，“忘了写 tag”和“要所有类型”就成了同一个表达式，下游分不出来；外部载荷又从不重新解释，错误只会在 SV 回调里以解错的数据出现，离真正写错的那行很远。
 
 ### 完成只在一个地方推进
 
@@ -414,7 +414,8 @@ shuttle/codec.hpp        Writer / Reader（大端）+ SHUTTLE_REFLECT / SHUTTLE_
 shuttle/trigger.hpp      Trigger + after/after_all/after_any 工厂
 shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-only）
 shuttle/publication.hpp  Publication（shared Impl 之上的句柄）
-shuttle/subscription.hpp subscribe<T> / subscribe_bytes / Subscription（拉入 detail/abi.hpp）
+shuttle/subscription.hpp subscribe<T> / subscribe_bytes / subscribe_with_cleanup /
+                         subscribe_bytes_with_cleanup / Subscription（拉入 detail/abi.hpp）
 shuttle/publisher.hpp    Publisher<T>（此处可见 pub_* ABI；拉入 detail/abi.hpp）
 shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy —— 纯头文件，broker 零状态
 shuttle/requester.hpp    Requester / Call / serve —— 纯头文件，broker 零状态

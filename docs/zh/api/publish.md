@@ -13,7 +13,7 @@
 | 注册句柄 | `Subscription` | `shuttle_subscription` |
 | 带类型的发布者 | `Publisher<T>` | `shuttle_publisher #(T)` |
 | 帧元数据 | `Meta` | `shuttle_meta` |
-| 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe<T>(topic, nb(cb))`、`subscribe_with_cleanup`、`subscribe_bytes` | `shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` |
+| 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe<T>(topic, nb(cb))`、`subscribe_with_cleanup`、`subscribe_bytes`、`subscribe_bytes_with_cleanup` | `shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` |
 | 撤销与等待 | `revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | `shuttle_revoke_*`、`shuttle_wait_*`、`shuttle_quiesce_*` |
 | 内省 | `shuttle::broker::topics`、`topic_info` | — |
 
@@ -47,6 +47,8 @@ template <typename F>
 Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb);
 template <typename T, typename F, typename R>
 Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
+template <typename F, typename R>
+Subscription subscribe_bytes_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
 ```
 
 ```systemverilog [SystemVerilog]
@@ -119,7 +121,8 @@ SV 没有闭包。要把两种行为放进一个入口，就建两个对象；�
 
 ### 清理钩子
 
-`subscribe_with_cleanup<T>` 与 `shuttle_subscribe_with_cleanup` 注册 blocking 入口并附带清理钩子。钩子属于这次注册本身；帧以该订阅者为目标、且目标仍活跃时被撤销，钩子运行一次。它在撤销进程里同步运行，位置早于回调任务在下一个 weave 内阻塞点被取消的时刻，收到的 payload 和元数据与回调一致（SV 侧只在本次调用期间有效）。钩子不能阻塞，必须幂等，并释放回调获取的资源。只有 blocking 入口支持钩子，没有 nonblocking 变体。
+`subscribe_with_cleanup<T>`、`subscribe_bytes_with_cleanup` 与 `shuttle_subscribe_with_cleanup`
+注册 blocking 入口并附带清理钩子。钩子属于这次注册本身；帧以该订阅者为目标、且目标仍活跃时被撤销，钩子运行一次。它在撤销进程里同步运行，位置早于回调任务在下一个 weave 内阻塞点被取消的时刻，收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调收到的编码字节相同（带类型帧先编码，原始帧原样传入）；SV 钩子收到原始 payload 字节和元数据（只在本次调用期间有效）。钩子不能阻塞，必须幂等，并释放回调获取的资源。只有 blocking 入口支持钩子，没有 nonblocking 变体。
 
 钩子先于取消运行，可能在受 `shield` 保护的区段仍使用资源时执行；钩子管理的状态应和受保护区段的状态分开。钩子抛异常时，异常记为该目标的 `Failure`，目标按 `failed` 结算。每个目标都能被撤销，无论有没有钩子；钩子只规定清理在哪里运行。
 
@@ -478,6 +481,10 @@ auto s3 = shuttle::subscribe_bytes("uart0.>",
 auto s4 = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
     [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
+
+auto s5 = shuttle::subscribe_bytes_with_cleanup("uart0.>",
+    [](const std::vector<std::byte>&, const shuttle::Meta&) { /* may suspend */ },
+    [](const std::vector<std::byte>&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
 shuttle::Publisher<UartTx> pub("uart0.tx");
 auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default

@@ -19,7 +19,7 @@ callback's body.
 | Registration handle | `Subscription` | `shuttle_subscription` |
 | Typed publisher | `Publisher<T>` | `shuttle_publisher #(T)` |
 | Frame metadata | `Meta` | `shuttle_meta` |
-| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe<T>(topic, nb(cb))`, `subscribe_with_cleanup`, `subscribe_bytes` | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
+| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe<T>(topic, nb(cb))`, `subscribe_with_cleanup`, `subscribe_bytes`, `subscribe_bytes_with_cleanup` | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
 | Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
 | Introspection | `shuttle::broker::topics`, `topic_info` | — |
 
@@ -53,6 +53,8 @@ template <typename F>
 Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb);
 template <typename T, typename F, typename R>
 Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
+template <typename F, typename R>
+Subscription subscribe_bytes_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
 ```
 
 ```systemverilog [SystemVerilog]
@@ -167,13 +169,17 @@ under the single-active-process invariant, never from an arbitrary SV process.
 
 ### Cleanup hook
 
-`subscribe_with_cleanup<T>` and `shuttle_subscribe_with_cleanup` register a blocking entry plus a
-cleanup hook. The hook belongs to the registration and runs once when a frame targeting this
-subscriber is revoked while the target is active. It runs in the revoking process, synchronously,
-before the callback task is cancelled at its next in-weave blocking point, with the same payload
-and metadata the callback was handed (SV: valid only for the call's duration). It must not block,
-must be idempotent, and must release whatever the callback acquired. It is only for blocking
-entries; there is no nonblocking variant.
+`subscribe_with_cleanup<T>`, `subscribe_bytes_with_cleanup`, and
+`shuttle_subscribe_with_cleanup` register a blocking entry plus a cleanup hook. The hook belongs to
+the registration and runs once when a frame targeting this subscriber is revoked while the target is
+active. It runs in the revoking process, synchronously, before the callback task is cancelled at its
+next in-weave blocking point, with the same payload and metadata the callback was handed: the typed
+hook receives `(const T&, const Meta&)` like its callback, the byte hook receives
+`(const std::vector<std::byte>&, const Meta&)` with the same encoded byte stream its callback got
+(typed frames are encoded, raw frames pass through as-is), and SV hooks receive the raw payload
+bytes and metadata (valid only for the call's duration). It must not block, must be idempotent, and
+must release whatever the callback acquired. It is only for blocking entries; there is no
+nonblocking variant.
 
 The hook runs before cancellation, so it may run while a shielded callback span is still consuming
 resources; keep hook-owned state separate from shielded state. A hook exception is recorded as that
@@ -708,6 +714,10 @@ auto s3 = shuttle::subscribe_bytes("uart0.>",
 auto s4 = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
     [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
     [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
+
+auto s5 = shuttle::subscribe_bytes_with_cleanup("uart0.>",
+    [](const std::vector<std::byte>&, const shuttle::Meta&) { /* may suspend */ },
+    [](const std::vector<std::byte>&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
 shuttle::Publisher<UartTx> pub("uart0.tx");
 auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default

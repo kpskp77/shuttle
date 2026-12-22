@@ -94,8 +94,8 @@ and every bullet is checkable against a diff on its own.
   hook runs before any cancel, and a cancel awaiting a shield proxy interrupts at the await while
   the span finishes underneath.
 - The cleanup hook is a property of the registration (`subscribe_with_cleanup` /
-  `shuttle_subscribe_with_cleanup`; `serve_with_cleanup` on a responder), blocking entries only, and
-  it must not block. `shuttle_sink` gains no `cleanup`.
+  `subscribe_bytes_with_cleanup` / `shuttle_subscribe_with_cleanup`; `serve_with_cleanup` on a
+  responder), blocking entries only, and it must not block. `shuttle_sink` gains no `cleanup`.
 - `Requester::call()` is never cancelled implicitly; `Call::revoke()` / `shuttle_call::revoke()` is
   the explicit verb.
 - `finished` advances per target only in `Broker::target_finished()`, and every terminal path goes
@@ -107,7 +107,7 @@ and every bullet is checkable against a diff on its own.
 - An empty `filter_tag` matches every tag, but no user-facing entry accepts one: SV spells the
   wildcard `"*"` on the subscription side, every `shuttle_c_*` tag argument rejects `""`, a
   publication rejects both, and an omitted type tag defaults to `$typename(T)`, never `""`. Only
-  `subscribe_bytes` / `mailbox_bytes` reach an empty filter from C++.
+  `subscribe_bytes` / `subscribe_bytes_with_cleanup` / `mailbox_bytes` reach an empty filter from C++.
 - Wildcards appear in subscription patterns only; validate names and patterns before building any
   state, and leave read-only queries unvalidated.
   `§Wildcards belong to subscription patterns only`

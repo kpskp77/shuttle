@@ -204,14 +204,8 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
   }
   switch (sub->kind) {
     case SubKind::typed:
-      // A pure byte-stream frame must never be reinterpreted as T*.
-      if (env.ops == &raw_ops)
-        throw PublishError("shuttle: frame of topic " + std::string(env.meta.topic_name) +
-                           " was not materialized as a C++ object (type unbound)");
-      sub->cb(env.payload.get(), env.meta);
-      break;
     case SubKind::bytes:
-      sub->cb_bytes(envelope_bytes(env), env.meta);
+      sub->on_message(env);
       break;
     case SubKind::external: {
       // An import function's call chain cannot invoke an export task; `now`
@@ -411,9 +405,8 @@ void Broker::retained_catchup(const std::shared_ptr<Subscriber>& sub) {
 
 std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind kind, Capability cap,
                                                  std::string filter_tag, const TypeOps* ops,
-                                                 ErasedCallback cb, ByteCallback cb_bytes,
-                                                 int handle, ErasedCallback on_cleanup,
-                                                 bool has_cleanup) {
+                                                 EnvelopeCallback on_message, int handle,
+                                                 EnvelopeCallback on_cleanup, bool has_cleanup) {
   check_pattern(pattern);
   auto sub = std::make_shared<Subscriber>();
   sub->id = next_sub_id++;
@@ -423,8 +416,7 @@ std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind ki
   sub->cap = cap;
   sub->filter_tag = std::move(filter_tag);
   sub->ops = ops;
-  sub->cb = std::move(cb);
-  sub->cb_bytes = std::move(cb_bytes);
+  sub->on_message = std::move(on_message);
   sub->handle = handle;
   sub->on_cleanup = std::move(on_cleanup);
   sub->has_cleanup = has_cleanup || bool(sub->on_cleanup);

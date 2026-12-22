@@ -190,8 +190,8 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
     slot.revoke_seen = true;
     const auto& sub = pub->target_subs[idx];
     try {
-      if (sub->on_cleanup && env) {
-        sub->on_cleanup(env->payload.get(), env->meta);
+      if (env && sub->on_cleanup) {
+        sub->on_cleanup(*env);
       } else if (sub->kind == SubKind::external && sub->has_cleanup && env) {
         backend::revoke(sub->handle, env->meta.topic_name, env->meta.type_tag, env->meta.topic_seq,
                         env->meta.stamp.time_since_epoch().count(), env->meta.corr_id,

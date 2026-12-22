@@ -83,11 +83,8 @@ private:
   std::shared_ptr<Impl> impl_;
 
   friend Subscription detail::sub_typed(std::string, const detail::TypeOps*, detail::ErasedCallback,
-                                        detail::Capability);
-  friend Subscription detail::sub_raw(std::string, ByteCallback, detail::Capability);
-  friend Subscription detail::sub_typed_with_cleanup(std::string, const detail::TypeOps*,
-                                                     detail::ErasedCallback, detail::ErasedCallback,
-                                                     detail::Capability);
+                                        detail::Capability, detail::ErasedCallback);
+  friend Subscription detail::sub_raw(std::string, ByteCallback, detail::Capability, ByteCallback);
 };
 
 // ── Typed subscription ──────────────────────────────────────────────────
@@ -141,6 +138,23 @@ Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb) {
                          detail::Capability::nonblocking);
 }
 
+// ── Raw-byte subscription with a cleanup hook ──────────────────────────
+// Same blocking-only cleanup contract as subscribe_with_cleanup, with the
+// byte-callback signature for both `cb` and `on_cleanup`. The hook receives the
+// same encoded byte stream `cb` received: typed frames are encoded first, raw
+// frames are passed through as-is.
+template <typename F, typename R>
+Subscription subscribe_bytes_with_cleanup(std::string topic, F&& cb, R&& on_cleanup) {
+  static_assert(std::is_invocable_v<F&, const std::vector<std::byte>&, const Meta&>,
+                "shuttle: byte callback signature should be void(const std::vector<std::byte>&, "
+                "const shuttle::Meta&)");
+  static_assert(std::is_invocable_v<R&, const std::vector<std::byte>&, const Meta&>,
+                "shuttle: cleanup hook signature should be void(const std::vector<std::byte>&, "
+                "const shuttle::Meta&)");
+  return detail::sub_raw(std::move(topic), ByteCallback(std::forward<F>(cb)),
+                         detail::Capability::blocking, ByteCallback(std::forward<R>(on_cleanup)));
+}
+
 // ── Typed subscription with a cleanup hook ─────────────────────────────
 // `cb` receives frames exactly like subscribe<T>; `on_cleanup` is the
 // registration's cleanup hook: when a frame targeting this subscriber is
@@ -170,15 +184,15 @@ Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup) {
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   static_assert(std::is_invocable_v<R&, const T&, const Meta&>,
                 "shuttle: cleanup hook signature should be void(const T&, const shuttle::Meta&)");
-  return detail::sub_typed_with_cleanup(
+  return detail::sub_typed(
       std::move(topic), detail::type_ops<T>(),
       [fn = std::forward<F>(cb)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
+      detail::Capability::blocking,
       [fn = std::forward<R>(on_cleanup)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
-      },
-      detail::Capability::blocking);
+      });
 }
 
 }  // namespace shuttle

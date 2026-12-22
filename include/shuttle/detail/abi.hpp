@@ -111,15 +111,14 @@ Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> 
                           const TypeOps* ops, Trigger trig, std::uint32_t corr_id = 0);
 
 // Subscribe: topic_pattern supports wildcards ("*" matches one level, ">"
-// matches at least one further level).
+// matches at least one further level). `on_cleanup`, when non-empty, is the
+// registration's cleanup hook, invoked synchronously by the revoking process
+// before the delivery unit is cancelled. The typed hook receives the frame's
+// payload (const T&), the raw hook the encoded byte stream the callback got.
 Subscription sub_typed(std::string topic_pattern, const TypeOps* ops, ErasedCallback cb,
-                       Capability cap);
-Subscription sub_raw(std::string topic_pattern, ByteCallback cb, Capability cap);
-// Registration with a cleanup hook: `cb` is the ordinary callback, `on_cleanup`
-// the registration's cleanup hook (same payload/meta pair), invoked
-// synchronously by the revoking process before the delivery unit is cancelled.
-Subscription sub_typed_with_cleanup(std::string topic_pattern, const TypeOps* ops,
-                                    ErasedCallback cb, ErasedCallback on_cleanup, Capability cap);
+                       Capability cap, ErasedCallback on_cleanup = {});
+Subscription sub_raw(std::string topic_pattern, ByteCallback cb, Capability cap,
+                     ByteCallback on_cleanup = {});
 
 // retained (latched): once enabled, new subscribers immediately receive the latest frame
 void topic_set_retained(const std::string& topic, bool on);

@@ -13,7 +13,7 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 | `<shuttle/trigger.hpp>` | `Trigger`、`after(...)`、`after_all`、`after_any` | [C++ 触发器](triggers.md#cpp-triggers) |
 | `<shuttle/gate.hpp>` | `Gate`：一个触发器加一个手动释放口 | [C++ Gate](triggers.md#cpp-gate) |
 | `<shuttle/publication.hpp>` | `Publication`、`Publication::Failure`、`revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | [发布句柄](publish.md#publication) |
-| `<shuttle/subscription.hpp>` | `Subscription`、`subscribe`、`subscribe_bytes`、`subscribe_with_cleanup` | [订阅](publish.md#subscription) |
+| `<shuttle/subscription.hpp>` | `Subscription`、`subscribe`、`subscribe_bytes`、`subscribe_with_cleanup`、`subscribe_bytes_with_cleanup` | [订阅](publish.md#subscription) |
 | `<shuttle/publisher.hpp>` | `Publisher<T>`：`publish_now`、`publish_serial`、`publish_ordered`、`publish_unordered`、retained | [发布](publish.md#publisher) |
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`、`Mailbox<T>`、`MailboxItem<T>`、`mailbox`、`mailbox_bytes` | [Mailbox](mailbox.md) |
 | `<shuttle/requester.hpp>` | `Requester<TReq, TResp>`、`Call<TResp>`、`serve`、`serve_with_cleanup` | [请求与应答](requester.md) |

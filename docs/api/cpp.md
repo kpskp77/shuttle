@@ -19,7 +19,7 @@ The type mapping and binary layout shared with SV are in
 | `<shuttle/trigger.hpp>` | `Trigger`, `after(...)`, `after_all`, `after_any` | [C++ triggers](triggers.md#cpp-triggers) |
 | `<shuttle/gate.hpp>` | `Gate` — a trigger plus a manual release | [C++ Gate](triggers.md#cpp-gate) |
 | `<shuttle/publication.hpp>` | `Publication`, `Publication::Failure`, `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | [Publication](publish.md#publication) |
-| `<shuttle/subscription.hpp>` | `Subscription`, `subscribe`, `subscribe_bytes`, `subscribe_with_cleanup` | [Subscription](publish.md#subscription) |
+| `<shuttle/subscription.hpp>` | `Subscription`, `subscribe`, `subscribe_bytes`, `subscribe_with_cleanup`, `subscribe_bytes_with_cleanup` | [Subscription](publish.md#subscription) |
 | `<shuttle/publisher.hpp>` | `Publisher<T>` — `publish_now`, `publish_serial`, `publish_ordered`, `publish_unordered`, retained | [Publisher](publish.md#publisher) |
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`, `Mailbox<T>`, `MailboxItem<T>`, `mailbox`, `mailbox_bytes` | [Mailbox](mailbox.md) |
 | `<shuttle/requester.hpp>` | `Requester<TReq, TResp>`, `Call<TResp>`, `serve`, `serve_with_cleanup` | [Request and response](requester.md) |
