@@ -341,7 +341,7 @@ null element is written as id 0. `shuttle_ref #(T)` provides the two lifetime ve
 
 - The tag is the ordinary reflection tag, the class token `"FObj"` here. `T` is used with the
   standard entries exactly as any other message type: `shuttle_publisher #(T)`,
-  `shuttle_mailbox #(T)::new(topic, ...)`, `shuttle_subscribe*(topic, sink, T::type_tag)`
+  `shuttle_mailbox #(T)::new(topic, ...)`, `shuttle_subscribe*(pattern, sink, T::type_tag)`
   and `shuttle_requester #(TReq, TResp)` / a response publisher's `reply`. A cross-language peer
   must use that same tag spelling (or filter it on the subscription side); there is no separate
   tag override on the handle form.

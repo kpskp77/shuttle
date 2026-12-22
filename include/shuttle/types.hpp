@@ -45,7 +45,7 @@ NonBlocking<std::decay_t<F>> nb(F&& f) {
 // Overloads that take NonBlocking<F> are more specialized, so `nb(cb)` selects
 // them by partial ordering alone — no enable_if, no trait, no runtime flag: the
 // entry kind is carried by the *type* of the registration argument
-// (subscribe<T>(topic, nb(cb)) vs subscribe<T>(topic, cb)).
+// (subscribe<T>(pattern, nb(cb)) vs subscribe<T>(pattern, cb)).
 
 // ── Callback signatures ─────────────────────────────────────────────────
 // Typed callback: void(const T&, const Meta&) — wrapped by the subscribe<T> template

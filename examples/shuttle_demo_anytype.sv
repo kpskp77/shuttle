@@ -3,7 +3,7 @@
 //
 // Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Counterpart of examples/shuttle_demo_anytype.cpp. On the SV side the wildcard is a spelling, not
-// an extra API: shuttle_subscribe_nb(topic, sink, "*") registers with no type filter, so every
+// an extra API: shuttle_subscribe_nb(pattern, sink, "*") registers with no type filter, so every
 // frame under the pattern is a target whatever its tag. The tag is still delivered — meta.type_tag
 // is the one place the type is known, so the sink dispatches on it (that is what makes "*" useful
 // for a protocol-agnostic monitor).

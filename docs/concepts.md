@@ -96,8 +96,8 @@ exactly one **entry**, fixed at the registering call — never a runtime flag:
 
 | Entry | C++ registration | SV registration | May consume simulation time |
 |---|---|---|---|
-| blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | yes |
-| nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | no (zero-delay) |
+| blocking | `subscribe<T>(pattern, cb)` | `shuttle_subscribe(pattern, sink, tag)` | yes |
+| nonblocking | `subscribe<T>(pattern, nb(cb))` | `shuttle_subscribe_nb(pattern, sink_nb, tag)` | no (zero-delay) |
 
 The entry decides *where* the callback may run:
 

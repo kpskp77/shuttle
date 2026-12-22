@@ -56,8 +56,8 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 | 入口 | C++ 注册 | SV 注册 | 能否消耗仿真时间 |
 |---|---|---|---|
-| blocking | `subscribe<T>(topic, cb)` | `shuttle_subscribe(topic, sink, tag)` | 能 |
-| nonblocking | `subscribe<T>(topic, nb(cb))` | `shuttle_subscribe_nb(topic, sink_nb, tag)` | 不能（零延迟） |
+| blocking | `subscribe<T>(pattern, cb)` | `shuttle_subscribe(pattern, sink, tag)` | 能 |
+| nonblocking | `subscribe<T>(pattern, nb(cb))` | `shuttle_subscribe_nb(pattern, sink_nb, tag)` | 不能（零延迟） |
 
 入口决定回调能在哪里运行：
 

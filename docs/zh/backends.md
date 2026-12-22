@@ -70,11 +70,11 @@ Import 由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`sv/shuttle/shuttl
 | `shuttle_c_wait_all_` | task | `(longint timeout_fs, output int status)` | 等待同一张快照里的全部在途帧；状态码和致命规则与上一条相同。在任何投递回调里，快照都包含正在投递的帧，所以这个调用总是致命的。 |
 | `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等到在途帧里不再有主题名匹配该 NATS 模式的帧。它不是只取一次快照：每一轮重新读取在途集合，所以下一轮也会检查任务停住期间发布的帧。`timeout_fs <= 0` 表示一直等；否则截止时仍有匹配帧在途，返回 `SHUTTLE_WAIT_TIMEOUT`。在投递中调用、且当前帧主题命中该模式时，是致命错误。 |
 | `shuttle_c_quiesce_all_` | task | `(longint timeout_fs, output int status)` | 等待所有在途帧；其他行为与上一条相同。在任何投递回调里，当前帧总是在途，所以这个调用总是致命的。 |
-| `shuttle_c_subscribe_with_cleanup_` | function | `(string topic, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力只可能是 blocking（只有 blocking 入口能带钩子，理由见 `docs/architecture.md` 的"撤销是帧在途时做的决定，不是一条新的投递路径"）。成功返回 0。 |
+| `shuttle_c_subscribe_with_cleanup_` | function | `(string pattern, string type_tag, int sv_sid) → int` | 登记一个外部 blocking 订阅者，其 sink 同时实现 `shuttle_cleanup_sink`；能力只可能是 blocking（只有 blocking 入口能带钩子，理由见 `docs/architecture.md` 的"撤销是帧在途时做的决定，不是一条新的投递路径"）。成功返回 0。 |
 | `shuttle_c_pub_error_` | function | `(int pub_id) → string` | 首个失败订阅者的错误信息（空 = 无失败）。 |
 | `shuttle_c_sub_retired_` | function | `(int sv_sid)` | SV 注册表在派发时命中已退订目标后回呼，让 C++ 把这次投递记为 retired 而非 delivered。 |
 | `shuttle_c_frame_revoked_` | function | `() → int` | 正在投递给 SV 的这一帧是否已被撤销（0 = 否，不在任何投递里调用也是 0）。SV 的 `shuttle_publisher::reply` 在发布前读它，据此不发布一个已经无人等待的回执。它不是结算通道：目标的终态来自 `Broker::revoke_pub` 接受撤销时记下的槽位。 |
-| `shuttle_c_subscribe_` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | 注册外部订阅者；`caps` 为 1（`SHUTTLE_CAP_BLOCKING`）或 2（`SHUTTLE_CAP_NONBLOCKING`）；`sv_sid` 是 SV 注册表 id，不透明存储，派发时原样带回。成功返回 0。 |
+| `shuttle_c_subscribe_` | function | `(string pattern, int caps, string type_tag, int sv_sid) → int` | 注册外部订阅者；`caps` 为 1（`SHUTTLE_CAP_BLOCKING`）或 2（`SHUTTLE_CAP_NONBLOCKING`）；`sv_sid` 是 SV 注册表 id，不透明存储，派发时原样带回。成功返回 0。 |
 | `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | 按句柄删除外部订阅者。 |
 | `shuttle_c_sub_stat_` | function | `(int sv_sid, int kind) → int` | 订阅计数查询；`kind` 0–2 = received / dropped / revoked；未知 `sv_sid` 返回 −1。退订后仍可查询。 |
 | `shuttle_c_set_retained_` | function | `(string topic, bit retained)` | 打开或关闭某个 topic 的 retained 锁存器。 |

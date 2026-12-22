@@ -325,8 +325,8 @@ it runs *before* the cancel — after the cancel the callback is in an unwinding
 that runs later would race the very code it is supposed to repair.
 
 The hook is a property of the registration, not of the frame: it is passed at subscribe time
-(`subscribe_with_cleanup<T>(topic, cb, on_cleanup)` or
-`subscribe_bytes_with_cleanup(topic, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), which makes
+(`subscribe_with_cleanup<T>(pattern, cb, on_cleanup)` or
+`subscribe_bytes_with_cleanup(pattern, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), which makes
 it statically known, one-shot, and visible in the subscriber's type. Every target of a frame is
 revocable whether or not its registration carries a hook; the hook decides only *where* the cleanup
 of a revoked frame runs. Consequently it is invoked *only* for targets that are `active` at

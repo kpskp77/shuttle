@@ -19,7 +19,7 @@ callback's body.
 | Registration handle | `Subscription` | `shuttle_subscription` |
 | Typed publisher | `Publisher<T>` | `shuttle_publisher #(T)` |
 | Frame metadata | `Meta` | `shuttle_meta` |
-| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe<T>(topic, nb(cb))`, `subscribe_with_cleanup`, `subscribe_bytes`, `subscribe_bytes_with_cleanup` | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
+| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe<T>(pattern, nb(cb))`, `subscribe_with_cleanup`, `subscribe_bytes`, `subscribe_bytes_with_cleanup` | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
 | Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
 | Introspection | `shuttle::broker::topics`, `topic_info` | — |
 
@@ -44,17 +44,17 @@ class Subscription {
 };
 
 template <typename T, typename F>
-Subscription subscribe(std::string topic, F&& cb);
+Subscription subscribe(std::string pattern, F&& cb);
 template <typename T, typename F>
-Subscription subscribe(std::string topic, NonBlocking<F> cb);
+Subscription subscribe(std::string pattern, NonBlocking<F> cb);
 template <typename F>
-Subscription subscribe_bytes(std::string topic, F&& cb);
+Subscription subscribe_bytes(std::string pattern, F&& cb);
 template <typename F>
-Subscription subscribe_bytes(std::string topic, NonBlocking<F> cb);
+Subscription subscribe_bytes(std::string pattern, NonBlocking<F> cb);
 template <typename T, typename F, typename R>
-Subscription subscribe_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
+Subscription subscribe_with_cleanup(std::string pattern, F&& cb, R&& on_cleanup);
 template <typename F, typename R>
-Subscription subscribe_bytes_with_cleanup(std::string topic, F&& cb, R&& on_cleanup);
+Subscription subscribe_bytes_with_cleanup(std::string pattern, F&& cb, R&& on_cleanup);
 ```
 
 ```systemverilog [SystemVerilog]
@@ -80,11 +80,11 @@ class shuttle_subscription;
 endclass
 
 function automatic shuttle_subscription shuttle_subscribe(
-    string topic, shuttle_sink cb, string type_tag);
+    string pattern, shuttle_sink cb, string type_tag);
 function automatic shuttle_subscription shuttle_subscribe_nb(
-    string topic, shuttle_sink_nb cb, string type_tag);
+    string pattern, shuttle_sink_nb cb, string type_tag);
 function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
-    string topic, shuttle_cleanup_sink cb, string type_tag);
+    string pattern, shuttle_cleanup_sink cb, string type_tag);
 ```
 
 :::
@@ -139,9 +139,9 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 
 ```systemverilog [SystemVerilog]
 function automatic shuttle_subscription shuttle_subscribe(
-    string topic, shuttle_sink cb, string type_tag);
+    string pattern, shuttle_sink cb, string type_tag);
 function automatic shuttle_subscription shuttle_subscribe_nb(
-    string topic, shuttle_sink_nb cb, string type_tag);
+    string pattern, shuttle_sink_nb cb, string type_tag);
 ```
 
 :::

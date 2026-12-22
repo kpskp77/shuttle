@@ -158,7 +158,7 @@ endclass
 
 // ── Subscription entry points ──────────────────────────────────────────
 // ── Subscription: the entry is decided by *which function is called* ───
-// One-to-one with C++ subscribe(topic, fn) / subscribe(topic, nb(fn)):
+// One-to-one with C++ subscribe(pattern, fn) / subscribe(pattern, nb(fn)):
 //   shuttle_subscribe    → register the blocking entry (export task, may consume simulation time)
 //   shuttle_subscribe_nb → register the nonblocking entry (export function,
 //                            zero delay, enforced by the compiler)
@@ -181,7 +181,7 @@ endclass
 // Internal: shared implementation of the two public registration functions
 // (VCS 2018.09 rejects local functions inside packages, so this is not
 // declared local; the naming convention marks it internal)
-function automatic shuttle_subscription shuttle_register_(string topic, shuttle_sink s,
+function automatic shuttle_subscription shuttle_register_(string pattern, shuttle_sink s,
                                                 shuttle_sink_nb snb, string type_tag,
                                                 int caps,
                                                 shuttle_cleanup_sink sc = null);
@@ -190,40 +190,41 @@ function automatic shuttle_subscription shuttle_register_(string topic, shuttle_
   // The SV-local id goes to C++ as sv_sid and comes back verbatim at
   // dispatch time; the broker retains the external subscriber state by sv_sid
   // so handle queries stay readable after unsubscribe.
-  automatic int rc = (sc == null) ? shuttle_c_subscribe_(topic, caps, type_tag, sid)
-                                  : shuttle_c_subscribe_with_cleanup_(topic, type_tag, sid);
+  automatic int rc = (sc == null) ? shuttle_c_subscribe_(pattern, caps, type_tag, sid)
+                                  : shuttle_c_subscribe_with_cleanup_(pattern, type_tag, sid);
   if (rc != 0) begin
     shuttle_registry_::remove_(sid);
-    trace_sub_().error($sformatf("subscribe failed (topic='%s'): %s", topic, shuttle_c_last_error_()));
+    trace_sub_().error(
+        $sformatf("subscribe failed (pattern='%s'): %s", pattern, shuttle_c_last_error_()));
     return null;
   end
   // The broker's register_sub reports this registration (shuttle.sub, "subscriber
   // registered: sv sid N pattern=... kind=cap=filter="), so the registry adds no
   // second line for the same event.
-  sub = new(sid, topic);
+  sub = new(sid, pattern);
   return sub;
 endfunction
 
-// blocking entry (SV: export task): ≙ C++ subscribe(topic, fn)
-function automatic shuttle_subscription shuttle_subscribe(string topic, shuttle_sink cb,
+// blocking entry (SV: export task): ≙ C++ subscribe(pattern, fn)
+function automatic shuttle_subscription shuttle_subscribe(string pattern, shuttle_sink cb,
                                                           string type_tag);
-  return shuttle_register_(topic, cb, null, type_tag, SHUTTLE_CAP_BLOCKING);
+  return shuttle_register_(pattern, cb, null, type_tag, SHUTTLE_CAP_BLOCKING);
 endfunction
 
-// nonblocking entry (SV: export function): ≙ C++ subscribe(topic, nb(fn))
-function automatic shuttle_subscription shuttle_subscribe_nb(string topic, shuttle_sink_nb cb,
+// nonblocking entry (SV: export function): ≙ C++ subscribe(pattern, nb(fn))
+function automatic shuttle_subscription shuttle_subscribe_nb(string pattern, shuttle_sink_nb cb,
                                                              string type_tag);
-  return shuttle_register_(topic, null, cb, type_tag, SHUTTLE_CAP_NONBLOCKING);
+  return shuttle_register_(pattern, null, cb, type_tag, SHUTTLE_CAP_NONBLOCKING);
 endfunction
 
-// blocking entry with a cleanup hook: ≙ C++ subscribe_with_cleanup(topic, fn,
+// blocking entry with a cleanup hook: ≙ C++ subscribe_with_cleanup(pattern, fn,
 // on_cleanup). Every target is revocable; this overload only registers where the
 // cleanup runs, and only a blocking entry can carry a hook (why: see
 // docs/architecture.md, "Revocation is a decision taken while the frame is in
 // flight") — there is no nonblocking variant.
 function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
-    string topic, shuttle_cleanup_sink cb, string type_tag);
-  return shuttle_register_(topic, cb, null, type_tag, SHUTTLE_CAP_BLOCKING, cb);
+    string pattern, shuttle_cleanup_sink cb, string type_tag);
+  return shuttle_register_(pattern, cb, null, type_tag, SHUTTLE_CAP_BLOCKING, cb);
 endfunction
 
 `endif  // SHUTTLE_SUBSCRIPTION_SVH
