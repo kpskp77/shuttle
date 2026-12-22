@@ -43,7 +43,7 @@
 - broker 核心既不认识 DPI，也不认识 SystemC，只通过 `src/backend/backend.hpp` 里七个入口的 `detail::backend` 门面与外部交互（`available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`）。时间**不在**门面里：`Meta::stamp` 和所有超时计算都直接读 `weave::now()`。
 - `src/backend/<backend>/` 下的目录互不 include，也没有 `SHUTTLE_BACKEND_*` 宏。换后端就是换目录，由 `xmake.lua` 的 `add_files("src/backend/<backend>/**.cpp")` 决定。只有一处例外：svdpi 是唯一带 FFI 通道的后端，所以只有它的 `facade.cpp` 能额外看到 broker 内部（`broker/broker.hpp`、`detail/publication.hpp`）。FFI 也不会出现第二个调用方。
 - C++ ↔ SV 边界本身（载荷怎么传、作用域怎么算、import/export 表、字节布局）以 [backends.md](backends.md) 为准。
-- `include/shuttle/detail/abi.hpp` 是随包安装的第二层公开接口（稳定 ABI），按版本维护。用户代码通常只通过 `publisher.hpp` / `subscription.hpp` 间接包含它，因为 `Publisher<T>` / `subscribe<T>` 等公开模板必须在用户翻译单元里看到 `pub_*` / `sub_*` 的声明。
+- `include/shuttle/detail/interface.hpp` 存放公开模板要用的 broker 入口声明（`pub_*` / `sub_*`）以及类型操作表（`TypeOps` / `type_ops<T>`）。`Publisher<T>`、`subscribe<T>`、`Mailbox` 和 `Requester` 都在用户翻译单元里编译，所以这个头文件必须随包安装；用户代码只经这些公开头文件间接包含它。
 - `mailbox.hpp` 和 `requester.hpp` 是纯头文件组件：没有 `.cpp`，没有导出符号，broker 里也不保存状态。状态全在头文件对象自己身上。
 
 ## 术语
@@ -262,7 +262,7 @@ void target_finished(const std::shared_ptr<PubState>& pub) {
 
 - 发布方看不到自己的 `topic_seq`，从 seq 派生的 id 就没法在发布前写进载荷。
 - 顺序要求 id 在发布*之前*入表：`send_now` 加 nonblocking 入口意味着响应者在发布者栈上同步回执；若晚一步，回执就成了陈帧（`stale_responses()` 上涨）。
-- `topic_seq` 是按 topic 记的账（`a.req` 和 `b.req` 都从 1 开始，而 `serve` 支持通配符请求 topic），把它暴露出去会让 id 撞号，还会把一个诊断字段变成 ABI 契约。
+- `topic_seq` 是按 topic 记的账（`a.req` 和 `b.req` 都从 1 开始，而 `serve` 支持通配符请求 topic），把它暴露出去会让 id 撞号，还会把一个诊断字段固定成稳定契约。
 
 计数器是进程级的普通 `static`（在单活跃进程模型下成立），所以两个共用同一响应 topic 的 `Requester` 实例不会撞号。回执表保存 `weak_ptr`；`Call` 持有唯一强引用，丢掉句柄（或调用 `cancel()`）就释放槽位，迟到的回执落入 `stale_responses()`。这些回执可数，永远不会静默错投。没有这个 id，乱序回执就会错配：两个在途请求、FIFO 顺序、答案互换而数值恰好相同时，根本查不出来。三目标请求也回答不了“还剩几帧回执”；超时请求的迟到回执会污染下一个请求；SV 响应方甚至没有一个整数可以回显。
 
@@ -360,13 +360,13 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 ### `Meta` 的字符串是视图，`pubs` 只登记外部发布
 
-`Meta::topic_name` / `Meta::type_tag` 是指向 broker 已有存储的 `std::string_view`（`topics` 的键与 `Binding::tag`），而那块存储永不迁移，所以建帧没有额外分配，拷贝 `Meta` 只是两对（指针、长度）。它们都不以 NUL 结尾；DPI export 表要 `const char*`，所以 `src/backend/svdpi/bridge.cpp` 只在 SV 投递路径上物化 `std::string`，纯 C++ 用法不受影响。用户写 `meta.topic_name == "dev.tx"`，也可以 `std::string s{meta.topic_name}`；拷贝初始化的 `std::string s = meta.topic_name;` 编不过（`string_view` → `string` 的构造函数是 explicit）。代价在 ABI 上：`Meta` 不能再被用户代码用字符串聚合初始化，旧二进制必须按新的 `libshuttle.so` 重编。
+`Meta::topic_name` / `Meta::type_tag` 是指向 broker 已有存储的 `std::string_view`（`topics` 的键与 `Binding::tag`），而那块存储永不迁移，所以建帧没有额外分配，拷贝 `Meta` 只是两对（指针、长度）。它们都不以 NUL 结尾；DPI export 表要 `const char*`，所以 `src/backend/svdpi/bridge.cpp` 只在 SV 投递路径上物化 `std::string`，纯 C++ 用法不受影响。用户写 `meta.topic_name == "dev.tx"`，也可以 `std::string s{meta.topic_name}`；拷贝初始化的 `std::string s = meta.topic_name;` 编不过（`string_view` → `string` 的构造函数是 explicit）。代价是用户代码不能再用字符串聚合初始化 `Meta`。
 
 `pubs` 表只登记*外部*（SV）发布，因为 SV 句柄手里只有一个 `pub_id`，必须解析回 `PubState`；C++ 的 `Publication` 自己持有状态，每帧都插进去只会让 `pubs` 无限增长。它单调增长（`pub_id` 不复用）；长时间运行的 SV 侧高频回归仍需要一个周期性清理策略。
 
 ### 句柄生命期
 
-`Publication` 是 `shared_ptr<Impl>` 的可拷贝句柄。`Subscription` 也是 `shared_ptr<Impl>`，由*最后一次*析构退订（`Impl::~Impl` → `Broker::remove_sub`），`unsubscribe()` 幂等。SV 的 `shuttle_subscription` 是一对 id 加一个 `active_` 标志，析构时不退订（SV 没有确定性析构）；SV 的 `shuttle_publication` 通过 `pub_id` 镜像 `Publication` 的方法。“退订立即生效”是双向的：之后的帧不再选中该订阅者，已快照的帧把它跳过并记为 retired。
+`Publication` 是 `shared_ptr<detail::PubState>` 的可拷贝句柄。`Subscription` 则持有 `shared_ptr<detail::Subscriber>`；析构时它调用 `unsubscribe()`，注册仍活着时再调用 `Broker::remove_sub`。`Subscriber::removed` 让 `unsubscribe()` 保持幂等。SV 的 `shuttle_subscription` 是一对 id 加一个 `active_` 标志，析构时不退订（SV 没有确定性析构）；SV 的 `shuttle_publication` 通过 `pub_id` 镜像 `Publication` 的方法。“退订立即生效”是双向的：之后的帧不再选中该订阅者，已快照的帧把它跳过并记为 retired。
 
 ## 诊断：每个模块一个 simlog logger
 
@@ -413,14 +413,14 @@ shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
 shuttle/codec.hpp        Writer / Reader（大端）+ SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any 工厂
 shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-only）
-shuttle/publication.hpp  Publication（shared Impl 之上的句柄）
+shuttle/publication.hpp  Publication（shared PubState 之上的句柄）
 shuttle/subscription.hpp subscribe<T> / subscribe_bytes / subscribe_with_cleanup /
-                         subscribe_bytes_with_cleanup / Subscription（拉入 detail/abi.hpp）
-shuttle/publisher.hpp    Publisher<T>（此处可见 pub_* ABI；拉入 detail/abi.hpp）
+                         subscribe_bytes_with_cleanup / Subscription（拉入 detail/interface.hpp）
+shuttle/publisher.hpp    Publisher<T>（拉入 detail/interface.hpp）
 shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy —— 纯头文件，broker 零状态
 shuttle/requester.hpp    Requester / Call / serve —— 纯头文件，broker 零状态
 shuttle/broker.hpp       只读 introspection（shuttle::broker::topic_info …）
 shuttle.hpp              伞头
 ```
 
-安装出来的 `include/shuttle/detail/` 里带 `abi.hpp`（模板需要的稳定第二层）、`trace.hpp`（simlog 模块 logger）与 `wait.hpp`（`detail::wait_wake`：mailbox、requester 与 `Publication::wait` 三处“等事件、可能带超时”的竞速共用它）。反射支持**不**在这里：`SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 是 `codec.hpp` 里的宏。`xmake.lua` 的头文件 glob 必须保持 `include/(shuttle/**.hpp)`：glob 收窄会把 `detail/abi.hpp` 从安装包里悄悄漏掉，用户一 include `publisher.hpp` 就编不过。
+安装出来的 `include/shuttle/detail/` 里带 `interface.hpp`（公开模板需要的 broker 入口声明与类型操作表）、`trace.hpp`（simlog 模块 logger）与 `wait.hpp`（`detail::wait_wake`：mailbox、requester 与 `Publication::wait` 三处“等事件、可能带超时”的竞速共用它）。反射支持**不**在这里：`SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 是 `codec.hpp` 里的宏。`xmake.lua` 的头文件 glob 必须保持 `include/(shuttle/**.hpp)`：glob 收窄会把 `detail/interface.hpp` 从安装包里悄悄漏掉，用户一 include `publisher.hpp` 就编不过。

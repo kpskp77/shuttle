@@ -1,12 +1,11 @@
 #pragma once
 
-// Private implementation of Publication and the named construction channel
-// (not installed).
+// Private access to Publication's state (not installed).
 //
-// The public header only holds the opaque shared_ptr<Impl>; the broker API
-// and the svdpi facade need to wrap a PubState into a handle or look up the
-// pub_id back, so this small shared definition exists without exposing the
-// full Broker implementation.
+// publication.hpp holds the shared_ptr<detail::PubState> directly; the broker
+// API and the svdpi facade need to wrap a PubState into a handle or look up
+// the state behind a handle, so this friend accessor grants both without
+// exposing the full Broker implementation.
 
 #include <memory>
 #include <shuttle/publication.hpp>
@@ -14,28 +13,15 @@
 
 #include "broker/model.hpp"
 
-namespace shuttle {
+namespace shuttle::detail {
 
-struct Publication::Impl {
-  std::shared_ptr<detail::PubState> pub;
-};
+// The friend declared in publication.hpp: unified construction / state lookup.
+struct PublicationAccess {
+  static Publication make(std::shared_ptr<PubState> pub) { return Publication(std::move(pub)); }
 
-// The friend declared in publication.hpp: unified construction / reverse
-// lookup, so entry points need not touch impl_ directly.
-struct detail_pub_access {
-  static Publication make(std::shared_ptr<Publication::Impl> impl) {
-    return Publication(std::move(impl));
-  }
-
-  static Publication make(std::shared_ptr<detail::PubState> pub) {
-    auto impl = std::make_shared<Publication::Impl>();
-    impl->pub = std::move(pub);
-    return Publication(std::move(impl));
-  }
-
-  static std::shared_ptr<detail::PubState> state(const Publication& publication) {
-    return publication.impl_ ? publication.impl_->pub : nullptr;
+  static std::shared_ptr<PubState> state(const Publication& publication) {
+    return publication.pub_;
   }
 };
 
-}  // namespace shuttle
+}  // namespace shuttle::detail

@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/exception.hpp>
 #include <shuttle/requester.hpp>
 #include <shuttle/trigger.hpp>

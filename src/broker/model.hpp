@@ -12,7 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/exception.hpp>
 #include <shuttle/publication.hpp>
 #include <string>

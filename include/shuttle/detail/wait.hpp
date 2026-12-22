@@ -13,7 +13,7 @@
 //
 // Why this is installed: mailbox.hpp and requester.hpp are header-only public
 // components, so they cannot reach into `src/`. Same rationale as
-// detail/abi.hpp — installed for the public headers to share, not a user entry
+// detail/interface.hpp — installed for the public headers to share, not a user entry
 // point (users call Publisher / subscribe / Mailbox / Requester).
 //
 // The wait is a synchronization composite wait whose leaf wait is

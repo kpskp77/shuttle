@@ -110,17 +110,17 @@ just test-all      # full test suites, both backends
 `tests/run-eda.sh` prints `[svdpi-test] skipped` and exits 0 on machines without VCS, so the VCS
 recipes degrade to a compile-only pass there — that is a pass, not a failure.
 
-## Language standard and ABI
+## Language standard
 
 The library builds as **C++17**, and the public API is complete there. `Meta::topic_name` and
-`Meta::type_tag` are `std::string_view`s into broker-owned storage, so upgrading `libshuttle.so`
-requires recompiling user translation units against the new headers. Semantics do not change;
-layout does.
+`Meta::type_tag` are `std::string_view`s into broker-owned storage. `include/shuttle/detail/interface.hpp`
+is installed for the public templates, not as a user entry point; library and user code are always
+built from the same headers.
 
 ## Repository layout
 
 ```
-include/shuttle/    Public C++ API: shuttle.hpp (umbrella) + one header per subject; detail/ = ABI layer
+include/shuttle/    Public C++ API: shuttle.hpp (umbrella) + one header per subject; detail/ = internal interfaces shared with public templates
 src/                Backend-agnostic translation units
 src/broker/         Broker internals: model, routing/validation/binding, dispatch scheduling
 src/backend/        Backend boundary (backend.hpp, seven entries) + one backend directory

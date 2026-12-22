@@ -20,7 +20,7 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`、`broker::topics()`、`broker::topic_info()` | [内省](publish.md#introspection) |
 | `<shuttle/codec.hpp>` | `Writer`、`Reader`、`Codec<T>`、`FieldsCodec<T>`、`VectorCodec<T, C>`、`ArrayCodec<T, N, C>`、`has_codec_v`、`encode` / `decode`、`type_tag_of`、`SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`、`SHUTTLE_REFLECT`、`SHUTTLE_REFLECT_DERIVED` | [编解码](codec.md) |
 | `<shuttle/exception.hpp>` | `ShuttleError`、`PublishError`、`CapabilityError`、`TypeMismatchError`、`TopicPatternError`、`DecodeError`、`MailboxClosed`、`MailboxOverflowError` | [异常](cpp.md#exceptions) |
-| `<shuttle/detail/abi.hpp>` | 公开模板依赖的稳定第二层；不属于用户 API | — |
+| `<shuttle/detail/interface.hpp>` | 公开模板用到的内部接口；不属于用户 API | — |
 | `<shuttle/detail/trace.hpp>` | simlog 模块日志器 | — |
 | `<shuttle/detail/wait.hpp>` | `detail::wait_wake`，由 mailbox、requester 和 `Publication::wait` 共用 | — |
 

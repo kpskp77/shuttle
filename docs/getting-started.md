@@ -68,12 +68,12 @@ just test-all      # full test suites, both backends
 On a machine without VCS, `tests/run-eda.sh` prints `[svdpi-test] skipped` and exits 0.
 `just example-vcs` and `just test-vcs` then degrade to a compile-only pass; that is still a pass.
 
-## C++ standard and ABI
+## C++ standard
 
 The build uses `set_languages("c++17")`; the public headers require C++17 and no C++20 feature.
-`include/shuttle/detail/abi.hpp` is installed for the public templates, not as a user entry point;
-changing it is an ABI change. Upgrading `libshuttle.so` requires recompiling user translation units
-against the new headers: semantics do not change, layout does.
+`include/shuttle/detail/interface.hpp` is installed for the public templates, not as a user entry
+point. Library and user code are always built from the same headers; no binary compatibility across
+versions is promised.
 
 ## Next
 

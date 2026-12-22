@@ -27,7 +27,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/meta.hpp>
 #include <shuttle/types.hpp>
 #include <string>
@@ -35,6 +35,10 @@
 #include <utility>
 
 namespace shuttle {
+
+namespace detail {
+struct SubscriptionState;
+}  // namespace detail
 
 class Subscription {
 public:
@@ -44,7 +48,7 @@ public:
   ~Subscription();
 
   // all other member functions require this
-  [[nodiscard]] bool valid() const { return static_cast<bool>(impl_); }
+  [[nodiscard]] bool valid() const { return static_cast<bool>(state_); }
 
   // Explicit unsubscribe (idempotent); no new deliveries after unsubscribing
   // (deliveries already started / already queued from a snapshot still run to
@@ -77,10 +81,12 @@ public:
   [[nodiscard]] std::uint64_t revoked() const;
 
 private:
-  struct Impl;
-  explicit Subscription(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+  // Constructed by detail::sub_typed / sub_raw; the state lives under src/ and
+  // is only forward-declared here.
+  explicit Subscription(std::shared_ptr<detail::SubscriptionState> state)
+      : state_(std::move(state)) {}
 
-  std::shared_ptr<Impl> impl_;
+  std::shared_ptr<detail::SubscriptionState> state_;
 
   friend Subscription detail::sub_typed(std::string, const detail::TypeOps*, detail::ErasedCallback,
                                         detail::Capability, detail::ErasedCallback);

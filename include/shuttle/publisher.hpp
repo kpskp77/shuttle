@@ -63,7 +63,7 @@
 // identity is not enforced (carry it inside the message if needed).
 
 #include <memory>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/publication.hpp>
 #include <shuttle/trigger.hpp>
 #include <shuttle/types.hpp>

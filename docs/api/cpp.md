@@ -26,7 +26,7 @@ The type mapping and binary layout shared with SV are in
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`, `broker::topics()`, `broker::topic_info()` | [Introspection](publish.md#introspection) |
 | `<shuttle/codec.hpp>` | `Writer`, `Reader`, `Codec<T>`, `FieldsCodec<T>`, `VectorCodec<T, C>`, `ArrayCodec<T, N, C>`, `has_codec_v`, `encode` / `decode`, `type_tag_of`, `SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`, `SHUTTLE_REFLECT`, `SHUTTLE_REFLECT_DERIVED` | [Codec](codec.md) |
 | `<shuttle/exception.hpp>` | `ShuttleError`, `PublishError`, `CapabilityError`, `TypeMismatchError`, `TopicPatternError`, `DecodeError`, `MailboxClosed`, `MailboxOverflowError` | [Exceptions](cpp.md#exceptions) |
-| `<shuttle/detail/abi.hpp>` | Stable second layer used by the public templates; not part of the user API | — |
+| `<shuttle/detail/interface.hpp>` | Internal interfaces used by the public templates; not part of the user API | — |
 | `<shuttle/detail/trace.hpp>` | The simlog module loggers | — |
 | `<shuttle/detail/wait.hpp>` | `detail::wait_wake`, shared by mailbox, requester and `Publication::wait` | — |
 

@@ -56,7 +56,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/detail/wait.hpp>
 #include <shuttle/exception.hpp>
@@ -251,7 +251,7 @@ private:
 
 namespace detail {
 
-// Named construction channel (same shape as TriggerAccess / detail_pub_access):
+// Named construction channel (same shape as TriggerAccess / PublicationAccess):
 // the public factories below are the only way in.
 struct MailboxAccess {
   template <typename T>

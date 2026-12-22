@@ -100,14 +100,14 @@ just test-all      # 两个后端的完整测试套件
 
 没有 VCS 时，`tests/run-eda.sh` 会打印 `[svdpi-test] skipped` 并返回 0，VCS 相关配方退化为只编译，同样算通过。
 
-## 语言标准与 ABI
+## 语言标准
 
-库按 **C++17** 构建，公开 API 在 C++17 下完整。`Meta::topic_name` 与 `Meta::type_tag` 是指向 broker 自有存储的 `std::string_view`；升级 `libshuttle.so` 之后，使用它的翻译单元必须用新头文件重新编译。语义不变，ABI 布局会变。
+库按 **C++17** 构建，公开 API 在 C++17 下完整。`Meta::topic_name` 与 `Meta::type_tag` 是指向 broker 自有存储的 `std::string_view`。`include/shuttle/detail/interface.hpp` 随包安装，只供公开模板使用，不是用户入口；库和用户代码始终用同一套头文件编译。
 
 ## 目录布局
 
 ```
-include/shuttle/    公开 C++ API：shuttle.hpp（总头）+ 每主题一个头文件；detail/ = ABI 层
+include/shuttle/    公开 C++ API：shuttle.hpp（总头）+ 每主题一个头文件；detail/ = 与公开模板共用的内部接口
 src/                与后端无关的翻译单元
 src/broker/         broker 内部：模型、路由/校验/绑定、投递调度
 src/backend/        后端边界（backend.hpp，七个条目）+ 一个后端目录

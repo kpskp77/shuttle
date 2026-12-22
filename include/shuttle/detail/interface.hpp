@@ -1,17 +1,16 @@
 #pragma once
 
-// Installed ABI header — **second public layer** (stable ABI): both its path
-// and its content are version-managed. User code should not include it
-// directly (the public entry points are publisher.hpp / subscription.hpp),
-// but the public templates (Publisher<T> / subscribe<T>) must see these
-// declarations in the user's TU.
+// Internal interfaces shared between the public headers and the library.
+// User code should not include it directly (the public entry points are
+// publisher.hpp / subscription.hpp), but the public templates (Publisher<T> /
+// subscribe<T> / mailbox / requester) compile in the user's translation unit
+// and must see these declarations.
 // Content boundary: this file holds only declarations and lightweight
 // templates (TypeOps / type_ops<T>); implementations are split by "which
 // handle they return" across TUs: the publish side (pub_* / topic_*) lives
 // with Publication in src/publication.cpp; the subscribe side (sub_*) lives
 // with Subscription in src/subscription.cpp.
-// Changing anything here is an ABI change: libshuttle and all consumers must
-// be recompiled together.
+// No compatibility guarantee: the header and libshuttle are built together.
 
 #include <cstddef>
 #include <functional>

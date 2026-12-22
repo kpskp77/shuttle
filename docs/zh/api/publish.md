@@ -79,7 +79,7 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 
 :::
 
-`Subscription` 持有一个 `shared_ptr<Impl>`。副本共享同一次注册，最后一个析构函数负责退订。`unsubscribe()` 幂等，并显式结束注册；退订后 `valid()` 仍为 true，计数器和 `topic()` 仍可读取。默认构造的句柄 `valid()` 为 false。除 `valid()` 外，所有成员函数都要求句柄有效；库不会替空的 `Subscription` 兜底。
+`Subscription` 持有一个 `shared_ptr<detail::Subscriber>`。副本共享同一次注册，最后一个析构函数负责退订。`unsubscribe()` 幂等，并显式结束注册；退订后 `valid()` 仍为 true，计数器和 `topic()` 仍可读取。默认构造的句柄 `valid()` 为 false。除 `valid()` 外，所有成员函数都要求句柄有效；库不会替空的 `Subscription` 兜底。
 
 SV 对象被垃圾回收时不会自动退订：要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。`shuttle_subscription` 没有 `valid()` 方法，检查句柄是否为 `null`。每次 SV 注册得到一个本地 SV id（`sid`），`id()` 返回它，它同时也是 DPI 句柄；从未注册过的 id 属于错误。
 
@@ -171,7 +171,7 @@ endclass
 | `corr_id` | 普通 `publish_*` 为 `0`；`Requester`/`shuttle_requester` 分配它，C++ 的 `serve` 和 SV 的 `shuttle_publisher::reply` 回显它。它位于帧头，不在 payload 里。 |
 | `stamp` | 发布时的 `weave::now()`。帧里用飞秒表示同一时刻；`shuttle_meta::stamp` 就是这个 `longint` 值。 |
 
-C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 的 topic 表和类型绑定存储，它们在进程生命周期内保持稳定。`Meta` 不拥有这两段字符串；回调若需要长期保存，必须自行拷贝。`include/shuttle/meta.hpp` 属于 ABI 的一部分；升级 `libshuttle.so` 后仍要用新头文件重新编译用户翻译单元。读取字段不进入阻塞点，也不会抛异常。SV 订阅每次投递都会收到一份 `shuttle_meta` 对象副本。
+C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 的 topic 表和类型绑定存储，它们在进程生命周期内保持稳定。`Meta` 不拥有这两段字符串；回调若需要长期保存，必须自行拷贝。读取字段不进入阻塞点，也不会抛异常。SV 订阅每次投递都会收到一份 `shuttle_meta` 对象副本。
 
 ## 发布 {#publisher}
 
@@ -340,7 +340,7 @@ C++ 的 `failures()` 按完成顺序返回记录的 `Failure`，每条包含订�
 
 ### 句柄与等待
 
-C++ 的 `Publication` 持有一个 `shared_ptr<Impl>`。副本共享同一帧，所以通过某个副本调用 `revoke()` 会影响其他副本。默认构造或被移动走的句柄无效：`valid()` 为 false，查询返回 0、false 或空，`wait` / `result` 抛出 `std::logic_error("shuttle: empty Publication handle")`。SV 的 `valid()` 对 null 或未发布句柄为 false，完成后仍为 true；`id()` 返回数字帧 id，无效句柄返回 `0`；无效句柄下 `subscriber_count()` 和 `finished()` 都返回 0。
+C++ 的 `Publication` 持有一个 `shared_ptr<detail::PubState>`。副本共享同一帧，所以通过某个副本调用 `revoke()` 会影响其他副本。默认构造或被移动走的句柄无效：`valid()` 为 false，查询返回 0、false 或空，`wait` / `result` 抛出 `std::logic_error("shuttle: empty Publication handle")`。SV 的 `valid()` 对 null 或未发布句柄为 false，完成后仍为 true；`id()` 返回数字帧 id，无效句柄返回 `0`；无效句柄下 `subscriber_count()` 和 `finished()` 都返回 0。
 
 C++ 的 `wait()` 和 `wait(timeout)` 都先看 `done()`。已经完成的帧立即返回，带时限的形式返回 `true`；否则 `wait()` 阻塞到所有目标进入终态，`wait(timeout)` 最多阻塞 `timeout`，截止时仍有目标活跃就返回 `false`。帧已经完成时，`timeout <= 0` 不会进入阻塞点；帧未完成时，非正截止时间立即超时。
 

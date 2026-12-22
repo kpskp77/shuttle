@@ -67,10 +67,10 @@ Consequences that are used everywhere below:
   FFI caller.
 - The C++ ↔ SV boundary itself — payload passing, scope, the import/export tables, the byte layout
   — is defined authoritatively in [backends.md](backends.md).
-- `include/shuttle/detail/abi.hpp` is a second public layer (stable ABI): installed and versioned,
-  but user code includes it only indirectly through `publisher.hpp` / `subscription.hpp`, because
-  the public templates (`Publisher<T>` / `subscribe<T>`) must see the `pub_*` / `sub_*`
-  declarations in the user's translation unit.
+- `include/shuttle/detail/interface.hpp` holds the broker entry declarations (`pub_*` / `sub_*`,
+  `TypeOps` / `type_ops<T>`) that the public templates need. It is installed because
+  `Publisher<T>`, `subscribe<T>`, `Mailbox` and `Requester` compile in the user's translation unit,
+  but user code includes it only indirectly through those public headers.
 - `mailbox.hpp` and `requester.hpp` are header-only components: no `.cpp`, no exported symbols,
   zero broker state. Their state lives in the header objects themselves.
 
@@ -596,8 +596,8 @@ Why not in the payload, in three load-bearing arguments:
   means the responder replies on the publisher's stack synchronously — one step late and the reply
   is stale (`stale_responses()` grows);
 - `topic_seq` is per-topic bookkeeping (`a.req` and `b.req` both start at 1, and `serve` supports
-  wildcard request topics), so exposing it would collide ids and turn a diagnostic field into an
-  ABI contract.
+  wildcard request topics), so exposing it would collide ids and turn a diagnostic field into a
+  stable contract.
 
 The counter is a process-level plain `static` (sound under the single-active-process model), so
 two `Requester` instances sharing a response topic do not collide. The reply table holds
@@ -890,8 +890,7 @@ allocation and copying `Meta` is two (pointer, length) pairs. They are not NUL-t
 DPI export tables need `const char*`, so `src/backend/svdpi/bridge.cpp` materializes
 `std::string` only on the SV delivery path; pure C++ usage is unaffected. Users write `meta.topic_name == "dev.tx"` and `std::string s{meta.topic_name}`
 — copy-initialization `std::string s = meta.topic_name;` does not compile (the `string_view` →
-`string` constructor is explicit). The price is ABI: `Meta` can no longer be aggregate-initialized
-from strings by user code, and old binaries must be recompiled against a new `libshuttle.so`.
+`string` constructor is explicit), and `Meta` is not aggregate-initialized from strings.
 
 The `pubs` table registers only *external* (SV) publishes, because an SV handle knows just a
 `pub_id` and must resolve it back to `PubState`; C++ `Publication`s hold their state and inserting
@@ -900,9 +899,10 @@ long-running SV-side high-frequency regressions still need a periodic cleanup po
 
 ### Handle lifetimes
 
-`Publication` is a copyable `shared_ptr<Impl>`. `Subscription` is a `shared_ptr<Impl>` whose
-*last* destruction unsubscribes (`Impl::~Impl` → `Broker::remove_sub`); `unsubscribe()` is
-idempotent. The SV `shuttle_subscription` is an id pair plus an `active_` flag, does not unsubscribe on
+`Publication` is a copyable `shared_ptr<detail::PubState>`. `Subscription` is a copyable
+`shared_ptr<detail::Subscriber>` whose destructor unsubscribes when the registration is still live
+(`~Subscription` → `unsubscribe()` → `Broker::remove_sub`); `Subscriber::removed` keeps
+`unsubscribe()` idempotent. The SV `shuttle_subscription` is an id pair plus an `active_` flag, does not unsubscribe on
 destruction (SV has no deterministic destruction), and the SV `shuttle_publication` mirrors
 `Publication`'s methods over `pub_id`. "Unsubscribe takes effect immediately" means both: later
 frames no longer select the subscriber, and already-snapshotted frames skip it as retired.
@@ -999,20 +999,20 @@ shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
 shuttle/codec.hpp        Writer / Reader (big-endian) + SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
 shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)
-shuttle/publication.hpp  Publication (handle over shared Impl)
+shuttle/publication.hpp  Publication (handle over shared PubState)
 shuttle/subscription.hpp subscribe<T> / subscribe_bytes / subscribe_with_cleanup /
-                         subscribe_bytes_with_cleanup / Subscription (pulls detail/abi.hpp)
-shuttle/publisher.hpp    Publisher<T> (pub_* ABI visible here; pulls detail/abi.hpp)
+                         subscribe_bytes_with_cleanup / Subscription (pulls detail/interface.hpp)
+shuttle/publisher.hpp    Publisher<T> (pulls detail/interface.hpp)
 shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy — header-only, no broker state
 shuttle/requester.hpp    Requester / Call / serve — header-only, no broker state
 shuttle/broker.hpp       read-only introspection (shuttle::broker::topic_info …)
 shuttle.hpp              umbrella
 ```
 
-The installed `include/shuttle/detail/` carries `abi.hpp` (the stable second layer the templates
-need), `trace.hpp` (the simlog module loggers), and `wait.hpp` (`detail::wait_wake`, shared by the
-three event-or-timeout races in mailbox / requester / `Publication::wait`). Notably it does *not*
-carry the reflection support: `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` are macros in
-`codec.hpp`.
+The installed `include/shuttle/detail/` carries `interface.hpp` (the broker entry declarations
+and type-operation table the public templates need), `trace.hpp` (the simlog module loggers), and
+`wait.hpp` (`detail::wait_wake`, shared by the three event-or-timeout races in mailbox / requester /
+`Publication::wait`). Notably it does *not* carry the reflection support: `SHUTTLE_REFLECT` /
+`SHUTTLE_REFLECT_DERIVED` are macros in `codec.hpp`.
 `xmake.lua`'s header glob must stay `include/(shuttle/**.hpp)`: a narrower glob silently drops
-`detail/abi.hpp` from installed packages and user code including `publisher.hpp` fails to compile.
+`detail/interface.hpp` from installed packages and user code including `publisher.hpp` fails to compile.

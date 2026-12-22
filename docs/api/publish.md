@@ -85,7 +85,7 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 
 :::
 
-`Subscription` owns a `shared_ptr<Impl>`. Copies share one registration; the last destructor
+`Subscription` owns a `shared_ptr<detail::Subscriber>`. Copies share one registration; the last destructor
 unsubscribes. `unsubscribe()` is idempotent and explicitly ends the registration; `valid()` stays
 true after `unsubscribe()` so counters and `topic()` remain readable, while a default-constructed
 handle has `valid() == false`. All member functions other than `valid()` require a valid handle;
@@ -239,8 +239,7 @@ endclass
 C++ `Meta` is a small copyable value; both string views point into broker-owned topic table and
 type binding storage, which are stable for the process. They are not owned by `Meta` and must not
 be stored past the callback if the caller needs an owned copy. `include/shuttle/meta.hpp` is part
-of the ABI; an upgrade of `libshuttle.so` still requires recompiling translation units against the
-new headers. Reading any field never suspends and cannot throw. SV subscriptions receive a copy of
+Reading any field never suspends and cannot throw. SV subscriptions receive a copy of
 the `shuttle_meta` object per delivery.
 
 ## Publishing {#publisher}
@@ -488,7 +487,7 @@ handle: read `first_error()` / `failures()` from a handle you kept.
 
 ### Handles and waiting
 
-C++ `Publication` owns a `shared_ptr<Impl>`; copies share one frame, so a `revoke()` through a copy
+C++ `Publication` owns a `shared_ptr<detail::PubState>`; copies share one frame, so a `revoke()` through a copy
 affects the other copies. A default-constructed or moved-from handle is invalid: `valid()` is
 false, queries return 0/false/empty, and `wait` / `result` throw
 `std::logic_error("shuttle: empty Publication handle")`. SV `valid()` is false for a null or

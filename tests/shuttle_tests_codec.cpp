@@ -11,7 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <shuttle/codec.hpp>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/meta.hpp>
 #include <stdexcept>
 #include <string>

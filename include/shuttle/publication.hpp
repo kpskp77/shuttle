@@ -100,7 +100,8 @@
 namespace shuttle {
 
 namespace detail {
-class Broker;
+struct PubState;
+struct PublicationAccess;
 }  // namespace detail
 
 class Publication {
@@ -115,7 +116,7 @@ public:
 
   Publication() = default;
 
-  [[nodiscard]] bool valid() const { return static_cast<bool>(impl_); }
+  [[nodiscard]] bool valid() const { return static_cast<bool>(pub_); }
 
   // Block until all subscriber callbacks complete. A synchronization composite
   // wait through a weave::Event leaf wait: a task context makes it cancellable,
@@ -179,15 +180,13 @@ public:
   [[nodiscard]] std::vector<Failure> failures() const;
 
 private:
-  struct Impl;
-  explicit Publication(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+  // Constructed by the broker dispatch paths; PubState lives under src/ and is
+  // only forward-declared here.
+  explicit Publication(std::shared_ptr<detail::PubState> pub) : pub_(std::move(pub)) {}
 
-  std::shared_ptr<Impl> impl_;
+  std::shared_ptr<detail::PubState> pub_;
 
-  // Constructed by the broker dispatch paths (Broker is an implementation
-  // detail under src/; only forward-declared here)
-  friend struct detail_pub_access;
-  friend class detail::Broker;
+  friend struct detail::PublicationAccess;
 };
 
 // ── Batch revocation ──────────────────────────────────────────────────────

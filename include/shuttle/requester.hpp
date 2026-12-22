@@ -58,7 +58,7 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/detail/wait.hpp>
 #include <shuttle/exception.hpp>

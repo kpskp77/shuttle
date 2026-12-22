@@ -30,7 +30,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/publication.hpp>
 #include <shuttle/trigger.hpp>
@@ -59,7 +59,7 @@ std::string g_last_error;
 // reader. The insertion happens before the handle is returned to SV, so
 // pub_wait/pub_on_complete never observe a gap.
 Publication track_pub(Publication pub) {
-  if (auto state = detail_pub_access::state(pub)) Broker::get().pubs[state->id] = std::move(state);
+  if (auto state = PublicationAccess::state(pub)) Broker::get().pubs[state->id] = std::move(state);
   return pub;
 }
 
@@ -101,7 +101,7 @@ Publication ext_pub_now(std::string_view topic, std::string_view tag, std::vecto
   auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
   trace_svdpi()->trace("sv publish_now '{}' type={} seq={} pow={} corr={}", topic, tag,
                        env->meta.topic_seq, static_cast<int>(policy), corr_id);
-  return track_pub(detail_pub_access::make(dispatch_now(b, std::move(env), policy)));
+  return track_pub(PublicationAccess::make(dispatch_now(b, std::move(env), policy)));
 }
 
 Publication ext_pub_serial(std::string_view topic, std::string_view tag,
@@ -111,7 +111,7 @@ Publication ext_pub_serial(std::string_view topic, std::string_view tag,
   trace_svdpi()->trace("sv publish_serial '{}' type={} seq={} corr={}", topic, tag,
                        env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
-  return track_pub(detail_pub_access::make(
+  return track_pub(PublicationAccess::make(
       b.start_serial(topic, std::move(env), std::move(trig), std::move(targets))));
 }
 
@@ -122,7 +122,7 @@ Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
   trace_svdpi()->trace("sv publish_ordered '{}' type={} seq={} corr={}", topic, tag,
                        env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
-  return track_pub(detail_pub_access::make(
+  return track_pub(PublicationAccess::make(
       b.start_ordered(topic, std::move(env), std::move(trig), std::move(targets))));
 }
 
@@ -133,13 +133,13 @@ Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
   trace_svdpi()->trace("sv publish_unordered '{}' type={} seq={} corr={}", topic, tag,
                        env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
-  return track_pub(detail_pub_access::make(
+  return track_pub(PublicationAccess::make(
       b.start_unordered(topic, std::move(env), std::move(trig), std::move(targets))));
 }
 
 int pub_id(const Publication& p) {
   if (!p.valid()) return kNoPub;
-  const std::shared_ptr<PubState> pub = detail_pub_access::state(p);
+  const std::shared_ptr<PubState> pub = PublicationAccess::state(p);
   return pub ? pub->id : kNoPub;
 }
 

@@ -59,9 +59,9 @@ just test-all      # 两个后端的完整测试套件
 
 没有 VCS 的机器上，`tests/run-eda.sh` 会打印 `[svdpi-test] skipped` 并返回 0。这时 `just example-vcs` 和 `just test-vcs` 只做编译，编译通过就算过。
 
-## C++ 标准与 ABI
+## C++ 标准
 
-构建只用 `set_languages("c++17")` 这一个语言开关；公开头文件按 C++17 编译，不需要 C++20 特性。`include/shuttle/detail/abi.hpp` 随包安装，供公开模板使用，不是用户入口；改动它就是 ABI 变更。升级 `libshuttle.so` 后，用户翻译单元必须用新头文件重新编译：语义不变，布局会变。
+构建只用 `set_languages("c++17")` 这一个语言开关；公开头文件按 C++17 编译，不需要 C++20 特性。`include/shuttle/detail/interface.hpp` 随包安装，只供公开模板使用，不是用户入口。库和用户代码始终用同一套头文件编译，不承诺跨版本的二进制兼容。
 
 ## 接下来
 

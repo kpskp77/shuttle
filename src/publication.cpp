@@ -1,14 +1,13 @@
-// ABI entry points and handle methods of Publication.
+// Broker entry points and handle methods of Publication.
 //
 // Ownership rule: this TU implements the "publish-side" symbols declared in
-// include/shuttle/publication.hpp and abi.hpp — pub_now / pub_serial /
+// include/shuttle/publication.hpp and detail/interface.hpp — pub_now / pub_serial /
 // pub_ordered / pub_unordered produce Publications and topic_* are the same batch of
 // publish preliminaries, so they live together with Publication's member
 // methods. The subscribe-side sub_typed / sub_raw live with Subscription in
-// subscription.cpp (they must see Subscription::Impl, which is defined only
-// in that TU).
+// subscription.cpp.
 //
-// State is defined in broker/model.hpp; the private Impl is in
+// State is defined in broker/model.hpp; PublicationAccess is in
 // detail/publication.hpp.
 
 #include "detail/publication.hpp"
@@ -17,7 +16,7 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
-#include <shuttle/detail/abi.hpp>
+#include <shuttle/detail/interface.hpp>
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/exception.hpp>
 #include <shuttle/publication.hpp>
@@ -50,8 +49,9 @@ void topic_declare(const std::string& topic, const TypeOps* ops) {
   if (t.binding->tag != ops->tag)
     throw TypeMismatchError(std::string("shuttle: topic ") + topic + " is already bound to type " +
                             t.binding->tag + ", conflicting with " + ops->tag);
-  // Re-declaration with the same tag is allowed: type_ops<T> instances from
-  // different DSOs have different addresses but identical semantics.
+  // Re-declaration with the same tag is allowed: type_ops<T> lives in each
+  // translation unit, so the pointers may differ while the tag identifies the
+  // same type.
 }
 
 Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, const TypeOps* ops,
@@ -61,7 +61,7 @@ Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, c
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
   trace_pub()->trace("publish_now '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
-  return detail_pub_access::make(dispatch_now(b, std::move(env), policy));
+  return PublicationAccess::make(dispatch_now(b, std::move(env), policy));
 }
 
 Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg,
@@ -71,7 +71,7 @@ Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg
   trace_pub()->trace("publish_serial '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
-  return detail_pub_access::make(
+  return PublicationAccess::make(
       b.start_serial(topic, std::move(env), std::move(trig), std::move(targets)));
 }
 
@@ -82,7 +82,7 @@ Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> ms
   trace_pub()->trace("publish_ordered '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
-  return detail_pub_access::make(
+  return PublicationAccess::make(
       b.start_ordered(topic, std::move(env), std::move(trig), std::move(targets)));
 }
 
@@ -93,7 +93,7 @@ Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> 
   trace_pub()->trace("publish_unordered '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
-  return detail_pub_access::make(
+  return PublicationAccess::make(
       b.start_unordered(topic, std::move(env), std::move(trig), std::move(targets)));
 }
 
@@ -116,62 +116,61 @@ bool topic_retained(const std::string& topic) {
 namespace shuttle {
 
 bool Publication::done() const {
-  return valid() && impl_->pub->done_flag;
+  return valid() && pub_->done_flag;
 }
 
 void Publication::wait() {
   if (!valid()) throw std::logic_error("shuttle: empty Publication handle");
   // A frame queued behind a chain held by the waiting task can never start;
   // waiting would hang instead of failing (see detail::check_self_blocked).
-  detail::check_self_blocked(impl_->pub);
-  detail::trace_pub()->trace("pub {} on '{}': waiting for completion", impl_->pub->id,
-                             impl_->pub->topic_view);
-  impl_->pub->done_ev.wait();
+  detail::check_self_blocked(pub_);
+  detail::trace_pub()->trace("pub {} on '{}': waiting for completion", pub_->id, pub_->topic_view);
+  pub_->done_ev.wait();
 }
 
 bool Publication::wait(weave::duration timeout) {
   if (!valid()) throw std::logic_error("shuttle: empty Publication handle");
-  return detail::wait_pub_timed(impl_->pub, timeout);
+  return detail::wait_pub_timed(pub_, timeout);
 }
 
 void Publication::result() {
   if (!valid()) throw std::logic_error("shuttle: empty Publication handle");
   wait();
-  if (!impl_->pub->failures.empty()) std::rethrow_exception(impl_->pub->failures.front().error);
+  if (!pub_->failures.empty()) std::rethrow_exception(pub_->failures.front().error);
 }
 
 std::size_t Publication::subscriber_count() const {
-  return valid() ? impl_->pub->target_count : 0;
+  return valid() ? pub_->target_count : 0;
 }
 
 std::size_t Publication::finished() const {
-  return valid() ? impl_->pub->finished : 0;
+  return valid() ? pub_->finished : 0;
 }
 std::size_t Publication::skipped() const {
-  return valid() ? impl_->pub->skipped : 0;
+  return valid() ? pub_->skipped : 0;
 }
 std::size_t Publication::deferred() const {
-  return valid() ? impl_->pub->deferred : 0;
+  return valid() ? pub_->deferred : 0;
 }
 std::size_t Publication::retired() const {
-  return valid() ? impl_->pub->retired : 0;
+  return valid() ? pub_->retired : 0;
 }
 std::size_t Publication::revoked() const {
-  return valid() ? impl_->pub->revoked : 0;
+  return valid() ? pub_->revoked : 0;
 }
 
 bool Publication::revoke() {
   if (!valid()) return false;
-  return detail::Broker::get().revoke_pub(impl_->pub);
+  return detail::Broker::get().revoke_pub(pub_);
 }
 
 bool Publication::revoke_requested() const {
-  return valid() && impl_->pub->revoke_requested;
+  return valid() && pub_->revoke_requested;
 }
 
 std::vector<Publication::Failure> Publication::failures() const {
   if (!valid()) return {};
-  return impl_->pub->failures;
+  return pub_->failures;
 }
 
 std::size_t revoke_topic(std::string_view pattern) {
