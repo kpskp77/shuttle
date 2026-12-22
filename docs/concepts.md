@@ -60,8 +60,8 @@ The API reference lists each member's wait behavior.
 
 A **topic** is a dotted name (`uart0.tx`). A publication uses a concrete name; a
 subscription may use a pattern with NATS-style wildcards (`*` for one segment,
-`>` for a trailing tail). A wildcard is not valid in a published or declared
-topic name.
+`>` for a trailing tail, `uart0.*`, `uart0.*.rx`, `uart0.>`). A wildcard is not
+valid in a published or declared topic name.
 
 Each topic binds one **type tag** at first declaration, naming the message type
 published there. A conflicting declaration or subscription is rejected; a typed
@@ -77,6 +77,12 @@ one is kept, with no history or QoS level.
 A **frame** is one published message together with its metadata. A publish
 creates a frame and fixes its payload and target subscriber set;
 `(topic_name, topic_seq)` identifies the frame across both languages.
+
+The **target set** is fixed at the publish call: subscriptions whose pattern
+matches the concrete topic name and whose type filter matches the frame's
+`type_tag` (name ∩ type). A raw-byte subscription has no type filter and
+matches every tag. A type-disjoint subscriber is not a target at all — it gets
+no delivery and is counted in no frame or subscriber counter.
 
 Every delivery carries a `Meta` (C++) / `shuttle_meta` (SV) with the same
 fields on both sides:
