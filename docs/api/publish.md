@@ -75,7 +75,6 @@ interface class shuttle_cleanup_sink extends shuttle_sink;
 endclass
 
 class shuttle_subscription;
-  function int id();
   function string topic();
   function void unsubscribe();
   function longint received();
@@ -97,15 +96,16 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 unsubscribes. `unsubscribe()` is idempotent and explicitly ends the registration; `valid()` stays
 true after `unsubscribe()` so counters and `topic()` remain readable, while a default-constructed
 handle has `valid() == false`. All member functions other than `valid()` require a valid handle;
-the library does not guard against an empty `Subscription`.
+the library does not check for an empty `Subscription`.
 
-SV has no automatic unsubscribe when the object is garbage-collected: call `unsubscribe()` or let
-the owning facade's `close()` do it. `shuttle_subscription` has no `valid()` method; check for
-`null`. Each SV registration gets a local SV id (`sid`), returned by `id()` and used as the DPI
-handle; an id that was never registered is an error. `shuttle_subscription` also stores the
-registration pattern for `topic()` and queries the three counters by `sv_sid`. The broker retains
-the external subscriber's state after `unsubscribe()`, so `topic()` and the counters stay readable
-just as on the C++ side.
+SV has no automatic unsubscribe when the handle is garbage-collected: call `unsubscribe()`
+explicitly. A higher-level object that owns a subscription may do it for you;
+`shuttle_mailbox::close()`, for example, unsubscribes its internal subscription.
+`shuttle_subscription` has no `valid()` method; check for `null`. Each SV registration returns a
+handle that stores the pattern string passed at registration: `topic()` returns that pattern
+verbatim. The three counters are queried through the handle. The broker retains the external
+subscriber's state after `unsubscribe()`, so `topic()` and the counters stay readable just as on
+the C++ side.
 
 `unsubscribe()` takes effect immediately in both languages. A frame already snapshotted with this
 subscriber, whose callback has not started, ends `retired`: it counts in `dropped`, never

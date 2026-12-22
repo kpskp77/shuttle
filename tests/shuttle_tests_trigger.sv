@@ -47,7 +47,7 @@ module shuttle_tests_trigger;
     automatic shuttle_publication      h;
 
     sub = shuttle_subscribe("sv.t.timeout", rec, "XMsg");
-    check(sub.id() != 0, "wait.timeout_subscribed");
+    check(sub != null, "wait.timeout_subscribed");
     m.addr = 32'hA1;
     m.data = 32'hB2;
     h = pub.publish_serial(m, shuttle_trigger::after_delay(10_000_000));  // the frame is due at 10 ns

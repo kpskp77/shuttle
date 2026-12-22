@@ -69,7 +69,6 @@ interface class shuttle_cleanup_sink extends shuttle_sink;
 endclass
 
 class shuttle_subscription;
-  function int id();
   function string topic();
   function void unsubscribe();
   function longint received();
@@ -87,9 +86,9 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 
 :::
 
-`Subscription` 持有一个 `shared_ptr<detail::Subscriber>`。副本共享同一次注册，最后一个析构函数负责退订。`unsubscribe()` 幂等，并显式结束注册；退订后 `valid()` 仍为 true，计数器和 `topic()` 仍可读取。默认构造的句柄 `valid()` 为 false。除 `valid()` 外，所有成员函数都要求句柄有效；库不会替空的 `Subscription` 兜底。
+`Subscription` 持有一个 `shared_ptr<detail::Subscriber>`。副本共享同一次注册，最后一个析构函数负责退订。`unsubscribe()` 幂等，并显式结束注册；退订后 `valid()` 仍为 true，计数器和 `topic()` 仍可读取。默认构造的句柄 `valid()` 为 false。除 `valid()` 外，所有成员函数都要求句柄有效；库不检查句柄是否为空。
 
-SV 对象被垃圾回收时不会自动退订：要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。`shuttle_subscription` 没有 `valid()` 方法，检查句柄是否为 `null`。每次 SV 注册得到一个本地 SV id（`sid`），`id()` 返回它，它同时也是 DPI 句柄；从未注册过的 id 属于错误。这个句柄另外保存注册模式，供 `topic()` 原样返回，三个计数器按 `sv_sid` 查询。退订之后 broker 仍保留外部订阅者的状态，所以 `topic()` 和计数器的可读性与 C++ 侧一致。
+SV 句柄被垃圾回收时不会自动退订，需要显式调用 `unsubscribe()`。如果订阅由某个上层对象持有，该对象的 `close()` 可以代为退订；例如 `shuttle_mailbox::close()` 会退订其内部订阅。`shuttle_subscription` 没有 `valid()` 方法，检查句柄是否为 `null`。每次 SV 注册返回的句柄保存注册时传入的 pattern 字符串，`topic()` 原样返回它；三个计数器也通过句柄查询。退订之后 broker 仍保留外部订阅者的状态，所以 `topic()` 和计数器的可读性与 C++ 侧一致。
 
 两种语言里的 `unsubscribe()` 都立即生效。已经进入快照、但回调尚未开始的帧，对这次订阅按 `retired` 结算：它计入 `dropped`，不计入 `delivered`，也不产生 `Failure`。已经在运行的回调照常结束，除非帧另外被撤销。删除订阅不会把更早的帧从快照里移除。
 

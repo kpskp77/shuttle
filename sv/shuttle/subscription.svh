@@ -127,9 +127,6 @@ class shuttle_subscription;
     topic_ = topic;
     active_ = 1;
   endfunction
-  function int id();
-    return id_;
-  endfunction
   // Registration pattern, verbatim (same as C++ Subscription::topic)
   function string topic();
     return topic_;

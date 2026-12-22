@@ -349,7 +349,7 @@ module shuttle_tests_requester;
     automatic longint                              t0;
 
     check(rq.valid(), "svrq.valid");
-    check(svc != null && svc.id() != 0, "svrq.responder_registered");
+    check(svc != null, "svrq.responder_registered");
     check(rq.req_topic() == "sv.rq.req" && rq.resp_topic() == "sv.rq.resp", "svrq.topics");
     req.op = 21;
 

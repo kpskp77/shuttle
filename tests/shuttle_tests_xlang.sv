@@ -123,7 +123,7 @@ module shuttle_tests_xlang;
 
     sink.nested = new("xlang.mixed.mon");
     sub         = shuttle_subscribe("xlang.mixed.tx", sink, "XMsg");
-    check(sub.id() != 0, "xlang.mixed.sink_registered");
+    check(sub != null, "xlang.mixed.sink_registered");
 
     // ready broadcast (retained): the C++ side subscribes after this, so it becomes the second and
     // third target of the frame it publishes below
@@ -161,7 +161,7 @@ module shuttle_tests_xlang;
     automatic shuttle_publication        h;
     automatic bit                   ok;
 
-    check(sub.id() != 0, "xlang.nest.subscribed");
+    check(sub != null, "xlang.nest.subscribed");
 
     // ready broadcast (retained): the C++ side subscribes after this and gets the frame replayed
     ready_pub.set_retained(1);
@@ -211,7 +211,7 @@ module shuttle_tests_xlang;
     automatic shuttle_publication       h;
     automatic bit                  ok;
 
-    check(sub.id() != 0, "xlang.inherit.subscribed");
+    check(sub != null, "xlang.inherit.subscribed");
 
     // ready broadcast (retained): the C++ side subscribes after this and gets the frame replayed
     ready_pub.set_retained(1);
@@ -261,7 +261,7 @@ module shuttle_tests_xlang;
     automatic shuttle_publication       h;
     automatic bit                  ok;
 
-    check(sub.id() != 0, "xlang.ns.subscribed");
+    check(sub != null, "xlang.ns.subscribed");
 
     // ready broadcast (retained): the C++ side subscribes after this and gets the frame replayed
     ready_pub.set_retained(1);
@@ -320,7 +320,7 @@ module shuttle_tests_xlang;
     automatic shuttle_publication        first, second;
     automatic int                  st   = -1;
 
-    check(sub.id() != 0, "raw.subscribed");
+    check(sub != null, "raw.subscribed");
 
     // (1) first publish: no C++ typed sub exists yet, so the broker binds raw_ops; the external
     //     sink receives the frame normally
@@ -382,7 +382,7 @@ module shuttle_tests_xlang;
     sink_b.answer   = new("xlang.rev.answer");
     sub_a           = shuttle_subscribe("xlang.rev.a", sink_a, "XMsg");
     sub_b           = shuttle_subscribe("xlang.rev.b", sink_b, "XMsg");
-    check(sub_a.id() != 0 && sub_b.id() != 0, "xlang.revoke.subs_registered");
+    check(sub_a != null && sub_b != null, "xlang.revoke.subs_registered");
 
     xlang_barrier("case12");
 
