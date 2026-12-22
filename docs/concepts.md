@@ -63,10 +63,20 @@ subscription may use a pattern with NATS-style wildcards (`*` for one segment,
 `>` for a trailing tail, `uart0.*`, `uart0.*.rx`, `uart0.>`). A wildcard is not
 valid in a published or declared topic name.
 
-Each topic binds one **type tag** at first declaration, naming the message type
-published there. A conflicting declaration or subscription is rejected; a typed
-subscriber never receives a message of another type. Cross-language delivery
+Each topic binds exactly one **type tag** — one data type — at first
+declaration or first publication. A publisher fixes both the concrete topic and
+its type tag. A subscription fixes its type tag and may use either a concrete
+topic or a wildcard pattern; a raw-byte subscription (`subscribe_bytes`, SV
+`"*"`) has no type filter and matches every tag. Cross-language delivery
 requires both sides to agree on the tag string.
+
+Binding conflicts are errors (`TypeMismatchError`): publishing or declaring a
+tag other than the topic's bound tag, subscribing on a concrete topic with
+another tag, or first binding a topic to a tag that disagrees with an existing
+concrete typed subscription (wildcard subscriptions are not part of that
+check). A wildcard typed subscription whose tag does not match a frame is not
+an error: it is simply not a target of that frame and is counted in no counter.
+A raw-byte subscription matches every tag and never declares a binding.
 
 A topic can optionally retain its latest published message (`set_retained(true)`).
 A new subscription then receives that message at registration; only the latest
