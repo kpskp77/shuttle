@@ -19,7 +19,7 @@ callback's body.
 | Registration handle | `Subscription` | `shuttle_subscription` |
 | Typed publisher | `Publisher<T>` | `shuttle_publisher #(T)` |
 | Frame metadata | `Meta` | `shuttle_meta` |
-| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe<T>(pattern, nb(cb))`, `subscribe_with_cleanup`, `subscribe_bytes`, `subscribe_bytes_with_cleanup` | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
+| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe_bytes` (blocking / nonblocking / cleanup overloads) | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
 | Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
 | Introspection | `shuttle::broker::topics`, `topic_info` | — |
 
@@ -47,14 +47,18 @@ template <typename T, typename F>
 Subscription subscribe(std::string pattern, F&& cb);
 template <typename T, typename F>
 Subscription subscribe(std::string pattern, NonBlocking<F> cb);
+template <typename T, typename F, typename R>
+Subscription subscribe(std::string pattern, F&& cb, R&& on_cleanup);
+template <typename T, typename F, typename R>
+Subscription subscribe(std::string pattern, NonBlocking<F> cb, R&& on_cleanup) = delete;
 template <typename F>
 Subscription subscribe_bytes(std::string pattern, F&& cb);
 template <typename F>
 Subscription subscribe_bytes(std::string pattern, NonBlocking<F> cb);
-template <typename T, typename F, typename R>
-Subscription subscribe_with_cleanup(std::string pattern, F&& cb, R&& on_cleanup);
 template <typename F, typename R>
-Subscription subscribe_bytes_with_cleanup(std::string pattern, F&& cb, R&& on_cleanup);
+Subscription subscribe_bytes(std::string pattern, F&& cb, R&& on_cleanup);
+template <typename F, typename R>
+Subscription subscribe_bytes(std::string pattern, NonBlocking<F> cb, R&& on_cleanup) = delete;
 ```
 
 ```systemverilog [SystemVerilog]
@@ -176,8 +180,10 @@ under the single-active-process invariant, never from an arbitrary SV process.
 
 ### Cleanup hook
 
-`subscribe_with_cleanup<T>`, `subscribe_bytes_with_cleanup`, and
-`shuttle_subscribe_with_cleanup` register a blocking entry plus a cleanup hook. The hook belongs to
+The three-argument overloads `subscribe<T>(pattern, cb, on_cleanup)`,
+`subscribe_bytes(pattern, cb, on_cleanup)`, and `shuttle_subscribe_with_cleanup` register a blocking
+entry plus a cleanup hook. Passing `nb(cb)` together with `on_cleanup` is rejected by a deleted
+overload. The hook belongs to
 the registration and runs once when a frame targeting this subscriber is revoked while the target is
 active. It runs in the revoking process, synchronously, before the callback task is cancelled at its
 next in-weave blocking point, with the same payload and metadata the callback was handed: the typed
@@ -409,7 +415,7 @@ publishers do not deal with correlation.
 If the request frame has been revoked, `reply` withholds the answer: it publishes nothing, logs a
 debug line, and returns `null`. A failed publish logs an error and returns `null`. Blocking entries
 on the response topic are never reply targets and are counted `skipped()`. C++ answers through
-`serve` / `serve_with_cleanup` instead; see [Request and response](requester.md).
+`serve` (including its cleanup overload) instead; see [Request and response](requester.md).
 
 ## Publication {#publication}
 
@@ -719,11 +725,11 @@ auto s2 = shuttle::subscribe<UartTx>("uart0.*",
 auto s3 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>& bytes, const shuttle::Meta& m) { /* raw */ });
 
-auto s4 = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
+auto s4 = shuttle::subscribe<UartTx>("uart0.tx",
     [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
     [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
-auto s5 = shuttle::subscribe_bytes_with_cleanup("uart0.>",
+auto s5 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* may suspend */ },
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* cleanup: must not block */ });
 

@@ -13,7 +13,7 @@
 | 注册句柄 | `Subscription` | `shuttle_subscription` |
 | 带类型的发布者 | `Publisher<T>` | `shuttle_publisher #(T)` |
 | 帧元数据 | `Meta` | `shuttle_meta` |
-| 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe<T>(pattern, nb(cb))`、`subscribe_with_cleanup`、`subscribe_bytes`、`subscribe_bytes_with_cleanup` | `shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` |
+| 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe_bytes`（各含 blocking / nonblocking / 清理钩子重载） | `shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` |
 | 撤销与等待 | `revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | `shuttle_revoke_*`、`shuttle_wait_*`、`shuttle_quiesce_*` |
 | 内省 | `shuttle::broker::topics`、`topic_info` | — |
 
@@ -41,14 +41,18 @@ template <typename T, typename F>
 Subscription subscribe(std::string pattern, F&& cb);
 template <typename T, typename F>
 Subscription subscribe(std::string pattern, NonBlocking<F> cb);
+template <typename T, typename F, typename R>
+Subscription subscribe(std::string pattern, F&& cb, R&& on_cleanup);
+template <typename T, typename F, typename R>
+Subscription subscribe(std::string pattern, NonBlocking<F> cb, R&& on_cleanup) = delete;
 template <typename F>
 Subscription subscribe_bytes(std::string pattern, F&& cb);
 template <typename F>
 Subscription subscribe_bytes(std::string pattern, NonBlocking<F> cb);
-template <typename T, typename F, typename R>
-Subscription subscribe_with_cleanup(std::string pattern, F&& cb, R&& on_cleanup);
 template <typename F, typename R>
-Subscription subscribe_bytes_with_cleanup(std::string pattern, F&& cb, R&& on_cleanup);
+Subscription subscribe_bytes(std::string pattern, F&& cb, R&& on_cleanup);
+template <typename F, typename R>
+Subscription subscribe_bytes(std::string pattern, NonBlocking<F> cb, R&& on_cleanup) = delete;
 ```
 
 ```systemverilog [SystemVerilog]
@@ -125,8 +129,9 @@ SV 没有闭包。要把两种行为放进一个入口，就建两个对象；�
 
 ### 清理钩子
 
-`subscribe_with_cleanup<T>`、`subscribe_bytes_with_cleanup` 与 `shuttle_subscribe_with_cleanup`
-注册 blocking 入口并附带清理钩子。钩子属于这次注册本身；帧以该订阅者为目标、且目标仍活跃时被撤销，钩子运行一次。它在撤销进程里同步运行，位置早于回调任务在下一个 weave 内阻塞点被取消的时刻，收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调收到的编码字节相同（带类型帧先编码，原始帧原样传入）；SV 钩子收到原始 payload 字节和元数据（只在本次调用期间有效）。钩子不能阻塞，必须幂等，并释放回调获取的资源。只有 blocking 入口支持钩子，没有 nonblocking 变体。
+三参数重载 `subscribe<T>(pattern, cb, on_cleanup)`、`subscribe_bytes(pattern, cb, on_cleanup)` 与
+`shuttle_subscribe_with_cleanup` 注册 blocking 入口并附带清理钩子。`nb(cb)` 和 `on_cleanup` 一起传入时，
+会被一个 deleted 重载拒绝。钩子属于这次注册本身；帧以该订阅者为目标、且目标仍活跃时被撤销，钩子运行一次。它在撤销进程里同步运行，位置早于回调任务在下一个 weave 内阻塞点被取消的时刻，收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调收到的编码字节相同（带类型帧先编码，原始帧原样传入）；SV 钩子收到原始 payload 字节和元数据（只在本次调用期间有效）。钩子不能阻塞，必须幂等，并释放回调获取的资源。只有 blocking 入口支持钩子，没有 nonblocking 变体。
 
 钩子先于取消运行，可能在受 `shield` 保护的区段仍使用资源时执行；钩子管理的状态应和受保护区段的状态分开。钩子抛异常时，异常记为该目标的 `Failure`，目标按 `failed` 结算。每个目标都能被撤销，无论有没有钩子；钩子只规定清理在哪里运行。
 
@@ -270,7 +275,7 @@ SV 侧的取消等待（`SHUTTLE_WAIT_CANCELLED`）属于撤销观察，不是 `
 
 `shuttle_publisher::reply(msg, request)` 以 `request` 的应答身份发布到发布者的 topic：使用 `publish_now` 加 `SHUTTLE_NOW_SKIP`，并把 `request.corr_id` 写进应答帧的 `Meta::corr_id`。它只同步运行 nonblocking 入口，并在同步段结束后返回。这是 SV 侧唯一会设置关联 id 的发布路径；`publish_now`、`publish_serial`、`publish_ordered` 和 `publish_unordered` 把它留为 0，普通发布者不必处理关联 id。
 
-请求帧已经被撤销时，`reply` 会扣下应答：不发布任何帧，写一条 debug 行，返回 `null`。发布失败会写一条 error 并返回 `null`。应答 topic 上的 blocking 入口绝不是回复目标，会计入 `skipped()`。C++ 侧改用 `serve` / `serve_with_cleanup` 应答，见[请求与应答](requester.md)。
+请求帧已经被撤销时，`reply` 会扣下应答：不发布任何帧，写一条 debug 行，返回 `null`。发布失败会写一条 error 并返回 `null`。应答 topic 上的 blocking 入口绝不是回复目标，会计入 `skipped()`。C++ 侧改用 `serve`（含带清理钩子的重载）应答，见[请求与应答](requester.md)。
 
 ## 发布句柄 {#publication}
 
@@ -482,11 +487,11 @@ auto s2 = shuttle::subscribe<UartTx>("uart0.*",
 auto s3 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>& bytes, const shuttle::Meta& m) { /* raw */ });
 
-auto s4 = shuttle::subscribe_with_cleanup<UartTx>("uart0.tx",
+auto s4 = shuttle::subscribe<UartTx>("uart0.tx",
     [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
     [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
-auto s5 = shuttle::subscribe_bytes_with_cleanup("uart0.>",
+auto s5 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* may suspend */ },
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* cleanup: must not block */ });
 

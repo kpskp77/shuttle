@@ -3,7 +3,7 @@
 **C++ 头文件：** `<shuttle/requester.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_requester`、`shuttle_call`、`shuttle_publisher`、`shuttle_subscribe_with_cleanup`）
 
-`Requester<TReq, TResp>` / `shuttle_requester #(TReq, TResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp)` 表示一次未完成的请求。应答方在 C++ 里是 `serve` / `serve_with_cleanup`，在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由回复；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数的答案，同时回显 `corr_id`。
+`Requester<TReq, TResp>` / `shuttle_requester #(TReq, TResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp)` 表示一次未完成的请求。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由回复；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数的答案，同时回显 `corr_id`。
 
 ## 速览
 
@@ -11,7 +11,7 @@
 |---|---|---|
 | 请求方 | `Requester<TReq, TResp>` | `shuttle_requester #(TReq, TResp)` |
 | 未完成请求 | `Call<TResp>` | `shuttle_call #(TResp)` |
-| 应答方注册 | `serve`、`serve_with_cleanup` | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
+| 应答方注册 | `serve`（blocking / nonblocking / 清理钩子） | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | 应答发布 | `serve` 内置 | `shuttle_publisher #(TResp)::reply` |
 | 发送 | `send_now`、`send_serial`、`send_ordered`、`send_unordered` | 同样四个方法 |
 | 接收 | `recv`、`wait_for`、`wait_all` | `recv`、`wait_for`、`wait_all` |
@@ -144,8 +144,11 @@ template <typename TReq, typename TResp, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    NonBlocking<F> handler);
 template <typename TReq, typename TResp, typename F, typename R>
-Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
-                                F&& handler, R&& on_cleanup);
+Subscription serve(std::string req_pattern, std::string resp_topic,
+                   F&& handler, R&& on_cleanup);
+template <typename TReq, typename TResp, typename F, typename R>
+Subscription serve(std::string req_pattern, std::string resp_topic,
+                   NonBlocking<F> handler, R&& on_cleanup) = delete;
 ```
 
 ```systemverilog [SystemVerilog]
@@ -156,7 +159,7 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
 
 :::
 
-C++ 的 `serve<TReq, TResp>(req_pattern, resp_topic, handler)` 要求 `handler(const TReq&, const Meta&) -> TResp`，这是 blocking 处理函数，可以挂起。nonblocking 重载接受 `nb(handler)`，在发布方栈上同步调用处理函数，处理函数不得阻塞。`serve_with_cleanup` 同时要求 `handler(const TReq&, const Meta&) -> TResp` 和 `on_cleanup(const TReq&, const Meta&) -> void`，注册的是 blocking 入口加清理钩子，形式对应 `subscribe_with_cleanup`。返回的 `Subscription` 是请求注册。应答发布者为 `TResp` 建在 `resp_topic` 上，创建时校验具体名称并绑定 `TResp`，失败时抛 `TopicPatternError` 或 `TypeMismatchError`。
+C++ 的 `serve<TReq, TResp>(req_pattern, resp_topic, handler)` 要求 `handler(const TReq&, const Meta&) -> TResp`，这是 blocking 处理函数，可以挂起。nonblocking 重载接受 `nb(handler)`，在发布方栈上同步调用处理函数，处理函数不得阻塞。四参数 `serve` 重载同时要求 `handler(const TReq&, const Meta&) -> TResp` 和 `on_cleanup(const TReq&, const Meta&) -> void`，注册的是 blocking 入口加清理钩子，形式对应 `subscribe` 的三参数重载；nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。返回的 `Subscription` 是请求注册。应答发布者为 `TResp` 建在 `resp_topic` 上，创建时校验具体名称并绑定 `TResp`，失败时抛 `TopicPatternError` 或 `TypeMismatchError`。
 
 SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个普通订阅回调：用 `shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup` 在请求 topic 上注册 `shuttle_sink`、`shuttle_sink_nb` 或 `shuttle_cleanup_sink`，用 `TReq::unpack(payload)` 解码请求，再用 `shuttle_publisher #(TResp)::reply(resp, meta)` 回应答。sink 持有应答发布者；回调不需要实现应答方接口。`shuttle_subscribe` 注册 blocking 入口（`task invoke`），它可以消耗仿真时间，运行在后台串行链上。`shuttle_subscribe_nb` 注册 nonblocking 入口（`function void invoke_nb`），它在调用方栈上同步执行，包括在 `send_now` 内；这个回调不得进入阻塞点。一次注册只有一个入口；同一个对象同时需要 blocking 和 nonblocking 入口时，要注册两次。
 
@@ -170,7 +173,7 @@ SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个�
 
 ### 清理钩子
 
-C++ 的 `serve_with_cleanup` 与 SV 的 `shuttle_subscribe_with_cleanup` 给 blocking 注册附加清理钩子。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_cleanup_sink::cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。撤销命中时，钩子在撤销进程里运行，时机早于处理任务在下一个 weave 内阻塞点处被取消的时刻。钩子不得阻塞，必须幂等，并释放处理函数获取的资源。没有 nonblocking 清理变体。钩子抛异常时，C++ 把异常记为该目标的 `Failure`；SV 没有异常。
+C++ 的 `serve(..., handler, on_cleanup)` 与 SV 的 `shuttle_subscribe_with_cleanup` 给 blocking 注册附加清理钩子。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_cleanup_sink::cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。撤销命中时，钩子在撤销进程里运行，时机早于处理任务在下一个 weave 内阻塞点处被取消的时刻。钩子不得阻塞，必须幂等，并释放处理函数获取的资源。没有 nonblocking 清理变体。钩子抛异常时，C++ 把异常记为该目标的 `Failure`；SV 没有异常。
 
 ## 失败
 
@@ -189,7 +192,7 @@ C++ 用异常报告这些错误；SV 让请求方或调用保持无效状态（`
 | `serve` | topic 为空或相同 | `std::invalid_argument` | 手写应答方自己保证名称不同 |
 | `serve` | 模式或 topic 畸形；类型冲突 | `TopicPatternError` / `TypeMismatchError` | 订阅 / 发布者路径记日志 |
 | `serve` / 应答回调 | 处理函数抛异常 | 请求目标 `failed`，记录在请求方调用的 publication 上；不向请求方抛 | SV 没有异常，失败经发布者 / 订阅路径记录 |
-| `serve_with_cleanup` / `shuttle_subscribe_with_cleanup` | 撤销时钩子抛异常 | 目标 `failed`；记录为 `Failure` | — |
+| `serve` 清理钩子重载 / `shuttle_subscribe_with_cleanup` | 撤销时钩子抛异常 | 目标 `failed`；记录为 `Failure` | — |
 
 ## 示例
 
@@ -201,7 +204,7 @@ auto svc = shuttle::serve<Req, Resp>("dev.req", "dev.resp",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op * 2}; });
 auto svc_nb = shuttle::serve<Req, Resp>("dev.rq2", "dev.rs2",
     shuttle::nb([](const Req& r, const shuttle::Meta&) { return Resp{r.op}; }));
-auto svc_clean = shuttle::serve_with_cleanup<Req, Resp>("dev.rq3", "dev.rs3",
+auto svc_clean = shuttle::serve<Req, Resp>("dev.rq3", "dev.rs3",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op}; },
     [](const Req&, const shuttle::Meta&) { /* cleanup: no blocking */ });
 

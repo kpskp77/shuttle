@@ -231,7 +231,7 @@ module shuttle_demo_requester;
       call.publication().wait_done();
       if (call.publication().revoked() != 1)
         $error("requester: the cleaned target must settle revoked");
-      $display("[rpc] subscribe_with_cleanup: hook ran once, handler was cancelled");
+      $display("[rpc] cleanup hook: ran once, handler was cancelled");
       cln_svc.unsubscribe();
     end
 

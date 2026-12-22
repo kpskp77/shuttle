@@ -26,7 +26,7 @@
 // Revocation is not "the same as not having published": targets that already
 // finished stay delivered, targets that had not started are dropped (revoked),
 // and a target whose callback was running gets its registration's cleanup hook
-// (see subscribe_with_cleanup) and is then cancelled at its next in-weave
+// (see the subscribe overload with a cleanup hook) and is then cancelled at its next in-weave
 // blocking point. That last target settles revoked whatever it does next — a normal
 // return after the revocation is a cooperative exit, not a completed delivery.
 // Only a frame that is still in flight can be revoked; the call returns

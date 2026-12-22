@@ -639,7 +639,7 @@ void shuttle_tests_publish() {
     int hook_calls = 0;
     std::uint32_t hook_v = 0;
     std::string hook_topic;
-    auto sub = shuttle::subscribe_with_cleanup<PubMsg>(
+    auto sub = shuttle::subscribe<PubMsg>(
         "pub.rev.active",
         [&](const PubMsg&, const shuttle::Meta&) {
           entered = true;
@@ -680,7 +680,7 @@ void shuttle_tests_publish() {
     weave::Event gate;
     bool entered = false;
     int cancelled = 0;
-    auto sub = shuttle::subscribe_with_cleanup<PubMsg>(
+    auto sub = shuttle::subscribe<PubMsg>(
         "pub.rev.hookfail",
         [&](const PubMsg&, const shuttle::Meta&) {
           entered = true;
@@ -1088,7 +1088,7 @@ void shuttle_tests_publish() {
     int hook_calls = 0;
     int cancelled = 0;
     int completed = 0;
-    auto first = shuttle::subscribe_with_cleanup<PubMsg>(
+    auto first = shuttle::subscribe<PubMsg>(
         "pub.rev.selfbg",
         [&](const PubMsg& m, const shuttle::Meta&) {
           seen.push_back(m.v);
@@ -1411,7 +1411,7 @@ void shuttle_tests_publish() {
     std::vector<std::byte> hook_bytes;
     std::uint64_t hook_seq = 0;
     std::string hook_topic;
-    auto sub = shuttle::subscribe_bytes_with_cleanup(
+    auto sub = shuttle::subscribe_bytes(
         "pub.rev.bytes.active",
         [&](const std::vector<std::byte>& bytes, const shuttle::Meta&) {
           callback_bytes = bytes;
@@ -1454,7 +1454,7 @@ void shuttle_tests_publish() {
     weave::Event gate;
     bool entered = false;
     int cancelled = 0;
-    auto sub = shuttle::subscribe_bytes_with_cleanup(
+    auto sub = shuttle::subscribe_bytes(
         "pub.rev.bytes.hookfail",
         [&](const std::vector<std::byte>&, const shuttle::Meta&) {
           entered = true;

@@ -325,8 +325,8 @@ it runs *before* the cancel — after the cancel the callback is in an unwinding
 that runs later would race the very code it is supposed to repair.
 
 The hook is a property of the registration, not of the frame: it is passed at subscribe time
-(`subscribe_with_cleanup<T>(pattern, cb, on_cleanup)` or
-`subscribe_bytes_with_cleanup(pattern, cb, on_cleanup)`, `shuttle_subscribe_with_cleanup`), which makes
+(`subscribe<T>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)`,
+`shuttle_subscribe_with_cleanup`), which makes
 it statically known, one-shot, and visible in the subscriber's type. Every target of a frame is
 revocable whether or not its registration carries a hook; the hook decides only *where* the cleanup
 of a revoked frame runs. Consequently it is invoked *only* for targets that are `active` at
@@ -346,9 +346,10 @@ run against a callback that keeps running, which is worse than no hook at all. T
 therefore fixed by the registering call, and one registration = one entry still holds: a registration
 with a hook is a blocking one.
 
-C++ reuses the same registration on the responder side: `serve_with_cleanup<Req, Resp>(req_pattern,
-resp_topic, handler, on_cleanup)` reuses `serve`'s body and goes through
-`subscribe_with_cleanup`, because a C++ responder is a plain callable and may block. SV has no
+C++ reuses the same registration on the responder side: `serve<Req, Resp>(req_pattern, resp_topic,
+handler, on_cleanup)` reuses `serve`'s body and goes through the three-argument `subscribe`
+overload, because a C++ responder is a plain callable and may block. A nonblocking handler with
+`on_cleanup` is rejected by a deleted overload. SV has no
 responder interfaces or `serve` factory: a callback registers an ordinary `shuttle_sink` /
 `shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup` when it
 needs a hook) and answers inside it with `shuttle_publisher #(TResp)::reply`, which echoes
@@ -433,7 +434,7 @@ The last line of defense in the typed callback adapter: a `raw_ops` frame (unbou
 bytes) hitting a typed subscriber throws `PublishError` instead of bit-casting `vector<byte>` to `T`.
 
 An empty `Subscriber::filter_tag` is not type-disjoint: it matches every tag under the name, which
-is what `subscribe_bytes`, `subscribe_bytes_with_cleanup`, and the SV byte sinks register. It is
+is what `subscribe_bytes` and the SV byte sinks register. It is
 internal, though — no user-facing
 entry point lets a caller spell it empty. The wildcard has a spelling of its own, `"*"` (the same
 `*` topic patterns use), and `svdpi` translates it to the empty filter: `subscription_tag` accepts
@@ -1004,8 +1005,8 @@ shuttle/codec.hpp        Writer / Reader (big-endian) + SHUTTLE_REFLECT / SHUTTL
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
 shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)
 shuttle/publication.hpp  Publication (handle over shared PubState)
-shuttle/subscription.hpp subscribe<T> / subscribe_bytes / subscribe_with_cleanup /
-                         subscribe_bytes_with_cleanup / Subscription (pulls detail/interface.hpp)
+shuttle/subscription.hpp subscribe<T> / subscribe_bytes (blocking / nonblocking /
+                         cleanup overloads) / Subscription (pulls detail/interface.hpp)
 shuttle/publisher.hpp    Publisher<T> (pulls detail/interface.hpp)
 shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy — header-only, no broker state
 shuttle/requester.hpp    Requester / Call / serve — header-only, no broker state

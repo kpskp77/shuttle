@@ -217,7 +217,7 @@ function automatic shuttle_subscription shuttle_subscribe_nb(string pattern, shu
   return shuttle_register_(pattern, null, cb, type_tag, SHUTTLE_CAP_NONBLOCKING);
 endfunction
 
-// blocking entry with a cleanup hook: ≙ C++ subscribe_with_cleanup(pattern, fn,
+// blocking entry with a cleanup hook: ≙ C++ subscribe(pattern, fn,
 // on_cleanup). Every target is revocable; this overload only registers where the
 // cleanup runs, and only a blocking entry can carry a hook (why: see
 // docs/architecture.md, "Revocation is a decision taken while the frame is in

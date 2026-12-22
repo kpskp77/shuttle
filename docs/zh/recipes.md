@@ -378,7 +378,7 @@ void reset_device() {
   bool entered = false;
   int released = 0;
 
-  auto sub = shuttle::subscribe_with_cleanup<Job>(
+  auto sub = shuttle::subscribe<Job>(
       "dev.job",
       [&](const Job&, const shuttle::Meta&) {
         entered = true;

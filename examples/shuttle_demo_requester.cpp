@@ -275,12 +275,12 @@ void shuttle_demo_requester() {
     throw std::logic_error("shuttle_demo_requester: the stuck target must settle revoked");
   std::printf("[driver] Call::revoke() cancelled the call and revoked the frame\n");
 
-  // ── serve_with_cleanup: a responder that must release resources ───────
+  // ── serve() cleanup overload: a responder that must release resources ──
   // The cleanup hook runs synchronously in the revoking process, before the
   // handler is cancelled at its next blocking point — the request/response twin
-  // of subscribe_with_cleanup.
+  // of the three-argument subscribe overload.
   int handler_entered = 0, cleaned = 0;
-  auto clean_svc = shuttle::serve_with_cleanup<RegReq, RegResp>(
+  auto clean_svc = shuttle::serve<RegReq, RegResp>(
       "reg.clean.req", "reg.clean.resp",
       [&](const RegReq&, const shuttle::Meta&) -> RegResp {
         ++handler_entered;
@@ -294,8 +294,8 @@ void shuttle_demo_requester() {
   if (!clean_call.revoke())
     throw std::logic_error("shuttle_demo_requester: the cleanup responder must be revocable");
   if (cleaned != 1)
-    throw std::logic_error("shuttle_demo_requester: serve_with_cleanup must run the hook");
-  std::printf("[driver] serve_with_cleanup: hook ran once, handler was cancelled\n");
+    throw std::logic_error("shuttle_demo_requester: serve with cleanup must run the hook");
+  std::printf("[driver] serve with cleanup: hook ran once, handler was cancelled\n");
   (void)stuck;
   (void)clean_svc;
 }

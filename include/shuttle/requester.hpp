@@ -423,9 +423,9 @@ private:
 // Responder sugar: subscribe to the request topic and publish the handler's
 // return value on the response topic, with the correlation id echoed from the
 // request. The handler may throw: that is recorded as the request frame's
-// delivery Failure. `serve_with_cleanup` is the same registration plus the
-// cleanup hook subscribe_with_cleanup takes. On the SV side answer through a plain
-// sink's task `invoke` (blocking) or function `invoke_nb` (nonblocking), plus
+// delivery Failure. `serve` with an `on_cleanup` argument is the same registration
+// plus the cleanup hook of the three-argument subscribe overload. On the SV side answer through a
+// plain sink's task `invoke` (blocking) or function `invoke_nb` (nonblocking), plus
 // `shuttle_publisher::reply` from inside the callback; a skeleton that answers
 // asynchronously still writes the composition by hand and decodes the raw payload
 // itself, because no framework object can decide when such a service is done.
@@ -488,23 +488,24 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
 }
 
 // serve() with a cleanup hook: the responder body and the reply plumbing are the same, the
-// registration is the one subscribe_with_cleanup makes. `on_cleanup` receives the request the
-// handler got and runs in the revoking process, before the handler is cancelled at its next
-// in-weave blocking point — the target settles `revoked` whatever the handler then does, including
-// returning normally. No nb(handler) twin: a nonblocking entry never reaches a blocking point to
-// cancel at (see `docs/architecture.md`, "Revocation is a decision taken while the frame is in
-// flight").
+// registration is the one the three-argument subscribe overload makes. `on_cleanup` receives the
+// request the handler got and runs in the revoking process, before the handler is cancelled at its
+// next in-weave blocking point — the target settles `revoked` whatever the handler then does,
+// including returning normally. A nonblocking entry cannot carry a cleanup hook; reject
+// `nb(handler)` with a dedicated deleted overload so the diagnostic names the actual restriction.
 template <typename TReq, typename TResp, typename F, typename R>
-Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic, F&& handler,
-                                R&& on_cleanup) {
+Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler, R&& on_cleanup) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string resp_name = resp_topic;  // diagnostics after the move
   auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::forward<F>(handler));
-  auto sub = subscribe_with_cleanup<TReq>(std::move(req_pattern), std::move(body),
-                                          std::forward<R>(on_cleanup));
+  auto sub = subscribe<TReq>(std::move(req_pattern), std::move(body), std::forward<R>(on_cleanup));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (blocking entry, cleanup)",
                                    sub.topic(), resp_name);
   return sub;
 }
+
+template <typename TReq, typename TResp, typename F, typename R>
+Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<F> handler,
+                   R&& on_cleanup) = delete;
 
 }  // namespace shuttle

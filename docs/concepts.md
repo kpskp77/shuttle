@@ -211,8 +211,8 @@ an in-weave blocking point; out-of-weave blocking and shielded spans may run to 
 target still settles `revoked`.
 
 The cleanup hook is part of a subscription registration: you supply it when registering the
-subscriber (`subscribe_with_cleanup<T>` or `subscribe_bytes_with_cleanup` on the C++ side,
-`shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup` on the SV side), and it applies to every
+subscriber (`subscribe<T>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)` on
+the C++ side, `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup` on the SV side), and it applies to every
 frame that subscriber receives. It runs once when a frame targeting that subscriber is revoked while the target is active,
 in the revoking process and before the cancellation is issued. It must not block and must be
 idempotent. The revoked callback may still be running when the hook executes — cancellation only

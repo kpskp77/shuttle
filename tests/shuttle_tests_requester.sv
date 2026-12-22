@@ -185,7 +185,7 @@ module shuttle_tests_requester;
 
   // ── A cleanup sink: the registration carries a cleanup hook (`shuttle_subscribe_with_cleanup`).
   //    The hook runs in the revoking process with the raw payload before the callback's own wait is
-  //    cancelled, so cleanup decodes the request again — the SV twin of C++ serve_with_cleanup ────
+  //    cancelled, so cleanup decodes the request again — the SV twin of C++ serve(..., on_cleanup)
   class SvRqClean implements shuttle_cleanup_sink;
     local shuttle_publisher #(XRqResp) pub_;
     shuttle_publication gate;

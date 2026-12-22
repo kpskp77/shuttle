@@ -5,7 +5,7 @@
 
 `Requester<TReq, TResp>` / `shuttle_requester #(TReq, TResp)` is the requester’s half of
 request/response; `Call<TResp>` / `shuttle_call #(TResp)` is one outstanding request. The
-responder’s half is `serve` / `serve_with_cleanup` in C++ and an ordinary subscription sink calling
+responder’s half is `serve` in C++ and an ordinary subscription sink calling
 `shuttle_publisher::reply` in SystemVerilog. Both are sugar over the ordinary publish/subscribe
 primitives plus the frame’s `corr_id`: the requester allocates the id, subscribes a nonblocking
 response entry and routes replies by id; the responder subscribes the request pattern and
@@ -17,7 +17,7 @@ publishes the handler’s answer through `publish_now` with `NowPolicy::skip`, e
 |---|---|---|
 | Request side | `Requester<TReq, TResp>` | `shuttle_requester #(TReq, TResp)` |
 | Outstanding request | `Call<TResp>` | `shuttle_call #(TResp)` |
-| Responder registration | `serve`, `serve_with_cleanup` | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
+| Responder registration | `serve` (blocking / nonblocking / cleanup) | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | Response publish | built into `serve` | `shuttle_publisher #(TResp)::reply` |
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
 | Receiving | `recv`, `wait_for`, `wait_all` | `recv`, `wait_for`, `wait_all` |
@@ -219,8 +219,11 @@ template <typename TReq, typename TResp, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    NonBlocking<F> handler);
 template <typename TReq, typename TResp, typename F, typename R>
-Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
-                                F&& handler, R&& on_cleanup);
+Subscription serve(std::string req_pattern, std::string resp_topic,
+                   F&& handler, R&& on_cleanup);
+template <typename TReq, typename TResp, typename F, typename R>
+Subscription serve(std::string req_pattern, std::string resp_topic,
+                   NonBlocking<F> handler, R&& on_cleanup) = delete;
 ```
 
 ```systemverilog [SystemVerilog]
@@ -234,9 +237,11 @@ Subscription serve_with_cleanup(std::string req_pattern, std::string resp_topic,
 In C++, `serve<TReq, TResp>(req_pattern, resp_topic, handler)` requires
 `handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. The nonblocking
 overload takes `nb(handler)` and invokes it synchronously on the publisher’s stack; that handler
-must not block. `serve_with_cleanup` requires both `handler(const TReq&, const Meta&) -> TResp` and
-`on_cleanup(const TReq&, const Meta&) -> void`; it registers the blocking entry plus the cleanup
-hook, mirroring `subscribe_with_cleanup`. The returned `Subscription` is the request registration;
+must not block. The four-argument `serve` overload requires both
+`handler(const TReq&, const Meta&) -> TResp` and `on_cleanup(const TReq&, const Meta&) -> void`; it
+registers the blocking entry plus the cleanup hook, mirroring the three-argument `subscribe`
+overload. Passing `nb(handler)` with `on_cleanup` is rejected by a deleted overload. The returned
+`Subscription` is the request registration;
 the response publisher is created for `TResp` on `resp_topic`, validating the concrete name and
 binding `TResp` (throwing `TopicPatternError` / `TypeMismatchError` on failure).
 
@@ -284,7 +289,7 @@ or is revoked.
 
 ### Cleanup hook
 
-C++ `serve_with_cleanup` and SV `shuttle_subscribe_with_cleanup` attach a cleanup hook to the
+C++ `serve` with an `on_cleanup` argument and SV `shuttle_subscribe_with_cleanup` attach a cleanup hook to the
 blocking registration. C++ receives `on_cleanup(const TReq&, const Meta&)`; SV
 `shuttle_cleanup_sink::cleanup(payload, meta)` receives the raw request payload and metadata and
 decodes it itself when it needs the typed request. The hook runs in the revoking process before the
@@ -310,7 +315,7 @@ C++ reports these errors with exceptions; SV leaves a requester or call invalid 
 | `serve` | empty or identical topics | `std::invalid_argument` | hand-written responder chooses distinct names |
 | `serve` | malformed pattern/topic; type conflict | `TopicPatternError` / `TypeMismatchError` | subscription/publisher path logs |
 | `serve` / responder callback | handler throws | request target `failed`, recorded on the requester’s call publication; no throw to requester | SV has no exceptions; failures recorded through publisher/subscription paths |
-| `serve_with_cleanup` / `shuttle_subscribe_with_cleanup` | hook throws on revocation | target `failed`; recorded as `Failure` | — |
+| `serve` cleanup overload / `shuttle_subscribe_with_cleanup` | hook throws on revocation | target `failed`; recorded as `Failure` | — |
 
 ## Example
 
@@ -322,7 +327,7 @@ auto svc = shuttle::serve<Req, Resp>("dev.req", "dev.resp",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op * 2}; });
 auto svc_nb = shuttle::serve<Req, Resp>("dev.rq2", "dev.rs2",
     shuttle::nb([](const Req& r, const shuttle::Meta&) { return Resp{r.op}; }));
-auto svc_clean = shuttle::serve_with_cleanup<Req, Resp>("dev.rq3", "dev.rs3",
+auto svc_clean = shuttle::serve<Req, Resp>("dev.rq3", "dev.rs3",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op}; },
     [](const Req&, const shuttle::Meta&) { /* cleanup: no blocking */ });
 

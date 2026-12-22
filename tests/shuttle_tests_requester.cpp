@@ -300,8 +300,8 @@ void shuttle_tests_requester() {
               "and for the wildcard observer covering the topic");
   });
 
-  // case13: serve_with_cleanup — the hook belongs to the responder's registration, runs in the
-  // revoking process with the unpacked request, and the parked handler is cancelled instead of
+  // case13: serve() cleanup overload — the hook belongs to the responder's registration, runs in
+  // the revoking process with the unpacked request, and the parked handler is cancelled instead of
   // answering (the request target settles revoked, not delivered, and no failure is recorded)
   run_case(__func__, "case13", [] {
     weave::Event entered;
@@ -310,7 +310,7 @@ void shuttle_tests_requester() {
     std::uint32_t hook_op = 0;
     std::uint64_t hook_seq = 0;
 
-    auto server = shuttle::serve_with_cleanup<RqReq, RqResp>(
+    auto server = shuttle::serve<RqReq, RqResp>(
         "rq.clean.req", "rq.clean.resp",
         [&entered, &gate](const RqReq& req, const shuttle::Meta&) {
           entered.set();
@@ -348,7 +348,7 @@ void shuttle_tests_requester() {
     weave::Event gate;
     std::size_t hook_count = 0;
 
-    auto server = shuttle::serve_with_cleanup<RqReq, RqResp>(
+    auto server = shuttle::serve<RqReq, RqResp>(
         "rq.cancel.req", "rq.cancel.resp",
         [&entered, &gate](const RqReq& req, const shuttle::Meta&) {
           entered.set();

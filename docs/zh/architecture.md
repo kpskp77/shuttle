@@ -151,11 +151,11 @@ quiesce 不返回帧数：等待期间系统发了多少帧，它就见到多少
 
 为什么需要清理钩子：`Task::cancel` 是协作式的，只能在阻塞点停下回调，撤不回回调已经改过的东西，比如弹掉的队列槽、写进 scoreboard 的条目、驱动过的 SV 信号。钩子是收拾这一帧残留的唯一地方，而且跑在取消**之前**。取消之后回调已经在退栈，晚跑的清理会和它要修补的代码互相踩。
 
-钩子属于注册，不属于帧：订阅时传入（`subscribe_with_cleanup<T>(pattern, cb, on_cleanup)` 或 `subscribe_bytes_with_cleanup(pattern, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次，也写进订阅者的类型。一帧的每个目标都会被撤销，有没有钩子都一样；钩子只决定这帧残留的清理从哪里跑。因此它**只**对撤销时处于 `active` 的目标调用：没启动的目标没有残留要收，已经返回的目标早就收完了。钩子拿到的是帧载荷本身（raw 帧给原始字节流，不会递空指针），不是回调解码出来的那份。
+钩子属于注册，不属于帧：订阅时传入（`subscribe<T>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`、`shuttle_subscribe_with_cleanup`），因此静态可知、只跑一次，也写进订阅者的类型。一帧的每个目标都会被撤销，有没有钩子都一样；钩子只决定这帧残留的清理从哪里跑。因此它**只**对撤销时处于 `active` 的目标调用：没启动的目标没有残留要收，已经返回的目标早就收完了。钩子拿到的是帧载荷本身（raw 帧给原始字节流，不会递空指针），不是回调解码出来的那份。
 
 只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 内阻塞点停下回调，钩子也只有在存在这种阻塞点的地方才有意义：它必须在这个点被允许抛异常之前跑完。nonblocking 回调没有这种点。取消注入不进去，而且它运行的时候别的协程也跑不了（单活跃进程），撤销要看到它正在运行，只可能来自压在同一个栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `ordered` / `unordered` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在继续跑的回调执行，比不挂更糟。因此能力由登记那次调用定死，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
-C++ 的应答方沿用同一次注册：`serve_with_cleanup<Req, Resp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的实现，走 `subscribe_with_cleanup`；C++ 的应答方本来就是普通可调用对象，可以阻塞。SV 没有应答接口，也没有 `serve` 工厂：回调注册普通的 `shuttle_sink` / `shuttle_sink_nb`，需要钩子时用 `shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`，再在回调里调用 `shuttle_publisher #(TResp)::reply` 应答，由它回显 `corr_id`。钩子随创建注册的那次 `shuttle_subscribe_with_cleanup` 调用传入；没有适配器替服务选择形态，也没有适配器替它判断什么时候算答完。
+C++ 的应答方沿用同一次注册：`serve<Req, Resp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的实现，走 `subscribe` 的三参数重载；C++ 的应答方本来就是普通可调用对象，可以阻塞。nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。SV 没有应答接口，也没有 `serve` 工厂：回调注册普通的 `shuttle_sink` / `shuttle_sink_nb`，需要钩子时用 `shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`，再在回调里调用 `shuttle_publisher #(TResp)::reply` 应答，由它回显 `corr_id`。钩子随创建注册的那次 `shuttle_subscribe_with_cleanup` 调用传入；没有适配器替服务选择形态，也没有适配器替它判断什么时候算答完。
 
 export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，不返回，C++ 就拿不回控制权。撤销仍然进得去，因为 SV 代码真正睡下去的等待由框架管理。`shuttle_c_wait_pub_` 是同步类组合等待，借 `Event::wait()` 这次叶子等待停住；调用方处在任务上下文时，叶子等待挂上取消通道。取消投递单元就取消了那次等待；入口回答 `SHUTTLE_WAIT_CANCELLED`，并把取消重挂到调用任务上，于是 SV 回调的余下部分在它下一个 weave 内阻塞点被中断。处于 weave 外阻塞——普通 `#delay`、等一个 SV event——的回调中断不了，撤销只能等它返回。
 
@@ -186,7 +186,7 @@ export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，�
 
 这样定是因为 `subscribe<T>("uart.*")` 订阅的是 *`uart.*` 下的 T 类事件*，别的类型的帧从来不属于它。标签写错会更早暴露：订阅时由 `Broker::check_filter_early` 抛 `TypeMismatchError`，首次绑定时由 `Broker::check_bind_compat` 抛。后一个检查之所以存在，是因为 SV 订阅者带着标签却不声明绑定；没有它，写错的标签会按注册顺序把订阅者静默排除在每一帧之外。`deliver` 里还有最后一道防线：typed 回调适配器碰到 `raw_ops` 帧（topic 未绑定、纯字节）时抛 `PublishError`，而不是把 `vector<byte>` 强转成 `T`。
 
-`Subscriber::filter_tag` 为空不算“类型不相交”：它对名字匹配的每一帧都成立，`subscribe_bytes`、`subscribe_bytes_with_cleanup` 与 SV 的字节 sink 就是这样注册的。不过它只存在于内部，用户侧没有任何入口能直接写出空 tag。通配有自己的拼写 `"*"`（与 topic pattern 里的 `*` 同一个符号），由 `svdpi` 翻成空 filter：`subscription_tag` 接受 `"*"`、拒绝 `""`，`publication_tag` 两个都拒绝（一帧只属于一个类型）。SV 的订阅入口把 tag 当必填实参，能省略的地方默认取 `$typename(T)`，绝不默认 `""`。若默认成空串，“忘了写 tag”和“要所有类型”就成了同一个表达式，下游分不出来；外部载荷又从不重新解释，错误只会在 SV 回调里以解错的数据出现，离真正写错的那行很远。
+`Subscriber::filter_tag` 为空不算“类型不相交”：它对名字匹配的每一帧都成立，`subscribe_bytes` 与 SV 的字节 sink 就是这样注册的。不过它只存在于内部，用户侧没有任何入口能直接写出空 tag。通配有自己的拼写 `"*"`（与 topic pattern 里的 `*` 同一个符号），由 `svdpi` 翻成空 filter：`subscription_tag` 接受 `"*"`、拒绝 `""`，`publication_tag` 两个都拒绝（一帧只属于一个类型）。SV 的订阅入口把 tag 当必填实参，能省略的地方默认取 `$typename(T)`，绝不默认 `""`。若默认成空串，“忘了写 tag”和“要所有类型”就成了同一个表达式，下游分不出来；外部载荷又从不重新解释，错误只会在 SV 回调里以解错的数据出现，离真正写错的那行很远。
 
 ### 完成只在一个地方推进
 
@@ -414,8 +414,8 @@ shuttle/codec.hpp        Writer / Reader（大端）+ SHUTTLE_REFLECT / SHUTTLE_
 shuttle/trigger.hpp      Trigger + after/after_all/after_any 工厂
 shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-only）
 shuttle/publication.hpp  Publication（shared PubState 之上的句柄）
-shuttle/subscription.hpp subscribe<T> / subscribe_bytes / subscribe_with_cleanup /
-                         subscribe_bytes_with_cleanup / Subscription（拉入 detail/interface.hpp）
+shuttle/subscription.hpp subscribe<T> / subscribe_bytes（blocking / nonblocking /
+                         cleanup 重载）/ Subscription（拉入 detail/interface.hpp）
 shuttle/publisher.hpp    Publisher<T>（拉入 detail/interface.hpp）
 shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy —— 纯头文件，broker 零状态
 shuttle/requester.hpp    Requester / Call / serve —— 纯头文件，broker 零状态

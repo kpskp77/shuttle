@@ -3,7 +3,7 @@
 //
 // Three public surfaces, all of the "this frame is no longer wanted" family:
 //   · Publication::revoke()          — one frame, from the handle publish_serial returned;
-//   · subscribe_with_cleanup()       — a blocking entry plus an on_cleanup hook the broker runs
+//   · subscribe()       — the blocking overload with on_cleanup; the broker runs the hook
 //                                      synchronously inside the revoking process, before the
 //                                      callback is cancelled at its next in-weave blocking point;
 //   · shuttle::revoke_topic(pattern) / shuttle::revoke_all()
@@ -32,7 +32,7 @@ struct RevJob {
 SHUTTLE_REFLECT(RevJob, id)
 
 void shuttle_demo_revoke() {
-  // ── One frame: revoke() + subscribe_with_cleanup ──────────────────────
+  // ── One frame: revoke() + subscribe with a cleanup hook ──
   // The callback blocks on a weave::Event (a real in-weave blocking point, so the cancellation
   // is injected there). The cleanup hook runs synchronously inside revoke(), with
   // the exact payload and metadata the callback got; then the unit is cancelled.
@@ -43,7 +43,7 @@ void shuttle_demo_revoke() {
     int completed = 0;
     int hook_calls = 0;
     std::uint32_t hook_id = 0;
-    auto sub = shuttle::subscribe_with_cleanup<RevJob>(
+    auto sub = shuttle::subscribe<RevJob>(
         "rev.job",
         [&](const RevJob&, const shuttle::Meta&) {
           entered = true;
