@@ -148,9 +148,15 @@ void shuttle_tests_broker() {
     pub.publish_now(BkrTx{1, 1}, shuttle::NowPolicy::skip);
     expect_eq(static_cast<long long>(frames), 1, "received normally before unsubscribing");
     expect_eq(static_cast<long long>(sub.received()), 1, "received() counter");
+    expect(sub.topic() == "bkr.unsub", "topic() returns the registration pattern");
+    expect_eq(static_cast<long long>(sub.dropped()), 0, "nothing dropped before unsubscribing");
+    expect_eq(static_cast<long long>(sub.revoked()), 0, "nothing revoked");
 
     sub.unsubscribe();
     expect(sub.valid() && sub.received() == 1, "the handle stays queryable after unsubscribing");
+    expect(sub.topic() == "bkr.unsub", "topic() stays readable after unsubscribing");
+    expect_eq(static_cast<long long>(sub.dropped()), 0,
+              "dropped() stays readable after unsubscribing");
     sub.unsubscribe();  // idempotent, must not throw
     pub.publish_now(BkrTx{2, 2}, shuttle::NowPolicy::skip);
     expect_eq(static_cast<long long>(frames), 1, "nothing received after unsubscribing");
@@ -308,6 +314,9 @@ void shuttle_tests_broker() {
               "the unsubscribed one is recorded as retired");
     expect_eq(static_cast<long long>(a.dropped()), 1,
               "retiring counts into the dropped of that subscriber");
+    expect(a.topic() == "bkr.inflight", "topic() stays readable after retiring");
+    expect_eq(static_cast<long long>(a.received()), 0, "a retired target is not received");
+    expect_eq(static_cast<long long>(a.revoked()), 0, "a retired target is not revoked");
     expect(b.valid(), "b never unsubscribed");
     // four-way split: dropped is the sum of retired / skipped / failed / revoked (same
     // accounting as architecture §9.2 item 5)

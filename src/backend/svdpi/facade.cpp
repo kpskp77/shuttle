@@ -155,8 +155,9 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     if (!entry)
       throw std::invalid_argument(
           "shuttle: subscription capability must be exactly one bit (blocking=1 / nonblocking=2)");
-    b.register_sub(std::move(pattern), SubKind::external, *entry, std::move(type_tag), nullptr, {},
-                   handle, {}, has_cleanup);
+    auto sub = b.register_sub(std::move(pattern), SubKind::external, *entry, std::move(type_tag),
+                              nullptr, {}, handle, {}, has_cleanup);
+    b.external_subs[handle] = std::move(sub);
     return kFacadeOk;
   } catch (const std::exception& e) {
     // The reason travels to SV through the last-error channel and is logged there
@@ -168,11 +169,28 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
 
 void ext_unsub(int handle) {
   Broker& b = Broker::get();
-  b.subs.erase(std::remove_if(b.subs.begin(), b.subs.end(),
-                              [handle](const std::shared_ptr<Subscriber>& s) {
-                                return s->kind == SubKind::external && s->handle == handle;
-                              }),
-               b.subs.end());
+  const auto it = b.external_subs.find(handle);
+  if (it == b.external_subs.end()) return;
+  // Unlink from the active set but keep the external_subs entry: the SV handle
+  // queries counters after unsubscribe, like C++ Subscription.
+  b.subs.erase(std::remove(b.subs.begin(), b.subs.end(), it->second), b.subs.end());
+}
+
+long long sub_stat(int handle, int kind) {
+  const auto it = Broker::get().external_subs.find(handle);
+  if (it == Broker::get().external_subs.end() || kind < code_of(SubStatKind::received) ||
+      kind > code_of(SubStatKind::revoked))
+    return kUnknownSub;
+  const Subscriber& sub = *it->second;
+  switch (static_cast<SubStatKind>(kind)) {
+    case SubStatKind::received:
+      return static_cast<long long>(sub.received);
+    case SubStatKind::dropped:
+      return static_cast<long long>(sub.dropped());
+    case SubStatKind::revoked:
+      return static_cast<long long>(sub.revoked);
+  }
+  return kUnknownSub;  // unreachable (range validated, enum fully covered)
 }
 
 namespace {

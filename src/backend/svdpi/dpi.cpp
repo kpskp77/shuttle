@@ -392,6 +392,13 @@ void shuttle_c_unsubscribe_(int sv_sid) {
   shuttle::detail::ext_unsub(sv_sid);
 }
 
+// Subscription counter query: kind 0=received 1=dropped 2=revoked; unknown
+// sv_sid returns -1.
+int shuttle_c_sub_stat_(int sv_sid, int kind) {
+  const long long v = shuttle::detail::sub_stat(sv_sid, kind);
+  return v > 2147483647LL ? 2147483647 : static_cast<int>(v);
+}
+
 void shuttle_c_set_retained_(const char* topic, int retained) {
   try {
     shuttle::detail::topic_set_retained(topic ? topic : "", retained != 0);

@@ -72,7 +72,11 @@ endclass
 
 class shuttle_subscription;
   function int id();
+  function string topic();
   function void unsubscribe();
+  function longint received();
+  function longint dropped();
+  function longint revoked();
 endclass
 
 function automatic shuttle_subscription shuttle_subscribe(
@@ -94,7 +98,10 @@ the library does not guard against an empty `Subscription`.
 SV has no automatic unsubscribe when the object is garbage-collected: call `unsubscribe()` or let
 the owning facade's `close()` do it. `shuttle_subscription` has no `valid()` method; check for
 `null`. Each SV registration gets a local SV id (`sid`), returned by `id()` and used as the DPI
-handle; an id that was never registered is an error.
+handle; an id that was never registered is an error. `shuttle_subscription` also stores the
+registration pattern for `topic()` and queries the three counters by `sv_sid`. The broker retains
+the external subscriber's state after `unsubscribe()`, so `topic()` and the counters stay readable
+just as on the C++ side.
 
 `unsubscribe()` takes effect immediately in both languages. A frame already snapshotted with this
 subscriber, whose callback has not started, ends `retired`: it counts in `dropped`, never
@@ -197,7 +204,9 @@ is destroyed or unsubscribed.
 `received()` is the number of frames this subscriber received as `delivered`; `dropped()` is
 `retired + skipped + failed + revoked` for this subscriber; `received() + dropped()` counts every
 frame whose name ∩ type target set included this subscriber. `revoked()` is the `revoked`
-component of `dropped()`. A counter snapshot is read-only and does not affect delivery.
+component of `dropped()`. Both `Subscription` and `shuttle_subscription` expose these counters,
+and both stay readable after `unsubscribe()`. A counter snapshot is read-only and does not affect
+delivery.
 
 ## Frame metadata
 

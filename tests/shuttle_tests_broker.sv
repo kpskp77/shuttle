@@ -69,6 +69,14 @@ module shuttle_tests_broker;
     check(h.finished() == h.subscriber_count(), "retired.counted_as_terminal");
     check(h.retired() == 1, "retired.counted_as_retired");
     check(h.first_error() == "", "retired.not_an_error");
+    // The handle stays queryable after unsubscribe and sees the in-flight retirement.
+    check(sa.topic() == "sv.t.retired", "retired.topic_after_unsubscribe");
+    check(sa.received() == 0, "retired.received_not_counted");
+    check(sa.dropped() == 1, "retired.dropped_after_unsubscribe");
+    check(sa.revoked() == 0, "retired.revoked_not_counted");
+    check(sb.topic() == "sv.t.retired", "retired.topic_other");
+    check(sb.received() == 1 && sb.dropped() == 0 && sb.revoked() == 0,
+          "retired.other_counters");
   endtask
 
   // ── Subscribe before binding: SV registers with only a tag (unlike a C++ concrete-topic subscription, which immediately topic_declares);
@@ -177,13 +185,18 @@ module shuttle_tests_broker;
     automatic shuttle_publication      h;
     m.addr = 1;
     m.data = 1;
+    check(sub.topic() == "sv.t.unsub", "unsub.topic");
     h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
     check(rec.nb_count == 1, "unsub.before");
+    check(sub.received() == 1 && sub.dropped() == 0 && sub.revoked() == 0,
+          "unsub.counters_before");
     sub.unsubscribe();
     sub.unsubscribe();  // idempotent
     h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
     check(h.subscriber_count() == 0 && h.done() != 0, "unsub.empty_pub_completes");
     check(rec.nb_count == 1, "unsub.after");
+    check(sub.topic() == "sv.t.unsub" && sub.received() == 1 && sub.dropped() == 0 &&
+          sub.revoked() == 0, "unsub.counters_after_unsubscribe");
   endtask
 
 endmodule

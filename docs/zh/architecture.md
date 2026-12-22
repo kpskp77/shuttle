@@ -362,11 +362,11 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 `Meta::topic_name` / `Meta::type_tag` 是指向 broker 已有存储的 `std::string_view`（`topics` 的键与 `Binding::tag`），而那块存储永不迁移，所以建帧没有额外分配，拷贝 `Meta` 只是两对（指针、长度）。它们都不以 NUL 结尾；DPI export 表要 `const char*`，所以 `src/backend/svdpi/bridge.cpp` 只在 SV 投递路径上物化 `std::string`，纯 C++ 用法不受影响。用户写 `meta.topic_name == "dev.tx"`，也可以 `std::string s{meta.topic_name}`；拷贝初始化的 `std::string s = meta.topic_name;` 编不过（`string_view` → `string` 的构造函数是 explicit）。代价是用户代码不能再用字符串聚合初始化 `Meta`。
 
-`pubs` 表只登记*外部*（SV）发布，因为 SV 句柄手里只有一个 `pub_id`，必须解析回 `PubState`；C++ 的 `Publication` 自己持有状态，每帧都插进去只会让 `pubs` 无限增长。它单调增长（`pub_id` 不复用）；长时间运行的 SV 侧高频回归仍需要一个周期性清理策略。
+`pubs` 表只登记*外部*（SV）发布，因为 SV 句柄手里只有一个 `pub_id`，必须解析回 `PubState`；C++ 的 `Publication` 自己持有状态，每帧都插进去只会让 `pubs` 无限增长。它单调增长（`pub_id` 不复用）；长时间运行的 SV 侧高频回归仍需要一个周期性清理策略。`external_subs` 表也是同样的取舍：它按 `sv_sid` 保存 SV 侧订阅者状态，让句柄查询能解析到计数器；退订只移出活跃集合，条目继续保留，句柄的可读性因此不变。
 
 ### 句柄生命期
 
-`Publication` 是 `shared_ptr<detail::PubState>` 的可拷贝句柄。`Subscription` 则持有 `shared_ptr<detail::Subscriber>`；析构时它调用 `unsubscribe()`，注册仍活着时再调用 `Broker::remove_sub`。`Subscriber::removed` 让 `unsubscribe()` 保持幂等。SV 的 `shuttle_subscription` 是一对 id 加一个 `active_` 标志，析构时不退订（SV 没有确定性析构）；SV 的 `shuttle_publication` 通过 `pub_id` 镜像 `Publication` 的方法。“退订立即生效”是双向的：之后的帧不再选中该订阅者，已快照的帧把它跳过并记为 retired。
+`Publication` 是 `shared_ptr<detail::PubState>` 的可拷贝句柄。`Subscription` 则持有 `shared_ptr<detail::Subscriber>`；析构时它调用 `unsubscribe()`，注册仍活着时再调用 `Broker::remove_sub`。`Subscriber::removed` 让 `unsubscribe()` 保持幂等。SV 的 `shuttle_subscription` 保存 `sv_sid`、供 `topic()` 返回的注册模式和 `active_` 标志；计数器经 `Broker::external_subs` 查询，所以退订后外部 `Subscriber` 仍然存活。它析构时不退订（SV 没有确定性析构）；SV 的 `shuttle_publication` 通过 `pub_id` 镜像 `Publication` 的方法。“退订立即生效”是双向的：之后的帧不再选中该订阅者，已快照的帧把它跳过并记为 retired。
 
 ## 诊断：每个模块一个 simlog logger
 

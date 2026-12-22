@@ -76,6 +76,7 @@ Import 由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`sv/shuttle/shuttl
 | `shuttle_c_frame_revoked_` | function | `() → int` | 正在投递给 SV 的这一帧是否已被撤销（0 = 否，不在任何投递里调用也是 0）。SV 的 `shuttle_publisher::reply` 在发布前读它，据此不发布一个已经无人等待的回执。它不是结算通道：目标的终态来自 `Broker::revoke_pub` 接受撤销时记下的槽位。 |
 | `shuttle_c_subscribe_` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | 注册外部订阅者；`caps` 为 1（`SHUTTLE_CAP_BLOCKING`）或 2（`SHUTTLE_CAP_NONBLOCKING`）；`sv_sid` 是 SV 注册表 id，不透明存储，派发时原样带回。成功返回 0。 |
 | `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | 按句柄删除外部订阅者。 |
+| `shuttle_c_sub_stat_` | function | `(int sv_sid, int kind) → int` | 订阅计数查询；`kind` 0–2 = received / dropped / revoked；未知 `sv_sid` 返回 −1。退订后仍可查询。 |
 | `shuttle_c_set_retained_` | function | `(string topic, bit retained)` | 打开或关闭某个 topic 的 retained 锁存器。 |
 | `shuttle_c_take_corr_id_` | function | `() → int` | 从 `shuttle::Requester` 用的那个计数器里取下一个请求/响应关联 id，绝不返回 0。留在 C++ 侧，SV 请求者与 C++ 请求者才不会在同一响应 topic 上给两个调用发出同一个 id。 |
 | `shuttle_c_last_error_` | function | `() → string` | 本进程最近的错误信息（所有用返回码报错的入口共用这个通道）。 |
@@ -107,6 +108,7 @@ meta 字段作为独立 DPI 实参过界，不打包成字节，所以 C++ 日�
 | 邮箱溢出 | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`、`SHUTTLE_OVERFLOW_DROP_NEWEST = 1`（SV 侧没有 `reject`）。 |
 | 发布生命期（`pub_state`） | 0 = running、1 = done、2 = done with failures；−1 = 未知 `pub_id`（`kUnknownPub`）。 |
 | 发布计数（`shuttle_c_pub_stat_`） | 0 = target、1 = finished、2 = skipped-by-policy、3 = deferred、4 = retired、5 = revoked。 |
+| 订阅计数（`shuttle_c_sub_stat_`） | 0 = received、1 = dropped、2 = revoked。 |
 
 帧 meta（`shuttle::Meta` / `shuttle_meta`）两侧的逻辑内容同为五个字段：`topic_name`、`type_tag`、`topic_seq`、`corr_id`、`stamp`。只有 `corr_id` 由发布方写入（0 = 非关联交换）；其余由 broker 填，`stamp` 来自 `weave::now()`，不是后端。C++ 侧该字段是 `weave::time_point`，过界时转成 SV 的 `longint` 飞秒计数。
 
@@ -129,7 +131,7 @@ VCS 2018.09 上实测：SV 进程调用过返回 `string` 的 import（如 `shut
 
 - `dispatch`、`dispatch_nb`、`revoke` 与 `wait_sv_trigger`（bridge.cpp）在 export 调用外面套 `SvScopeGuard`。凡是要回调进 SV 的入口都带上它，于是不管 broker 当时处在哪个作用域，export 都在 `shuttle_pkg` 里解析。
 - 发布 import 可能间接驱动 weave（建任务、进入阻塞点），却不需要自己做作用域切换：weave 的 DPI 后端在每个自己的 import 外面套了作用域守卫，所以无论调用方碰巧处在哪个作用域，它的 export 都能解析。shuttle 因此从不直接调用 weave 的 export，也从不为 `weave_pkg` 切作用域。当年删掉 `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE`，是因为从 dpi.cpp import weave 的 export 会绕过 weave 自己的守卫，让 shuttle 重新耦合到 weave 的包布局上。
-- 从不调 export 的条目不需要守卫：`shuttle_c_set_retained_`、`shuttle_c_take_corr_id_` 与只读查询（`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`，以及帧拉取那两个函数——它们只运行在已经套好守卫的 export 函数体内）。
+- 从不调 export 的条目不需要守卫：`shuttle_c_set_retained_`、`shuttle_c_take_corr_id_` 与只读查询（`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`、`shuttle_c_sub_stat_`，以及帧拉取那两个函数——它们只运行在已经套好守卫的 export 函数体内）。
 - 包名本身可用 `-DSHUTTLE_SV_PACKAGE=` 覆盖；只有 shuttle 自己的包需要它。
 
 ### publish_now 的同步段只能触碰 nonblocking 入口
@@ -141,7 +143,7 @@ DPI 禁止在 import **function** 调用链里运行 export **task**（`Error-[D
 DPI export 名是静态的，不可能给每个订阅者单独生成一个 export 函数。于是 SV 侧保存一张注册表，C++ 侧只拿整数：
 
 - `shuttle_registry_` 用整数 id（`sv_sid`，从 1 向上分配）索引回调对象，对象放进两个关联数组之一：`sinks_` 存实现 `shuttle_sink` 的对象，对应 blocking 入口；`sinks_nb_` 存实现 `shuttle_sink_nb` 的对象，对应 nonblocking 入口。一个对象可以同时实现两个接口，但必须注册两次，两个入口才会都生效。一次注册只管一个入口，这条规则与 C++ 侧一致。入口由注册调用决定：`shuttle_subscribe` 注册 `shuttle_sink`，`shuttle_subscribe_nb` 注册 `shuttle_sink_nb`，`shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`（同时记进 `sinks_cleanup_`）。应答方就是一个持有 `shuttle_publisher` 的普通 sink，在回调里调用 `reply` 应答；注册表没有针对答复方的适配器或登记分支。
-- `sv_sid` 归 SV 侧所有：注册表分配 id，把它作为不透明 `handle` 传给 `shuttle_c_subscribe_`，派发时 C++ 原样带回，两侧都不维护映射。`pub_id` 的归属相反：C++ 发布时分配，SV 存进 `shuttle_publication`。
+- `sv_sid` 由 SV 侧分配：注册表把 id 作为不透明 `handle` 传给 `shuttle_c_subscribe_`，派发时 C++ 原样带回。注册表本身不维护反向映射；broker 另有一张 `Broker::external_subs`，按 `sv_sid` 保留外部订阅者状态，供 `shuttle_subscription` 查询计数器，退订后条目仍在。这张表和 `pubs` 一样只增不减。`pub_id` 的归属正好相反：C++ 在发布时分配，SV 把它存进 `shuttle_publication`。
 - 派发分两步：export（`shuttle_sv_dispatch_` / `_nb`）先拉取载荷、组装 `shuttle_meta`，再由 `shuttle_registry_::dispatch_` / `dispatch_nb_` 按 id 路由到 `invoke` / `invoke_nb`。
 - 在途退订：`shuttle_registry_::remove_` 删除 sink，同时置 `retired_[id]`。之后再到的派发在 SV 侧静默丢弃，不算错误，但会调用 `shuttle_c_sub_retired_`，让 C++ 把这次投递记成真实终态 retired，而不是一个并未发生的 delivered。如果 id 从未登记过，仍在 `shuttle.sub` 上写一行 `error`，免得真正的缺陷被掩盖。
 - 带清理钩子的登记放在第三个独立数组里：`shuttle_cleanup_sink extends shuttle_sink`，`shuttle_subscribe_with_cleanup` 把对象同时放进 `sinks_` 和 `sinks_cleanup_`。不把 `cleanup` 并进 `shuttle_sink` 是有意的：清理钩子属于注册，不属于每个订阅者；在 `shuttle_sink` 上加 `cleanup`，会逼所有现有 sink 实现一个永远用不到的空方法。这个数组标记的不是“能否撤销”（每个目标都可撤销），而是这帧撤销时清理代码从哪里进入。`shuttle_sv_revoke_` 按 id 路由到 `dispatch_cleanup_`：订阅者已离开的 id 静默处理，因为那边没有代码在跑；从未按这种方式登记的 id 写 `error`，说明 broker 与注册表不一致。

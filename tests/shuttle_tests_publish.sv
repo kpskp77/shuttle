@@ -270,6 +270,8 @@ module shuttle_tests_publish;
     h1.wait_done();
     check(rec.blk_count == 1 && rec.order.size() == 1 && rec.order[0] == 32'h10,
           "rev_queued.revoked_callback_never_ran");
+    check(sub.received() == 1 && sub.dropped() == 1 && sub.revoked() == 1,
+          "rev_queued.subscription_counters");
     // A frame announced after the revocation is delivered normally (the chain was released).
     m.addr = 32'h30;
     h3 = pub.publish_serial(m);

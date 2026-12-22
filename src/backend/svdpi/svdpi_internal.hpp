@@ -150,6 +150,9 @@ constexpr int code_of(Code code) noexcept {
 
 // Answer for "this id is not a publication, or this query makes no sense".
 inline constexpr int kUnknownPub = -1;
+// Answer for "this handle is not an external subscription, or this query makes
+// no sense".
+inline constexpr int kUnknownSub = -1;
 // pub_id of an invalid Publication handle: ids start at 1, so 0 reads as "none".
 inline constexpr int kNoPub = 0;
 // Return codes of the facade entries that answer with a code instead of throwing.
@@ -195,6 +198,17 @@ int pub_id(const Publication& p);
 int ext_sub(std::string topic_pattern, int caps, std::string type_tag, int handle,
             bool has_cleanup = false);
 void ext_unsub(int handle);
+
+// Subscription counter query kinds, mirrored by the protocol codes 0-2 (see
+// docs/backends.md). The state stays readable after unsubscribe.
+enum class SubStatKind {
+  received = 0,
+  dropped = 1,
+  revoked = 2,
+};
+// Subscription counter query: kind 0=received 1=dropped 2=revoked; unknown
+// sv_sid returns -1.
+long long sub_stat(int handle, int kind);
 
 // Revocation surface: accept the revocation of one frame (1 = accepted,
 // 0 = already done or already revoked, -1 = unknown pub_id), query whether a

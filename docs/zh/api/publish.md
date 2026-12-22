@@ -66,7 +66,11 @@ endclass
 
 class shuttle_subscription;
   function int id();
+  function string topic();
   function void unsubscribe();
+  function longint received();
+  function longint dropped();
+  function longint revoked();
 endclass
 
 function automatic shuttle_subscription shuttle_subscribe(
@@ -81,7 +85,7 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 
 `Subscription` 持有一个 `shared_ptr<detail::Subscriber>`。副本共享同一次注册，最后一个析构函数负责退订。`unsubscribe()` 幂等，并显式结束注册；退订后 `valid()` 仍为 true，计数器和 `topic()` 仍可读取。默认构造的句柄 `valid()` 为 false。除 `valid()` 外，所有成员函数都要求句柄有效；库不会替空的 `Subscription` 兜底。
 
-SV 对象被垃圾回收时不会自动退订：要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。`shuttle_subscription` 没有 `valid()` 方法，检查句柄是否为 `null`。每次 SV 注册得到一个本地 SV id（`sid`），`id()` 返回它，它同时也是 DPI 句柄；从未注册过的 id 属于错误。
+SV 对象被垃圾回收时不会自动退订：要自行调用 `unsubscribe()`，或者让所属门面的 `close()` 代为执行。`shuttle_subscription` 没有 `valid()` 方法，检查句柄是否为 `null`。每次 SV 注册得到一个本地 SV id（`sid`），`id()` 返回它，它同时也是 DPI 句柄；从未注册过的 id 属于错误。这个句柄另外保存注册模式，供 `topic()` 原样返回，三个计数器按 `sv_sid` 查询。退订之后 broker 仍保留外部订阅者的状态，所以 `topic()` 和计数器的可读性与 C++ 侧一致。
 
 两种语言里的 `unsubscribe()` 都立即生效。已经进入快照、但回调尚未开始的帧，对这次订阅按 `retired` 结算：它计入 `dropped`，不计入 `delivered`，也不产生 `Failure`。已经在运行的回调照常结束，除非帧另外被撤销。删除订阅不会把更早的帧从快照里移除。
 
@@ -132,7 +136,7 @@ C++ 把回调以类似 `std::function` 的方式做类型擦除，调用时必�
 
 ### 计数器
 
-`received()` 是这个订阅者以 `delivered` 结束的帧数；`dropped()` 是这个订阅者的 `retired + skipped + failed + revoked`；`received() + dropped()` 统计名字 ∩ 类型目标集合包含该订阅者的每一帧。`revoked()` 是 `dropped()` 里的 `revoked` 分量。读取计数器快照是只读操作，不影响投递。
+`received()` 是这个订阅者以 `delivered` 结束的帧数；`dropped()` 是这个订阅者的 `retired + skipped + failed + revoked`；`received() + dropped()` 统计名字 ∩ 类型目标集合包含该订阅者的每一帧。`revoked()` 是 `dropped()` 里的 `revoked` 分量。C++ 的 `Subscription` 和 SV 的 `shuttle_subscription` 都提供这三个计数器，退订后仍可读取。读取计数器快照是只读操作，不影响投递。
 
 ## 帧元数据 {#frame-metadata}
 

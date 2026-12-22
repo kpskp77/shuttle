@@ -145,6 +145,7 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). SV `shuttle_publisher::reply` reads it before publishing to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
 | `shuttle_c_subscribe_` | function | `(string topic, int caps, string type_tag, int sv_sid) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success. |
 | `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
+| `shuttle_c_sub_stat_` | function | `(int sv_sid, int kind) → int` | Subscription counter query; `kind` 0–2 = received / dropped / revoked; unknown `sv_sid` returns −1. Counters stay readable after unsubscribe. |
 | `shuttle_c_set_retained_` | function | `(string topic, bit retained)` | Enables/disables the retained latch on a topic. |
 | `shuttle_c_take_corr_id_` | function | `() → int` | Allocates the next request/response correlation id from the counter `shuttle::Requester` uses; never 0. Kept C++-side so an SV requester and a C++ requester cannot mint the same id for two calls on one response topic. |
 | `shuttle_c_last_error_` | function | `() → string` | The most recent error message on this process (the error channel for every entry that reports failure as a return code). |
@@ -180,6 +181,7 @@ so the two sides cannot drift.
 | Mailbox overflow | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`, `SHUTTLE_OVERFLOW_DROP_NEWEST = 1` (no `reject` on the SV side). |
 | Publication lifecycle (`pub_state`) | 0 = running, 1 = done, 2 = done with failures; −1 = unknown `pub_id` (`kUnknownPub`). |
 | Publication counters (`shuttle_c_pub_stat_`) | 0 = target, 1 = finished, 2 = skipped-by-policy, 3 = deferred, 4 = retired, 5 = revoked. |
+| Subscription counters (`shuttle_c_sub_stat_`) | 0 = received, 1 = dropped, 2 = revoked. |
 
 The frame meta (`shuttle::Meta` / `shuttle_meta`) has five fields in the same
 logical content on both sides: `topic_name`, `type_tag`, `topic_seq`,
@@ -236,7 +238,7 @@ The consequences:
   guard and re-couple shuttle to weave's package layout.
 - Entries that never call an export need no guard: `shuttle_c_set_retained_`,
   `shuttle_c_take_corr_id_`, and the read-only queries (`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`,
-  and the frame-pull pair, which only runs inside an export body already under
+  `shuttle_c_sub_stat_`, and the frame-pull pair, which only runs inside an export body already under
   a guard).
 - The package name itself can be overridden with `-DSHUTTLE_SV_PACKAGE=`; only
   shuttle's own package needs it.
@@ -276,8 +278,11 @@ integers:
   responder-specific adapter or entry.
 - `sv_sid` ownership is SV-side: the registry allocates it, passes it to C++
   as the opaque `handle` of `shuttle_c_subscribe_`, and C++ returns it verbatim
-  at dispatch time. Neither side maintains a mapping. `pub_id` ownership is
-  the mirror image: C++ allocates it at publish time and SV stores it in
+  at dispatch time. The registry keeps no reverse mapping; the broker retains
+  the external subscriber state in `Broker::external_subs` keyed by `sv_sid`,
+  so `shuttle_subscription` can query counters even after `unsubscribe()`. That
+  table grows monotonically like `pubs`. `pub_id` ownership is the mirror
+  image: C++ allocates it at publish time and SV stores it in
   `shuttle_publication`.
 - Dispatch is two hops: the export (`shuttle_sv_dispatch_` / `_nb`) pulls the
   payload and builds the `shuttle_meta`, then `shuttle_registry_::dispatch_` / `dispatch_nb_`

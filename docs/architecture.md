@@ -895,14 +895,18 @@ DPI export tables need `const char*`, so `src/backend/svdpi/bridge.cpp` material
 The `pubs` table registers only *external* (SV) publishes, because an SV handle knows just a
 `pub_id` and must resolve it back to `PubState`; C++ `Publication`s hold their state and inserting
 every frame would grow `pubs` without bound. It grows monotonically (`pub_id` is never reused);
-long-running SV-side high-frequency regressions still need a periodic cleanup policy.
+long-running SV-side high-frequency regressions still need a periodic cleanup policy. The same
+holds for `external_subs`, which maps `sv_sid` to the SV-facing subscriber state so handle queries
+resolve back to counters; its entries stay after `unsubscribe()` so the handle remains readable.
 
 ### Handle lifetimes
 
 `Publication` is a copyable `shared_ptr<detail::PubState>`. `Subscription` is a copyable
 `shared_ptr<detail::Subscriber>` whose destructor unsubscribes when the registration is still live
 (`~Subscription` → `unsubscribe()` → `Broker::remove_sub`); `Subscriber::removed` keeps
-`unsubscribe()` idempotent. The SV `shuttle_subscription` is an id pair plus an `active_` flag, does not unsubscribe on
+`unsubscribe()` idempotent. The SV `shuttle_subscription` holds the `sv_sid`, the registration
+pattern for `topic()`, and an `active_` flag; it queries counters through `Broker::external_subs`,
+which keeps the external `Subscriber` alive after `unsubscribe()`. It does not unsubscribe on
 destruction (SV has no deterministic destruction), and the SV `shuttle_publication` mirrors
 `Publication`'s methods over `pub_id`. "Unsubscribe takes effect immediately" means both: later
 frames no longer select the subscriber, and already-snapshotted frames skip it as retired.

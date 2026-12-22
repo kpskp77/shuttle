@@ -119,14 +119,30 @@ endclass
 
 // ── Subscription handle ────────────────────────────────────────────────
 class shuttle_subscription;
-  local int id_;
-  local bit active_;
-  function new(int id);
+  local int    id_;
+  local string topic_;
+  local bit    active_;
+  function new(int id, string topic);
     id_ = id;
+    topic_ = topic;
     active_ = 1;
   endfunction
   function int id();
     return id_;
+  endfunction
+  // Registration pattern, verbatim (same as C++ Subscription::topic)
+  function string topic();
+    return topic_;
+  endfunction
+  // Counters stay readable after unsubscribe (same semantics as C++ Subscription)
+  function longint received();
+    return shuttle_c_sub_stat_(id_, 0);
+  endfunction
+  function longint dropped();
+    return shuttle_c_sub_stat_(id_, 1);
+  endfunction
+  function longint revoked();
+    return shuttle_c_sub_stat_(id_, 2);
   endfunction
   // Explicit unsubscribe (idempotent); no deliveries after unsubscribing
   // (in-progress deliveries are unaffected)
@@ -172,7 +188,8 @@ function automatic shuttle_subscription shuttle_register_(string topic, shuttle_
   int sid = shuttle_registry_::add_(s, snb, sc);
   automatic shuttle_subscription sub;
   // The SV-local id goes to C++ as sv_sid and comes back verbatim at
-  // dispatch time; neither side maintains a mapping.
+  // dispatch time; the broker retains the external subscriber state by sv_sid
+  // so handle queries stay readable after unsubscribe.
   automatic int rc = (sc == null) ? shuttle_c_subscribe_(topic, caps, type_tag, sid)
                                   : shuttle_c_subscribe_with_cleanup_(topic, type_tag, sid);
   if (rc != 0) begin
@@ -183,7 +200,7 @@ function automatic shuttle_subscription shuttle_register_(string topic, shuttle_
   // The broker's register_sub reports this registration (shuttle.sub, "subscriber
   // registered: sv sid N pattern=... kind=cap=filter="), so the registry adds no
   // second line for the same event.
-  sub = new(sid);
+  sub = new(sid, topic);
   return sub;
 endfunction
 

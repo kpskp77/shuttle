@@ -35,6 +35,9 @@ public:
   std::vector<std::shared_ptr<Subscriber>> subs;
   // SV-facing publications only (pub_id ↔ handle translation).
   std::map<int, std::shared_ptr<PubState>> pubs;
+  // SV-facing subscriptions only (sv_sid ↔ state translation for handle
+  // queries); retained after unsubscribe so counters stay readable.
+  std::map<int, std::shared_ptr<Subscriber>> external_subs;
   // Every publication that has not completed yet, ordered by creation: the
   // addressable set of Publication::revoke / revoke_topic / revoke_all.
   // Entries leave in pub_complete, so a revoked-then-finished frame cannot be
