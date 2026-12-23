@@ -206,10 +206,8 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
 
   // 2. Cancel the delivery units before their targets are settled: a cancelled
   //    unit must not deliver, and a pending unit still holding a chain tail must
-  //    reach a terminal state or the chain stalls forever. The list is copied
-  //    because a cancellation can re-enter this frame's state machine.
-  const std::vector<weave::Task> units = pub->units;
-  for (const weave::Task& unit : units) {
+  //    reach a terminal state or the chain stalls forever.
+  for (const weave::Task& unit : pub->units) {
     if (unit.valid() && !unit.done()) unit.cancel("publication revoked");
   }
 
