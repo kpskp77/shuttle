@@ -108,21 +108,10 @@ subscriber, whose callback has not started, ends `retired`: it counts in `droppe
 `delivered`, and raises no `Failure`. A callback already running finishes normally unless the frame
 is revoked separately. Removing a subscription does not remove earlier frames from their snapshots.
 
-### Patterns and type binding
-
-`subscribe*` accepts a subscription pattern: `*` matches exactly one segment, `>` is the terminal
-segment and matches one or more trailing segments. A malformed pattern (empty, empty segment,
-embedded wildcard, non-terminal `>`) is rejected before any subscriber or type binding is created.
-
-A typed subscription to a concrete topic also declares that topic's type binding eagerly, exactly
-like constructing `Publisher<T>`, on both the C++ and SV sides; a mismatch with an existing
-binding fails. A wildcard typed subscription is not checked early: type filtering is per frame at
-target-set snapshot, and a type-disjoint frame never targets it. A raw-byte subscription has an
-empty filter tag, matches every type tag and never declares a type binding. On the SV side the
-wildcard filter is spelled `"*"`; every registration entry requires `type_tag`, and an empty tag is
-rejected at the DPI boundary (no silent wildcard exists). A concrete typed SV registration binds
-the topic at registration, just as `shuttle_publisher` binds it at construction; a conflict fails
-registration and is reported by the C++ side.
+Pattern syntax, wildcard matching, and type binding are covered under
+[Topic and type tag](../concepts.md#topic-and-type-tag). A malformed pattern is rejected before any
+subscriber or type binding is created, and every SV registration entry requires `type_tag`: `"*"`
+is the wildcard filter, while an empty tag is rejected at the DPI boundary.
 
 ### Callbacks and payloads
 
