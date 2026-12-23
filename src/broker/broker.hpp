@@ -59,7 +59,6 @@ public:
   // Target-set and type-binding preflight.
   [[nodiscard]] static bool type_matches(const Subscriber& sub, std::string_view tag);
   std::vector<std::shared_ptr<Subscriber>> match_subs(std::string_view topic, std::string_view tag);
-  std::size_t name_matched_count(std::string_view topic) const;
   Topic& topic_for(std::string_view name);
   void check_filter_early(const Subscriber& sub);
   void check_bind_compat(std::string_view topic, std::string_view tag);

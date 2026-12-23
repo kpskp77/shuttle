@@ -178,7 +178,7 @@ void shuttle_tests_broker() {
     expect_eq(static_cast<long long>(frames), 1, "auto-unsubscribed once all handles are gone");
   });
 
-  // case8: introspection — topic_info counters versus subscriber counts
+  // case8: introspection — topic_info counters
   run_case(__func__, "case8", [] {
     shuttle::Publisher<BkrTx> pub("bkr.info");
     auto s1 = shuttle::subscribe<BkrTx>("bkr.info",
@@ -189,7 +189,6 @@ void shuttle_tests_broker() {
     expect(info.has_value(), "topic_info returns the bound topic");
     expect(info->name == "bkr.info", "topic name");
     expect(info->type_tag == "BkrTx", "type tag comes from SHUTTLE_REFLECT");
-    expect_eq(static_cast<long long>(info->subscriber_count), 1, "subscriber count");
     expect(info->published >= 1, "published counter");
     expect(info->delivered >= 1, "delivered counter");
     expect(!info->retained, "retained is off by default");

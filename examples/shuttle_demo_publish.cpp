@@ -95,9 +95,8 @@ void shuttle_demo_publish() {
 
   // ── Introspection: read-only snapshots, off the delivery path ─────────
   if (auto info = shuttle::broker::topic_info("uart0.tx")) {
-    std::printf("[broker] topic=%s type=%s subs=%zu published=%llu delivered=%llu\n",
-                info->name.c_str(), info->type_tag.c_str(), info->subscriber_count,
-                static_cast<unsigned long long>(info->published),
+    std::printf("[broker] topic=%s type=%s published=%llu delivered=%llu\n", info->name.c_str(),
+                info->type_tag.c_str(), static_cast<unsigned long long>(info->published),
                 static_cast<unsigned long long>(info->delivered));
     if (info->type_tag != "UartTx")
       throw std::logic_error("shuttle_demo_publish: type tag does not match SHUTTLE_REFLECT");

@@ -13,7 +13,7 @@
 // = one entry): `mailbox<T>(pattern)` expands to `subscribe<T>(pattern, nb(cb))`
 // with a callback that copies the frame into the queue. It therefore joins the
 // target set of every matching publication, shows up in
-// Publication::subscriber_count() and in topic subscriber counts, receives
+// Publication::subscriber_count(), receives
 // retained replays and honours wildcard patterns exactly like any subscription.
 // There is no third entry kind and no broker-side mailbox state.
 //

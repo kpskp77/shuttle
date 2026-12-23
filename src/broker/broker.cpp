@@ -125,14 +125,6 @@ std::vector<std::shared_ptr<Subscriber>> Broker::match_subs(std::string_view top
   return out;
 }
 
-// Introspection basis for broker::topic_info: name-only counting, no type check.
-std::size_t Broker::name_matched_count(std::string_view topic) const {
-  std::size_t n = 0;
-  for (const auto& sub : subs)
-    if (match(sub->pattern, topic)) ++n;
-  return n;
-}
-
 Topic& Broker::topic_for(std::string_view name) {
   const auto it = topics.find(name);
   if (it != topics.end()) return it->second;

@@ -34,7 +34,7 @@ SHUTTLE_REFLECT(MailSample, ch, data)
 void shuttle_demo_mailbox() {
   // ── A mailbox is an ordinary subscriber ────────────────────────────────
   // It joins the target set of every matching publication (so it shows up in
-  // Publication::subscriber_count() and in topic subscriber counts) and honours
+  // Publication::subscriber_count()) and honours
   // wildcards and retained replay like any other subscription. There is no
   // broker-side mailbox state and no third entry kind.
   auto box = shuttle::mailbox<MailSample>("mb.demo");
