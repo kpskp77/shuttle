@@ -147,13 +147,15 @@ compile time or at run time. If a nonblocking callback reaches a blocking point 
 encoded bytes; it never reinterprets them as `T`. `ByteCallback` is the stored form of a raw-byte
 callback. A byte subscriber sees the frame's encoded view: delivering a typed frame to it (or to
 an SV subscriber) requires the publisher type to have a codec. A type without a codec still
-delivers directly to typed C++ subscribers, but a matching byte or SV target throws `PublishError`
-("shuttle: type of topic ... is not encodable; cannot deliver to SV/byte subscribers"); the target
-is recorded as a `Failure` and counted `failed`, and its callback does not run. A wildcard byte
+delivers directly to typed C++ subscribers, but delivery to a matching byte or SV subscriber throws
+`PublishError` ("shuttle: type of topic ... is not encodable; cannot deliver to SV/byte
+subscribers"); the target is recorded as a `Failure` and counted `failed`, and its callback does not
+run. A wildcard byte
 subscription therefore requires every matched typed publisher's type to have a codec.
 
 `publish_now` invokes only nonblocking entries in its synchronous section: when a nonblocking byte
-target meets an unencodable type there, the failure is recorded and the exception is then rethrown
+subscriber meets an unencodable type there, the failure is recorded and the exception is then
+rethrown
 to the publisher at the end of that section. Blocking targets are not in that section: the default
 `NowPolicy::defer` hands them to the background chain, `publish_now` itself does not throw for
 them, and the failure reaches the caller through `Publication::result()`. `publish_serial` /
@@ -178,37 +180,45 @@ under the single-active-process invariant, never from an arbitrary SV process.
 
 The three-argument overloads `subscribe<T>(pattern, cb, on_cleanup)`,
 `subscribe_bytes(pattern, cb, on_cleanup)`, and `shuttle_subscribe_with_cleanup` register a blocking
-entry plus a cleanup hook. Passing `nb(cb)` together with `on_cleanup` is rejected by a deleted
-overload. The hook belongs to
-the registration and runs once when a frame targeting this subscriber is revoked while the target is
-active. It runs in the revoking process, synchronously, before the callback task is cancelled at its
-next in-weave blocking point, with the same payload and metadata the callback was handed: the typed
-hook receives `(const T&, const Meta&)` like its callback, the byte hook receives
-`(const std::vector<std::byte>&, const Meta&)` with the same encoded byte stream its callback got
-(typed frames are encoded, raw frames pass through as-is), and SV hooks receive the raw payload
-bytes and metadata (valid only for the call's duration). It must not block, must be idempotent, and
-must release whatever the callback acquired. It is only for blocking entries; there is no
-nonblocking variant.
+entry plus a cleanup hook. Passing `nb(cb)` together with `on_cleanup` is rejected by a `deleted`
+overload. **The hook belongs to the registration and runs once when a frame targeting this subscriber
+is revoked while the target is active**. It runs in the revoking process, synchronously, before the
+callback task is cancelled at its next in-weave blocking point, with the same payload and metadata
+the callback was handed: the typed hook receives `(const T&, const Meta&)` like its callback, the
+byte hook receives `(const std::vector<std::byte>&, const Meta&)` with the same encoded byte stream
+its callback got (typed frames are encoded, raw frames pass through as-is), and SV hooks receive
+the raw payload bytes and metadata (valid only for the call's duration). It must not block, must be
+idempotent, and must release whatever the callback acquired. It is only for blocking entries;
+there is no nonblocking variant.
 
-The hook runs before cancellation, so it may run while a shielded callback span is still consuming
-resources; keep hook-owned state separate from shielded state. A hook exception is recorded as that
-target's `Failure` and the target settles `failed`. Every target is revocable whether or not it has
-a hook; the hook only says where cleanup runs.
+The hook runs before cancellation, so the callback may still be running or holding its
+resources: cancellation lets a callback run to the next in-weave blocking point, while a
+`weave::shield` span or an out-of-weave blocking region runs to completion rather than unwinding.
+Keep hook-owned state separate from state the callback still uses. A hook exception is recorded as that
+target's `Failure` and the target settles `failed`. Revocation does not depend on whether the target
+has a cleanup hook: a target without one is revoked the same way, only with no cleanup to run; the
+hook only says where cleanup runs. A nonblocking target has no in-weave blocking point,
+so a running callback is not interrupted: one revoked before it starts never runs, and one revoked
+while active still settles `revoked`.
 
-### Storage
+### Callback lifetime and captures
 
-C++ erases the callback into `std::function`-like storage; it must be callable with the stated
-signature, and captures are copied or moved into the registration and live until the subscription
-is destroyed or unsubscribed.
+The registration owns the callback and its captures. C++ erases the callback into a
+`std::function`-like object; it must be callable with the stated signature, and captures are copied
+or moved into the registration and live until the subscription is destroyed or unsubscribed.
 
 ### Counters
 
-`received()` is the number of frames this subscriber received as `delivered`; `dropped()` is
-`retired + skipped + failed + revoked` for this subscriber; `received() + dropped()` counts every
-frame whose name ∩ type target set included this subscriber. `revoked()` is the `revoked`
-component of `dropped()`. Both `Subscription` and `shuttle_subscription` expose these counters,
-and both stay readable after `unsubscribe()`. A counter snapshot is read-only and does not affect
-delivery.
+`Subscription` (C++) and `shuttle_subscription` (SV) expose three read-only counters:
+
+- `received()` — frames whose outcome for this subscriber was `delivered`.
+- `dropped()` — frames whose outcome was not `delivered`: `retired + skipped + failed + revoked`.
+- `revoked()` — the `revoked` component of `dropped()`.
+
+`received() + dropped()` counts every frame whose name ∩ type target set included this subscriber.
+The counters stay readable after `unsubscribe()`, and reading a snapshot does not affect delivery.
+Outcome terms and counter definitions are in [concepts](../concepts.md#counters); this page also
+lists the outcomes under [Outcomes and invariants](#outcomes-and-invariants).
 
 ## Frame metadata
 
@@ -473,24 +483,9 @@ endclass
 
 ### Outcomes and invariants
 
-Each target of a frame has exactly one outcome; all but `deferred` are terminal:
-
-| Outcome | Meaning |
-|---|---|
-| `delivered` | The callback ran to completion before any revocation was accepted for it. |
-| `failed` | The callback threw, the frame could not be decoded/materialized, the delivery was cancelled, or the trigger failed. |
-| `retired` | The subscriber unsubscribed after the snapshot and before its callback began; it counts in `dropped`, not `delivered`, raises no `Failure`. |
-| `revoked` | Revocation was accepted while the target was still active: not started, or started and not finished. |
-| `skipped` | `publish_now` policy excluded a blocking target (`NowPolicy::skip` / `SHUTTLE_NOW_SKIP`). |
-| `deferred` | Transient routing: `publish_now` (`defer` / `SHUTTLE_NOW_DEFER`) handed the target to the background serial chain; it later becomes one of the terminal outcomes. |
-
-The invariants are `finished() <= subscriber_count()`,
-`done() == (finished() == subscriber_count())`, and that `subscriber_count() + skipped()` is the
-complete set of name ∩ type targets at snapshot. `subscriber_count()` excludes `skipped()`;
-`finished()` counts every terminal outcome. `delivered = finished - retired - revoked - failed`.
-Topic and subscriber counters obey `dropped = retired + skipped + failed + revoked`. A revoked
-target is counted in both `finished()` and `revoked()`. A type mismatch is not a target and never
-appears in any counter.
+The five terminal outcomes, `deferred`, the counter meanings and the accounting invariants are
+defined in [Publication: every frame is accounted](../concepts.md#publication-every-frame-is-accounted).
+A type-disjoint subscriber is not a target and appears in no counter.
 
 C++ `failures()` returns the recorded `Failure` records in completion order; each record carries
 the subscriber label and the exception. `wait()` returning only means the counters have settled:
@@ -548,9 +543,9 @@ Any answer a revoked SV callback produces is withheld by `shuttle_publisher::rep
 
 The cleanup hook runs in the revoking process, synchronously, before `Task::cancel`. It must not
 block, must be idempotent, and receives the frame's payload and `Meta`. If the hook throws, that is
-recorded as the target's `Failure` and the target settles `failed`. The hook may run while a
-shielded callback span is still consuming resources; keep hook-owned state separate from shielded
-state.
+recorded as the target's `Failure` and the target settles `failed`. Because the hook runs before
+cancellation, the callback may still hold resources when it executes; keep hook-owned state
+separate from state the callback still uses.
 
 ### Batch operations
 
@@ -625,10 +620,9 @@ Read-only broker queries. They never suspend, never mutate state and never valid
 namespace shuttle::broker {
 
 struct TopicInfo {
-  std::string topic_name;
+  std::string name;
   std::string type_tag;          // empty if no type binding has been formed yet
   bool retained = false;
-  std::size_t subscriber_count = 0; // name-only match count, type not considered
 
   std::uint64_t published = 0;
   std::uint64_t delivered = 0;
@@ -651,7 +645,7 @@ publisher or subscribed to with no publication is not included. Entries are sort
 Each entry is a snapshot of the topic's counters at the call; later publishes do not update a copy.
 
 `topic_info(name)` returns the same snapshot for one topic or `std::nullopt` if the topic has never
-published. `topic_name` is the concrete topic; `type_tag` is empty until a type binding is formed
+published. `name` is the concrete topic; `type_tag` is empty until a type binding is formed
 (for example by a pure wildcard subscriber without a publish). `retained` mirrors the latch state.
 
 `published` counts frames published on this topic; `delivered`, `failed`, `retired`, `skipped` and
@@ -659,9 +653,7 @@ published. `topic_name` is the concrete topic; `type_tag` is empty until a type 
 `dropped = retired + skipped + failed + revoked` holds. `deferred` is the cumulative number of
 target deliveries handed to the background serial chain by `publish_now` under `defer`; it is a
 routing count, not a terminal outcome, and the same delivery later also counts as one of the
-terminal outcomes. `subscriber_count` is the number of subscriptions whose pattern matches the
-topic name, without type filtering; use the frame's `Publication::subscriber_count()` when the
-type-tagged target count matters.
+terminal outcomes.
 
 These queries read broker state directly; they are safe from callbacks and from any simulation
 process. They do not affect tracing or counters.

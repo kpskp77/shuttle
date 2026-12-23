@@ -119,6 +119,14 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 `Publication` 句柄把这些终态和临时的 deferred 计数都暴露出来，并保证三条不变式：`finished() ≤ subscriber_count()`，`done() ≡ finished() == subscriber_count()`，且 `subscriber_count() + skipped()` 等于本帧的完整目标集。一个订阅者失败，不会影响其他订阅者；所有目标都结束，也不代表每次投递都成功。
 
+#### 计数器
+
+计数器的名字对应上面这些结果。
+
+- **帧级计数器**（`Publication`）：`subscriber_count()` 是快照时按名字 ∩ 类型确定的目标数，不含被 `skipped()` 排除的目标；`finished()` 统计已经结算为 `delivered`、`retired`、`failed` 或 `revoked` 的目标；`skipped()` 统计 `NowPolicy::skip` 排除的目标；`deferred()` 统计 `NowPolicy::defer` 交给后台链的目标；`retired()` 和 `revoked()` 是对应结局的分量；`done()` 表示 `finished() == subscriber_count()`。
+- **订阅者级计数器**（`Subscription`）：`received()` 统计该订阅者结算为 `delivered` 的帧；`dropped()` 统计结算为 `retired`、`skipped`、`failed` 或 `revoked` 的帧；`revoked()` 是 `dropped()` 里的 `revoked` 分量。`received() + dropped()` 覆盖名字 ∩ 类型目标集合包含该订阅者的每一帧。三个计数器退订后仍可读取。
+- **主题级计数器**（`TopicInfo`）：`published` 是发布帧数；`delivered`、`retired`、`skipped`、`failed`、`revoked` 按结局统计目标；`dropped` 等于 `retired + skipped + failed + revoked`；`deferred` 统计交给后台链的投递数。
+
 ### 撤销一帧的语义
 
 `unsubscribe()` 表示“这个订阅者退出”，`revoke()` 表示“这一帧不要送到”。两者针对的对象不同：撤销作用于 `Publication`，退订作用于订阅者；已经退订的目标即使被撤销扫到，仍记 `retired`，不记 `revoked`。

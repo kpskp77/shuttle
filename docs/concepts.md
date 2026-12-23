@@ -223,6 +223,14 @@ and `subscriber_count() + skipped()` equals the frame's full target set. One sub
 never stops the others, and completion of all targets does not by itself mean every delivery
 succeeded.
 
+#### Counters
+
+Counter names mirror those outcomes:
+
+- **Frame-level counters** (`Publication`): `subscriber_count()` is the name ∩ type target set fixed at snapshot, minus targets removed by `skipped()`; `finished()` counts targets settled as `delivered`, `retired`, `failed` or `revoked`; `skipped()` counts targets removed by `NowPolicy::skip`; `deferred()` counts targets `NowPolicy::defer` handed to the background chain; `retired()` and `revoked()` are the corresponding outcome components; `done()` means `finished() == subscriber_count()`.
+- **Subscriber-level counters** (`Subscription`): `received()` counts frames whose outcome for this subscriber was `delivered`; `dropped()` counts frames whose outcome was `retired`, `skipped`, `failed` or `revoked`; `revoked()` is the `revoked` component of `dropped()`. `received() + dropped()` therefore counts every frame whose name ∩ type target set included this subscriber. All three counters stay readable after `unsubscribe()`.
+- **Topic-level counters** (`TopicInfo`): `published` counts frames; `delivered`, `retired`, `skipped`, `failed` and `revoked` count targets by outcome; `dropped` is `retired + skipped + failed + revoked`; `deferred` counts deliveries handed to the background chain.
+
 ### Revoking a frame in flight
 
 `unsubscribe()` says "this subscriber leaves"; `revoke()` says "this frame should not arrive". They
