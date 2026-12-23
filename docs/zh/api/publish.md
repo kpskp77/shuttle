@@ -260,7 +260,7 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 
 `publish_unordered(msg, trig)` 为每个目标订阅者各启动一个独立的后台投递单元，并立即返回。它不加入链，也不记录自等待依赖：同一订阅者来自不同帧的投递单元可以重叠，完成顺序任意；同一帧发往不同订阅者的回调也没有顺序保证。`unordered` 投递单元可以越过同一 topic 上的 `serial` / `ordered` 帧，也可能被它们越过。触发器只推迟这些单元自己的启动时刻。
 
-`publish_serial`、`publish_ordered` 和 `publish_unordered` 都不会挂起；传入触发器时，帧先等 `trig`。SV 在 DPI 调用没有返回正的 pub id 时返回 `null` 并记 error，具体原因就在这条日志里。后台投递失败包括回调异常、解码失败和触发器失败，它们不会作为 C++ 发布调用的异常抛出；失败记录在返回的 `Publication` 的 `Failure` 里，并计入 `failed`。
+四种发布方式都不会挂起。唯一例外是 nonblocking 订阅者违反契约，在 `publish_now` 的回调里进入阻塞点，使发布方进程挂起；这是用户错误，需要用户修正。带触发器的后台帧先等 `trig` 再启动投递单元，这个等待不在发布调用里。SV 在 DPI 调用没有返回正的 pub id 时返回 `null` 并记 error，具体原因就在这条日志里。后台投递失败包括回调异常、解码失败和触发器失败，它们不会作为 C++ 发布调用的异常抛出；失败记录在返回的 `Publication` 的 `Failure` 里，并计入 `failed`。
 
 ### retained 与失败
 

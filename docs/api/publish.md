@@ -390,8 +390,11 @@ callbacks to different subscribers in one frame also have no order guarantee. An
 unit may overtake or be overtaken by a `serial` / `ordered` frame on the same topic. A trigger
 delays only these units' own start.
 
-`publish_serial`, `publish_ordered` and `publish_unordered` never suspend; the frame waits for
-`trig` first when one is provided. SV returns `null` and logs an error when the DPI call returns no
+None of the four publish methods suspends. The only exception is a nonblocking subscriber
+violating its contract by reaching a blocking point inside a `publish_now` callback: the
+publisher's process then suspends, which is a user error to fix. A background frame with a
+trigger waits for `trig` before its delivery unit starts; the publish call itself does not wait.
+SV returns `null` and logs an error when the DPI call returns no
 positive pub id; that error line carries the reason. Failures of background delivery (callback
 exception, decode failure, trigger failure) are not exceptions of the C++ publish call either; they
 are recorded on the returned `Publication` as `Failure` records and counted in `failed`.
