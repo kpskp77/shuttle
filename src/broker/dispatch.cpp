@@ -543,8 +543,9 @@ struct NowDepthGuard {
 
 }  // namespace
 
-std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env, NowPolicy policy,
-                                            std::vector<std::shared_ptr<Subscriber>> targets) {
+std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env,
+                                            std::vector<std::shared_ptr<Subscriber>> targets,
+                                            NowPolicy policy) {
   const NowDepthGuard depth_guard;
   const std::string_view topic = env->meta.topic_name;
   Topic& t = topic_for(topic);
@@ -632,7 +633,7 @@ std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env,
   t.deferred += blocking_count;
   auto deferred_targets = std::vector<std::shared_ptr<Subscriber>>(
       std::make_move_iterator(nb_end), std::make_move_iterator(matched.end()));
-  auto chain = start_serial(std::move(env), Trigger{}, deferred_targets);
+  auto chain = start_serial(std::move(env), deferred_targets, Trigger{});
   pub->deferred_pub = chain;  // revoking this handle reaches the deferred half
   const std::size_t n = chain->target_count;
   chain->on_complete.push_back([this, pub, chain, n]() {
@@ -650,8 +651,9 @@ std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env,
 // ── publish_serial: one delivery unit per frame, per-topic serial chain
 //    keeps publication-order FIFO ─────────────────────────────────────────
 
-std::shared_ptr<PubState> Broker::start_serial(std::shared_ptr<const Envelope> env, Trigger trig,
-                                               std::vector<std::shared_ptr<Subscriber>> targets) {
+std::shared_ptr<PubState> Broker::start_serial(std::shared_ptr<const Envelope> env,
+                                               std::vector<std::shared_ptr<Subscriber>> targets,
+                                               Trigger trig) {
   const std::string_view topic = env->meta.topic_name;
   auto pub = std::make_shared<PubState>();
   pub->id = next_pub_id++;
@@ -775,8 +777,9 @@ std::shared_ptr<PubState> Broker::start_serial(std::shared_ptr<const Envelope> e
 // ── publish_ordered: one delivery unit per subscriber, parallel across
 //    subscribers, FIFO per (topic, subscriber) ───────────────────────────────
 
-std::shared_ptr<PubState> Broker::start_ordered(std::shared_ptr<const Envelope> env, Trigger trig,
-                                                std::vector<std::shared_ptr<Subscriber>> targets) {
+std::shared_ptr<PubState> Broker::start_ordered(std::shared_ptr<const Envelope> env,
+                                                std::vector<std::shared_ptr<Subscriber>> targets,
+                                                Trigger trig) {
   const std::string_view topic = env->meta.topic_name;
   auto pub = std::make_shared<PubState>();
   pub->id = next_pub_id++;
@@ -869,9 +872,9 @@ std::shared_ptr<PubState> Broker::start_ordered(std::shared_ptr<const Envelope> 
 
 // ── publish_unordered: one delivery unit per target, no chain, no order ───────
 
-std::shared_ptr<PubState> Broker::start_unordered(
-    std::shared_ptr<const Envelope> env, Trigger trig,
-    std::vector<std::shared_ptr<Subscriber>> targets) {
+std::shared_ptr<PubState> Broker::start_unordered(std::shared_ptr<const Envelope> env,
+                                                  std::vector<std::shared_ptr<Subscriber>> targets,
+                                                  Trigger trig) {
   const std::string_view topic = env->meta.topic_name;
   auto pub = std::make_shared<PubState>();
   pub->id = next_pub_id++;

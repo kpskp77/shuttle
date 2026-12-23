@@ -103,7 +103,7 @@ Publication ext_pub_now(std::string_view topic, std::string_view tag, std::vecto
                        env->meta.topic_seq, static_cast<int>(policy), corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return track_pub(
-      PublicationAccess::make(b.start_now(std::move(env), policy, std::move(targets))));
+      PublicationAccess::make(b.start_now(std::move(env), std::move(targets), policy)));
 }
 
 Publication ext_pub_serial(std::string_view topic, std::string_view tag,
@@ -114,7 +114,7 @@ Publication ext_pub_serial(std::string_view topic, std::string_view tag,
                        env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return track_pub(
-      PublicationAccess::make(b.start_serial(std::move(env), std::move(trig), std::move(targets))));
+      PublicationAccess::make(b.start_serial(std::move(env), std::move(targets), std::move(trig))));
 }
 
 Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
@@ -125,7 +125,7 @@ Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
                        env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return track_pub(PublicationAccess::make(
-      b.start_ordered(std::move(env), std::move(trig), std::move(targets))));
+      b.start_ordered(std::move(env), std::move(targets), std::move(trig))));
 }
 
 Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
@@ -136,7 +136,7 @@ Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
                        env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return track_pub(PublicationAccess::make(
-      b.start_unordered(std::move(env), std::move(trig), std::move(targets))));
+      b.start_unordered(std::move(env), std::move(targets), std::move(trig))));
 }
 
 int pub_id(const Publication& p) {

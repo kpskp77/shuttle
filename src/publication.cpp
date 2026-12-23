@@ -62,7 +62,7 @@ Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, c
   trace_pub()->trace("publish_now '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
-  return PublicationAccess::make(b.start_now(std::move(env), policy, std::move(targets)));
+  return PublicationAccess::make(b.start_now(std::move(env), std::move(targets), policy));
 }
 
 Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg,
@@ -73,7 +73,7 @@ Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return PublicationAccess::make(
-      b.start_serial(std::move(env), std::move(trig), std::move(targets)));
+      b.start_serial(std::move(env), std::move(targets), std::move(trig)));
 }
 
 Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> msg,
@@ -84,7 +84,7 @@ Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> ms
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return PublicationAccess::make(
-      b.start_ordered(std::move(env), std::move(trig), std::move(targets)));
+      b.start_ordered(std::move(env), std::move(targets), std::move(trig)));
 }
 
 Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> msg,
@@ -95,7 +95,7 @@ Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> 
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return PublicationAccess::make(
-      b.start_unordered(std::move(env), std::move(trig), std::move(targets)));
+      b.start_unordered(std::move(env), std::move(targets), std::move(trig)));
 }
 
 void topic_set_retained(const std::string& topic, bool on) {
