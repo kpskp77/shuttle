@@ -102,21 +102,19 @@ public:
 
   // publish_now shared by the C++ and SV sides: synchronous nonblocking
   // section + skip/defer policy.
-  std::shared_ptr<PubState> start_now(std::shared_ptr<const Envelope> env, NowPolicy policy);
+  std::shared_ptr<PubState> start_now(std::shared_ptr<const Envelope> env, NowPolicy policy,
+                                      std::vector<std::shared_ptr<Subscriber>> targets);
 
   // Background scheduling. start_serial performs the per-topic chain-tail
   // handoff before returning only when the trigger is already satisfied; a
   // deferred frame joins the chain in its task, after wait_trigger, so an
   // un-fired trigger never holds the tail (see docs/architecture.md §5.2).
   static void wait_trigger(const Trigger& trig);
-  std::shared_ptr<PubState> start_serial(std::string_view topic,
-                                         std::shared_ptr<const Envelope> env, Trigger trig,
+  std::shared_ptr<PubState> start_serial(std::shared_ptr<const Envelope> env, Trigger trig,
                                          std::vector<std::shared_ptr<Subscriber>> targets);
-  std::shared_ptr<PubState> start_ordered(std::string_view topic,
-                                          std::shared_ptr<const Envelope> env, Trigger trig,
+  std::shared_ptr<PubState> start_ordered(std::shared_ptr<const Envelope> env, Trigger trig,
                                           std::vector<std::shared_ptr<Subscriber>> targets);
-  std::shared_ptr<PubState> start_unordered(std::string_view topic,
-                                            std::shared_ptr<const Envelope> env, Trigger trig,
+  std::shared_ptr<PubState> start_unordered(std::shared_ptr<const Envelope> env, Trigger trig,
                                             std::vector<std::shared_ptr<Subscriber>> targets);
   static std::string describe(const std::shared_ptr<Subscriber>& sub);
 

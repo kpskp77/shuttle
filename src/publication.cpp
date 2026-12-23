@@ -61,7 +61,8 @@ Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, c
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
   trace_pub()->trace("publish_now '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
-  return PublicationAccess::make(b.start_now(std::move(env), policy));
+  auto targets = b.match_subs(topic, env->meta.type_tag);
+  return PublicationAccess::make(b.start_now(std::move(env), policy, std::move(targets)));
 }
 
 Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg,
@@ -72,7 +73,7 @@ Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return PublicationAccess::make(
-      b.start_serial(topic, std::move(env), std::move(trig), std::move(targets)));
+      b.start_serial(std::move(env), std::move(trig), std::move(targets)));
 }
 
 Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> msg,
@@ -83,7 +84,7 @@ Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> ms
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return PublicationAccess::make(
-      b.start_ordered(topic, std::move(env), std::move(trig), std::move(targets)));
+      b.start_ordered(std::move(env), std::move(trig), std::move(targets)));
 }
 
 Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> msg,
@@ -94,7 +95,7 @@ Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> 
                      env->meta.topic_seq, corr_id);
   auto targets = b.match_subs(topic, env->meta.type_tag);
   return PublicationAccess::make(
-      b.start_unordered(topic, std::move(env), std::move(trig), std::move(targets)));
+      b.start_unordered(std::move(env), std::move(trig), std::move(targets)));
 }
 
 void topic_set_retained(const std::string& topic, bool on) {

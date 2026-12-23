@@ -543,11 +543,12 @@ struct NowDepthGuard {
 
 }  // namespace
 
-std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env, NowPolicy policy) {
+std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env, NowPolicy policy,
+                                            std::vector<std::shared_ptr<Subscriber>> targets) {
   const NowDepthGuard depth_guard;
   const std::string_view topic = env->meta.topic_name;
   Topic& t = topic_for(topic);
-  auto matched = match_subs(topic, env->meta.type_tag);
+  auto matched = std::move(targets);
   // Partition in place instead of materializing two filtered copies: no extra
   // allocation for the blocking set, and the snapshot's shared_ptrs are never
   // re-incremented. Each registration has exactly one cap; the synchronous
@@ -600,17 +601,17 @@ std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env,
         settle_target(pub, idx, end_of(result));
       } catch (const weave::CancelledError&) {
         leave_target(pub, idx);
-        record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::cancelled_exc()));
+        record_failure(pub, failure_of(describe(sub), cancelled_exc()));
         settle_target(pub, idx, backfill_end(pub, idx));
         if (!first_exc) first_exc = pub->failures.back().error;
       } catch (const std::exception&) {
         leave_target(pub, idx);
-        record_failure(pub, Broker::failure_of(Broker::describe(sub), std::current_exception()));
+        record_failure(pub, failure_of(describe(sub), std::current_exception()));
         settle_target(pub, idx, TargetEnd::failed);
         if (!first_exc) first_exc = pub->failures.back().error;
       } catch (...) {
         leave_target(pub, idx);
-        record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::unknown_exc()));
+        record_failure(pub, failure_of(describe(sub), unknown_exc()));
         settle_target(pub, idx, TargetEnd::failed);
         if (!first_exc) first_exc = pub->failures.back().error;
       }
@@ -631,16 +632,16 @@ std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env,
   t.deferred += blocking_count;
   auto deferred_targets = std::vector<std::shared_ptr<Subscriber>>(
       std::make_move_iterator(nb_end), std::make_move_iterator(matched.end()));
-  auto chain = start_serial(topic, std::move(env), Trigger{}, deferred_targets);
+  auto chain = start_serial(std::move(env), Trigger{}, deferred_targets);
   pub->deferred_pub = chain;  // revoking this handle reaches the deferred half
   const std::size_t n = chain->target_count;
-  chain->on_complete.push_back([pub, chain, n]() {
+  chain->on_complete.push_back([this, pub, chain, n]() {
     for (const auto& failure : chain->failures) pub->failures.push_back(failure);
     if (pub->first_error.empty()) pub->first_error = chain->first_error;
     pub->retired += chain->retired;
     pub->revoked += chain->revoked;
     pub->finished += n;
-    if (!pub->done_flag) Broker::get().pub_complete(pub);
+    if (!pub->done_flag) pub_complete(pub);
   });
   if (first_exc) std::rethrow_exception(first_exc);
   return pub;
@@ -649,9 +650,9 @@ std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env,
 // ── publish_serial: one delivery unit per frame, per-topic serial chain
 //    keeps publication-order FIFO ─────────────────────────────────────────
 
-std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
-                                               std::shared_ptr<const Envelope> env, Trigger trig,
+std::shared_ptr<PubState> Broker::start_serial(std::shared_ptr<const Envelope> env, Trigger trig,
                                                std::vector<std::shared_ptr<Subscriber>> targets) {
+  const std::string_view topic = env->meta.topic_name;
   auto pub = std::make_shared<PubState>();
   pub->id = next_pub_id++;
   pub->target_count = targets.size();
@@ -774,9 +775,9 @@ std::shared_ptr<PubState> Broker::start_serial(std::string_view topic,
 // ── publish_ordered: one delivery unit per subscriber, parallel across
 //    subscribers, FIFO per (topic, subscriber) ───────────────────────────────
 
-std::shared_ptr<PubState> Broker::start_ordered(std::string_view topic,
-                                                std::shared_ptr<const Envelope> env, Trigger trig,
+std::shared_ptr<PubState> Broker::start_ordered(std::shared_ptr<const Envelope> env, Trigger trig,
                                                 std::vector<std::shared_ptr<Subscriber>> targets) {
+  const std::string_view topic = env->meta.topic_name;
   auto pub = std::make_shared<PubState>();
   pub->id = next_pub_id++;
   pub->target_count = targets.size();
@@ -869,8 +870,9 @@ std::shared_ptr<PubState> Broker::start_ordered(std::string_view topic,
 // ── publish_unordered: one delivery unit per target, no chain, no order ───────
 
 std::shared_ptr<PubState> Broker::start_unordered(
-    std::string_view topic, std::shared_ptr<const Envelope> env, Trigger trig,
+    std::shared_ptr<const Envelope> env, Trigger trig,
     std::vector<std::shared_ptr<Subscriber>> targets) {
+  const std::string_view topic = env->meta.topic_name;
   auto pub = std::make_shared<PubState>();
   pub->id = next_pub_id++;
   pub->target_count = targets.size();
