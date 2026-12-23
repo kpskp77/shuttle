@@ -159,8 +159,20 @@ decides the callback kind:
 |---|---|---|---|
 | `publish_now(msg, policy)` | synchronously on the publisher's stack (nonblocking entries only) | strict FIFO | returned after the sync section |
 | `publish_serial(msg, trig)` | background, one serial chain per topic | per-topic FIFO, join order | returned immediately |
-| `publish_ordered(msg, trig)` | background, one task per subscriber | per-(topic, subscriber) FIFO; subscribers run in parallel | returned immediately |
-| `publish_unordered(msg, trig)` | background, one task per target, no chain | none | returned immediately |
+| `publish_ordered(msg, trig)` | background, one task per target subscriber | per-(topic, subscriber) FIFO; subscribers run in parallel | returned immediately |
+| `publish_unordered(msg, trig)` | background, one task per target subscriber, no chain | none | returned immediately |
+
+A **delivery unit** is a background weave task that runs a publish's deliveries. `serial`
+creates one per frame on the topic's chain. `ordered` and `unordered` create one per target
+subscriber; `ordered` joins that `(topic, subscriber)` chain, while `unordered` joins no
+chain. `publish_now`'s synchronous section runs no
+delivery unit; targets deferred by `NowPolicy::defer` join the topic's serial chain as a
+delivery unit. Scheduling and revocation are per unit. Like any simulation process, a unit
+also yields simulation time at an out-of-weave blocking point, which weave cannot see or
+interrupt. Revocation can cancel its task only at an in-weave blocking point; at an
+out-of-weave block, revocation cannot interrupt the callback, which runs until it returns.
+The target still settles as `revoked` when the callback returns; the revocation call itself
+never waits for it.
 
 All four take a **snapshot** at the call: the message copy and the subscriber
 set are locked in; later subscribe/unsubscribe calls do not change who this

@@ -76,12 +76,10 @@ Consequences that are used everywhere below:
 
 ## Terminology
 
-The terms used below — frame, target, entry, delivery, chain, terminal state — are defined in
-[Concepts](concepts.md), and the decisions assume them. Two
-implementation-level terms are local to this document: a **delivery unit** is the background
-executor of deliveries (one weave task per frame for `serial`, one per subscriber for
-`ordered`/`unordered`), and **bookkeeping** is the per-frame / per-subscriber / per-topic counters for the
-terminal states. `unordered` skips the chain entirely and therefore has no ordering guarantee.
+The terms used below — frame, target, entry, delivery, delivery unit, chain, terminal state —
+are defined in [Concepts](concepts.md), and the decisions assume them. One
+implementation-level term is local to this document: **bookkeeping** is the per-frame /
+per-subscriber / per-topic counters for the terminal states. `unordered` skips the chain entirely and therefore has no ordering guarantee.
 
 ## Key design decisions
 

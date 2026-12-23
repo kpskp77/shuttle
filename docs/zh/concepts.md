@@ -82,8 +82,10 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 |---|---|---|---|
 | `publish_now(msg, policy)` | 在发布者栈上同步执行（仅 nonblocking 入口） | 严格 FIFO | 同步段结束后返回 |
 | `publish_serial(msg, trig)` | 后台执行，每个 topic 一条串行链 | 每 topic FIFO，按入链顺序 | 立即返回 |
-| `publish_ordered(msg, trig)` | 后台执行，每个订阅者一个任务 | 每 (topic, 订阅者) FIFO；订阅者之间并行 | 立即返回 |
-| `publish_unordered(msg, trig)` | 后台执行，每个目标一个任务，不挂链 | 不保证 | 立即返回 |
+| `publish_ordered(msg, trig)` | 后台执行，每个目标订阅者一个任务 | 每 (topic, 订阅者) FIFO；订阅者之间并行 | 立即返回 |
+| `publish_unordered(msg, trig)` | 后台执行，每个目标订阅者一个任务，不挂链 | 不保证 | 立即返回 |
+
+**投递单元**是后台执行一次发布投递的 weave 任务。`serial` 每帧建一个，排进该 topic 的串行链。`ordered` 和 `unordered` 都为每个目标订阅者各建一个；`ordered` 排进该 `(topic, 订阅者)` 串行链，`unordered` 不排链。`publish_now` 的同步段不创建投递单元；经 `NowPolicy::defer` 交出的目标会排进该 topic 的串行链，由投递单元执行。调度和撤销都以投递单元为单位。投递单元和任何仿真进程一样，也能在 weave 外阻塞点让出仿真时间，但 weave 看不到这种阻塞点，也无法打断它。只有停在 weave 内阻塞点上，撤销才能取消投递单元的任务；停在 weave 外阻塞点时，撤销打断不了回调，回调会一直运行到返回。目标仍会在回调返回后结算为 `revoked`；撤销调用本身不等待该回调。
 
 四种方式都在调用时拍一份**快照**：报文拷贝和目标订阅者集合在那一刻固定下来，之后再订阅或退订，都不会改变这一帧发给谁。退订仍然立刻生效：快照里的订阅者如果在回调执行前退订，这一帧对它记为 `retired` 终态，而不是 `delivered`。
 
