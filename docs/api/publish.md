@@ -328,7 +328,7 @@ through `T::encode`, so a handle class can
 be null without dereferencing `this`. `T::type_tag` is sent on every publish; the empty tag and
 `"*"` are rejected at the DPI boundary (wildcards belong to subscriptions only).
 
-### publish_now
+### Publishing modes and ordering
 
 `publish_now(msg, policy)` performs its synchronous section on the caller's stack. Only
 nonblocking-entry targets are invoked there, in registration order. Blocking-entry targets are
@@ -367,8 +367,6 @@ to the C++ publisher. No handle is returned to the caller, but the deferred targ
 SV has no exceptions: synchronous targets do not run on blocking entries, and background target
 failures are recorded on the returned `shuttle_publication` (`first_error()`, `failed` counters),
 not returned by the publish call.
-
-### Background flavors and ordering
 
 `publish_serial(msg, trig)` enqueues a background frame on the topic's single serial FIFO chain and
 returns a handle immediately. Callbacks run one at a time per topic, in join order (publish order

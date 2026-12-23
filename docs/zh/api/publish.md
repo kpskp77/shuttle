@@ -230,7 +230,7 @@ endclass
 
 SV 侧的 `T` 必须遵循消息类约定：一个 `localparam string type_tag`，以及静态的 `encode(ref byte q[$], input T o)`、`decode(const ref byte b[], ref int pos, ref T o)` 和 `unpack(const ref byte b[])`（反射宏会生成这几项）。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布都发送 `T::type_tag`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
 
-### publish_now
+### 发布方式与顺序
 
 `publish_now(msg, policy)` 在调用方栈上执行同步段。只有 nonblocking 入口的目标会在同步段被调用，顺序为注册顺序。blocking 入口的目标在循环前被分离出来，按 `policy` 处理。策略只看入口；同一 topic 上是否还有 nonblocking 订阅者不影响判断。调用返回时，nonblocking 部分已经完成。
 
@@ -253,8 +253,6 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 - `defer` / `SHUTTLE_NOW_DEFER`（默认）：把这类目标交给该 topic 的后台串行链（与 `publish_serial` 共用）；返回的句柄覆盖它们的完成，同一 topic 的后台顺序仍然是发布调用顺序。SV 句柄对整帧有效，包含被推迟的目标。
 
 `publish_now` 的同步段会记录每个失败的目标，继续尝试剩余目标，并先把 defer 分支交给后台链，然后才向 C++ 发布方重抛第一条异常。调用方拿不到返回句柄，但被 defer 的目标仍会完成。SV 没有异常：同步段不运行 blocking 目标，后台目标失败记录在返回的 `shuttle_publication` 上（`first_error()`、`failed` 计数器），不会由发布调用返回。
-
-### 后台方式与顺序
 
 `publish_serial(msg, trig)` 把后台帧排进该 topic 唯一的串行 FIFO 链，并立即返回句柄。每个 topic 上的回调一次只运行一个，顺序为加入串行链的顺序；立即触发器下就是发布顺序。blocking 和 nonblocking 入口都支持；blocking 回调在投递任务里运行，可以挂起。触发器推迟帧加入串行链的时刻；等待期间，帧不占用串行链。
 
