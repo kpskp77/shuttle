@@ -80,7 +80,6 @@ public:
   void record_failure(const std::shared_ptr<PubState>& pub,
                       const std::optional<Publication::Failure>& failure);
   void pub_complete(const std::shared_ptr<PubState>& pub);
-  void target_finished(const std::shared_ptr<PubState>& pub);
   // Settle one target exactly once: advance its slot, the pub / topic /
   // subscriber counters that belong to that terminal state, and `finished`.
   // Returns false when the target was already settled (a settled target never

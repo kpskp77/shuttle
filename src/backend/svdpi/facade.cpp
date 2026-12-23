@@ -21,7 +21,7 @@
 //   pub_*  = handle queries/waits by pub_id.
 //
 // Accounting semantics (who counts into what) are decided by the broker's
-// target_finished / pub_complete; this file only does the "handle ↔ id"
+// settle_target / pub_complete; this file only does the "handle ↔ id"
 // translation and error reporting. The namespace stays shuttle::detail:
 // declarations are in svdpi_internal.hpp and dpi.cpp calls them as detail::*.
 

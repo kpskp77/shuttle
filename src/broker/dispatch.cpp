@@ -104,20 +104,16 @@ void Broker::pub_complete(const std::shared_ptr<PubState>& pub) {
   pub->done_ev.set();
 }
 
-// All delivery flavors advance `finished` per target only here; completion
-// counts are always per target subscriber. A `publish_now(defer)` handle adds
-// its deferred half's count in one step when that chain completes (see
-// `dispatch_now`), because those targets never get a slot of their own.
-void Broker::target_finished(const std::shared_ptr<PubState>& pub) {
-  if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
-}
-
 // One target, one terminal state. The topic/subscriber half of the accounting
 // lives here too, so "who counts what" is not repeated by the four flavors:
 //   delivered  topic.delivered (subscriber.received was counted by deliver)
 //   retired    subscriber + topic were counted by deliver's retired path
 //   failed     topic.failed + subscriber.failed
 //   revoked    topic.revoked + subscriber.revoked
+// All delivery flavors advance `finished` per target only here; completion
+// counts are always per target subscriber. A `publish_now(defer)` handle adds
+// its deferred half's count in one step when that chain completes (see
+// `dispatch_now`), because those targets never get a slot of their own.
 bool Broker::settle_target(const std::shared_ptr<PubState>& pub, std::size_t idx, TargetEnd end) {
   if (idx >= pub->slots.size()) return false;
   TargetSlot& slot = pub->slots[idx];
@@ -143,7 +139,7 @@ bool Broker::settle_target(const std::shared_ptr<PubState>& pub, std::size_t idx
     case TargetEnd::none:
       return false;  // unreachable
   }
-  target_finished(pub);
+  if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
   return true;
 }
 

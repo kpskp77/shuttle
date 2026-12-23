@@ -98,7 +98,7 @@ and every bullet is checkable against a diff on its own.
   block. `shuttle_sink` gains no `cleanup`.
 - `Requester::call()` is never cancelled implicitly; `Call::revoke()` / `shuttle_call::revoke()` is
   the explicit verb.
-- `finished` advances per target only in `Broker::target_finished()`, and every terminal path goes
+- `finished` advances per target only in `Broker::settle_target()`, and every terminal path goes
   through it; the `publish_now(defer)` merge is the one exception, adding that chain's
   `target_count` in one step. `§Exactly one completion advance point`
 

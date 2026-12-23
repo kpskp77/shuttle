@@ -452,22 +452,21 @@ callback, far from the call site that made it.
 ### Exactly one completion advance point
 
 `Publication::finished()` means "targets that reached a terminal state", and the only place that
-advances it per target is `Broker::target_finished()`:
+advances it per target is `Broker::settle_target()`, after recording the target's terminal state:
 
 ```cpp
-void target_finished(const std::shared_ptr<PubState>& pub) {
-  if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
-}
+if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 ```
 
 Every per-target path — successful delivery, retired skip, callback exception, a serial unit's
-unit-level failure (unattempted targets are still counted) — goes through it. There is no branch that
-sets `finished = target_count` wholesale at unit end; that shape would make `done()` true before
-anding. The one bulk advance is the `publish_now(defer)` merge: those targets never get a slot of
-their own, so the deferred chain's `on_complete` adds its `target_count` in one step
-(`pub->finished += n`) and then calls `pub_complete`. `pub_complete()` runs hooks before setting
-`done_ev`, so a waiter woken by the event never observes the "SV process not yet woken" intermediate
-state. A publish with zero targets completes immediately (`publish_serial` short-circuits too).
+unit-level failure (unattempted targets are still counted) — goes through `settle_target()`. There
+is no branch that sets `finished = target_count` wholesale at unit end; that shape would make
+`done()` true before anding. The one bulk advance is the `publish_now(defer)` merge: those targets
+never get a slot of their own, so the deferred chain's `on_complete` adds its `target_count` in one
+step (`pub->finished += n`) and then calls `pub_complete`. `pub_complete()` runs hooks before
+setting `done_ev`, so a waiter woken by the event never observes the "SV process not yet woken"
+intermediate state. A publish with zero targets completes immediately (`publish_serial`
+short-circuits too).
 Everything that
 "did not arrive" is countable: policy `skip` lands in `skipped()`, snapshot-time unsubscribe in
 `retired()`, type-disjoint frames never enter the target set.

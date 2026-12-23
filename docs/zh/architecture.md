@@ -190,15 +190,13 @@ export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，�
 
 ### 完成只在一个地方推进
 
-`Publication::finished()` 表示“已经到达终态的目标数”。只有一处按目标推进它：`Broker::target_finished()`：
+`Publication::finished()` 表示“已经到达终态的目标数”。只有 `Broker::settle_target()` 按目标推进它，位置在记录目标终态之后：
 
 ```cpp
-void target_finished(const std::shared_ptr<PubState>& pub) {
-  if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
-}
+if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 ```
 
-每条按目标结算的路径都得走这里：投递成功、retired 跳过、回调抛异常、串行单元的单元级失败（没尝试到的目标也要补齐计数）。没有任何分支会在单元末尾一次把 `finished` 置成 `target_count`，那样写会让 `done()` 在真正完成之前就成立。唯一的批量推进是 `publish_now(defer)` 的合并：这些目标没有自己的 slot，所以延迟链的 `on_complete` 一步加上它的 `target_count`（`pub->finished += n`），再调 `pub_complete`。`pub_complete()` 先跑钩子，再 set `done_ev`，事件唤醒的等待方永远看不到“SV 进程还没被唤醒”这种中间态。零目标的发布立即完成，`publish_serial` 也要短路。所有“没收到”都必须可数：策略 `skip` 落 `skipped()`，快照后退订落 `retired()`，类型不相交的根本进不了目标集。
+投递成功、retired 跳过、回调抛异常、串行单元的单元级失败（没尝试到的目标也要补齐计数），每条按目标结算的路径都走 `settle_target()`。没有任何分支会在单元末尾一次把 `finished` 置成 `target_count`，那样写会让 `done()` 在真正完成之前就成立。唯一的批量推进是 `publish_now(defer)` 的合并：这些目标没有自己的 slot，所以延迟链的 `on_complete` 一步加上它的 `target_count`（`pub->finished += n`），再调 `pub_complete`。`pub_complete()` 先跑钩子，再 set `done_ev`，事件唤醒的等待方永远看不到“SV 进程还没被唤醒”这种中间态。零目标的发布立即完成，`publish_serial` 也要短路。所有“没收到”都必须可数：策略 `skip` 落 `skipped()`，快照后退订落 `retired()`，类型不相交的根本进不了目标集。
 
 六种终态：
 
