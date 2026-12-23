@@ -449,6 +449,13 @@ is wanted" the same expression, and nothing downstream could tell them apart: ex
 are never reinterpreted, so the mistake would surface as a mis-decoded payload inside the SV
 callback, far from the call site that made it.
 
+A byte subscriber is a serialized view of the frame: delivery hands it `envelope_bytes(env)`, which
+requires the frame type's `TypeOps::encode`. A type without a codec still reaches typed C++
+subscribers, but a matching byte or SV target is a `Failure` (counted `failed`) rather than a
+silent skip; a wildcard byte subscription therefore requires every matched typed publisher's type
+to have a codec. This is a delivery failure, not a type mismatch: the empty filter already made the
+subscriber a target.
+
 ### Exactly one completion advance point
 
 `Publication::finished()` means "targets that reached a terminal state", and the only place that

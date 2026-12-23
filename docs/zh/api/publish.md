@@ -113,7 +113,11 @@ endclass
 
 `subscribe<T>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时收到帧内的 `const T&` 和 `const Meta&`。blocking 回调可以消耗仿真时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。nonblocking 回调不能消耗仿真时间，也不能进入阻塞点。它可以在发布方自己的调用栈帧上运行，仅限 `publish_now` 的同步段；也可以由后台投递任务调用。`nb(cb)` 保存同样的回调签名，注册为 nonblocking 入口；`nb(f)` / `NonBlocking<F>` 让重载决议选中该入口，因为 `NonBlocking<F>` 重载比无约束的 `F&&` 更特化。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内进入阻塞点时，发布方自己的进程就会挂起，这违反了契约。
 
-`subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，绝不会按 `T` 重新解释。`ByteCallback` 是原始字节回调的存储形态。把带类型帧投递给字节订阅者时，发布类型必须有编解码器。没有编解码器的类型仍可直接投递给带类型的 C++ 订阅者，但投递给字节订阅者或 SV 订阅者会抛 `PublishError`，错误文本为 `frame ... was not materialized as a C++ object`。在 `publish_now` 中，这个异常会到达发布方；在后台发布中，它记录为对应目标的 `Failure`，并计入 `failed`。
+`subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，绝不会按 `T` 重新解释。`ByteCallback` 是原始字节回调的存储形态。字节订阅者看到的是帧的编码视图，带类型帧投递给它（或投递给 SV 订阅者）之前，发布类型必须有编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍可直接收到；匹配的字节或 SV 目标则抛出 `PublishError`，错误文本为 `shuttle: type of topic ... is not encodable; cannot deliver to SV/byte subscribers`，该目标记入 `Failure` 并计入 `failed`，回调不执行。通配字节订阅因此要求匹配范围内每个带类型发布者的类型都带编解码器。
+
+`publish_now` 只在同步段调用 nonblocking 入口：nonblocking 字节目标在这里遇到不可编码的类型时，失败先记录，异常随后在同步段结束时重抛给发布方。blocking 目标不在同步段里：默认 `NowPolicy::defer` 把它交给后台链，`publish_now` 本身不会因此抛出，失败通过 `Publication::result()` 到达调用方。`publish_serial` / `publish_ordered` / `publish_unordered` 也在 `Publication` 上记录失败。`NowPolicy::skip` 会先跳过 blocking 目标，不会尝试编码。
+
+反方向也有对应的错误：带类型订阅者收到 `raw_ops` 帧时抛出 `PublishError`，文本为 `shuttle: frame of topic ... was not materialized as a C++ object (type unbound)`。
 
 SV 没有闭包。要把两种行为放进一个入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次：两个句柄、两个入口。broker 从不会替 SV 接收方重新解释 payload 字节，因此 `"*"` 过滤器能收到任意 tag 的帧。用反射宏生成的 `T::unpack(payload)` 解包，也可以直接处理字节。在分发回调内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组；它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从任意 SV 进程里调用。
 
@@ -451,14 +455,14 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | `wait`、`result`、批量等待、静默 | 调用只能由调用者自己完成 | 第一个阻塞点之前 `weave::fatal` | 第一个阻塞点之前 `weave::fatal` |
 | `revoke_topic`、`wait_topic`、`quiesce_topic` | 模式畸形 | 触碰帧之前抛 `TopicPatternError` | 撤销返回 0 并记 error；等待记 error |
 | `revoke()` | 帧处于终态或已经在撤销 | 返回 `false` | 返回 `0` |
-| 投递时的回调 | 回调抛异常、帧无法解码或物化、字节订阅者遇到不可编码类型 | 记录 `Failure` 并计入 `failed`；`publish_now` 向发布方重抛第一条异常 | 失败记录在 publication 上；SV 不抛异常 |
+| 投递时的回调 | 回调抛异常、帧无法解码或物化、字节订阅者遇到不可编码类型 | 记录 `Failure` 并计入 `failed`；同步段内 nonblocking 目标的异常在段末由 `publish_now` 重抛 | 失败记录在 publication 上；SV 不抛异常 |
 | 撤销时的清理钩子 | 钩子抛异常 | 记录 `Failure`，目标按 `failed` 结算 | — |
 | `unsubscribe()` | 目标正在运行或已经进入投递 | 该目标按 `retired` 结算，不产生 `Failure` | 该目标按 `retired` 结算，不产生 `Failure` |
 | `Publisher<T>(topic)` | topic 名称为空、畸形或含通配符 | `TopicPatternError` | `valid() == false`，记 error，原因见 `last_error()` |
 | `Publisher<T>(topic)` | topic 已经绑定到其他类型标签 | `TypeMismatchError` | `valid() == false`，记 error，原因见 `last_error()` |
 | `publish_now` | 存在 blocking 目标且策略为 `reject` / `SHUTTLE_NOW_REJECT` | 发布前抛 `CapabilityError` | 返回 `null`，写 debug 行 |
 | `publish_now` | 同步回调抛异常；嵌套 `publish_now` 超过 `kMaxNowDepth`（8） | 深度超限抛 `PublishError`；否则完成所有目标和 defer 交接后重抛第一条订阅者异常 | — |
-| `publish_now` / 后台发布 | 字节订阅者或 SV 订阅者无法编码 payload | `now` 直接抛 `PublishError`；后台发布记录为 `Failure` | 失败记录在 publication 上 |
+| `publish_now` / 后台发布 | 字节订阅者或 SV 订阅者无法编码 payload | `publish_now` 中的 nonblocking 目标：同步段结束后重抛 `PublishError`；defer/blocking 目标与后台发布：记录 `Failure`，由 `result()` 重抛 | 失败记录在 publication 上 |
 | `publish_serial` / `publish_ordered` / `publish_unordered` | DPI 没有返回正的 pub id | — | 返回 `null` 并记 error |
 | `reply` 遇到已撤销请求 | 请求帧已撤销 | — | 扣下应答，写 debug 行并返回 `null` |
 | `wait_done` | 超时或失败 | — | 记 `error`；正常或取消完成记 `trace` |

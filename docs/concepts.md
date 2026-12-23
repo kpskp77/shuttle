@@ -74,8 +74,11 @@ SV raw-byte subscription has no tag. A first publish to a topic still unbound
 publisher fixes both the concrete topic and its type tag. A subscription fixes
 its type tag and may use a concrete topic or wildcard pattern; a raw-byte
 subscription (`subscribe_bytes`, SV `"*"`) has no type filter and matches
-every tag. Cross-language delivery requires both sides to agree on the tag
-string.
+every tag. A byte subscriber receives the frame's encoded bytes rather than the
+C++ object, so a typed publication reaching it requires `T` to have a codec. A
+type without a codec still delivers to typed C++ subscribers, but a wildcard
+byte subscription requires every matched typed publisher's type to have a
+codec. Cross-language delivery requires both sides to agree on the tag string.
 
 Binding conflicts are errors (`TypeMismatchError`): using a tag other than
 the bound tag to declare a topic, construct its publisher, publish to it, or

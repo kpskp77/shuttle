@@ -145,11 +145,23 @@ compile time or at run time. If a nonblocking callback reaches a blocking point 
 
 `subscribe_bytes` takes `cb(const std::vector<std::byte>&, const Meta&)` and passes the frame's
 encoded bytes; it never reinterprets them as `T`. `ByteCallback` is the stored form of a raw-byte
-callback. Delivering a typed frame to a byte subscriber requires the publisher type to have a
-codec. A type without a codec still delivers directly to typed C++ subscribers, but delivering it
-to a byte subscriber or an SV subscriber throws `PublishError` ("frame ... was not materialized as
-a C++ object"). For `publish_now` this reaches the publisher; for background publishing it is
-recorded as that target's `Failure` and counted `failed`.
+callback. A byte subscriber sees the frame's encoded view: delivering a typed frame to it (or to
+an SV subscriber) requires the publisher type to have a codec. A type without a codec still
+delivers directly to typed C++ subscribers, but a matching byte or SV target throws `PublishError`
+("shuttle: type of topic ... is not encodable; cannot deliver to SV/byte subscribers"); the target
+is recorded as a `Failure` and counted `failed`, and its callback does not run. A wildcard byte
+subscription therefore requires every matched typed publisher's type to have a codec.
+
+`publish_now` invokes only nonblocking entries in its synchronous section: when a nonblocking byte
+target meets an unencodable type there, the failure is recorded and the exception is then rethrown
+to the publisher at the end of that section. Blocking targets are not in that section: the default
+`NowPolicy::defer` hands them to the background chain, `publish_now` itself does not throw for
+them, and the failure reaches the caller through `Publication::result()`. `publish_serial` /
+`publish_ordered` / `publish_unordered` likewise record the failure on the `Publication`.
+`NowPolicy::skip` skips blocking targets before any encoding is attempted.
+
+In the opposite direction, a typed subscriber receiving a `raw_ops` frame throws `PublishError`
+with the text "shuttle: frame of topic ... was not materialized as a C++ object (type unbound)".
 
 SV has no closures. A blocking callback implements `task invoke(payload, meta)`, may consume
 simulation time, and runs on the background chain; a nonblocking callback implements
@@ -677,14 +689,14 @@ SV wrapper adds no duplicate lifecycle line.
 | `wait`, `result`, batch wait, quiesce | call can only be completed by its own caller | `weave::fatal` before the first blocking point | `weave::fatal` before the first blocking point |
 | `revoke_topic`, `wait_topic`, `quiesce_topic` | malformed pattern | `TopicPatternError` before touching frames | revoke returns 0, logs an error; waits log an error |
 | `revoke()` | frame terminal or already revoking | returns `false` | returns `0` |
-| callback at delivery | callback throws; frame cannot be decoded/materialized; byte subscriber on unencodable type | recorded `Failure`, counted `failed`; `publish_now` rethrows first exception to publisher | failure recorded on the publication; SV has no throw |
+| callback at delivery | callback throws; frame cannot be decoded/materialized; byte subscriber on unencodable type | recorded `Failure`, counted `failed`; `publish_now` rethrows a synchronous nonblocking target's first exception after the section | failure recorded on the publication; SV has no throw |
 | cleanup hook at revocation | hook throws | recorded `Failure`, target settles `failed` | — |
 | `unsubscribe()` | called on a running or in-flight frame | that target settles `retired`, no `Failure` | that target settles `retired`, no `Failure` |
 | `Publisher<T>(topic)` | empty, malformed or wildcard topic name | `TopicPatternError` | `valid() == false`, error logged, reason in `last_error()` |
 | `Publisher<T>(topic)` | topic already bound to another type tag | `TypeMismatchError` | `valid() == false`, error logged, reason in `last_error()` |
 | `publish_now` | blocking target present with `reject` / `SHUTTLE_NOW_REJECT` | `CapabilityError` before frame publication | returns `null`, debug line |
 | `publish_now` | synchronous callback throws; nested `publish_now` deeper than `kMaxNowDepth` (8) | `PublishError` for the depth bound; otherwise first subscriber exception rethrown after all targets and defer handoff | — |
-| `publish_now` / background publish | payload cannot be encoded for a byte or SV subscriber | `PublishError` directly for `now`; recorded `Failure` for background delivery | failure recorded on the publication |
+| `publish_now` / background publish | payload cannot be encoded for a byte or SV subscriber | nonblocking target in `publish_now`: `PublishError` rethrown after the sync section; deferred/blocking and background targets: recorded `Failure`, rethrown by `result()` | failure recorded on the publication |
 | `publish_serial` / `publish_ordered` / `publish_unordered` | DPI returns no positive pub id | — | returns `null`, logs an error |
 | `reply` with a revoked request | request frame revoked | — | withholds the answer, logs a debug line, returns `null` |
 | `wait_done` | timeout or failure | — | logs `error`; normal/cancelled completion logs `trace` |
