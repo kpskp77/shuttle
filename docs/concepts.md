@@ -174,6 +174,11 @@ out-of-weave block, revocation cannot interrupt the callback, which runs until i
 The target still settles as `revoked` when the callback returns; the revocation call itself
 never waits for it.
 
+Within one `serial` frame, target callbacks run one after another in registration order.
+`ordered` and `unordered` create separate units per target subscriber, so callbacks to
+different subscribers in the same frame have no order guarantee; `ordered` only orders a
+subscriber's `ordered` frames along its `(topic, subscriber)` chain.
+
 All four take a **snapshot** at the call: the message copy and the subscriber
 set are locked in; later subscribe/unsubscribe calls do not change who this
 frame targets. Unsubscribe still takes effect immediately — a snapshotted
@@ -198,9 +203,11 @@ be called on the publisher's stack):
 
 #### Trigger
 
-A `Trigger` defers when a background (`serial`/`ordered`/`unordered`) publish
-*starts*; the snapshot is still taken at the call, so the trigger decides
-*when*, never *to whom* or *what*. A deferred `serial` or `ordered` frame does
+An omitted trigger argument or a default-constructed `Trigger{}` is **immediate**
+(`Trigger::immediate()`; SV `shuttle_trigger::none()`): it adds no wait, so the frame joins its
+chain at the publish call, and an unchained unit is readied immediately. Any other `Trigger`
+defers when a background (`serial`/`ordered`/`unordered`) publish *starts*; the snapshot is
+still taken at the call, so the trigger decides *when*, never *to whom* or *what*. A deferred `serial` or `ordered` frame does
 not hold its chain while waiting — it joins at trigger time, so a delayed
 `publish_serial` never blocks later frames (delivery order for such frames is
 join order, not publish order). `unordered` joins no chain at all; its trigger

@@ -368,21 +368,27 @@ SV has no exceptions: synchronous targets do not run on blocking entries, and ba
 failures are recorded on the returned `shuttle_publication` (`first_error()`, `failed` counters),
 not returned by the publish call.
 
-`publish_serial(msg, trig)` enqueues a background frame on the topic's single serial FIFO chain and
-returns a handle immediately. Callbacks run one at a time per topic, in join order (publish order
-when the trigger is immediate). Blocking and nonblocking entries are both supported; a blocking
-callback runs in the delivery task and may suspend. A trigger delays when the frame joins the
-chain; frames wait without occupying the chain.
+`publish_serial(msg, trig)` enqueues a background frame for the topic's single serial FIFO chain
+and returns a handle immediately. The frame has one delivery unit; it waits for the previous
+unit on the chain, then invokes this frame's target callbacks one after another in registration
+order. Callbacks on the chain therefore never overlap, and frames are delivered in join order
+(publish order when the trigger is immediate). Blocking and nonblocking entries are both
+supported; a blocking callback runs in the delivery unit and may suspend. A trigger delays when
+the frame joins the chain; frames wait without occupying the chain.
 
-`publish_ordered(msg, trig)` starts one background delivery task per target subscriber and returns
-immediately. Targets run concurrently with respect to each other; per `(topic, subscriber)` order
-is the chain order (publish order for immediate triggers). A blocking subscriber task may suspend
-independently of other subscribers.
+`publish_ordered(msg, trig)` starts one background delivery unit per target subscriber and
+returns immediately. Units for different subscribers are independent and may overlap; callbacks
+to different subscribers in one frame have no order guarantee. Units for the same
+`(topic, subscriber)` join that subscriber's serial chain, so that subscriber's `ordered`
+frames are delivered in chain order (publish order for immediate triggers). A blocking
+callback's unit may suspend independently of other subscribers.
 
-`publish_unordered(msg, trig)` starts one independent background delivery task per target and
-returns immediately. It joins no chain and records no self-wait dependency: units for the same
-subscriber may overlap and finish in any order, and an `unordered` unit may overtake or be overtaken
-by `serial` / `ordered` frames on the same topic. A trigger delays only these units' own start.
+`publish_unordered(msg, trig)` starts one independent background delivery unit per target
+subscriber and returns immediately. It joins no chain and records no self-wait dependency:
+units from different frames for the same subscriber may overlap and finish in any order, and
+callbacks to different subscribers in one frame also have no order guarantee. An `unordered`
+unit may overtake or be overtaken by a `serial` / `ordered` frame on the same topic. A trigger
+delays only these units' own start.
 
 `publish_serial`, `publish_ordered` and `publish_unordered` never suspend; the frame waits for
 `trig` first when one is provided. SV returns `null` and logs an error when the DPI call returns no

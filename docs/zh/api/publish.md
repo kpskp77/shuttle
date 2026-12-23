@@ -254,11 +254,11 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 
 `publish_now` 的同步段会记录每个失败的目标，继续尝试剩余目标，并先把 defer 分支交给后台链，然后才向 C++ 发布方重抛第一条异常。调用方拿不到返回句柄，但被 defer 的目标仍会完成。SV 没有异常：同步段不运行 blocking 目标，后台目标失败记录在返回的 `shuttle_publication` 上（`first_error()`、`failed` 计数器），不会由发布调用返回。
 
-`publish_serial(msg, trig)` 把后台帧排进该 topic 唯一的串行 FIFO 链，并立即返回句柄。每个 topic 上的回调一次只运行一个，顺序为加入串行链的顺序；立即触发器下就是发布顺序。blocking 和 nonblocking 入口都支持；blocking 回调在投递任务里运行，可以挂起。触发器推迟帧加入串行链的时刻；等待期间，帧不占用串行链。
+`publish_serial(msg, trig)` 把后台帧排进该 topic 唯一的串行 FIFO 链，并立即返回句柄。每帧对应一个投递单元；它等链上前一个单元完成后，按注册顺序依次调用本帧各目标的回调。串行链上的回调因此不会重叠，帧按加入串行链的顺序投递；立即触发器下就是发布顺序。blocking 和 nonblocking 入口都支持；blocking 回调在投递单元里运行，可以挂起。触发器推迟帧加入串行链的时刻；等待期间，帧不占用串行链。
 
-`publish_ordered(msg, trig)` 为每个目标订阅者启动一个后台投递任务，并立即返回。不同目标的回调可以彼此并发；同一个 `(topic, subscriber)` 上的顺序是串行链顺序，立即触发器下就是发布顺序。blocking 订阅者任务可以独立于其他订阅者挂起。
+`publish_ordered(msg, trig)` 为每个目标订阅者各启动一个后台投递单元，并立即返回。不同订阅者的投递单元彼此独立，可以重叠运行；同一帧发往不同订阅者的回调之间没有顺序保证。同一 `(topic, subscriber)` 的投递单元排进该订阅者自己的串行链，所以该订阅者的各个 `ordered` 帧按链上顺序投递；立即触发器下就是发布顺序。blocking 回调所在的投递单元可以独立于其他订阅者挂起。
 
-`publish_unordered(msg, trig)` 为每个目标启动一个独立后台投递任务，并立即返回。它不加入任何串行链，也不记录自等待依赖：同一订阅者的投递单元可以重叠、以任意顺序结束；`unordered` 单元也可以越过 `serial` / `ordered` 帧，或者被它们越过。触发器只推迟这些单元自己的启动时刻。
+`publish_unordered(msg, trig)` 为每个目标订阅者各启动一个独立的后台投递单元，并立即返回。它不加入链，也不记录自等待依赖：同一订阅者来自不同帧的投递单元可以重叠，完成顺序任意；同一帧发往不同订阅者的回调也没有顺序保证。`unordered` 投递单元可以越过同一 topic 上的 `serial` / `ordered` 帧，也可能被它们越过。触发器只推迟这些单元自己的启动时刻。
 
 `publish_serial`、`publish_ordered` 和 `publish_unordered` 都不会挂起；传入触发器时，帧先等 `trig`。SV 在 DPI 调用没有返回正的 pub id 时返回 `null` 并记 error，具体原因就在这条日志里。后台投递失败包括回调异常、解码失败和触发器失败，它们不会作为 C++ 发布调用的异常抛出；失败记录在返回的 `Publication` 的 `Failure` 里，并计入 `failed`。
 
