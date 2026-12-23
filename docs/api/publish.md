@@ -217,8 +217,8 @@ or moved into the registration and live until the subscription is destroyed or u
 
 `received() + dropped()` counts every frame whose name ∩ type target set included this subscriber.
 The counters stay readable after `unsubscribe()`, and reading a snapshot does not affect delivery.
-Outcome terms and counter definitions are in [concepts](../concepts.md#counters); this page also
-lists the outcomes under [Outcomes and invariants](#outcomes-and-invariants).
+The five terminal outcomes are defined in
+[concepts](../concepts.md#publication-every-frame-is-accounted).
 
 ## Frame metadata
 

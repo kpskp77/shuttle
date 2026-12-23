@@ -141,7 +141,7 @@ C++ 的 `Subscription` 和 SV 的 `shuttle_subscription` 都提供三个只读�
 - `dropped()`：没有结算为 `delivered` 的帧数，等于 `retired + skipped + failed + revoked`。
 - `revoked()`：`dropped()` 里的 `revoked` 分量。
 
-`received() + dropped()` 统计名字 ∩ 类型目标集合包含该订阅者的每一帧。退订后计数器仍可读取，读取快照不影响投递。结局名称和计数器定义见[概念页的计数器](../concepts.md#计数器)，本页[结局与不变量](#结局与不变量)也列出这组结局。
+`received() + dropped()` 统计名字 ∩ 类型目标集合包含该订阅者的每一帧。退订后计数器仍可读取，读取快照不影响投递。五种终态的定义见[概念页的 Publication 小节](../concepts.md#publication每一帧的投递结果都可查)。
 
 ## 帧元数据 {#frame-metadata}
 
