@@ -186,6 +186,11 @@ Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
 Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
                               std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id);
 
+// Bind a concrete topic to a type tag without naming the C++ or SV type operations:
+// the SV publisher constructor calls this; concrete typed SV subscriptions bind
+// inside ext_sub.
+void ext_declare_topic(std::string_view topic, std::string_view tag);
+
 // Look up the pub_id for a handle (0 for an invalid handle) — the DPI layer
 // uses it to convert a Publication into an int.
 int pub_id(const Publication& p);

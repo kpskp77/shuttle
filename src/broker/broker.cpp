@@ -166,6 +166,32 @@ void Broker::check_bind_compat(std::string_view topic, std::string_view tag) {
   }
 }
 
+void Broker::bind_topic_tag(std::string_view topic, std::string_view tag) {
+  check_topic_name(topic);
+  Topic& t = topic_for(topic);
+  if (!t.binding) {
+    check_bind_compat(topic, tag);
+    t.binding = Binding{std::string(tag), &raw_ops};
+    for (const auto& sub : subs) {
+      if (sub->kind != SubKind::typed || !sub->ops || !sub->ops->decode) continue;
+      if (!type_matches(*sub, tag)) continue;
+      const bool hit =
+          sub->literal ? std::string_view(sub->pattern) == topic : match(sub->pattern, topic);
+      if (!hit) continue;
+      t.binding->ops = sub->ops;
+      break;
+    }
+    trace_broker()->debug("topic '{}' bound to type {}{}", topic, tag,
+                          t.binding->ops == &raw_ops ? " (raw byte stream)"
+                                                     : " (materialized from a subscriber type)");
+    return;
+  }
+  if (t.binding->tag != tag)
+    throw TypeMismatchError(std::string("shuttle: topic ") + std::string(topic) +
+                            " is already bound to type " + t.binding->tag + ", conflicting with " +
+                            std::string(tag));
+}
+
 // reject must be decided before any side effects — type binding, seq, retained;
 // syntax validation in turn precedes the policy decision. Counting in place
 // keeps the preflight allocation-free (it runs on every reject-policy publish,

@@ -63,25 +63,30 @@ subscription may use a pattern with NATS-style wildcards (`*` for one segment,
 `>` for a trailing tail, `uart0.*`, `uart0.*.rx`, `uart0.>`). A wildcard is not
 valid in a published or declared topic name.
 
-Each topic binds exactly one **type tag** — one data type — the first time it
-is named with a tag. In C++, constructing `Publisher<T>(topic)` or registering
-a typed subscription on a concrete topic binds the topic at that call. Any
-first publish to a still-unbound topic (including an SV `shuttle_publisher`
-publish, since its constructor does not bind) binds it with that frame's tag.
-A typed subscription on a wildcard pattern and an SV registration carry a tag
-but do not bind the topic by themselves. A publisher fixes both the concrete
-topic and its type tag. A subscription fixes its type tag and may use either a
-concrete topic or a wildcard pattern; a raw-byte subscription (`subscribe_bytes`,
-SV `"*"`) has no type filter and matches every tag. Cross-language delivery
-requires both sides to agree on the tag string.
+Each topic binds exactly one **type tag** — one data type — the first time
+it is named with a tag. Constructing `Publisher<T>(topic)` or registering a
+typed subscription on a concrete topic binds the topic at that call in C++; in
+SV, constructing `shuttle_publisher #(T)` or registering a typed subscription
+on a concrete topic binds it at construction or registration. A typed
+subscription on a wildcard pattern carries a tag without binding a topic; an
+SV raw-byte subscription has no tag. A first publish to a topic still unbound
+(for example a raw-byte publication) binds it with that frame's tag. A
+publisher fixes both the concrete topic and its type tag. A subscription fixes
+its type tag and may use a concrete topic or wildcard pattern; a raw-byte
+subscription (`subscribe_bytes`, SV `"*"`) has no type filter and matches
+every tag. Cross-language delivery requires both sides to agree on the tag
+string.
 
-Binding conflicts are errors (`TypeMismatchError`): publishing or declaring a
-tag other than the topic's bound tag, subscribing on a concrete topic with
-another tag, or first binding a topic to a tag that disagrees with an existing
-concrete typed subscription (wildcard subscriptions are not part of that
-check). A wildcard typed subscription whose tag does not match a frame is not
-an error: it is simply not a target of that frame and is counted in no counter.
-A raw-byte subscription matches every tag and never declares a binding.
+Binding conflicts are errors (`TypeMismatchError`): using a tag other than
+the bound tag to declare a topic, construct its publisher, publish to it, or
+register a subscription on a concrete topic; or first binding a topic to a tag
+that disagrees with an existing concrete typed subscription (wildcard
+subscriptions are not part of that check). An SV publisher constructor that
+fails this way leaves an invalid handle: `valid()` is false and `last_error()`
+carries the reason. A wildcard typed subscription whose tag does not match a
+frame is not an error: it is simply not a target of that frame and is counted
+in no counter. A raw-byte subscription matches every tag and never declares a
+binding.
 
 A topic can optionally retain its latest published message (`set_retained(true)`).
 A new subscription then receives that message at registration; only the latest

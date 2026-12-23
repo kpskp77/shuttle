@@ -33,8 +33,31 @@ endfunction
 // reflection macros).
 class shuttle_publisher #(type T = byte);
   local string topic_;
+  local bit    valid_;
+  local string error_;
+
+  // Construction declares the concrete topic's type binding eagerly. Failure
+  // leaves the handle invalid, keeps the reason in last_error(), and logs at
+  // error level so a bad constructor cannot disappear unnoticed.
   function new(string topic);
     topic_ = topic;
+    valid_ = 0;
+    error_ = "";
+    if (shuttle_c_declare_topic_(topic_, T::type_tag) == 0) begin
+      valid_ = 1;
+    end else begin
+      error_ = shuttle_c_last_error_();
+      trace_pub_().error($sformatf("publisher construction failed (topic='%s'): %s", topic_,
+                                   error_));
+    end
+  endfunction
+
+  function bit valid();
+    return valid_;
+  endfunction
+
+  function string last_error();
+    return error_;
   endfunction
 
   // ── Publish family: names correspond 1:1 to publish_now / publish_serial /
@@ -88,6 +111,7 @@ class shuttle_publisher #(type T = byte);
   // Returns null on failure (see shuttle_c_last_error_()).
   function shuttle_publication publish_now(T msg, int policy = SHUTTLE_NOW_DEFER);
     byte payload[];
+    if (!valid_) return null;
     pack_payload_(msg, payload);
     return wrap_(shuttle_c_publish_now_(topic_, T::type_tag, payload, policy, 0), "now", 1'b0);
   endfunction
@@ -99,6 +123,7 @@ class shuttle_publisher #(type T = byte);
     int kind;
     longint arg;
     string name;
+    if (!valid_) return null;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_payload_(msg, payload);
     return wrap_(shuttle_c_publish_serial_(topic_, T::type_tag, payload, kind, arg, name, 0),
@@ -112,6 +137,7 @@ class shuttle_publisher #(type T = byte);
     int kind;
     longint arg;
     string name;
+    if (!valid_) return null;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_payload_(msg, payload);
     return wrap_(shuttle_c_publish_ordered_(topic_, T::type_tag, payload, kind, arg, name, 0),
@@ -125,6 +151,7 @@ class shuttle_publisher #(type T = byte);
     int kind;
     longint arg;
     string name;
+    if (!valid_) return null;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_payload_(msg, payload);
     return wrap_(shuttle_c_publish_unordered_(topic_, T::type_tag, payload, kind, arg, name, 0),
@@ -147,6 +174,7 @@ class shuttle_publisher #(type T = byte);
   // blocking such as a plain SV #delay) therefore cannot answer a requester that already gave up.
   function shuttle_publication reply(T msg, shuttle_meta request);
     byte payload[];
+    if (!valid_) return null;
     if (shuttle_c_frame_revoked_() != 0) begin
       trace_pub_().debug($sformatf("reply withheld: request frame revoked (topic='%s')", topic_));
       return null;
@@ -161,6 +189,7 @@ class shuttle_publisher #(type T = byte);
   // and new subscribers receive it immediately
   function void set_retained(bit r);
     string state = "cleared";
+    if (!valid_) return;
     if (r) state = "enabled";
     trace_pub_().debug($sformatf("retained %s for topic '%s'", state, topic_));
     shuttle_c_set_retained_(topic_, r);

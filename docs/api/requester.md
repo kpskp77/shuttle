@@ -107,10 +107,14 @@ names`, `shuttle: request/response topics must differ`); SV `new` leaves `valid(
 `last_error()` and logs a debug line. The request topic is validated as a concrete topic and bound
 to `TReq` through the internal request publisher; the response topic is subscribed as a nonblocking
 typed subscription of `TResp`, and a concrete response topic is type-bound to `TResp`. Malformed
-names throw `TopicPatternError`; tag conflicts throw `TypeMismatchError` in C++. C++ construction
-has no meaningful invalid-handle state: successful construction leaves `valid() == true`. SV
-`valid()` / `last_error()` report whether construction fully succeeded and why; `req_topic()` /
-`resp_topic()` return the stored names even after failure.
+names throw `TopicPatternError`; tag conflicts throw `TypeMismatchError` in C++. The concrete
+request and response topics are bound to `TReq` and `TResp` eagerly during construction. SV
+registers the response subscription first, then constructs the request publisher; if that request
+publisher has `valid() == false`, SV unsubscribes the response subscription, clears the publisher,
+and reports the constructor invalid with the publisher's `last_error()`, logging a debug line. C++
+construction has no meaningful invalid-handle state: successful construction leaves `valid() ==
+true`. SV `valid()` / `last_error()` report whether construction fully succeeded and why;
+`req_topic()` / `resp_topic()` return the stored names even after failure.
 
 `corr_id` is allocated from a process-global broker counter, skipping 0; C++ `next_corr_id()`
 reports the next value. The same sequence serves C++ and SV requesters (SV calls

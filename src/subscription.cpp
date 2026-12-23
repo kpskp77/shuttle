@@ -68,8 +68,8 @@ EnvelopeCallback bytes_cleanup(ByteCallback cleanup) {
 Subscription sub_typed(std::string pattern, const TypeOps* ops, ErasedCallback cb, Capability cap,
                        ErasedCallback on_cleanup) {
   Broker& b = Broker::get();
-  // A typed subscription to a concrete topic also declares the type; wildcard
-  // binding is deferred until a byte frame is published.
+  // Concrete typed subscriptions bind the topic; wildcard patterns only carry
+  // the tag for per-frame target selection.
   if (ops && !Broker::has_wildcard(pattern)) topic_declare(pattern, ops);
   const auto sub =
       b.register_sub(std::move(pattern), SubKind::typed, cap, ops ? ops->tag : "", ops,

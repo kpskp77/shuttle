@@ -427,9 +427,13 @@ target: no `target_count`, no delivery unit, no `dropped`, absent from `subscrib
 
 Why: `subscribe<T>("uart.*")` subscribes to *type-T events under `uart.*`*; a frame of another
 type was never its frame. Mis-typed tags are caught earlier, as `TypeMismatchError`, by
-`Broker::check_filter_early` at subscription and `Broker::check_bind_compat` at first bind — the
-latter exists because SV subscribers carry a tag without declaring a binding, and without it a
-wrong tag would silently exclude the subscriber from every frame depending on registration order.
+`Broker::check_filter_early` at subscription and `Broker::check_bind_compat` at first bind.
+Concrete typed subscriptions bind eagerly on both sides: C++ `sub_typed` through
+`topic_declare`, SV `ext_sub` through `bind_topic_tag`; SV publisher construction also calls
+`bind_topic_tag`. A wildcard typed subscription carries a tag without declaring a binding, so
+`check_bind_compat` still checks a first bind against any concrete typed subscription already
+present. Without these checks a wrong tag would silently exclude the subscriber from every frame
+depending on registration order.
 The last line of defense in the typed callback adapter: a `raw_ops` frame (unbound topic, pure
 bytes) hitting a typed subscriber throws `PublishError` instead of bit-casting `vector<byte>` to `T`.
 

@@ -184,7 +184,7 @@ export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，�
 
 目标选择在发布调用时一次完成：`Broker::match_subs(topic, tag)` 拿 `Subscriber::filter_tag` 和帧的 `meta.type_tag` 求交。类型不相交的订阅者不是目标：没有 `target_count`，没有投递单元，没有 `dropped`，也不出现在 `subscriber_count()` 里。所以 `deliver` 从不复检标签。
 
-这样定是因为 `subscribe<T>("uart.*")` 订阅的是 *`uart.*` 下的 T 类事件*，别的类型的帧从来不属于它。标签写错会更早暴露：订阅时由 `Broker::check_filter_early` 抛 `TypeMismatchError`，首次绑定时由 `Broker::check_bind_compat` 抛。后一个检查之所以存在，是因为 SV 订阅者带着标签却不声明绑定；没有它，写错的标签会按注册顺序把订阅者静默排除在每一帧之外。`deliver` 里还有最后一道防线：typed 回调适配器碰到 `raw_ops` 帧（topic 未绑定、纯字节）时抛 `PublishError`，而不是把 `vector<byte>` 强转成 `T`。
+这样定是因为 `subscribe<T>("uart.*")` 订阅的是 *`uart.*` 下的 T 类事件*，别的类型的帧从来不属于它。标签写错会更早暴露：订阅时由 `Broker::check_filter_early` 抛 `TypeMismatchError`，首次绑定时由 `Broker::check_bind_compat` 抛。具体 topic 上的带类型订阅在两边都立即绑定：C++ 的 `sub_typed` 走 `topic_declare`，SV 的 `ext_sub` 走 `bind_topic_tag`；SV 构造发布者也调用 `bind_topic_tag`。通配 pattern 上的带类型订阅只携带标签，不声明绑定，所以首次绑定仍需 `check_bind_compat` 检查已有具体类型订阅是否与标签一致。没有这些检查，写错的标签就会按注册顺序把订阅者静默排除在每一帧之外。`deliver` 里还有最后一道防线：typed 回调适配器碰到 `raw_ops` 帧（topic 未绑定、纯字节）时抛 `PublishError`，而不是把 `vector<byte>` 强转成 `T`。
 
 `Subscriber::filter_tag` 为空不算“类型不相交”：它对名字匹配的每一帧都成立，`subscribe_bytes` 与 SV 的字节 sink 就是这样注册的。不过它只存在于内部，用户侧没有任何入口能直接写出空 tag。通配有自己的拼写 `"*"`（与 topic pattern 里的 `*` 同一个符号），由 `svdpi` 翻成空 filter：`subscription_tag` 接受 `"*"`、拒绝 `""`，`publication_tag` 两个都拒绝（一帧只属于一个类型）。SV 的订阅入口把 tag 当必填实参，能省略的地方默认取 `$typename(T)`，绝不默认 `""`。若默认成空串，“忘了写 tag”和“要所有类型”就成了同一个表达式，下游分不出来；外部载荷又从不重新解释，错误只会在 SV 回调里以解错的数据出现，离真正写错的那行很远。
 

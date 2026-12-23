@@ -95,7 +95,7 @@ endclass
 
 ### 构造与关联 id
 
-请求和应答 topic 都必填，且不能相同；否则不会创建任何状态。C++ 的 `Requester` 抛 `std::invalid_argument`，错误文本为 `shuttle: request/response needs two non-empty topic names` 和 `shuttle: request/response topics must differ`。SV 的 `new` 让对象保持 `valid() == false`，写入 `last_error()`，并写一条 debug 日志。请求 topic 按具体 topic 校验，并由内部请求发布者绑定到 `TReq`。应答 topic 注册为 `TResp` 的 nonblocking 带类型订阅；具体应答 topic 也会绑定到 `TResp`。名称畸形在 C++ 抛 `TopicPatternError`，标签冲突抛 `TypeMismatchError`。C++ 构造没有有意义的无效句柄状态；成功构造后 `valid()` 为 true。SV 的 `valid()` / `last_error()` 报告构造是否完整成功以及原因；即使构造失败，`req_topic()` / `resp_topic()` 也返回保存的名称。
+请求和应答 topic 都必填，且不能相同；否则不会创建任何状态。C++ 的 `Requester` 抛 `std::invalid_argument`，错误文本为 `shuttle: request/response needs two non-empty topic names` 和 `shuttle: request/response topics must differ`。SV 的 `new` 让对象保持 `valid() == false`，写入 `last_error()`，并写一条 debug 日志。请求 topic 按具体 topic 校验，并由内部请求发布者绑定到 `TReq`。应答 topic 注册为 `TResp` 的 nonblocking 带类型订阅；具体应答 topic 也会绑定到 `TResp`。名称畸形在 C++ 抛 `TopicPatternError`，标签冲突抛 `TypeMismatchError`。具体请求 topic 和应答 topic 在构造时立即分别绑定到 `TReq` 和 `TResp`。SV 先注册应答订阅，再构造请求发布者；请求发布者的 `valid()` 为 false 时，SV 退订应答订阅，清掉发布者，并用发布者的 `last_error()` 把构造标记为失败，同时写一条 debug 日志。C++ 构造没有有意义的无效句柄状态；成功构造后 `valid()` 为 true。SV 的 `valid()` / `last_error()` 报告构造是否完整成功以及原因；即使构造失败，`req_topic()` / `resp_topic()` 也返回保存的名称。
 
 `corr_id` 来自进程级 broker 计数器，跳过 0；C++ 的 `next_corr_id()` 报告下一个值。C++ 和 SV 请求方共用这个序列（SV 调用 `shuttle_c_take_corr_id_()`），所以共享应答 topic 的两个活跃调用不会拿到同一个 id。请求把 id 写入帧头 `Meta::corr_id`，应答方再把它回显到应答帧。`send_*` 返回的调用上，`corr_id()` 就是分配到的 id。
 

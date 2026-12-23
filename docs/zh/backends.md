@@ -59,6 +59,7 @@ Import 由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`sv/shuttle/shuttl
 | `shuttle_c_publish_serial_` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | 后台发布，走该 topic 的串行链；返回 `pub_id` 或 0。 |
 | `shuttle_c_publish_ordered_` | function | 同 `_serial` | 后台发布，每订阅者一个任务；返回 `pub_id` 或 0。 |
 | `shuttle_c_publish_unordered_` | function | 同 `_serial` | 后台发布，每个目标一个独立任务，不挂链；返回 `pub_id` 或 0。 |
+| `shuttle_c_declare_topic_` | function | `(string topic, string type_tag) → int` | 把具体 topic 绑定到类型标签，不发布帧；成功返回 0，失败返回 1（原因见 `shuttle_c_last_error_`）。`shuttle_publisher` 构造用它立即绑定；具体 topic 上的 SV 带类型订阅在 `shuttle_c_subscribe_` 里绑定。 |
 | `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | 让调用它的 SV 进程停在阻塞点上，直到该发布完成、到期、被取消或失败；`status` 是 `SHUTTLE_WAIT_*` 码。`timeout_fs <= 0` 表示无限等。`SHUTTLE_WAIT_CANCELLED` 不是失败：它表示调用方正在处理的那帧被撤销了。该入口会把取消重挂到调用任务上，于是 SV 回调剩下的代码会在下一个 weave 内阻塞点被中断。 |
 | `shuttle_c_pub_done_` | function | `(int pub_id) → int` | 发布到达终态时非零。 |
 | `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | 发布计数查询；`kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked；未知 `pub_id` 返回 −1。 |

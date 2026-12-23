@@ -15,6 +15,10 @@ import "DPI-C" context function int shuttle_c_publish_ordered_(
 import "DPI-C" context function int shuttle_c_publish_unordered_(
     string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg,
     string trig_name, int unsigned corr_id = 0);
+// Bind a concrete topic to a type tag without publishing (0 = success,
+// 1 = failure; reason in shuttle_c_last_error_). Used by shuttle_publisher's
+// constructor; concrete typed SV subscriptions bind inside shuttle_c_subscribe_.
+import "DPI-C" context function int shuttle_c_declare_topic_(string topic, string type_tag);
 import "DPI-C" context task shuttle_c_wait_pub_(
     int pub_id, longint timeout_fs, output int status);
 // Batch completion barriers: wait for the active frames matching a pattern /

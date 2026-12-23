@@ -11,8 +11,8 @@ with C++ are in [Codec and binary layout](codec.md).
 
 There are no exceptions on this side. A handle-returning constructor or factory reports failure by
 returning `null` or an object whose `valid()` is false; the reason is logged at error level on the
-owning simlog logger, and `shuttle_requester` also exposes it through `last_error()`. Waits report
-failure/timeout through an `ok == 0` output or a trace log.
+owning simlog logger, and `shuttle_requester` and `shuttle_publisher` also expose it through
+`last_error()`. Waits report failure/timeout through an `ok == 0` output or a trace log.
 
 ## Conventions
 

@@ -119,14 +119,15 @@ segment and matches one or more trailing segments. A malformed pattern (empty, e
 embedded wildcard, non-terminal `>`) is rejected before any subscriber or type binding is created.
 `topic()` returns the pattern verbatim.
 
-A typed subscription to a concrete topic also declares that topic's type binding, exactly like
-constructing `Publisher<T>`; a mismatch with an existing binding fails. A wildcard typed
-subscription is not checked early: type filtering is per frame at target-set snapshot, and a
-type-disjoint frame never targets it. A raw-byte subscription has an empty filter tag, matches every
-type tag and never declares a type binding. On the SV side the wildcard filter is spelled `"*"`;
-every registration entry requires `type_tag`, and an empty tag is rejected at the DPI boundary (no
-silent wildcard exists). A concrete tag is validated against the topic's type binding by the C++
-side.
+A typed subscription to a concrete topic also declares that topic's type binding eagerly, exactly
+like constructing `Publisher<T>`, on both the C++ and SV sides; a mismatch with an existing
+binding fails. A wildcard typed subscription is not checked early: type filtering is per frame at
+target-set snapshot, and a type-disjoint frame never targets it. A raw-byte subscription has an
+empty filter tag, matches every type tag and never declares a type binding. On the SV side the
+wildcard filter is spelled `"*"`; every registration entry requires `type_tag`, and an empty tag is
+rejected at the DPI boundary (no silent wildcard exists). A concrete typed SV registration binds
+the topic at registration, just as `shuttle_publisher` binds it at construction; a conflict fails
+registration and is reported by the C++ side.
 
 ### Callbacks and payloads
 
@@ -284,6 +285,9 @@ class Publisher {
 class shuttle_publisher #(type T = byte);
   function new(string topic);
 
+  function bit valid();
+  function string last_error();
+
   function shuttle_publication publish_now(T msg, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_publication publish_serial(T msg, shuttle_trigger trig = null);
   function shuttle_publication publish_ordered(T msg, shuttle_trigger trig = null);
@@ -300,7 +304,9 @@ endclass
 frames of that type. It owns no broker state beyond the topic name; the binding and counters live
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
-bound to another tag fails. Each copy refers to the same topic; constructing another publisher for
+bound to another tag fails. On the SV side failed construction leaves an invalid handle:
+`valid()` is false, `last_error()` holds the reason, publish methods return `null`, and
+`set_retained` is a no-op. Each copy refers to the same topic; constructing another publisher for
 the same topic is allowed because it reuses the binding, and all publishers of a topic share its
 sequence and chains.
 
@@ -670,10 +676,10 @@ process. They do not affect tracing or counters.
 
 C++ reports errors through exceptions; SV has no exceptions. An SV handle-returning constructor or
 factory reports failure by returning `null` or an object whose `valid()` is false; the reason is
-logged at error level on the owning simlog logger (`shuttle_requester` also exposes it through
-`last_error()`), and waits report failure/timeout through an error log or an `ok == 0` output. A
-successful SV registration is reported once by the broker's `register_sub`; the SV wrapper adds no
-duplicate lifecycle line.
+logged at error level on the owning simlog logger (`shuttle_requester` and `shuttle_publisher`
+also expose it through `last_error()`), and waits report failure/timeout through an error log or an
+`ok == 0` output. A successful SV registration is reported once by the broker's `register_sub`; the
+SV wrapper adds no duplicate lifecycle line.
 
 | Operation | Condition | C++ | SystemVerilog |
 |---|---|---|---|
@@ -692,8 +698,8 @@ duplicate lifecycle line.
 | callback at delivery | callback throws; frame cannot be decoded/materialized; byte subscriber on unencodable type | recorded `Failure`, counted `failed`; `publish_now` rethrows first exception to publisher | failure recorded on the publication; SV has no throw |
 | cleanup hook at revocation | hook throws | recorded `Failure`, target settles `failed` | — |
 | `unsubscribe()` | called on a running or in-flight frame | that target settles `retired`, no `Failure` | that target settles `retired`, no `Failure` |
-| `Publisher<T>(topic)` | empty, malformed or wildcard topic name | `TopicPatternError` | construction returns `null` / unusable handle, error logged |
-| `Publisher<T>(topic)` | topic already bound to another type tag | `TypeMismatchError` | construction fails, error logged |
+| `Publisher<T>(topic)` | empty, malformed or wildcard topic name | `TopicPatternError` | `valid() == false`, error logged, reason in `last_error()` |
+| `Publisher<T>(topic)` | topic already bound to another type tag | `TypeMismatchError` | `valid() == false`, error logged, reason in `last_error()` |
 | `publish_now` | blocking target present with `reject` / `SHUTTLE_NOW_REJECT` | `CapabilityError` before frame publication | returns `null`, debug line |
 | `publish_now` | synchronous callback throws; nested `publish_now` deeper than `kMaxNowDepth` (8) | `PublishError` for the depth bound; otherwise first subscriber exception rethrown after all targets and defer handoff | — |
 | `publish_now` / background publish | payload cannot be encoded for a byte or SV subscriber | `PublishError` directly for `now`; recorded `Failure` for background delivery | failure recorded on the publication |

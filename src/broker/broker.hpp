@@ -63,6 +63,7 @@ public:
   Topic& topic_for(std::string_view name);
   void check_filter_early(const Subscriber& sub);
   void check_bind_compat(std::string_view topic, std::string_view tag);
+  void bind_topic_tag(std::string_view topic, std::string_view tag);
   void now_preflight(std::string_view topic, std::string_view tag, NowPolicy policy);
 
   // Single-target delivery with unified failure/completion accounting. The

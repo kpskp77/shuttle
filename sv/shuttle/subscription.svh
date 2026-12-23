@@ -163,12 +163,14 @@ endclass
 // callbacks per frame). The type_tag is a required argument of every entry
 // point — whether a registration is type-filtered is a decision at the call
 // site, never a parameter someone forgot — and an empty tag is rejected (the
-// error line below: no subscriber, no silent wildcard). A concrete type_tag is
-// validated against the topic's type binding, with mismatches reported on the
-// C++ side. "*" is the wildcard: the registration then matches every frame
-// under the pattern whatever its tag, which is the SV counterpart of C++
-// subscribe_bytes (an SV sink receives bytes anyway, so the broker never
-// reinterprets its payload, and retained replays follow the same rule).
+// error line below: no subscriber, no silent wildcard). A concrete type_tag
+// on a concrete topic binds that topic eagerly through the DPI declaration
+// entry, and a mismatch with its binding is reported on the C++ side. A
+// wildcard pattern only carries the tag for per-frame type filtering. "*" is
+// the wildcard: the registration then matches every frame under the pattern
+// whatever its tag, which is the SV counterpart of C++ subscribe_bytes (an SV
+// sink receives bytes anyway, so the broker never reinterprets its payload,
+// and retained replays follow the same rule).
 // For "two behaviors behind the same entry", create two objects — SV has no
 // closures, which is equivalent to two lambdas on the C++ side.
 // The entry is no longer inferred from "which interface classes the class

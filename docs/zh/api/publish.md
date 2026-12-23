@@ -96,7 +96,7 @@ SV 句柄被垃圾回收时不会自动退订，需要显式调用 `unsubscribe(
 
 `subscribe*` 接受订阅模式：`*` 恰好匹配一个段，`>` 是末尾段，匹配一个或多个后续段。模式畸形时，包括空字符串、空段、内嵌通配符、`>` 不在末尾，注册会在创建任何订阅者或类型绑定之前被拒绝。`topic()` 原样返回模式字符串。
 
-对具体 topic 的带类型订阅还会声明该 topic 的类型绑定，行为与构造 `Publisher<T>` 相同；和已有绑定冲突时注册失败。通配符带类型订阅不会提前校验：类型过滤发生在取目标集合快照时，类型不相交的帧不会以它为目标。原始字节订阅的过滤标签为空，匹配所有类型标签，也从不声明类型绑定。SV 侧的通配符过滤器写 `"*"`；每个注册入口都要求 `type_tag`，空 tag 会在 DPI 边界被拒绝，不存在静默通配符。具体 tag 还要和 topic 的类型绑定校验，冲突由 C++ 侧报告。
+对具体 topic 的带类型订阅会立即声明该 topic 的类型绑定，和构造 `Publisher<T>` 一样，C++ 与 SV 都在调用时完成；已有绑定不同则注册失败。通配 pattern 上的带类型订阅不做提前校验：类型过滤在取目标集合快照时逐帧进行，类型不相交的帧不会以它为目标。原始字节订阅的过滤标签为空，匹配所有类型标签，也从不声明类型绑定。SV 侧的通配符过滤器写 `"*"`；每个注册入口都要求 `type_tag`，空 tag 会在 DPI 边界被拒绝，不存在静默通配符。具体 topic 上的 SV 带类型订阅在注册时绑定 topic，和 `shuttle_publisher` 在构造时绑定一样；冲突会让注册失败，由 C++ 侧报告原因。
 
 ### 回调与 payload
 
@@ -208,6 +208,9 @@ class Publisher {
 class shuttle_publisher #(type T = byte);
   function new(string topic);
 
+  function bit valid();
+  function string last_error();
+
   function shuttle_publication publish_now(T msg, int policy = SHUTTLE_NOW_DEFER);
   function shuttle_publication publish_serial(T msg, shuttle_trigger trig = null);
   function shuttle_publication publish_ordered(T msg, shuttle_trigger trig = null);
@@ -220,7 +223,7 @@ endclass
 
 :::
 
-`Publisher<T>` / `shuttle_publisher #(T)` 把具体 topic 绑定到消息类型 `T`，并发布该类型的帧。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
+`Publisher<T>` / `shuttle_publisher #(T)` 把具体 topic 绑定到消息类型 `T`，并发布该类型的帧。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`，`set_retained` 不做任何事。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
 
 `publish_*` 按值接收 `T msg`，再把一份 `const T` 副本存进帧。右值先移动到参数，再移动到帧里；左值被复制。订阅者收到帧内的 `const T&`，回调结束后仍需使用时，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定、retained 帧或序号。
 
@@ -441,7 +444,7 @@ std::optional<TopicInfo> topic_info(std::string_view name);
 
 ## 失败
 
-C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数或工厂失败时返回 `null`，或者返回 `valid()` 为 false 的对象；原因写在所属 simlog logger 的 error 级日志里（`shuttle_requester` 还通过 `last_error()` 暴露原因），等待则通过 error 日志或 `ok == 0` 输出报告失败或超时。成功注册的生命周期日志只由 broker 自己的 `register_sub` 写一条，SV 包装层不再重复。
+C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数或工厂失败时返回 `null`，或者返回 `valid()` 为 false 的对象；原因写在所属 simlog logger 的 error 级日志里（`shuttle_requester` 和 `shuttle_publisher` 还通过 `last_error()` 暴露原因），等待则通过 error 日志或 `ok == 0` 输出报告失败或超时。成功注册的生命周期日志只由 broker 自己的 `register_sub` 写一条，SV 包装层不再重复。
 
 | 操作 | 条件 | C++ | SystemVerilog |
 |---|---|---|---|
@@ -460,8 +463,8 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | 投递时的回调 | 回调抛异常、帧无法解码或物化、字节订阅者遇到不可编码类型 | 记录 `Failure` 并计入 `failed`；`publish_now` 向发布方重抛第一条异常 | 失败记录在 publication 上；SV 不抛异常 |
 | 撤销时的清理钩子 | 钩子抛异常 | 记录 `Failure`，目标按 `failed` 结算 | — |
 | `unsubscribe()` | 目标正在运行或已经进入投递 | 该目标按 `retired` 结算，不产生 `Failure` | 该目标按 `retired` 结算，不产生 `Failure` |
-| `Publisher<T>(topic)` | topic 名称为空、畸形或含通配符 | `TopicPatternError` | 构造返回 `null` 或不可用句柄，记 error |
-| `Publisher<T>(topic)` | topic 已经绑定到其他类型标签 | `TypeMismatchError` | 构造失败，记 error |
+| `Publisher<T>(topic)` | topic 名称为空、畸形或含通配符 | `TopicPatternError` | `valid() == false`，记 error，原因见 `last_error()` |
+| `Publisher<T>(topic)` | topic 已经绑定到其他类型标签 | `TypeMismatchError` | `valid() == false`，记 error，原因见 `last_error()` |
 | `publish_now` | 存在 blocking 目标且策略为 `reject` / `SHUTTLE_NOW_REJECT` | 发布前抛 `CapabilityError` | 返回 `null`，写 debug 行 |
 | `publish_now` | 同步回调抛异常；嵌套 `publish_now` 超过 `kMaxNowDepth`（8） | 深度超限抛 `PublishError`；否则完成所有目标和 defer 交接后重抛第一条订阅者异常 | — |
 | `publish_now` / 后台发布 | 字节订阅者或 SV 订阅者无法编码 payload | `now` 直接抛 `PublishError`；后台发布记录为 `Failure` | 失败记录在 publication 上 |

@@ -241,10 +241,18 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
       return;
     end
     pub_ = new (req_topic_);
+    if (pub_ == null || !pub_.valid()) begin
+      error_ = (pub_ != null) ? pub_.last_error() : shuttle_c_last_error_();
+      sub.unsubscribe();
+      pub_ = null;
+      trace_requester_().debug($sformatf("requester failed (request topic '%s'): %s",
+                                        req_topic_, error_));
+      return;
+    end
   endfunction
 
   function bit valid();
-    return pub_ != null;
+    return pub_ != null && pub_.valid();
   endfunction
 
   function string last_error();

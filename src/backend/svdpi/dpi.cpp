@@ -356,6 +356,20 @@ const char* shuttle_c_pub_error_(int pub_id) {
   return msg.c_str();
 }
 
+// Concrete declaration: bind a concrete topic to a type tag without publishing.
+int shuttle_c_declare_topic_(const char* topic, const char* type_tag) {
+  try {
+    shuttle::detail::ext_declare_topic(topic ? topic : "", publication_tag(type_tag));
+    return 0;
+  } catch (const std::exception& e) {
+    set_last_error(e.what());
+    return 1;
+  } catch (...) {
+    set_last_error("shuttle: unknown exception");
+    return 1;
+  }
+}
+
 int shuttle_c_subscribe_(const char* topic_pattern, int caps, const char* type_tag, int sv_sid) {
   try {
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", caps,

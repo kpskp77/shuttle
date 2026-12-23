@@ -4,7 +4,7 @@ SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖
 
 各主题页同时展示对应的 C++ 声明。SV 与 C++ 共用的类型映射和二进制布局见[编解码与二进制布局](codec.md)。
 
-SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败，或者返回一个 `valid()` 为 false 的对象；原因记在所属 simlog logger 的 `error` 级日志里，`shuttle_requester` 还通过 `last_error()` 暴露它。等待则通过 `ok == 0` 输出或 trace 日志报告超时和失败。
+SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败，或者返回一个 `valid()` 为 false 的对象；原因记在所属 simlog logger 的 `error` 级日志里，`shuttle_requester` 和 `shuttle_publisher` 还通过 `last_error()` 暴露它。等待则通过 `ok == 0` 输出或 trace 日志报告超时和失败。
 
 ## 约定
 

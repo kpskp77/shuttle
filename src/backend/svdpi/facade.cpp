@@ -155,6 +155,8 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     if (!entry)
       throw std::invalid_argument(
           "shuttle: subscription capability must be exactly one bit (blocking=1 / nonblocking=2)");
+    Broker::check_pattern(pattern);
+    if (!type_tag.empty() && !Broker::has_wildcard(pattern)) b.bind_topic_tag(pattern, type_tag);
     auto sub = b.register_sub(std::move(pattern), SubKind::external, *entry, std::move(type_tag),
                               nullptr, {}, handle, {}, has_cleanup);
     b.external_subs[handle] = std::move(sub);
@@ -165,6 +167,10 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     set_last_error(e.what());
     return kFacadeError;
   }
+}
+
+void ext_declare_topic(std::string_view topic, std::string_view tag) {
+  Broker::get().bind_topic_tag(topic, tag);
 }
 
 void ext_unsub(int handle) {

@@ -79,54 +79,57 @@ module shuttle_tests_broker;
           "retired.other_counters");
   endtask
 
-  // ── Subscribe before binding: SV registers with only a tag (unlike a C++ concrete-topic subscription, which immediately topic_declares);
-  //    the topic's first binding happens at its first publication. The C++ side must then run the reverse check, turning a "wrong tag" into
-  //    one explicit error, instead of letting it silently fall out of the target set on every subsequent frame — the same mistake must not
-  //    sometimes error and sometimes never error, depending on registration order.
+  // ── Eager concrete binding: a concrete typed SV subscription and an SV publisher's construction bind
+  //    the topic immediately; a conflicting type is rejected at that point and changes no state. ──────
   task automatic case_bind_conflict();
     automatic Rec                 rec   = new();
     automatic Rec                 other = new();
     automatic shuttle_subscription         subx  = shuttle_subscribe_nb("sv.t.late", rec, "XMsg");
     automatic shuttle_subscription         suby  = shuttle_subscribe_nb("sv.t.late2", other, "YMsg");
     automatic shuttle_publisher #(XMsg) pubx  = new("sv.t.late");
-    automatic shuttle_publisher #(YMsg) puby  = new("sv.t.late");
-    automatic shuttle_publisher #(XMsg) pubx2 = new("sv.t.late2");
+    automatic shuttle_publisher #(YMsg) puby  = new("sv.t.late2");
     automatic XMsg                mx    = new();
-    automatic XMsg                mx2   = new();
     automatic YMsg                my    = new();
     automatic shuttle_publication      h;
+    automatic int                      rc;
     mx.addr  = 5;
     mx.data  = 6;
-    mx2.addr = 7;
     my.addr  = 8;
-    // the very first binding is the wrong type: the publish is rejected (returns null), the frame is never published
-    h = puby.publish_now(my, SHUTTLE_NOW_SKIP);
-    check(h == null, "bind_conflict.rejected");
+    // the concrete subscription already bound sv.t.late to XMsg: the conflicting declaration is rejected
+    rc = shuttle_c_declare_topic_("sv.t.late", "YMsg");
+    check(rc != 0, "bind_conflict.rejected");
     check(shuttle_c_last_error_() != "", "bind_conflict.has_error_text");
     check(rec.nb_count == 0, "bind_conflict.no_callback");
-    // the failed attempt changed no state: the correct type can still bind and deliver
+    // the failed attempt changed no state: the matching publisher still delivers
     h = pubx.publish_now(mx, SHUTTLE_NOW_SKIP);
     check(h != null, "bind_conflict.retry_ok");
     check(rec.nb_count == 1 && rec.last.addr == 32'd5, "bind_conflict.retry_delivered");
-    // the reverse direction: subscriber declares YMsg, publisher carries XMsg — also rejected at first binding
-    h = pubx2.publish_now(mx2, SHUTTLE_NOW_SKIP);
-    check(h == null, "bind_conflict.rejected_reverse");
+    // the reverse direction: subscriber declares YMsg, conflicting XMsg declaration is rejected
+    rc = shuttle_c_declare_topic_("sv.t.late2", "XMsg");
+    check(rc != 0, "bind_conflict.rejected_reverse");
+    check(shuttle_c_last_error_() != "", "bind_conflict.reverse_has_error_text");
     check(other.nb_count == 0, "bind_conflict.reverse_no_callback");
+    // and the matching publisher delivers
+    h = puby.publish_now(my, SHUTTLE_NOW_SKIP);
+    check(h != null, "bind_conflict.reverse_matching_ok");
+    check(other.nb_count == 1 && other.last.addr == 32'd8,
+          "bind_conflict.reverse_delivered");
   endtask
 
-  // ── Topic names must not contain wildcards (* / > belong to subscription patterns only) ────────────────────────────────
-  // Only the publish side is tested: `publish_now` fails silently (the reason goes through shuttle_c_last_error_) instead of
-  // $error-ing like serial/ordered; subscription-pattern syntax is covered by case14 of the C++ shuttle_tests_broker.
+  // ── Topic names must not contain wildcards (* / > belong to subscription patterns only) ────────────────
+  // Declaration and publish reject a wildcard topic through the DPI status and last_error; a wrapper's
+  // construction logs an error-level line (which fails the run), so the expected rejection is checked
+  // through the DPI entry directly.
   task automatic case_bad_topic();
-    automatic shuttle_publisher #(XMsg) bad = new("sv.t.bad.*");
     automatic shuttle_publisher #(XMsg) sib = new("sv.t.bad.ok");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
+    automatic int                      rc;
     m.addr = 1;
     m.data = 2;
     // wildcard topic: rejected, no handle, reason recorded (no phantom topic may be created, and no broadcast-like fanout)
-    h = bad.publish_now(m, SHUTTLE_NOW_SKIP);
-    check(h == null, "badtopic.no_handle");
+    rc = shuttle_c_declare_topic_("sv.t.bad.*", "XMsg");
+    check(rc != 0, "badtopic.no_handle");
     check(shuttle_c_last_error_() != "", "badtopic.has_error_text");
     // a legal sibling name at the same level is unaffected
     h = sib.publish_now(m, SHUTTLE_NOW_SKIP);
