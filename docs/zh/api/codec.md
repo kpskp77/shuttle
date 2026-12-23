@@ -85,7 +85,6 @@ std::string type_tag_of();
 
 ```systemverilog [SystemVerilog 反射宏生成]
 localparam string type_tag = "T";
-function void pack(output byte q[$]);
 static function T unpack(const ref byte b[]);
 static function void encode(ref byte q[$], input T o);
 static function void decode(const ref byte b[], ref int pos, ref T o);
@@ -99,7 +98,7 @@ C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `
 
 C++ 的 `type_tag_of<T>()` 在特化定义了 `tag()` 时返回它，否则返回 `typeid(T).name()`。只有 `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 给出的标签可以移植：它是结构体名的字符串形式，SV 的 `type_tag` 必须和它一致才能跨语言投递。没有反射的类型仍可凭 `typeid` 拼写在纯 C++ topic 上工作，但这个拼写依赖编译器，不能用于跨语言边界。
 
-SV 侧的 `T` 必须遵循反射宏生成的消息类约定：`type_tag`、实例方法 `pack`、静态方法 `unpack`、`encode`、`decode`，以及内部的 `_codec_` 双模字段函数。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。
+SV 侧的 `T` 必须遵循反射宏生成的消息类约定：`type_tag`、静态方法 `unpack`、`encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。
 
 ## 反射宏
 

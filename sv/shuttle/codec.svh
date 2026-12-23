@@ -22,7 +22,6 @@
 //
 // The macros generate the message-class convention shuttle_publisher #(T) expects:
 //   localparam string type_tag = "Txn";   // must equal the C++ struct name
-//   function automatic void pack(output byte q[$]);
 //   static function automatic Txn unpack(const ref byte b[]);   // whole-frame (sinks)
 // plus the codec-surface entry points used when this class appears as a
 // nested field of another message:

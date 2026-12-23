@@ -22,7 +22,7 @@
 //   endclass
 //
 // BEGIN opens a single dual-mode `_codec_` (packing switch) and emits the
-// message-class convention shuttle_publisher #(T) expects (type_tag / pack / unpack)
+// message-class convention shuttle_publisher #(T) expects (type_tag / unpack)
 // plus the codec-surface entry points used when this class is a nested field
 // of another message (encode / decode). Each FIELD is one (field,
 // codec) pair; the codec token must name a class exposing the uniform codec
@@ -54,10 +54,6 @@ static function automatic void decode(const ref byte b[], ref int pos, ref T o);
   byte q_[$]; \
   if (o == null) o = new(); \
   T::_codec_(q_, b, pos, o, 1'b0); \
-endfunction \
-function automatic void pack(output byte q[$]); \
-  q.delete(); \
-  T::encode(q, this); \
 endfunction \
 static function automatic T unpack(const ref byte b[]); \
   T o = new(); \

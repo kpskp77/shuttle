@@ -41,8 +41,9 @@
 //     int unsigned addr;
 //     int unsigned data;
 //     localparam string type_tag = "Txn";         // must equal the C++ struct name
-//     function automatic void pack(output byte q[$]);
-//       q = {>>{addr, data}};   // ← must use {>>{...}} (1-bit slices, MSB first)
+//     static function automatic void encode(ref byte q[$], Txn t);
+//       q.delete();
+//       q = {>>{t.addr, t.data}};   // ← must use {>>{...}} (1-bit slices, MSB first)
 //     endfunction
 //     static function automatic Txn unpack(byte b[]);
 //       Txn t = new();

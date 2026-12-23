@@ -8,7 +8,7 @@
 // the module that demonstrates them. The three-piece macros (sv/shuttle/reflect.svh) generate the
 // whole message-class convention:
 //   · localparam string type_tag = "UartTx" — must equal the C++ struct name, validated at publish time;
-//   · pack()/unpack() byte-for-byte equal to the C++ Writer's big-endian byte order;
+//   · encode()/decode()/unpack() byte-for-byte equal to the C++ Writer's big-endian byte order;
 //   · each shuttle_field is a (field, codec) pair; the codec name carries the width/encoding
 //     contract while the field keeps whatever SV type you prefer (see sv/shuttle/codec.svh).
 // ============================================================================

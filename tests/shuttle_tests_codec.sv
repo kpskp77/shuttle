@@ -109,7 +109,7 @@ module shuttle_tests_codec;
     m.e32  = E32_NEG;
     m.e64  = E64_B;
     m.tail = 8'h5a;
-    m.pack(q);
+    EnumMsg::encode(q, m);
     check(q.size() == 16, "codec_enum.size");
     check(q[0] == 8'hfe, "codec_enum.e8");
     check(q[1] == 8'hff && q[2] == 8'hfe, "codec_enum.e16");
@@ -142,7 +142,7 @@ module shuttle_tests_codec;
     m.e16s.push_back(E16_B);
     m.e32s.push_back(E32_NEG);
     m.e64s.push_back(E64_B);
-    m.pack(q);
+    EnumVecMsg::encode(q, m);
     check(q.size() == 36, "codec_enum_vec.size");
     check(q[0] == 8'h00 && q[1] == 8'h00 && q[2] == 8'h00 && q[3] == 8'h02,
           "codec_enum_vec.e8s_len");
@@ -195,7 +195,7 @@ module shuttle_tests_codec;
     m.payload = new();
     m.payload.code = 16'h1234;
     m.payload.tag = 8'h7E;
-    m.pack(q);
+    UnifiedMsg::encode(q, m);
     // 12^5a = 48; u32 count 2 + (01^5a=5b) + (02^5a=58); a5 + 12 34 7e
     check(q.size() == 11, "codec_unified.size");
     check(q[0] == 8'h48, "codec_unified.custom_scalar");

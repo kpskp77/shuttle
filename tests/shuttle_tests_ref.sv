@@ -90,7 +90,7 @@ module shuttle_tests_ref;
     automatic FObjVecMsg got;
     m.objs.push_back(a);
     m.objs.push_back(b);
-    m.pack(q);
+    FObjVecMsg::encode(q, m);
     check(q.size() == 12, "ref.vec_size");
     check(q[0] == 8'h00 && q[1] == 8'h00 && q[2] == 8'h00 && q[3] == 8'h02,
           "ref.vec_count");

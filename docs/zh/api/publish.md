@@ -228,7 +228,7 @@ endclass
 
 `publish_*` 按值接收 `T msg`，再把一份 `const T` 副本存进帧。右值先移动到参数，再移动到帧里；左值被复制。订阅者收到帧内的 `const T&`，回调结束后仍需使用时，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定、retained 帧或序号。
 
-SV 侧的 `T` 必须遵循消息类约定：一个 `localparam string type_tag`，以及静态的 `encode(ref byte q[$], input T o)`、`decode(const ref byte b[], ref int pos, ref T o)` 和 `unpack(const ref byte b[])`（反射宏会生成这几项，并附带实例方法 `pack(output byte q[$])` 作为简写）。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布都发送 `T::type_tag`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
+SV 侧的 `T` 必须遵循消息类约定：一个 `localparam string type_tag`，以及静态的 `encode(ref byte q[$], input T o)`、`decode(const ref byte b[], ref int pos, ref T o)` 和 `unpack(const ref byte b[])`（反射宏会生成这几项）。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布都发送 `T::type_tag`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
 
 ### publish_now
 

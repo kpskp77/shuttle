@@ -55,7 +55,7 @@ package shuttle_tests_fixtures;
   // the frame header (shuttle_meta::corr_id), so these classes hold only domain data.
   class XRqReq;
     int unsigned op;
-    // The macro generates both pack and unpack; this class only ever decodes C++-side requests.
+    // The macro generates unpack; this class only ever decodes C++-side requests.
     `shuttle_reflect_begin(XRqReq)
       `shuttle_field(op, shuttle_u32)
     `shuttle_reflect_end

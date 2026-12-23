@@ -323,8 +323,8 @@ or sequence.
 
 On the SV side `T` must follow the message-class convention: a `localparam string type_tag` plus
 the static `encode(ref byte q[$], input T o)`, `decode(const ref byte b[], ref int pos, ref T o)`
-and `unpack(const ref byte b[])` (the reflection macros generate all of them, plus the instance
-`pack(output byte q[$])` shorthand). The framework packs through `T::encode`, so a handle class can
+and `unpack(const ref byte b[])` (the reflection macros generate all of them). The framework packs
+through `T::encode`, so a handle class can
 be null without dereferencing `this`. `T::type_tag` is sent on every publish; the empty tag and
 `"*"` are rejected at the DPI boundary (wildcards belong to subscriptions only).
 
