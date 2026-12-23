@@ -32,7 +32,7 @@ shuttle 用到的部分：
 
 **topic** 是用点分隔的名字，比如 `uart0.tx`。发布方只能写具体名字；订阅方可以写 NATS 风格的通配 pattern，其中 `*` 匹配一段，`>` 匹配结尾的一段或多段，比如 `uart0.*`、`uart0.*.rx`、`uart0.>`。发布名或声明名里不能出现通配符。
 
-每个 topic 只绑定一个 **type tag**，也就是只对应一种数据类型；绑定发生在第一次声明或第一次发布时。发布者同时固定具体 topic 和 type tag。带类型的订阅者同样固定一个 type tag，名字可以是具体 topic，也可以是通配 pattern；原始字节订阅（C++ `subscribe_bytes`、SV 写 `"*"`）没有类型过滤，所有 tag 都匹配。跨语言投递要求两边使用相同的 tag 字符串。
+每个 topic 只绑定一个 **type tag**，也就是只对应一种数据类型；topic 第一次带着某个 tag 出现时完成绑定。C++ 构造 `Publisher<T>(topic)`，或在具体 topic 上注册带类型的订阅，都会在调用当时绑定这个 topic。还没绑定的 topic 如果先收到发布（包括 SV `shuttle_publisher` 的发布，它的构造函数不绑定），就按这一帧的 tag 完成绑定。通配符 pattern 上的带类型订阅和 SV 订阅只携带 tag，本身不绑定 topic。发布者同时固定具体 topic 和 type tag；带类型的订阅者同样固定一个 type tag，名字可以是具体 topic，也可以是通配 pattern；原始字节订阅（C++ `subscribe_bytes`、SV 写 `"*"`）没有类型过滤，所有 tag 都匹配。跨语言投递要求两边使用相同的 tag 字符串。
 
 绑定冲突是错误，抛 `TypeMismatchError`：向已经绑定的 topic 发布或声明另一个 tag；在已经绑定的 topic 上用另一个 tag 注册具体订阅；首次绑定 topic 时，已有具体类型订阅声明了不同的 tag（通配订阅不参与这项检查）。通配符类型订阅的 tag 与帧不一致不算错误：它只是不成为这一帧的目标，收不到投递，也不计入计数器。原始字节订阅匹配所有 tag，也从不声明类型绑定。
 

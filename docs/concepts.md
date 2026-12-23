@@ -63,11 +63,16 @@ subscription may use a pattern with NATS-style wildcards (`*` for one segment,
 `>` for a trailing tail, `uart0.*`, `uart0.*.rx`, `uart0.>`). A wildcard is not
 valid in a published or declared topic name.
 
-Each topic binds exactly one **type tag** — one data type — at first
-declaration or first publication. A publisher fixes both the concrete topic and
-its type tag. A subscription fixes its type tag and may use either a concrete
-topic or a wildcard pattern; a raw-byte subscription (`subscribe_bytes`, SV
-`"*"`) has no type filter and matches every tag. Cross-language delivery
+Each topic binds exactly one **type tag** — one data type — the first time it
+is named with a tag. In C++, constructing `Publisher<T>(topic)` or registering
+a typed subscription on a concrete topic binds the topic at that call. Any
+first publish to a still-unbound topic (including an SV `shuttle_publisher`
+publish, since its constructor does not bind) binds it with that frame's tag.
+A typed subscription on a wildcard pattern and an SV registration carry a tag
+but do not bind the topic by themselves. A publisher fixes both the concrete
+topic and its type tag. A subscription fixes its type tag and may use either a
+concrete topic or a wildcard pattern; a raw-byte subscription (`subscribe_bytes`,
+SV `"*"`) has no type filter and matches every tag. Cross-language delivery
 requires both sides to agree on the tag string.
 
 Binding conflicts are errors (`TypeMismatchError`): publishing or declaring a
