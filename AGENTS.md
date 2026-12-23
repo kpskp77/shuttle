@@ -44,7 +44,7 @@ and every bullet is checkable against a diff on its own.
   `target_count`, no unit, no `dropped`), and a typed subscriber never receives a `raw_ops` frame.
   `§The target set is name ∩ type, fixed at snapshot; type mismatch is not a target`
 - Replies go through `detail::pub_now` with `NowPolicy::skip`, never `publish_serial`;
-  `dispatch_now` keeps the `kMaxNowDepth` bound.
+  `Broker::start_now` keeps the `kMaxNowDepth` bound.
   `§Responses travel on publish_now; blocking entries are never reply targets`
 
 **Chain and waits**

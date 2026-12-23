@@ -72,7 +72,7 @@
 | `skip` | 去掉这些目标，计入 `skipped()` | 其他目标不受影响 |
 | `defer`（默认） | 把帧里的 blocking 目标交给该 topic 的串行链；nonblocking 目标当场跑完 | 这些回调在 `publish_now` 返回后执行 |
 
-对 nonblocking 目标，`skip` 和 `defer` 没有区别：两者都在 `publish_now` 返回前完成。真正的约束来自 DPI：export *task* 不能跑在 import *function* 的调用链里（`Error-[DPI-INCDIC]`），所以 `dispatch_now` 先按能力给目标分组，同步循环里只剩下 nonblocking。
+对 nonblocking 目标，`skip` 和 `defer` 没有区别：两者都在 `publish_now` 返回前完成。真正的约束来自 DPI：export *task* 不能跑在 import *function* 的调用链里（`Error-[DPI-INCDIC]`），所以 `Broker::start_now` 先按能力给目标分组，同步循环里只剩下 nonblocking。
 
 ### 链尾在发布时交接——或在触发时交接
 
@@ -216,7 +216,7 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 3. `finished()` 只算 delivered + retired + failed + revoked，故 `finished() ≤ subscriber_count()`。
 4. 订阅者级的 `received() + dropped()` 统计每一帧名字 ∩ 类型匹配上它的帧。注意帧级与订阅者级的分母差一步 `skip`：`dropped()` 算上被策略跳过的帧，`subscriber_count()` 不算。
 
-每个结算状态只在一处产生：`Broker::settle_target(pub, idx, end)`，它读取该目标的 slot。同一个目标因此不可能被结算两次，上面几条计数在四种调度方式下都成立。没有 slot 的两个状态由 `dispatch_now` 在分组时计上：`skipped`（策略）与 `deferred`（延迟标记）。这两个状态根本不在帧的 slot 列表里。
+每个结算状态只在一处产生：`Broker::settle_target(pub, idx, end)`，它读取该目标的 slot。同一个目标因此不可能被结算两次，上面几条计数在四种调度方式下都成立。没有 slot 的两个状态由 `Broker::start_now` 在分组时计上：`skipped`（策略）与 `deferred`（延迟标记）。这两个状态根本不在帧的 slot 列表里。
 
 ### 通配符只属于订阅模式
 
@@ -238,7 +238,7 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 ### `publish_now` 有重入上限
 
-回调运行在发布者的栈上，订阅者再调 `publish_now` 就是递归，不是挂起；两个互相发布的订阅者会悄无声息地爆栈。`dispatch_now` 用文件作用域的深度计数（`kMaxNowDepth = 8`）把环变成 `PublishError`。这个上限只是诊断用的天花板，不是策略：合法嵌套（请求帧 → 响应者 handler → 回执帧）只有 2–3 层。同步段里单个回调失败不会终止该帧：错误记入 `failures()` 和 `first_error`，循环继续，所有目标处理完以后才把第一个异常抛回调用方。SV 侧 `shuttle_c_publish_now_` 把异常转成返回码，并写入 `shuttle_c_last_error_()`。
+回调运行在发布者的栈上，订阅者再调 `publish_now` 就是递归，不是挂起；两个互相发布的订阅者会悄无声息地爆栈。`Broker::start_now` 用文件作用域的深度计数（`kMaxNowDepth = 8`）把环变成 `PublishError`。这个上限只是诊断用的天花板，不是策略：合法嵌套（请求帧 → 响应者 handler → 回执帧）只有 2–3 层。同步段里单个回调失败不会终止该帧：错误记入 `failures()` 和 `first_error`，循环继续，所有目标处理完以后才把第一个异常抛回调用方。SV 侧 `shuttle_c_publish_now_` 把异常转成返回码，并写入 `shuttle_c_last_error_()`。
 
 ### 回执走 `publish_now`；blocking 入口永远不是回执的目标
 

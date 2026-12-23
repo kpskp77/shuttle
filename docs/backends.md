@@ -249,7 +249,7 @@ DPI forbids an export **task** inside an import **function** call chain
 (`Error-[DPI-INCDIC]`). Because the publish imports are functions, the
 synchronous segment of `publish_now` can only invoke entries that are
 themselves functions — the nonblocking ones (`shuttle_sv_dispatch_nb_`). This is
-enforced structurally, not by a delivery-time parameter: `dispatch_now`
+enforced structurally, not by a delivery-time parameter: `Broker::start_now`
 partitions the target set by each registration's capability before the
 synchronous loop, so blocking-entry targets never enter it. Under the `defer`
 policy those targets reach `shuttle_sv_dispatch_` later, from a background weave

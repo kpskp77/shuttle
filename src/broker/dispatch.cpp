@@ -113,7 +113,7 @@ void Broker::pub_complete(const std::shared_ptr<PubState>& pub) {
 // All delivery flavors advance `finished` per target only here; completion
 // counts are always per target subscriber. A `publish_now(defer)` handle adds
 // its deferred half's count in one step when that chain completes (see
-// `dispatch_now`), because those targets never get a slot of their own.
+// `Broker::start_now`), because those targets never get a slot of their own.
 bool Broker::settle_target(const std::shared_ptr<PubState>& pub, std::size_t idx, TargetEnd end) {
   if (idx >= pub->slots.size()) return false;
   TargetSlot& slot = pub->slots[idx];
@@ -513,6 +513,139 @@ void check_self_blocked(const std::shared_ptr<PubState>& pub) {
   }
 }
 
+// ── publish_now: synchronous nonblocking section; blocking targets handled
+//    per policy ────────────────────────────────────────────────────────────
+
+namespace {
+
+// publish_now runs every nonblocking subscriber on the caller's stack, so a
+// subscriber that publishes back would recurse instead of reaching a blocking point. A cycle
+// (A's subscriber publishes to B, B's subscriber publishes back to A) then ends
+// in a stack overflow with no diagnostic at all. The bound is a diagnostic, not
+// a policy: legitimate nesting is the responder chain (request frame → handler →
+// response frame), i.e. two or three levels.
+constexpr int kMaxNowDepth = 8;
+int now_depth = 0;
+
+struct NowDepthGuard {
+  NowDepthGuard() {
+    if (++now_depth > kMaxNowDepth) {
+      --now_depth;
+      throw PublishError("shuttle: publish_now nested deeper than " + std::to_string(kMaxNowDepth) +
+                         " frames — a subscriber is publishing back into a topic that is still "
+                         "being dispatched (a publish_now cycle)");
+    }
+  }
+  ~NowDepthGuard() { --now_depth; }
+  NowDepthGuard(const NowDepthGuard&) = delete;
+  NowDepthGuard& operator=(const NowDepthGuard&) = delete;
+};
+
+}  // namespace
+
+std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env, NowPolicy policy) {
+  const NowDepthGuard depth_guard;
+  const std::string_view topic = env->meta.topic_name;
+  Topic& t = topic_for(topic);
+  auto matched = match_subs(topic, env->meta.type_tag);
+  // Partition in place instead of materializing two filtered copies: no extra
+  // allocation for the blocking set, and the snapshot's shared_ptrs are never
+  // re-incremented. Each registration has exactly one cap; the synchronous
+  // section of `now` only touches nonblocking entries, structurally satisfying
+  // the DPI timing constraints.
+  const auto nb_end = std::partition(matched.begin(), matched.end(), [](const auto& sub) {
+    return sub->cap == Capability::nonblocking;
+  });
+  const std::size_t nb_count = static_cast<std::size_t>(nb_end - matched.begin());
+  // reject was preflighted before frame creation, so no blocking-target error
+  // can occur here.
+  const std::size_t blocking_count = matched.size() - nb_count;
+
+  auto pub = std::make_shared<PubState>();
+  pub->id = next_pub_id++;
+  pub->topic_view = t.name_view;
+  pub->topic = &t;
+  pub->env = env;
+  const bool defer = (policy == NowPolicy::defer) && blocking_count != 0;
+  pub->target_count = nb_count + (defer ? blocking_count : 0);
+  pub->deferred = defer ? blocking_count : 0;
+  pub->skipped = defer ? 0 : blocking_count;
+  trace_dispatch()->debug("pub {} on '{}': publish_now — {} nonblocking, {} blocking ({}), corr={}",
+                          pub->id, topic, nb_count, blocking_count, defer ? "deferred" : "skipped",
+                          env->meta.corr_id);
+
+  // The synchronous section is a target list like any other: the frame is
+  // revocable from inside its own callbacks (publish_now runs on the
+  // publisher's stack, so a callback can revoke the very frame it is part of),
+  // and a revoked frame must not run the callbacks after the one that revoked
+  // it. Registered before the loop for that reason.
+  pub->target_subs.assign(matched.begin(), nb_end);
+  pub->slots.resize(pub->target_subs.size());
+  track_active(pub);
+  // A single callback failure does not interrupt the remaining targets; the
+  // first exception is rethrown to the publisher only after the defer chain
+  // has started.
+  std::exception_ptr first_exc;
+  {
+    const std::optional<weave::Task> me = weave::current_task();
+    const SyncOwnerGuard sync_owner(*pub, me ? me->id() : 0);
+    for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
+      // Revoked by a callback earlier in this loop: already settled, never run.
+      if (pub->slots[idx].end != TargetEnd::none) continue;
+      const auto& sub = pub->target_subs[idx];
+      pub->slots[idx].active = true;
+      try {
+        const Delivery result = deliver(sub, *env, t, pub, idx);
+        leave_target(pub, idx);
+        settle_target(pub, idx, end_of(result));
+      } catch (const weave::CancelledError&) {
+        leave_target(pub, idx);
+        record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::cancelled_exc()));
+        settle_target(pub, idx, backfill_end(pub, idx));
+        if (!first_exc) first_exc = pub->failures.back().error;
+      } catch (const std::exception&) {
+        leave_target(pub, idx);
+        record_failure(pub, Broker::failure_of(Broker::describe(sub), std::current_exception()));
+        settle_target(pub, idx, TargetEnd::failed);
+        if (!first_exc) first_exc = pub->failures.back().error;
+      } catch (...) {
+        leave_target(pub, idx);
+        record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::unknown_exc()));
+        settle_target(pub, idx, TargetEnd::failed);
+        if (!first_exc) first_exc = pub->failures.back().error;
+      }
+    }
+  }
+  if (policy == NowPolicy::skip) {
+    t.skipped += blocking_count;
+    for (auto it = nb_end; it != matched.end(); ++it) ++(*it)->skipped;
+  }
+  if (!defer) {
+    if (!pub->done_flag) pub_complete(pub);
+    if (first_exc) std::rethrow_exception(first_exc);
+    return pub;
+  }
+
+  // defer reuses publish_serial's chain; on completion the remaining targets
+  // are merged back into this frame's handle.
+  t.deferred += blocking_count;
+  auto deferred_targets = std::vector<std::shared_ptr<Subscriber>>(
+      std::make_move_iterator(nb_end), std::make_move_iterator(matched.end()));
+  auto chain = start_serial(topic, std::move(env), Trigger{}, deferred_targets);
+  pub->deferred_pub = chain;  // revoking this handle reaches the deferred half
+  const std::size_t n = chain->target_count;
+  chain->on_complete.push_back([pub, chain, n]() {
+    for (const auto& failure : chain->failures) pub->failures.push_back(failure);
+    if (pub->first_error.empty()) pub->first_error = chain->first_error;
+    pub->retired += chain->retired;
+    pub->revoked += chain->revoked;
+    pub->finished += n;
+    if (!pub->done_flag) Broker::get().pub_complete(pub);
+  });
+  if (first_exc) std::rethrow_exception(first_exc);
+  return pub;
+}
+
 // ── publish_serial: one delivery unit per frame, per-topic serial chain
 //    keeps publication-order FIFO ─────────────────────────────────────────
 
@@ -797,140 +930,6 @@ std::shared_ptr<PubState> Broker::start_unordered(
     pub->units.push_back(unit);
   }
   track_active(pub);
-  return pub;
-}
-
-// ── publish_now: synchronous nonblocking section; blocking targets handled
-//    per policy ────────────────────────────────────────────────────────────
-
-namespace {
-
-// publish_now runs every nonblocking subscriber on the caller's stack, so a
-// subscriber that publishes back would recurse instead of reaching a blocking point. A cycle
-// (A's subscriber publishes to B, B's subscriber publishes back to A) then ends
-// in a stack overflow with no diagnostic at all. The bound is a diagnostic, not
-// a policy: legitimate nesting is the responder chain (request frame → handler →
-// response frame), i.e. two or three levels.
-constexpr int kMaxNowDepth = 8;
-int now_depth = 0;
-
-struct NowDepthGuard {
-  NowDepthGuard() {
-    if (++now_depth > kMaxNowDepth) {
-      --now_depth;
-      throw PublishError("shuttle: publish_now nested deeper than " + std::to_string(kMaxNowDepth) +
-                         " frames — a subscriber is publishing back into a topic that is still "
-                         "being dispatched (a publish_now cycle)");
-    }
-  }
-  ~NowDepthGuard() { --now_depth; }
-  NowDepthGuard(const NowDepthGuard&) = delete;
-  NowDepthGuard& operator=(const NowDepthGuard&) = delete;
-};
-
-}  // namespace
-
-std::shared_ptr<PubState> dispatch_now(Broker& b, std::shared_ptr<const Envelope> env,
-                                       NowPolicy policy) {
-  const NowDepthGuard depth_guard;
-  const std::string_view topic = env->meta.topic_name;
-  Topic& t = b.topic_for(topic);
-  auto matched = b.match_subs(topic, env->meta.type_tag);
-  // Partition in place instead of materializing two filtered copies: no extra
-  // allocation for the blocking set, and the snapshot's shared_ptrs are never
-  // re-incremented. Each registration has exactly one cap; the synchronous
-  // section of `now` only touches nonblocking entries, structurally satisfying
-  // the DPI timing constraints.
-  const auto nb_end = std::partition(matched.begin(), matched.end(), [](const auto& sub) {
-    return sub->cap == Capability::nonblocking;
-  });
-  const std::size_t nb_count = static_cast<std::size_t>(nb_end - matched.begin());
-  // reject was preflighted before frame creation, so no blocking-target error
-  // can occur here.
-  const std::size_t blocking_count = matched.size() - nb_count;
-
-  auto pub = std::make_shared<PubState>();
-  pub->id = b.next_pub_id++;
-  pub->topic_view = t.name_view;
-  pub->topic = &t;
-  pub->env = env;
-  const bool defer = (policy == NowPolicy::defer) && blocking_count != 0;
-  pub->target_count = nb_count + (defer ? blocking_count : 0);
-  pub->deferred = defer ? blocking_count : 0;
-  pub->skipped = defer ? 0 : blocking_count;
-  trace_dispatch()->debug("pub {} on '{}': publish_now — {} nonblocking, {} blocking ({}), corr={}",
-                          pub->id, topic, nb_count, blocking_count, defer ? "deferred" : "skipped",
-                          env->meta.corr_id);
-
-  // The synchronous section is a target list like any other: the frame is
-  // revocable from inside its own callbacks (publish_now runs on the
-  // publisher's stack, so a callback can revoke the very frame it is part of),
-  // and a revoked frame must not run the callbacks after the one that revoked
-  // it. Registered before the loop for that reason.
-  pub->target_subs.assign(matched.begin(), nb_end);
-  pub->slots.resize(pub->target_subs.size());
-  b.track_active(pub);
-  // A single callback failure does not interrupt the remaining targets; the
-  // first exception is rethrown to the publisher only after the defer chain
-  // has started.
-  std::exception_ptr first_exc;
-  {
-    const std::optional<weave::Task> me = weave::current_task();
-    const SyncOwnerGuard sync_owner(*pub, me ? me->id() : 0);
-    for (std::size_t idx = 0; idx < pub->slots.size(); ++idx) {
-      // Revoked by a callback earlier in this loop: already settled, never run.
-      if (pub->slots[idx].end != TargetEnd::none) continue;
-      const auto& sub = pub->target_subs[idx];
-      pub->slots[idx].active = true;
-      try {
-        const Delivery result = b.deliver(sub, *env, t, pub, idx);
-        leave_target(pub, idx);
-        b.settle_target(pub, idx, end_of(result));
-      } catch (const weave::CancelledError&) {
-        leave_target(pub, idx);
-        b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::cancelled_exc()));
-        b.settle_target(pub, idx, backfill_end(pub, idx));
-        if (!first_exc) first_exc = pub->failures.back().error;
-      } catch (const std::exception&) {
-        leave_target(pub, idx);
-        b.record_failure(pub, Broker::failure_of(Broker::describe(sub), std::current_exception()));
-        b.settle_target(pub, idx, TargetEnd::failed);
-        if (!first_exc) first_exc = pub->failures.back().error;
-      } catch (...) {
-        leave_target(pub, idx);
-        b.record_failure(pub, Broker::failure_of(Broker::describe(sub), Broker::unknown_exc()));
-        b.settle_target(pub, idx, TargetEnd::failed);
-        if (!first_exc) first_exc = pub->failures.back().error;
-      }
-    }
-  }
-  if (policy == NowPolicy::skip) {
-    t.skipped += blocking_count;
-    for (auto it = nb_end; it != matched.end(); ++it) ++(*it)->skipped;
-  }
-  if (!defer) {
-    if (!pub->done_flag) b.pub_complete(pub);
-    if (first_exc) std::rethrow_exception(first_exc);
-    return pub;
-  }
-
-  // defer reuses publish_serial's chain; on completion the remaining targets
-  // are merged back into this frame's handle.
-  t.deferred += blocking_count;
-  auto deferred_targets = std::vector<std::shared_ptr<Subscriber>>(
-      std::make_move_iterator(nb_end), std::make_move_iterator(matched.end()));
-  auto chain = b.start_serial(topic, std::move(env), Trigger{}, deferred_targets);
-  pub->deferred_pub = chain;  // revoking this handle reaches the deferred half
-  const std::size_t n = chain->target_count;
-  chain->on_complete.push_back([pub, chain, n]() {
-    for (const auto& failure : chain->failures) pub->failures.push_back(failure);
-    if (pub->first_error.empty()) pub->first_error = chain->first_error;
-    pub->retired += chain->retired;
-    pub->revoked += chain->revoked;
-    pub->finished += n;
-    if (!pub->done_flag) Broker::get().pub_complete(pub);
-  });
-  if (first_exc) std::rethrow_exception(first_exc);
   return pub;
 }
 

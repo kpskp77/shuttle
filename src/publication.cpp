@@ -61,7 +61,7 @@ Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, c
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
   trace_pub()->trace("publish_now '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
-  return PublicationAccess::make(dispatch_now(b, std::move(env), policy));
+  return PublicationAccess::make(b.start_now(std::move(env), policy));
 }
 
 Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg,

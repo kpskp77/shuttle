@@ -136,7 +136,7 @@ VCS 2018.09 上实测：SV 进程调用过返回 `string` 的 import（如 `shut
 
 ### publish_now 的同步段只能触碰 nonblocking 入口
 
-DPI 禁止在 import **function** 调用链里运行 export **task**（`Error-[DPI-INCDIC]`）。发布 import 是 function，所以 `publish_now` 同步段只能调用本身是 function 的入口——nonblocking 的那些（`shuttle_sv_dispatch_nb_`）。这是结构性强制，不是投递时的参数：`dispatch_now` 在同步循环之前按每个注册的能力把目标集分组，blocking 入口的目标根本进不了同步段。`defer` 策略下这些目标稍后从后台 weave 任务里到达 `shuttle_sv_dispatch_`，那时 import 调用链已不存在；`skip` 下只计数不投递；`reject` 下 broker 在建任何状态之前就拒掉该帧。同一个约束也是 `shuttle_sv_dispatch_nb_` 必须是 function 的原因：编译器在 SV 侧强制零延迟。
+DPI 禁止在 import **function** 调用链里运行 export **task**（`Error-[DPI-INCDIC]`）。发布 import 是 function，所以 `publish_now` 同步段只能调用本身是 function 的入口——nonblocking 的那些（`shuttle_sv_dispatch_nb_`）。这是结构性强制，不是投递时的参数：`Broker::start_now` 在同步循环之前按每个注册的能力把目标集分组，blocking 入口的目标根本进不了同步段。`defer` 策略下这些目标稍后从后台 weave 任务里到达 `shuttle_sv_dispatch_`，那时 import 调用链已不存在；`skip` 下只计数不投递；`reject` 下 broker 在建任何状态之前就拒掉该帧。同一个约束也是 `shuttle_sv_dispatch_nb_` 必须是 function 的原因：编译器在 SV 侧强制零延迟。
 
 ### SV 注册表把静态 export 名变成整数句柄派发
 

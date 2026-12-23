@@ -100,6 +100,10 @@ public:
                                                       std::vector<std::byte> bytes,
                                                       std::uint32_t corr_id = 0);
 
+  // publish_now shared by the C++ and SV sides: synchronous nonblocking
+  // section + skip/defer policy.
+  std::shared_ptr<PubState> start_now(std::shared_ptr<const Envelope> env, NowPolicy policy);
+
   // Background scheduling. start_serial performs the per-topic chain-tail
   // handoff before returning only when the trigger is already satisfied; a
   // deferred frame joins the chain in its task, after wait_trigger, so an
@@ -150,10 +154,6 @@ public:
                                            bool has_cleanup = false);
   void remove_sub(const std::shared_ptr<Subscriber>& sub);
 };
-
-// publish_now shared by the C++ and SV sides: synchronous nonblocking section + skip/defer policy.
-std::shared_ptr<PubState> dispatch_now(Broker& broker, std::shared_ptr<const Envelope> env,
-                                       NowPolicy policy);
 
 // Timeout race shared by Publication::wait(timeout) and the svdpi pub_wait.
 // A synchronization composite wait over an Event leaf wait; legal in or outside

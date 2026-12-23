@@ -101,7 +101,7 @@ Publication ext_pub_now(std::string_view topic, std::string_view tag, std::vecto
   auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
   trace_svdpi()->trace("sv publish_now '{}' type={} seq={} pow={} corr={}", topic, tag,
                        env->meta.topic_seq, static_cast<int>(policy), corr_id);
-  return track_pub(PublicationAccess::make(dispatch_now(b, std::move(env), policy)));
+  return track_pub(PublicationAccess::make(b.start_now(std::move(env), policy)));
 }
 
 Publication ext_pub_serial(std::string_view topic, std::string_view tag,

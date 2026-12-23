@@ -120,7 +120,7 @@ background chain, after `publish_now` returns.
 
 For nonblocking targets `skip` and `defer` are indistinguishable: both complete before
 `publish_now` returns. The hard constraint underneath is DPI: an export *task* may not run inside
-an import *function* call chain (`Error-[DPI-INCDIC]`), so `dispatch_now` partitions targets by
+an import *function* call chain (`Error-[DPI-INCDIC]`), so `Broker::start_now` partitions targets by
 capability first and the synchronous loop contains only nonblocking ones.
 
 ### The serial chain hands off the tail at publish time — or at trigger time
@@ -494,7 +494,7 @@ Every settlement state is produced by one place, `Broker::settle_target(pub, idx
 the target's slot: that is what makes a second settlement of the same target impossible, and what
 keeps the counters above true across the four scheduling flavors. The two states that are decided
 before a target ever gets a slot — `skipped` (policy) and `deferred` (the defer marker) — are
-counted by `dispatch_now` at partition time, because those targets are not part of the frame's
+counted by `Broker::start_now` at partition time, because those targets are not part of the frame's
 slot list.
 
 ### Wildcards belong to subscription patterns only
@@ -541,7 +541,7 @@ The field names carry their scope prefix precisely because a bare `seq` was misr
 
 Because callbacks run on the publisher's stack, a subscriber that `publish_now`s again recurses
 rather than suspends; two mutually-publishing subscribers overflow the stack with no diagnosis.
-`dispatch_now` carries a file-scope depth counter (`kMaxNowDepth = 8`) turning the cycle into
+`Broker::start_now` carries a file-scope depth counter (`kMaxNowDepth = 8`) turning the cycle into
 a `PublishError`. The bound is a diagnostic ceiling, not a policy: legitimate nesting
 (request frame → responder handler → reply frame) reaches depth 2–3. Within the synchronous
 segment a single callback failure does not abort the frame — it is recorded in `failures()` and
