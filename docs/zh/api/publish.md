@@ -55,18 +55,6 @@ Subscription subscribe_bytes(std::string pattern, NonBlocking<F> cb, R&& on_clea
 ```
 
 ```systemverilog [SystemVerilog]
-interface class shuttle_sink;
-  pure virtual task invoke(input byte payload[], input shuttle_meta meta);
-endclass
-
-interface class shuttle_sink_nb;
-  pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-endclass
-
-interface class shuttle_cleanup_sink extends shuttle_sink;
-  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
-endclass
-
 class shuttle_subscription;
   function void unsubscribe();
   function longint received();
@@ -97,6 +85,8 @@ pattern 的语法、通配匹配和类型绑定规则见[Topic 和 type tag](../
 ::: code-group
 
 ```cpp [C++]
+// Typed callback: void cb(const T& msg, const Meta& meta);
+
 template <typename F>
 struct NonBlocking { F fn; };
 template <typename F>
@@ -106,15 +96,22 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 ```
 
 ```systemverilog [SystemVerilog]
-function automatic shuttle_subscription shuttle_subscribe(
-    string pattern, shuttle_sink cb, string type_tag);
-function automatic shuttle_subscription shuttle_subscribe_nb(
-    string pattern, shuttle_sink_nb cb, string type_tag);
+interface class shuttle_sink;
+  pure virtual task invoke(input byte payload[], input shuttle_meta meta);
+endclass
+
+interface class shuttle_sink_nb;
+  pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+endclass
+
+interface class shuttle_cleanup_sink extends shuttle_sink;
+  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+endclass
 ```
 
 :::
 
-`subscribe<T>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时传入帧内的 `const T&` 和 `Meta`，不复制 `T`。blocking 回调可以消耗时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。`nb(cb)` 重载保存同样的签名，但在 `publish_now` 的同步段里同步调用；这个回调不得进入阻塞点。`nb(f)` / `NonBlocking<F>` 让重载决议把回调认作 nonblocking：`NonBlocking<F>` 重载比无约束的 `F&&` 更特化，入口由实参类型携带。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内遇到阻塞点时，发布方自己的进程就会挂起，这违反了契约。
+`subscribe<T>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时以引用传入帧内的 `const T&` 和 `const Meta&`，既不复制 `T`，也不复制 `Meta`。blocking 回调可以消耗时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。`nb(cb)` 重载保存同样的签名，但在 `publish_now` 的同步段里同步调用；这个回调不得进入阻塞点。`nb(f)` / `NonBlocking<F>` 让重载决议把回调认作 nonblocking：`NonBlocking<F>` 重载比无约束的 `F&&` 更特化，入口由实参类型携带。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内遇到阻塞点时，发布方自己的进程就会挂起，这违反了契约。
 
 `subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，绝不会按 `T` 重新解释。`ByteCallback` 是原始字节回调的存储形态。把带类型帧投递给字节订阅者时，发布类型必须有编解码器。没有编解码器的类型仍可直接投递给带类型的 C++ 订阅者，但投递给字节订阅者或 SV 订阅者会抛 `PublishError`，错误文本为 `frame ... was not materialized as a C++ object`。在 `publish_now` 中，这个异常会到达发布方；在后台发布中，它记录为对应目标的 `Failure`，并计入 `failed`。
 
@@ -173,7 +170,7 @@ endclass
 | `corr_id` | 普通 `publish_*` 为 `0`；`Requester`/`shuttle_requester` 分配它，C++ 的 `serve` 和 SV 的 `shuttle_publisher::reply` 回显它。它位于帧头，不在 payload 里。 |
 | `stamp` | 发布时的 `weave::now()`。帧里用飞秒表示同一时刻；`shuttle_meta::stamp` 就是这个 `longint` 值。 |
 
-C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 的 topic 表和类型绑定存储，它们在进程生命周期内保持稳定。`Meta` 不拥有这两段字符串；回调若需要长期保存，必须自行拷贝。读取字段不进入阻塞点，也不会抛异常。SV 订阅每次投递都会收到一份 `shuttle_meta` 对象副本。
+C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 的 topic 表和类型绑定存储，它们在进程生命周期内保持稳定。`Meta` 不拥有这两段字符串，调用方要独立持有字符串时自行拷贝。读取字段不进入阻塞点，也不会抛异常。SV 订阅每次投递都会收到一份 `shuttle_meta` 对象副本。
 
 ## 发布 {#publisher}
 

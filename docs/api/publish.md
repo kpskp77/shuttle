@@ -61,18 +61,6 @@ Subscription subscribe_bytes(std::string pattern, NonBlocking<F> cb, R&& on_clea
 ```
 
 ```systemverilog [SystemVerilog]
-interface class shuttle_sink;
-  pure virtual task invoke(input byte payload[], input shuttle_meta meta);
-endclass
-
-interface class shuttle_sink_nb;
-  pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-endclass
-
-interface class shuttle_cleanup_sink extends shuttle_sink;
-  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
-endclass
-
 class shuttle_subscription;
   function void unsubscribe();
   function longint received();
@@ -118,6 +106,8 @@ is the wildcard filter, while an empty tag is rejected at the DPI boundary.
 ::: code-group
 
 ```cpp [C++]
+// Typed callback: void cb(const T& msg, const Meta& meta);
+
 template <typename F>
 struct NonBlocking { F fn; };
 template <typename F>
@@ -127,16 +117,23 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 ```
 
 ```systemverilog [SystemVerilog]
-function automatic shuttle_subscription shuttle_subscribe(
-    string pattern, shuttle_sink cb, string type_tag);
-function automatic shuttle_subscription shuttle_subscribe_nb(
-    string pattern, shuttle_sink_nb cb, string type_tag);
+interface class shuttle_sink;
+  pure virtual task invoke(input byte payload[], input shuttle_meta meta);
+endclass
+
+interface class shuttle_sink_nb;
+  pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+endclass
+
+interface class shuttle_cleanup_sink extends shuttle_sink;
+  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+endclass
 ```
 
 :::
 
 `subscribe<T>` requires `cb(const T&, const Meta&)`; the callable receives the frame's `const T&`
-and `Meta`, and does not copy `T`. A blocking callback may consume time; it runs in a background
+and `const Meta&` as references, so neither `T` nor `Meta` is copied. A blocking callback may consume time; it runs in a background
 delivery task and can be cancelled at its in-weave blocking points when the frame is revoked. The
 nonblocking overload via `nb(cb)` stores the same signature but invokes it synchronously inside
 `publish_now`'s synchronous section; that callback must not reach a blocking point. The
@@ -237,10 +234,9 @@ endclass
 | `stamp` | `weave::now()` at publish time. In the frame it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
 
 C++ `Meta` is a small copyable value; both string views point into broker-owned topic table and
-type binding storage, which are stable for the process. They are not owned by `Meta` and must not
-be stored past the callback if the caller needs an owned copy. `include/shuttle/meta.hpp` is part
-Reading any field never suspends and cannot throw. SV subscriptions receive a copy of
-the `shuttle_meta` object per delivery.
+type binding storage, which are stable for the process. `Meta` does not own either string; a caller
+that needs an owned copy must copy it. Reading any field never suspends and cannot throw. SV
+subscriptions receive a copy of the `shuttle_meta` object per delivery.
 
 ## Publishing {#publisher}
 
