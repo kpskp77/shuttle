@@ -299,7 +299,7 @@ integers:
   `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
   not of every subscriber, and adding a `cleanup` method to `shuttle_sink` would
   force every existing sink to implement a body it never needs. Being revocable is
-  not what the array marks; every target is revocable, and the array says where
+  not what the array marks; revocation does not depend on a cleanup hook, and the array says where
   the cleanup of a revoked frame runs. `shuttle_sv_revoke_` routes by id to
   `dispatch_cleanup_`, which is silent for an id whose subscriber already left
   (nothing can be running) and an `error` for an id that was never registered

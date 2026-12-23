@@ -451,8 +451,8 @@ callback, far from the call site that made it.
 
 A byte subscriber is a serialized view of the frame: delivery hands it `envelope_bytes(env)`, which
 requires the frame type's `TypeOps::encode`. A type without a codec still reaches typed C++
-subscribers, but a matching byte or SV target is a `Failure` (counted `failed`) rather than a
-silent skip; a wildcard byte subscription therefore requires every matched typed publisher's type
+subscribers, but delivery to a matching byte or SV subscriber is a `Failure` (counted `failed`)
+rather than a silent skip; a wildcard byte subscription therefore requires every matched typed publisher's type
 to have a codec. This is a delivery failure, not a type mismatch: the empty filter already made the
 subscriber a target.
 
