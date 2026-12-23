@@ -156,12 +156,12 @@ module shuttle_tests_broker;
     automatic shuttle_publication      hy;
 
     // an empty tag: refused with the reason recorded, and no subscriber created
-    rc = shuttle_c_subscribe_("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "", sid);
+    rc = shuttle_c_subscribe_("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "", sid, 0);
     check(rc != 0, "tagspelling.empty_rejected");
     check(shuttle_c_last_error_() != "", "tagspelling.empty_has_error_text");
 
     // "*" is the wildcard: one registration, two different payload types, both delivered
-    rc = shuttle_c_subscribe_("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "*", sid);
+    rc = shuttle_c_subscribe_("sv.t.anytag.*", SHUTTLE_CAP_NONBLOCKING, "*", sid, 0);
     check(rc == 0, "tagspelling.star_accepted");
     mx.addr = 1;
     my.addr = 2;
@@ -178,6 +178,20 @@ module shuttle_tests_broker;
           "tagspelling.empty_publication_rejected");
     check(shuttle_c_publish_now_("sv.t.anytag.z", "*", empty_payload, SHUTTLE_NOW_SKIP, 0) == 0,
           "tagspelling.star_publication_rejected");
+  endtask
+
+  // ── A cleanup hook is a registration property but only a blocking entry can carry it ──
+  // A nonblocking entry has no in-weave blocking point for cancellation to land in, so
+  // a cleanup hook is refused at the DPI boundary before any subscriber is registered.
+  task automatic case_cleanup_capability();
+    automatic Rec rec = new();
+    automatic int sid = shuttle_registry_::add_(null, rec);
+    automatic int rc;
+
+    rc = shuttle_c_subscribe_("sv.t.cleanup.nb", SHUTTLE_CAP_NONBLOCKING, "XMsg", sid, 1);
+    check(rc != 0, "cleanup_capability.nonblocking_rejected");
+    check(shuttle_c_last_error_() != "", "cleanup_capability.nonblocking_has_error_text");
+    shuttle_registry_::remove_(sid);
   endtask
 
   task automatic case_unsubscribe();

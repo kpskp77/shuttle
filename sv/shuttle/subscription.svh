@@ -189,8 +189,8 @@ function automatic shuttle_subscription shuttle_register_(string pattern, shuttl
   // The SV-local id goes to C++ as sv_sid and comes back verbatim at
   // dispatch time; the broker retains the external subscriber state by sv_sid
   // so handle queries stay readable after unsubscribe.
-  automatic int rc = (sc == null) ? shuttle_c_subscribe_(pattern, caps, type_tag, sid)
-                                  : shuttle_c_subscribe_with_cleanup_(pattern, type_tag, sid);
+  automatic int rc = shuttle_c_subscribe_(pattern, caps, type_tag, sid,
+                                          (sc == null) ? 0 : 1);
   if (rc != 0) begin
     shuttle_registry_::remove_(sid);
     trace_sub_().error(

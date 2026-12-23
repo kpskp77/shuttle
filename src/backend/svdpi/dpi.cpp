@@ -370,29 +370,11 @@ int shuttle_c_declare_topic_(const char* topic, const char* type_tag) {
   }
 }
 
-int shuttle_c_subscribe_(const char* topic_pattern, int caps, const char* type_tag, int sv_sid) {
+int shuttle_c_subscribe_(const char* topic_pattern, int caps, const char* type_tag, int sv_sid,
+                         int has_cleanup) {
   try {
     return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", caps,
-                                    subscription_tag(type_tag), sv_sid);
-  } catch (const std::exception& e) {
-    set_last_error(e.what());
-    return 1;
-  } catch (...) {
-    set_last_error("shuttle: unknown exception");
-    return 1;
-  }
-}
-
-// SV registration with a cleanup hook: the same blocking entry as
-// shuttle_c_subscribe_, plus a cleanup hook reached through backend::revoke when
-// a frame targeting this subscriber is revoked while its callback runs. Only a
-// blocking entry can carry a hook (see docs/architecture.md, "Revoking a
-// frame"), so there is no nonblocking variant.
-int shuttle_c_subscribe_with_cleanup_(const char* topic_pattern, const char* type_tag, int sv_sid) {
-  try {
-    // Same value as shuttle_subscribe's caps argument (1 = blocking entry).
-    return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", /*caps=*/1,
-                                    subscription_tag(type_tag), sv_sid, /*has_cleanup=*/true);
+                                    subscription_tag(type_tag), sv_sid, has_cleanup != 0);
   } catch (const std::exception& e) {
     set_last_error(e.what());
     return 1;

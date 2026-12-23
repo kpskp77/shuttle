@@ -155,6 +155,9 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     if (!entry)
       throw std::invalid_argument(
           "shuttle: subscription capability must be exactly one bit (blocking=1 / nonblocking=2)");
+    if (has_cleanup && *entry != Capability::blocking)
+      throw std::invalid_argument(
+          "shuttle: a cleanup hook is only available on a blocking subscription entry");
     Broker::check_pattern(pattern);
     if (!type_tag.empty() && !Broker::has_wildcard(pattern)) b.bind_topic_tag(pattern, type_tag);
     auto sub = b.register_sub(std::move(pattern), SubKind::external, *entry, std::move(type_tag),

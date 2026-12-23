@@ -59,14 +59,12 @@ import "DPI-C" context function void shuttle_c_sub_retired_(int sv_sid);
 // additionally answers SHUTTLE_WAIT_CANCELLED when the revocation cancelled the
 // wait itself.
 import "DPI-C" context function int shuttle_c_frame_revoked_();
+// `has_cleanup` nonzero marks a registration with shuttle_cleanup_sink::cleanup,
+// which C++ runs when a frame targeting this subscriber is revoked while its
+// callback is running. Every target is revocable; the hook only decides where
+// the cleanup runs, and only the blocking entry can carry one.
 import "DPI-C" context function int shuttle_c_subscribe_(
-    string pattern, int caps, string type_tag, int sv_sid);
-// Registration with a cleanup hook: the blocking entry plus
-// shuttle_cleanup_sink::cleanup, which C++ runs when a frame targeting this
-// subscriber is revoked while its callback is running. Every target is
-// revocable; the hook only decides where the cleanup runs.
-import "DPI-C" context function int shuttle_c_subscribe_with_cleanup_(
-    string pattern, string type_tag, int sv_sid);
+    string pattern, int caps, string type_tag, int sv_sid, int has_cleanup);
 import "DPI-C" context function void shuttle_c_unsubscribe_(int sv_sid);
 // Subscription counter query: kind 0=received 1=dropped 2=revoked; counters stay
 // readable after unsubscribe. Unknown sv_sid returns -1.
