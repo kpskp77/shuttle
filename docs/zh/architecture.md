@@ -366,7 +366,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 ### 句柄生命期
 
-`Publication` 是 `shared_ptr<detail::PubState>` 的可拷贝句柄。`Subscription` 则持有 `shared_ptr<detail::Subscriber>`；析构时它调用 `unsubscribe()`，注册仍活着时再调用 `Broker::remove_sub`。`Subscriber::removed` 让 `unsubscribe()` 保持幂等。SV 的 `shuttle_subscription` 保存 `sv_sid`、供 `topic()` 返回的注册模式和 `active_` 标志；计数器经 `Broker::external_subs` 查询，所以退订后外部 `Subscriber` 仍然存活。它析构时不退订（SV 没有确定性析构）；SV 的 `shuttle_publication` 通过 `pub_id` 镜像 `Publication` 的方法。“退订立即生效”是双向的：之后的帧不再选中该订阅者，已快照的帧把它跳过并记为 retired。
+`Publication` 是 `shared_ptr<detail::PubState>` 的可拷贝句柄。`Subscription` 则持有 `shared_ptr<detail::Subscriber>`；析构时它调用 `unsubscribe()`，注册仍活着时再调用 `Broker::remove_sub`。`Subscriber::removed` 让 `unsubscribe()` 保持幂等。SV 的 `shuttle_subscription` 保存 `sv_sid` 和 `active_` 标志；计数器经 `Broker::external_subs` 查询，所以退订后外部 `Subscriber` 仍然存活。它析构时不退订（SV 没有确定性析构）；SV 的 `shuttle_publication` 通过 `pub_id` 镜像 `Publication` 的方法。“退订立即生效”是双向的：之后的帧不再选中该订阅者，已快照的帧把它跳过并记为 retired。
 
 ## 诊断：每个模块一个 simlog logger
 

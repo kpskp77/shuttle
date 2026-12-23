@@ -37,7 +37,6 @@ class Subscription {
   [[nodiscard]] bool valid() const;
   void unsubscribe();
 
-  [[nodiscard]] const std::string& topic() const;
   [[nodiscard]] std::uint64_t received() const;
   [[nodiscard]] std::uint64_t dropped() const;
   [[nodiscard]] std::uint64_t revoked() const;
@@ -75,7 +74,6 @@ interface class shuttle_cleanup_sink extends shuttle_sink;
 endclass
 
 class shuttle_subscription;
-  function string topic();
   function void unsubscribe();
   function longint received();
   function longint dropped();
@@ -94,18 +92,16 @@ function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
 
 `Subscription` owns a `shared_ptr<detail::Subscriber>`. Copies share one registration; the last destructor
 unsubscribes. `unsubscribe()` is idempotent and explicitly ends the registration; `valid()` stays
-true after `unsubscribe()` so counters and `topic()` remain readable, while a default-constructed
+true after `unsubscribe()` so the counters remain readable, while a default-constructed
 handle has `valid() == false`. All member functions other than `valid()` require a valid handle;
 the library does not check for an empty `Subscription`.
 
 SV has no automatic unsubscribe when the handle is garbage-collected: call `unsubscribe()`
 explicitly. A higher-level object that owns a subscription may do it for you;
 `shuttle_mailbox::close()`, for example, unsubscribes its internal subscription.
-`shuttle_subscription` has no `valid()` method; check for `null`. Each SV registration returns a
-handle that stores the pattern string passed at registration: `topic()` returns that pattern
-verbatim. The three counters are queried through the handle. The broker retains the external
-subscriber's state after `unsubscribe()`, so `topic()` and the counters stay readable just as on
-the C++ side.
+`shuttle_subscription` has no `valid()` method; check for `null`. The three counters are queried
+through the handle. The broker retains the external subscriber's state after `unsubscribe()`, so
+the counters stay readable just as on the C++ side.
 
 `unsubscribe()` takes effect immediately in both languages. A frame already snapshotted with this
 subscriber, whose callback has not started, ends `retired`: it counts in `dropped`, never
@@ -117,7 +113,6 @@ is revoked separately. Removing a subscription does not remove earlier frames fr
 `subscribe*` accepts a subscription pattern: `*` matches exactly one segment, `>` is the terminal
 segment and matches one or more trailing segments. A malformed pattern (empty, empty segment,
 embedded wildcard, non-terminal `>`) is rejected before any subscriber or type binding is created.
-`topic()` returns the pattern verbatim.
 
 A typed subscription to a concrete topic also declares that topic's type binding eagerly, exactly
 like constructing `Publisher<T>`, on both the C++ and SV sides; a mismatch with an existing

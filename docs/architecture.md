@@ -909,8 +909,8 @@ resolve back to counters; its entries stay after `unsubscribe()` so the handle r
 `Publication` is a copyable `shared_ptr<detail::PubState>`. `Subscription` is a copyable
 `shared_ptr<detail::Subscriber>` whose destructor unsubscribes when the registration is still live
 (`~Subscription` → `unsubscribe()` → `Broker::remove_sub`); `Subscriber::removed` keeps
-`unsubscribe()` idempotent. The SV `shuttle_subscription` holds the `sv_sid`, the registration
-pattern for `topic()`, and an `active_` flag; it queries counters through `Broker::external_subs`,
+`unsubscribe()` idempotent. The SV `shuttle_subscription` holds the `sv_sid` and an `active_`
+flag; it queries counters through `Broker::external_subs`,
 which keeps the external `Subscriber` alive after `unsubscribe()`. It does not unsubscribe on
 destruction (SV has no deterministic destruction), and the SV `shuttle_publication` mirrors
 `Publication`'s methods over `pub_id`. "Unsubscribe takes effect immediately" means both: later

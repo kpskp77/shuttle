@@ -120,16 +120,10 @@ endclass
 // ── Subscription handle ────────────────────────────────────────────────
 class shuttle_subscription;
   local int    id_;
-  local string topic_;
   local bit    active_;
-  function new(int id, string topic);
+  function new(int id);
     id_ = id;
-    topic_ = topic;
     active_ = 1;
-  endfunction
-  // Registration pattern, verbatim (same as C++ Subscription::topic)
-  function string topic();
-    return topic_;
   endfunction
   // Counters stay readable after unsubscribe (same semantics as C++ Subscription)
   function longint received();
@@ -199,7 +193,7 @@ function automatic shuttle_subscription shuttle_register_(string pattern, shuttl
   // The broker's register_sub reports this registration (shuttle.sub, "subscriber
   // registered: sv sid N pattern=... kind=cap=filter="), so the registry adds no
   // second line for the same event.
-  sub = new(sid, pattern);
+  sub = new(sid);
   return sub;
 endfunction
 

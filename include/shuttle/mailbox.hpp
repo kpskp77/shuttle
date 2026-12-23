@@ -218,7 +218,7 @@ public:
   [[nodiscard]] bool closed() const { return state_ && state_->closed; }
   [[nodiscard]] std::uint64_t received() const { return state_ ? state_->received : 0; }
   [[nodiscard]] std::uint64_t overflowed() const { return state_ ? state_->overflowed : 0; }
-  [[nodiscard]] std::string pattern() const { return sub_.valid() ? sub_.topic() : std::string(); }
+  [[nodiscard]] std::string pattern() const { return valid() ? state_->pattern : std::string(); }
 
   // The underlying subscription: received() / dropped() of the subscription count frames at the
   // delivery level, complementing the queue-level counters above.

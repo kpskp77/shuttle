@@ -57,9 +57,6 @@ public:
   // diagnostics can re-check the counters after unsubscribing.
   void unsubscribe();
 
-  // the subscribed topic (wildcards preserved verbatim)
-  [[nodiscard]] const std::string& topic() const;
-
   // Diagnostic counters (invariant: received + dropped == number of frames
   // whose name∩type matched this subscription)
   [[nodiscard]] std::uint64_t received() const;  // frames successfully delivered

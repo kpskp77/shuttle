@@ -94,9 +94,6 @@ void Subscription::unsubscribe() {
   if (state_) state_->unsubscribe();
 }
 
-const std::string& Subscription::topic() const {
-  return state_->sub->pattern;
-}
 std::uint64_t Subscription::received() const {
   return state_->sub->received;
 }
