@@ -111,7 +111,7 @@ endclass
 
 :::
 
-`subscribe<T>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时以引用传入帧内的 `const T&` 和 `const Meta&`，既不复制 `T`，也不复制 `Meta`。blocking 回调可以消耗时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。`nb(cb)` 重载保存同样的签名，但在 `publish_now` 的同步段里同步调用；这个回调不得进入阻塞点。`nb(f)` / `NonBlocking<F>` 让重载决议把回调认作 nonblocking：`NonBlocking<F>` 重载比无约束的 `F&&` 更特化，入口由实参类型携带。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内遇到阻塞点时，发布方自己的进程就会挂起，这违反了契约。
+`subscribe<T>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时收到帧内的 `const T&` 和 `const Meta&`。blocking 回调可以消耗仿真时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。nonblocking 回调不能消耗仿真时间，也不能进入阻塞点。它可以在发布方自己的调用栈帧上运行，仅限 `publish_now` 的同步段；也可以由后台投递任务调用。`nb(cb)` 保存同样的回调签名，注册为 nonblocking 入口；`nb(f)` / `NonBlocking<F>` 让重载决议选中该入口，因为 `NonBlocking<F>` 重载比无约束的 `F&&` 更特化。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内进入阻塞点时，发布方自己的进程就会挂起，这违反了契约。
 
 `subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，绝不会按 `T` 重新解释。`ByteCallback` 是原始字节回调的存储形态。把带类型帧投递给字节订阅者时，发布类型必须有编解码器。没有编解码器的类型仍可直接投递给带类型的 C++ 订阅者，但投递给字节订阅者或 SV 订阅者会抛 `PublishError`，错误文本为 `frame ... was not materialized as a C++ object`。在 `publish_now` 中，这个异常会到达发布方；在后台发布中，它记录为对应目标的 `Failure`，并计入 `failed`。
 

@@ -133,13 +133,15 @@ endclass
 :::
 
 `subscribe<T>` requires `cb(const T&, const Meta&)`; the callable receives the frame's `const T&`
-and `const Meta&` as references, so neither `T` nor `Meta` is copied. A blocking callback may consume time; it runs in a background
-delivery task and can be cancelled at its in-weave blocking points when the frame is revoked. The
-nonblocking overload via `nb(cb)` stores the same signature but invokes it synchronously inside
-`publish_now`'s synchronous section; that callback must not reach a blocking point. The
-"never blocks" promise is not checked at compile time or at run time. If a nonblocking callback
-reaches a blocking point inside `publish_now`, it suspends the publisher's own process; that is a
-contract violation.
+and `const Meta&`. A blocking callback may consume simulation time; it runs in a background
+delivery task and can be cancelled at its in-weave blocking points when the frame is revoked. A
+nonblocking callback must not consume simulation time or reach a blocking point. It can run on the
+publisher's own stack frame, only in `publish_now`'s synchronous section, or in a background
+delivery task. `nb(cb)` registers the same callable signature as a nonblocking entry; `nb(f)` /
+`NonBlocking<F>` makes overload resolution pick that entry, because the `NonBlocking<F>` overload is
+more specialized than the unconstrained `F&&`. The "never blocks" promise is not checked at
+compile time or at run time. If a nonblocking callback reaches a blocking point inside
+`publish_now`, it suspends the publisher's own process; that is a contract violation.
 
 `subscribe_bytes` takes `cb(const std::vector<std::byte>&, const Meta&)` and passes the frame's
 encoded bytes; it never reinterprets them as `T`. `ByteCallback` is the stored form of a raw-byte
