@@ -174,13 +174,13 @@ endclass
 
 | 字段 | 含义 |
 |---|---|
-| `topic_name` | 发布时使用的具体 topic 名称；通配符订阅看到的也是真实名称，不是订阅模式。 |
+| `topic_name` | 发布时使用的具体 topic 名称；通配符订阅看到的也是真实名称，而不是 pattern。 |
 | `type_tag` | 该帧发布方的类型标签，等于 topic 绑定的类型标签。 |
 | `topic_seq` | 每个 topic 从 1 开始，每发布一帧加 1。所有发布方和两种语言共用一个序号；`(topic_name, topic_seq)` 标识一帧。 |
-| `corr_id` | 普通 `publish_*` 为 `0`；`Requester`/`shuttle_requester` 分配它，C++ 的 `serve` 和 SV 的 `shuttle_publisher::reply` 回显它。它位于帧头，不在 payload 里。 |
+| `corr_id` | 普通 `publish_*` 为 `0`；`Requester`/`shuttle_requester` 分配它，C++ 的 `serve` 和 SV 的 `shuttle_publisher::reply` 回显它。 |
 | `stamp` | 发布时的 `weave::now()`。帧里用飞秒表示同一时刻；`shuttle_meta::stamp` 就是这个 `longint` 值。 |
 
-C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 的 topic 表和类型绑定存储，它们在进程生命周期内保持稳定。`Meta` 不拥有这两段字符串，调用方要独立持有字符串时自行拷贝。读取字段不进入阻塞点，也不会抛异常。SV 订阅每次投递都会收到一份 `shuttle_meta` 对象副本。
+C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 的 topic 表和类型绑定存储，它们在进程生命周期内保持稳定。`Meta` 不拥有这两段字符串，调用方要独立持有字符串时自行拷贝。SV 订阅每次投递都会收到一份 `shuttle_meta` 对象副本。
 
 ## 发布 {#publisher}
 

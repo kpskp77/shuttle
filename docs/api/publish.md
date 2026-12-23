@@ -254,13 +254,13 @@ endclass
 | `topic_name` | The concrete topic name; a wildcard subscription still sees the real name, not its pattern. |
 | `type_tag` | The tag of the frame's publisher. Equals the type bound to the topic. |
 | `topic_seq` | Starts at 1 for each topic and increments once per published frame. All publishers and both languages share one sequence; `(topic_name, topic_seq)` identifies a frame. |
-| `corr_id` | `0` for an ordinary `publish_*`; assigned by `Requester`/`shuttle_requester` and echoed by `serve` and SV `shuttle_publisher::reply`. It lives in the frame header, not in the payload. |
+| `corr_id` | `0` for an ordinary `publish_*`; assigned by `Requester`/`shuttle_requester` and echoed by `serve` and SV `shuttle_publisher::reply`. |
 | `stamp` | `weave::now()` at publish time. In the frame it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
 
 C++ `Meta` is a small copyable value; both string views point into broker-owned topic table and
 type binding storage, which are stable for the process. `Meta` does not own either string; a caller
-that needs an owned copy must copy it. Reading any field never suspends and cannot throw. SV
-subscriptions receive a copy of the `shuttle_meta` object per delivery.
+that needs an owned copy must copy it. SV subscriptions receive a copy of the `shuttle_meta`
+object per delivery.
 
 ## Publishing {#publisher}
 
