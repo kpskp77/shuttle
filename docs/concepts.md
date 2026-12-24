@@ -158,12 +158,13 @@ blocking point inside `publish_now`, it suspends the publisher itself.
 
 `Publisher<T, C>` (C++) and `shuttle_publisher #(T, C)` (SV) offer the same four
 flavors. Method names express **scheduling only**; the subscriber's entry
-decides the callback kind. In C++ `C` defaults to `Codec<T>`: a type with an
-available codec reaches SV or byte subscribers without naming it, while a type
-without one still delivers within C++. SV defaults `C` to `T`, so reflected
-message classes carry their own codec and native scalars name one explicitly.
-Either side takes another token as `C` to select a different wire layout; C++
-passes `void` to disable the codec explicitly.
+decides the callback kind. `T` is the message value type and `C` is the codec:
+it defines how a value turns into bytes and bytes back into a value. In C++
+`C` defaults to `Codec<T>`: a type with an available codec reaches SV or byte
+subscribers without naming it, while a type without one still delivers within
+C++. SV defaults `C` to `T`, so reflected message classes carry their own codec
+and native scalars name one explicitly. To use a different encoding, either
+side writes another codec as `C`.
 
 | Flavor | Where callbacks run | Ordering | Handle |
 |---|---|---|---|

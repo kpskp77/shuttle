@@ -87,7 +87,7 @@ module shuttle_tests_mailbox;
     end
   endtask
 
-  // Native scalar mailbox with an explicit codec token: the queue stores decoded int values.
+  // Native scalar mailbox with an explicit codec type: the queue stores decoded int values.
   task automatic case_mailbox_native();
     automatic shuttle_mailbox #(int, shuttle_i32) box = new("sv.t.mbxnative");
     automatic shuttle_publisher #(int, shuttle_i32) pub = new("sv.t.mbxnative");

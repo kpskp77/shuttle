@@ -7,8 +7,8 @@ in [Concepts](concepts.md).
 
 C++ messaging handles default `C` to `Codec<T>`, so the same code crosses to SV or byte
 subscribers whenever `T` has a built-in, reflected or custom codec; a type without a codec still
-works inside C++. Pass another token as the second template argument to select a different wire
-layout, or `void` to disable codecs explicitly. SV handles default their codec to the message
+works inside C++. Pass another codec type as the second template argument to select a different
+byte layout. SV handles default their codec to the message
 class.
 
 ## Cross the language boundary

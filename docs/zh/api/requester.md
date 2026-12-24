@@ -3,7 +3,7 @@
 **C++ 头文件：** `<shuttle/requester.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_requester`、`shuttle_call`、`shuttle_publisher`、`shuttle_subscribe_with_cleanup`）
 
-`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp, CResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。写 `void` 可显式关闭编解码器；要换线格式就传另一个令牌。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由回复；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数的答案，同时回显 `corr_id`。
+`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp, CResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由回复；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数的答案，同时回显 `corr_id`。
 
 ## 速览
 
@@ -165,7 +165,7 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 
 :::
 
-C++ 的 `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` 要求 `handler(const TReq&, const Meta&) -> TResp`，这是 blocking 处理函数，可以挂起。`CReq` 和 `CResp` 默认取 `Codec<TReq>` 和 `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。写 `void` 可显式关闭编解码器；要换线格式就传另一个令牌。nonblocking 重载接受 `nb(handler)`，在发布方栈上同步调用处理函数，处理函数不得阻塞。四参数 `serve` 重载同时要求 `handler(const TReq&, const Meta&) -> TResp` 和 `on_cleanup(const TReq&, const Meta&) -> void`，注册的是 blocking 入口加清理钩子，形式对应 `subscribe` 的三参数重载；nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。返回的 `Subscription` 是请求注册。应答发布者为 `TResp` 建在 `resp_topic` 上，创建时校验具体名称并绑定 `TResp`，失败时抛 `TopicPatternError` 或 `TypeMismatchError`。
+C++ 的 `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` 要求 `handler(const TReq&, const Meta&) -> TResp`，这是 blocking 处理函数，可以挂起。`CReq` 和 `CResp` 默认取 `Codec<TReq>` 和 `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。nonblocking 重载接受 `nb(handler)`，在发布方栈上同步调用处理函数，处理函数不得阻塞。四参数 `serve` 重载同时要求 `handler(const TReq&, const Meta&) -> TResp` 和 `on_cleanup(const TReq&, const Meta&) -> void`，注册的是 blocking 入口加清理钩子，形式对应 `subscribe` 的三参数重载；nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。返回的 `Subscription` 是请求注册。应答发布者为 `TResp` 建在 `resp_topic` 上，创建时校验具体名称并绑定 `TResp`，失败时抛 `TopicPatternError` 或 `TypeMismatchError`。
 
 SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个普通订阅回调：用 `shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup` 在请求 topic 上注册 `shuttle_sink`、`shuttle_sink_nb` 或 `shuttle_cleanup_sink`，用 `shuttle_packer #(TReq, CReq)::unpack(payload)` 解码请求，再用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` 回应答。订阅过滤参数是请求类型标签：`shuttle_type_tag #(TReq)::get()`，跨语言应答方也可以直接写 `TReq::type_tag`。sink 持有应答发布者；回调不需要实现应答方接口。`shuttle_subscribe` 注册 blocking 入口（`task invoke`），它可以消耗仿真时间，运行在后台串行链上。`shuttle_subscribe_nb` 注册 nonblocking 入口（`function void invoke_nb`），它在调用方栈上同步执行，包括在 `send_now` 内；这个回调不得进入阻塞点。一次注册只有一个入口；同一个对象同时需要 blocking 和 nonblocking 入口时，要注册两次。
 

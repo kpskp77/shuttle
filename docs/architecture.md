@@ -840,7 +840,7 @@ is the ordinary reflection block with `shuttle_this(shuttle_ref #(T))` as its on
 handle to the codec instead of a member, and `shuttle_ref #(T)` is a field codec like
 `shuttle_u32`: it encodes a 4-byte big-endian table id and resolves it back to the handle. The object stays in an SV-side per-`T` table, the class keeps
 the ordinary reflected message surface (`type_tag`, `encode` / `decode`),
-and the tag is the macro's default class token.
+and the tag is the macro's default class name.
 
 Nothing downstream of the codec learns about references. The generated surface is the ordinary
 message-class and field-codec surface, so `FObj` is a payload type for `shuttle_publisher #(FObj)`,
@@ -879,7 +879,7 @@ Four constraints follow from the reference being a table index:
 
 - `T` must be the *same* class type on every side that names it (declare it in a package or in a
   file both sides include): the table and the generated tag are per-`T` specialization, and no
-  runtime registration step exists. The tag is the ordinary class token; a C++ mirror whose struct
+  runtime registration step exists. The tag is the ordinary class name; a C++ mirror whose struct
   has another name either spells its own tag in the subscriber filter or uses a class name that
   matches.
 - ids are allocated monotonically and never reused, so a stale reference resolves to null with a

@@ -27,13 +27,13 @@
 // bound to different types (one instance per type) — the type_tag comes from
 // TypeTag<T>, never from `this` or from the codec.
 //
-// Codec token: the second template argument is optional and names only the
+// Codec type: the second template argument is optional and names only the
 // byte codec (encode/decode), with no tag. It defaults to `Codec<T>`: a type
 // with a built-in, reflected or custom codec crosses to SV or byte subscribers
 // automatically, while a type without a codec still delivers to typed C++
-// subscribers and fails with PublishError for SV/byte targets. Pass `void` to
-// disable the codec explicitly, or another token to select a different wire
-// layout. The codec never overrides the logical tag.
+// subscribers and fails with PublishError for SV/byte targets. Pass another
+// codec type to select a different byte layout. The codec never overrides the
+// logical tag.
 //
 // Snapshot semantics: all four flavors copy the message and lock in the
 // subscriber set at the moment of the call; later subscribe/unsubscribe calls

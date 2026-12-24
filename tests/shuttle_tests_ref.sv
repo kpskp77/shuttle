@@ -388,7 +388,7 @@ module shuttle_tests_ref;
   // Cross-language: the C++ peer sees a plain u32 and routes it back untouched; only the SV side
   // resolves it back to the handle.
   task automatic case_ref_xlang();
-    // Cross-language: the default tag is the class token "FObj", the C++ mirror's spelling.
+    // Cross-language: the default tag is the class name "FObj", the C++ mirror's spelling.
     automatic shuttle_publisher #(FObj) pub = new ("ref.echo.req");
     automatic shuttle_mailbox #(FObj)   box = new ("ref.echo.resp");
     automatic shuttle_mailbox_item #(FObj) item;

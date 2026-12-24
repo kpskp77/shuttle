@@ -25,7 +25,7 @@
 // message-class convention (type_tag, the portable type identity — not part of
 // the codec contract) plus the codec-surface entry points used when this class
 // is a nested field of another message (encode / decode). Each FIELD is one (field,
-// codec) pair; the codec token must name a class exposing the uniform codec
+// codec) pair; the codec type must name a class exposing the uniform codec
 // (sv/shuttle/codec.svh builtins, another reflected message, or shuttle_ref #(T)).
 // `shuttle_this(k)` passes the whole object to `k` instead of a member; it is the
 // whole-object counterpart of `shuttle_base(T)`.

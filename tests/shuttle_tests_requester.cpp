@@ -454,7 +454,7 @@ void shuttle_tests_requester() {
   });
 
   // case17: requester and responder can use native request and response types through their default
-  // Codec<T> tokens
+  // Codec<T> codec types
   run_case(__func__, "case17", [] {
     auto server = shuttle::serve<std::int32_t, std::int32_t>(
         "rq.native.req", "rq.native.resp",

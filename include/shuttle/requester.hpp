@@ -306,9 +306,9 @@ struct CallAccess {
 }  // namespace detail
 
 // Request side: publishes on the request topic and demultiplexes the responses.
-// CReq/CResp are optional byte codec tokens, defaulting to Codec<TReq>/Codec<TResp>: a type
+// CReq/CResp are optional byte codec types, defaulting to Codec<TReq>/Codec<TResp>: a type
 // with a codec crosses an SV or byte boundary automatically, a type without one still works
-// within C++, and `void` explicitly disables the codec. Neither codec sets the tag.
+// within C++. Neither codec sets the tag.
 template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>>
 class Requester {
 public:

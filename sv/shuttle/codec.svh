@@ -33,7 +33,7 @@
 // shuttle_type_tag #(T)::get() (built-in names, reflection-registered type_tag,
 // or `shuttle_register_type for other types), while subscription entries take
 // the tag string explicitly. A publisher, requester, mailbox or subscription
-// takes the codec token as a separate parameter (defaulting to T) and
+// takes the codec type as a separate parameter (defaulting to T) and
 // shuttle_packer #(T, C) unpacks bytes outside a subscription callback.
 //
 // Every codec (builtin below or macro-generated) exposes the same surface:
@@ -65,7 +65,7 @@
 // custom codec exposing encode / decode for a custom class):
 //   `shuttle_field(items, shuttle_vec #(Inner, Inner))
 //
-// Enum fields: pass shuttle_enum #(E) directly as the codec token:
+// Enum fields: pass shuttle_enum #(E) directly as the codec type:
 //   typedef enum logic [7:0] { ... } my_e;
 //   `shuttle_field(mode, shuttle_enum #(my_e))
 // A typedef of the specialization is optional when the same codec is reused.
@@ -73,7 +73,7 @@
 // decoded bits back to E. Other widths are rejected at runtime with $fatal; no
 // enum-member validation is performed. Existing per-enum shims exposing the same
 // encode/decode surface remain valid. Enum queues use the parameterized
-// shuttle_vec_enum #(E) codec (same token style as shuttle_enum #(E)).
+// shuttle_vec_enum #(E) codec (same explicit-type style as shuttle_enum #(E)).
 // This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle/shuttle_pkg.sv);
 // the three-piece macros it documents live in sv/shuttle/reflect.svh
 // (included after `endpackage`, since `define has compilation-unit scope).

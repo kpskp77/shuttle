@@ -449,8 +449,9 @@ void shuttle_tests_codec() {
                  "the qualified spelling still encodes normally");
   });
 
-  // case14: unified field tokens — default Codec<T>, a custom scalar codec, and the generic
-  // VectorCodec / ArrayCodec presets; the wire bytes prove the token selected the custom codec.
+  // case14: field codec types — default Codec<T>, a custom scalar codec, and the generic
+  // VectorCodec / ArrayCodec presets; the encoded bytes prove the codec type selected the custom
+  // codec.
   run_case(__func__, "case14", [] {
     UnifiedFields u;
     u.plain = 0x7F;
@@ -461,7 +462,7 @@ void shuttle_tests_codec() {
     expect_bytes(enc,
                  hex({0x7F, 0x34, 0x12, 0x00, 0x00, 0x00, 0x02, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05,
                       0x08, 0x07}),
-                 "unified field tokens use the selected field codecs");
+                 "unified field codecs use the selected field codecs");
     const UnifiedFields back = shuttle::decode<UnifiedFields>(enc);
     expect_eq(static_cast<long long>(back.plain), 0x7F, "unified plain field");
     expect_eq(static_cast<long long>(back.swapped), 0x1234, "unified custom scalar field");
@@ -497,7 +498,7 @@ void shuttle_tests_codec() {
     expect_eq(static_cast<long long>(got.tail), 0x56, "SHUTTLE_BASE derived round trip");
   });
 
-  // case16: codec tokens are separate from the value type — a native type uses Codec<T> by
+  // case16: codec types are separate from the value type — a native type uses Codec<T> by
   // default, while an explicit custom codec keeps its own tag and layout
   run_case(__func__, "case16", [] {
     expect(shuttle::detail::codec_available_v<std::int32_t, shuttle::Codec<std::int32_t>>,
@@ -508,14 +509,14 @@ void shuttle_tests_codec() {
            "a custom codec keeps the value type's tag while supplying its own layout");
     std::uint16_t in = 0x1234;
     const std::vector<std::byte> encoded = ops->encode(&in);
-    expect_bytes(encoded, hex({0x34, 0x12}), "the explicit codec token selects the wire layout");
+    expect_bytes(encoded, hex({0x34, 0x12}), "the explicit codec type selects the byte layout");
     const auto decoded = ops->decode(encoded);
     expect(decoded != nullptr && static_cast<std::uint16_t>(
                                      *static_cast<const std::uint16_t*>(decoded.get())) == 0x1234,
-           "the explicit codec token decodes the value back");
+           "the explicit codec type decodes the value back");
   });
 
-  // case17: the logical type tag is independent of the wire codec — a custom layout keeps
+  // case17: the logical type tag is independent of the byte codec — a custom layout keeps
   // TypeTag<T>, and a reflected type carries its portable name independently of its codec.
   run_case(__func__, "case17", [] {
     const auto* wire = shuttle::detail::type_ops<std::uint16_t, Little16Wire>();
@@ -523,7 +524,7 @@ void shuttle_tests_codec() {
            "a custom layout codec keeps the value type's default tag");
     std::uint16_t in = 0x1234;
     const std::vector<std::byte> encoded = wire->encode(&in);
-    expect_bytes(encoded, hex({0x34, 0x12}), "the custom layout controls the wire bytes");
+    expect_bytes(encoded, hex({0x34, 0x12}), "the custom layout controls the encoded bytes");
     const auto decoded = wire->decode(encoded);
     expect(decoded != nullptr && static_cast<std::uint16_t>(
                                      *static_cast<const std::uint16_t*>(decoded.get())) == 0x1234,

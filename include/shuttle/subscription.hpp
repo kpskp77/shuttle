@@ -95,8 +95,8 @@ private:
 // The codec parameter C is optional and defaults to Codec<T>: a type with a
 // built-in, reflected or custom codec decodes frames arriving from SV or byte
 // publishers automatically, while a type without a codec still receives typed
-// C++ frames and fails to decode cross-language frames. Pass `void` to disable
-// the codec explicitly, or another token to select a different wire layout.
+// C++ frames and fails to decode cross-language frames. Pass another codec type
+// to select a different byte layout.
 // The codec never changes the tag.
 template <typename T, typename C = Codec<T>, typename F>
 Subscription subscribe(std::string pattern, F&& cb) {

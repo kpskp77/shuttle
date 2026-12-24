@@ -114,9 +114,8 @@ The C++ factory is the only way to create a mailbox; the constructor is private.
 the queue capacity and overflow policy as arguments, then registers a nonblocking typed subscriber
 with `subscribe<T, C>`-equivalent entry, so it joins the target set like any other subscription.
 `C` defaults to `Codec<T>`: a type with an available codec decodes frames arriving as bytes
-automatically, while a type without one still receives C++ typed frames. Pass another token as
-`C` to select a different wire layout, or `void` to disable the codec explicitly; it never
-changes the tag. The subscription's type
+automatically, while a type without one still receives C++ typed frames. Pass another codec type
+as `C` to select a different byte layout; it never changes the tag. The subscription's type
 tag is `type_tag_of<T>()`. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an
 empty filter tag (matching every type tag). Both validate the pattern through subscription
 registration; `TopicPatternError` propagates. In SV the constructor registers through
@@ -196,7 +195,7 @@ counters are separate from the subscription's delivery-level `dropped` counters.
 C++ `Mailbox<T>` returns `MailboxItem<T>`: the value and the frame's `Meta`. SV
 `shuttle_mailbox_item #(T)` carries `value` of type `T` and the frame's `shuttle_meta`; it mirrors
 `shuttle::MailboxItem<T>`. A typed mailbox decodes each frame with its codec inside its nonblocking delivery callback
-(`decode` through the C++ codec token, or `shuttle_packer #(T, C)::unpack(payload)` in SV), so
+(`decode` through the C++ codec, or `shuttle_packer #(T, C)::unpack(payload)` in SV), so
 `try_recv` / `recv` hand back the decoded value (for a reflected class, the object handle)
 directly. `shuttle_mailbox_bytes` uses the default
 `shuttle_mailbox_item` (`T = shuttle_bytes_t`): its `value` is the raw encoded payload bytes.

@@ -4,7 +4,7 @@
 // Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → this file.
 // The C++ twin is examples/shuttle_demo_ref.cpp: it mirrors the encoded form with `struct
 // Sample { uint32_t object; }` and forwards the frame untouched — a reference is data in the
-// encoding, only the owning side resolves it. Both sides use the class/struct token "Sample" as
+// encoding, only the owning side resolves it. Both sides use the class/struct name "Sample" as
 // the tag.
 //
 // A reference is one more codec: the ordinary reflection macros with

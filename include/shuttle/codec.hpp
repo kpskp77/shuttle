@@ -363,7 +363,7 @@ struct Codec<T, std::enable_if_t<std::is_enum_v<T>>> {
 };
 
 // Generic container codecs: the element codec is an explicit template parameter,
-// exactly like a field codec token. Built-in vectors/arrays are just presets of these.
+// exactly like a field codec type. Built-in vectors/arrays are just presets of these.
 template <typename T, typename ElementCodec, typename Alloc>
 struct VectorCodec {
   static constexpr bool available = ElementCodec::available;
@@ -442,7 +442,7 @@ struct Codec<T, std::enable_if_t<FieldsCodec<T>::available>> {
 
 // ── Top-level encode/decode entry points ────────────────────────────────
 namespace detail {
-// A codec token is usable as a cross-language codec when it advertises
+// A codec type is usable as a cross-language codec when it advertises
 // available, can encode T, and decodes back to T.
 template <typename T, typename C, typename = void>
 struct codec_available : std::false_type {};
@@ -494,8 +494,8 @@ T decode(const std::vector<std::byte>& b) {
 }
 
 // ── Type tags ───────────────────────────────────────────────────────────
-// TypeTag<T> is the logical type identity, independent of the wire codec. Built-in
-// scalar types have canonical wire names; every other type defaults to the
+// TypeTag<T> is the logical type identity, independent of the byte codec. Built-in
+// scalar types have canonical type names; every other type defaults to the
 // compiler's typeid name. A reflected type gets its portable name from
 // SHUTTLE_REFLECT (a separate specialization next to Codec<T>), and a user can
 // specialize TypeTag<T> explicitly for any other cross-language type (for

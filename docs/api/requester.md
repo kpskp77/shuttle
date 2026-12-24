@@ -7,8 +7,7 @@
 requester’s half of request/response; `Call<TResp>` / `shuttle_call #(TResp,
 CResp)` is one outstanding request. C++ codec parameters default to `Codec<TReq>` / `Codec<TResp>`:
 a type with an available codec crosses an SV or byte boundary automatically, while a type without
-one still works inside C++; pass `void` to disable the codecs explicitly or another token to select
-a different wire layout. SV codec parameters default to `TReq` / `TResp`; both type tags come from
+one still works inside C++; pass another codec type to select a different byte layout. SV codec parameters default to `TReq` / `TResp`; both type tags come from
 `shuttle_type_tag #(TReq)::get()` / `shuttle_type_tag #(TResp)::get()`, and the codec never sets
 them. The responder’s half is `serve` in C++ and an ordinary subscription
 sink calling `shuttle_publisher::reply` in SystemVerilog. Both are sugar over the ordinary publish/subscribe
@@ -151,7 +150,7 @@ its slot to expire; later replies are counted stale once the slot is pruned. Cal
 
 ### Reply routing
 
-The response subscription is a nonblocking entry with value type `TResp` and codec token `CResp`;
+The response subscription is a nonblocking entry with value type `TResp` and codec type `CResp`;
 it delivers on the responder’s stack or inline in `publish_now`. A reply frame is unpacked through
 the codec `CResp` to `TResp` and routed by `corr_id` to the matching call’s queue. Frames whose id has no live, non-cancelled call (timed-out or pruned
 calls, cancelled calls, or replies published after cancellation) are counted in
@@ -252,8 +251,8 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 In C++, `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` requires
 `handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. `CReq` and
 `CResp` default to `Codec<TReq>` and `Codec<TResp>`: a type with an available codec crosses an SV
-or byte boundary automatically, while a type without one still works inside C++; pass `void` to
-disable the codecs explicitly or another token to select a different wire layout. The
+or byte boundary automatically, while a type without one still works inside C++; pass another
+codec type to select a different byte layout. The
 nonblocking
 overload takes `nb(handler)` and invokes it synchronously on the publisher’s stack; that handler
 must not block. The four-argument `serve` overload requires both

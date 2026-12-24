@@ -135,8 +135,8 @@ endclass
 `subscribe<T, C>` requires `cb(const T&, const Meta&)`; the callable receives the frame's `const T&`
 and `const Meta&`. `C` defaults to `Codec<T>` and controls only materialization from a byte stream:
 a type with an available codec decodes frames arriving from SV or raw bytes automatically, while
-a type without one still receives C++ typed frames. Pass another token as `C` to select a
-different wire layout, or `void` to disable decoding explicitly. A blocking
+a type without one still receives C++ typed frames. Pass another codec type as `C` to select a
+different byte layout. A blocking
 callback may consume simulation time; it runs in a background
 delivery task and can be cancelled at its in-weave blocking points when the frame is revoked. A
 nonblocking callback must not consume simulation time or reach a blocking point. It can run on the
@@ -175,7 +175,7 @@ simulation time, and runs on the background chain; a nonblocking callback implem
 `publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
 both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
 handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` filter
-receives frames of every tag. Unpack with `shuttle_packer #(T)::unpack(payload)` (or specify the codec token, for example `shuttle_packer #(int, shuttle_i32)::unpack(payload)`)
+receives frames of every tag. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_i32)::unpack(payload)`)
 or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
 pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
 under the single-active-process invariant, never from an arbitrary SV process.
@@ -305,11 +305,10 @@ endclass
 :::
 
 `Publisher<T, C>` / `shuttle_publisher #(T, C)` binds a concrete topic to value type `T` and
-codec token `C`, then publishes frames of that type. In C++ `C` defaults to `Codec<T>`, so a type
+codec type `C`, then publishes frames of that type. In C++ `C` defaults to `Codec<T>`, so a type
 with a built-in, reflected or custom codec reaches SV or byte subscribers without naming it,
-while a type without one still delivers typed frames within C++. Pass another token as `C` to
-select a different wire layout, for example `Publisher<std::int32_t, Little32>`, or `void` to
-disable the codec explicitly. In SV `C` defaults to `T`, so a reflected message class carries its
+while a type without one still delivers typed frames within C++. Pass another codec type as `C` to
+select a different byte layout, for example `Publisher<std::int32_t, Little32>`. In SV `C` defaults to `T`, so a reflected message class carries its
 own codec and a native
 scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_i32)`. The type tag is
 separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
