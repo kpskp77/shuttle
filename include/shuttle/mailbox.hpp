@@ -264,8 +264,8 @@ struct MailboxAccess {
 
 // Typed mailbox: one copy of T per queued frame, so T must be copy
 // constructible (use mailbox_bytes for byte-only payloads). CodecToken
-// defaults to Codec<T>, the codec attached to T; pass I32 / U32 / ... or a
-// user codec to override.
+// defaults to Codec<T>, the codec attached to T; pass a user codec token to
+// override.
 template <typename T, typename CodecToken = Codec<T>>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest) {

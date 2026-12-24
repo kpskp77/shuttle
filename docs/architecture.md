@@ -69,7 +69,7 @@ Consequences that are used everywhere below:
   — is defined authoritatively in [backends.md](backends.md).
 - `include/shuttle/detail/interface.hpp` holds the broker entry declarations (`pub_*` / `sub_*`,
   `TypeOps` / `type_ops<T, C>`) that the public templates need. It is installed because
-  `Publisher<T, C>`, `subscribe<T, C>`, `Mailbox<T, C>` and `Requester<TReq, TResp, CReq, CResp>`
+  `Publisher<T, C>`, `subscribe<T, C>`, `Mailbox<T>` and `Requester<TReq, TResp, CReq, CResp>`
   compile in the user's translation unit,
   but user code includes it only indirectly through those public headers.
 - `mailbox.hpp` and `requester.hpp` are header-only components: no `.cpp`, no exported symbols,
@@ -648,7 +648,7 @@ drop cancelled calls, and replies for those are counted in `stale_responses()`.
 
 ### Mailbox is a subscriber plus a queue, not a new delivery mechanism
 
-`Mailbox<T, C>` composes two existing capabilities: a subscriber identity via the ordinary
+`Mailbox<T>` composes two existing capabilities: a subscriber identity via the ordinary
 `detail::sub_typed` / `sub_raw` registration with a **fixed nonblocking entry**, and its own
 `std::deque` + `weave::Event`. The broker gains no state and no exported symbols — hence the
 header-only implementation. The entry must be nonblocking because the mailbox's callback only
@@ -1009,7 +1009,7 @@ shuttle/types.hpp        NowPolicy
 shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
                          TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
-shuttle/codec.hpp        Codec<T> capability + named tokens / Writer / Reader (big-endian) +
+shuttle/codec.hpp        Codec<T> capability / Writer / Reader (big-endian) +
                          SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
 shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)
@@ -1017,7 +1017,7 @@ shuttle/publication.hpp  Publication (handle over shared PubState)
 shuttle/subscription.hpp subscribe<T, C> / subscribe_bytes (blocking / nonblocking /
                          cleanup overloads) / Subscription (pulls detail/interface.hpp)
 shuttle/publisher.hpp    Publisher<T, C> (pulls detail/interface.hpp)
-shuttle/mailbox.hpp      Mailbox<T, C> + OverflowPolicy — header-only, no broker state
+shuttle/mailbox.hpp      Mailbox<T> + mailbox<T, C> + OverflowPolicy — header-only, no broker state
 shuttle/requester.hpp    Requester<TReq, TResp, CReq, CResp> / Call / serve — header-only, no broker state
 shuttle/broker.hpp       read-only introspection (shuttle::broker::topic_info …)
 shuttle.hpp              umbrella

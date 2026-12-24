@@ -94,7 +94,7 @@ private:
 // Callback signature: void(const T&, const Meta&)
 // CodecToken defaults to Codec<T> (the codec attached to T). A type without an
 // available codec still subscribes on pure-C++ topics under its typeid tag;
-// pass a codec token (I32/U32/... or a user codec) to override.
+// pass a codec token (a user codec) to override.
 template <typename T, typename CodecToken = Codec<T>, typename F>
 Subscription subscribe(std::string pattern, F&& cb) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,

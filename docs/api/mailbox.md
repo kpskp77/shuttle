@@ -6,7 +6,7 @@
 A mailbox is a subscriber with a queue: “wait for the next frame” instead of “run a callback for
 every frame”. It registers a nonblocking entry whose body only pushes into the queue, so it is an
 ordinary subscriber for targeting and counters, and its queue is independent of
-broker state. C++ offers `Mailbox<T, C>` and `mailbox_bytes`; SystemVerilog mirrors them with
+broker state. C++ offers `Mailbox<T>` and `mailbox_bytes`; SystemVerilog mirrors them with
 `shuttle_mailbox #(T, C)` and `shuttle_mailbox_bytes` as pure-SV queues over `shuttle_subscribe_nb`
 (no DPI mailbox entry).
 
@@ -14,7 +14,7 @@ broker state. C++ offers `Mailbox<T, C>` and `mailbox_bytes`; SystemVerilog mirr
 
 | Concept | C++ | SystemVerilog |
 |---|---|---|
-| Typed mailbox | `Mailbox<T, C>` | `shuttle_mailbox #(T, C)` |
+| Typed mailbox | `Mailbox<T>` | `shuttle_mailbox #(T, C)` |
 | Raw mailbox | `mailbox_bytes` | `shuttle_mailbox_bytes` |
 | Queue item | `MailboxItem<T>` | `shuttle_mailbox_item #(T)` |
 | Overflow policy | `OverflowPolicy::{drop_oldest,drop_newest,reject}` | `SHUTTLE_OVERFLOW_DROP_OLDEST`, `SHUTTLE_OVERFLOW_DROP_NEWEST` |
@@ -34,7 +34,7 @@ struct MailboxItem {
   Meta meta;
 };
 
-template <typename T, typename CodecToken = Codec<T>>
+template <typename T>
 class Mailbox {
  public:
   Mailbox() = default;
@@ -54,7 +54,7 @@ class Mailbox {
 };
 
 template <typename T, typename CodecToken = Codec<T>>
-Mailbox<T, CodecToken> mailbox(std::string pattern, std::size_t capacity = 0,
+Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 inline Mailbox<std::vector<std::byte>> mailbox_bytes(
     std::string pattern, std::size_t capacity = 0,
@@ -190,7 +190,7 @@ counters are separate from the subscription's delivery-level `dropped` counters.
 
 ### Mailbox item
 
-C++ `Mailbox<T, C>` returns `MailboxItem<T>`: the value and the frame's `Meta`. SV
+C++ `Mailbox<T>` returns `MailboxItem<T>`: the value and the frame's `Meta`. SV
 `shuttle_mailbox_item #(T)` carries `value` of type `T` and the frame's `shuttle_meta`; it mirrors
 `shuttle::MailboxItem<T>`. A typed mailbox decodes each frame with its codec inside its nonblocking delivery callback
 (`T::decode` through the C++ codec token, or `shuttle_packer #(T, C)::unpack(payload)` in SV), so
@@ -231,7 +231,6 @@ does not erase them.
 
 ```cpp [C++]
 auto mb = shuttle::mailbox<Resp>("dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
-// Codec token defaults to Codec<Resp>; mailbox<int, shuttle::I32> names one explicitly.
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 
 auto item = mb.recv();                 // blocks; throws MailboxClosed if closed+drained

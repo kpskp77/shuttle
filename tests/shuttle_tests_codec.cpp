@@ -115,6 +115,7 @@ SHUTTLE_REFLECT(codec_ns::QualifiedTx, v)
 // A custom field codec: 16-bit little-endian instead of the built-in big-endian codec.
 struct Little16 {
   static constexpr bool available = true;
+  static const char* tag() { return "le16"; }
   static void encode(shuttle::Writer& w, const std::uint16_t& v) {
     w.u16(static_cast<std::uint16_t>((v >> 8) | (v << 8)));
   }
@@ -496,20 +497,15 @@ void shuttle_tests_codec() {
     expect_eq(static_cast<long long>(got.tail), 0x56, "SHUTTLE_BASE derived round trip");
   });
 
-  // case16: codec tokens are separate from the value type — the named presets supply the
-  // cross-language capability for native types, and an explicit custom codec keeps its own layout
+  // case16: codec tokens are separate from the value type — a native type uses Codec<T> by
+  // default, while an explicit custom codec keeps its own tag and layout
   run_case(__func__, "case16", [] {
     expect(shuttle::detail::codec_available_v<std::int32_t, shuttle::Codec<std::int32_t>>,
            "native int uses Codec<T> by default");
-    expect(shuttle::detail::codec_available_v<std::int32_t, shuttle::I32>,
-           "an explicit named codec token is accepted for a native type");
     expect(shuttle::type_tag_of<std::int32_t>() == "i32", "Codec<int> carries the i32 tag");
-    expect(shuttle::type_tag_of_codec<std::int32_t, shuttle::I32>() == "i32",
-           "the named I32 token carries the i32 tag");
     const auto* ops = shuttle::detail::type_ops<std::uint16_t, Little16>();
-    expect(ops->tag == shuttle::type_tag_of_codec<std::uint16_t, Little16>() &&
-               ops->encode != nullptr && ops->decode != nullptr,
-           "a custom whole-object token is accepted by type_ops");
+    expect(ops->tag == std::string("le16") && ops->encode != nullptr && ops->decode != nullptr,
+           "a custom whole-object token supplies its own tag and codec");
     std::uint16_t in = 0x1234;
     const std::vector<std::byte> encoded = ops->encode(&in);
     expect_bytes(encoded, hex({0x34, 0x12}), "the explicit codec token selects the wire layout");

@@ -43,7 +43,7 @@
 - broker 核心既不认识 DPI，也不认识 SystemC，只通过 `src/backend/backend.hpp` 里七个入口的 `detail::backend` 门面与外部交互（`available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`）。时间**不在**门面里：`Meta::stamp` 和所有超时计算都直接读 `weave::now()`。
 - `src/backend/<backend>/` 下的目录互不 include，也没有 `SHUTTLE_BACKEND_*` 宏。换后端就是换目录，由 `xmake.lua` 的 `add_files("src/backend/<backend>/**.cpp")` 决定。只有一处例外：svdpi 是唯一带 FFI 通道的后端，所以只有它的 `facade.cpp` 能额外看到 broker 内部（`broker/broker.hpp`、`detail/publication.hpp`）。FFI 也不会出现第二个调用方。
 - C++ ↔ SV 边界本身（载荷怎么传、作用域怎么算、import/export 表、字节布局）以 [backends.md](backends.md) 为准。
-- `include/shuttle/detail/interface.hpp` 存放公开模板要用的 broker 入口声明（`pub_*` / `sub_*`）以及类型操作表（`TypeOps` / `type_ops<T, C>`）。`Publisher<T, C>`、`subscribe<T, C>`、`Mailbox<T, C>` 和 `Requester<TReq, TResp, CReq, CResp>` 都在用户翻译单元里编译，所以这个头文件必须随包安装；用户代码只经这些公开头文件间接包含它。
+- `include/shuttle/detail/interface.hpp` 存放公开模板要用的 broker 入口声明（`pub_*` / `sub_*`）以及类型操作表（`TypeOps` / `type_ops<T, C>`）。`Publisher<T, C>`、`subscribe<T, C>`、`Mailbox<T>` 和 `Requester<TReq, TResp, CReq, CResp>` 都在用户翻译单元里编译，所以这个头文件必须随包安装；用户代码只经这些公开头文件间接包含它。
 - `mailbox.hpp` 和 `requester.hpp` 是纯头文件组件：没有 `.cpp`，没有导出符号，broker 里也不保存状态。状态全在头文件对象自己身上。
 
 ## 术语
@@ -276,9 +276,9 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 ### Mailbox = 订阅者 + 队列，不是第二种投递机制
 
-`Mailbox<T, C>` 把两样现成的东西拼在一起：经普通 `detail::sub_typed` / `sub_raw` 注册得到的订阅者身份（入口**固定为 nonblocking**），加上自己的 `std::deque` 和 `weave::Event`。broker 不增加状态，也不增加导出符号，所以它能做成纯头文件。入口必须 nonblocking，因为邮箱回调只做一次拷贝入队，而它运行在 `publish_now` 的同步段（发布者栈）里；blocking 的邮箱回调会把发布者锁死。这里有个有用的推论：`publish_now` 能同步把邮箱填满，所以对一个纯 nonblocking 对端的请求是零往返时延完成的。
+`Mailbox<T>` 把两样现成的东西拼在一起：经普通 `detail::sub_typed` / `sub_raw` 注册得到的订阅者身份（入口**固定为 nonblocking**），加上自己的 `std::deque` 和 `weave::Event`。broker 不增加状态，也不增加导出符号，所以它能做成纯头文件。入口必须 nonblocking，因为邮箱回调只做一次拷贝入队，而它运行在 `publish_now` 的同步段（发布者栈）里；blocking 的邮箱回调会把发布者锁死。这里有个有用的推论：`publish_now` 能同步把邮箱填满，所以对一个纯 nonblocking 对端的请求是零往返时延完成的。
 
-邮箱在构造时直接收到队列容量和溢出策略（`drop_oldest` / `drop_newest` / `reject`）。它没有阻塞型溢出策略：投递回调可能运行在 `publish_now` 里的发布方栈上，在那里阻塞就会锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。SV 侧提供与 C++ `Mailbox<T, C>` / `mailbox_bytes` 成对的两套接口：`shuttle_mailbox #(T, C)` 用 `C::type_tag` 注册，nonblocking 回调先用 `shuttle_packer #(T, C)::unpack` 解码再入队，读取方拿到 `shuttle_mailbox_item #(T)`（`T value` 加 `shuttle_meta`），对应 `MailboxItem<T>`；`shuttle_mailbox_bytes` 用 `"*"` 注册，队列里保存原始载荷字节。解码归 mailbox 管，反射类句柄到读取方时已经解出对象。
+邮箱在构造时直接收到队列容量和溢出策略（`drop_oldest` / `drop_newest` / `reject`）。它没有阻塞型溢出策略：投递回调可能运行在 `publish_now` 里的发布方栈上，在那里阻塞就会锁死发布者。`overflowed()`（“已入队、随后被丢”）和 `Subscription::dropped()`（“从未投递到该订阅者”）是两本账；`reject` 复用常规的 `Failure` 通道，不另造一套记账。close 幂等（退订 + 唤醒等待者），而且 close 之后队列仍可读出。SV 邮箱（`shuttle_pkg::shuttle_mailbox`）是纯 SV，基于 `shuttle_subscribe_nb` 和 weave 只在 SV 侧提供的通知（`weave_notify`：`notify()` / `wait_notify()` / `wait_notify_for()`），没有新的 DPI 入口。SV 没有异常，所以只有 `drop_oldest` / `drop_newest`，所有界都是飞秒（见 [backends.md](backends.md) 的 *SV waits and SV time* 一节）。SV 侧提供与 C++ `Mailbox<T>` / `mailbox_bytes` 成对的两套接口：`shuttle_mailbox #(T, C)` 用 `C::type_tag` 注册，nonblocking 回调先用 `shuttle_packer #(T, C)::unpack` 解码再入队，读取方拿到 `shuttle_mailbox_item #(T)`（`T value` 加 `shuttle_meta`），对应 `MailboxItem<T>`；`shuttle_mailbox_bytes` 用 `"*"` 注册，队列里保存原始载荷字节。解码归 mailbox 管，反射类句柄到读取方时已经解出对象。
 
 邮箱是时序原语，不是 RPC 原语：无关联号的单响应者交换可以在它上面搭（示例正是这么做的），但 `Requester` 是它的*兄弟*，不是它的用户。requester 直接复用同样的订阅原语，不 include `mailbox.hpp`。
 
@@ -410,7 +410,7 @@ shuttle/types.hpp        NowPolicy
 shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
                          TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
-shuttle/codec.hpp        Codec<T> 能力 + 命名令牌 / Writer / Reader（大端）+
+shuttle/codec.hpp        Codec<T> 能力 / Writer / Reader（大端）+
                          SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any 工厂
 shuttle/gate.hpp         Gate —— 与 Trigger 竞争的手动放行（header-only）
@@ -418,7 +418,7 @@ shuttle/publication.hpp  Publication（shared PubState 之上的句柄）
 shuttle/subscription.hpp subscribe<T, C> / subscribe_bytes（blocking / nonblocking /
                          cleanup 重载）/ Subscription（拉入 detail/interface.hpp）
 shuttle/publisher.hpp    Publisher<T, C>（拉入 detail/interface.hpp）
-shuttle/mailbox.hpp      Mailbox<T, C> + OverflowPolicy —— 纯头文件，broker 零状态
+shuttle/mailbox.hpp      Mailbox<T> + mailbox<T, C> + OverflowPolicy —— 纯头文件，broker 零状态
 shuttle/requester.hpp    Requester<TReq, TResp, CReq, CResp> / Call / serve —— 纯头文件，broker 零状态
 shuttle/broker.hpp       只读 introspection（shuttle::broker::topic_info …）
 shuttle.hpp              伞头

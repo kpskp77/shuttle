@@ -45,7 +45,7 @@ struct TypeOps {
   const char* tag;  // type tag: the type-binding identity of a topic (consistent across languages)
 
   // nullptr means the type has no cross-language codec (Codec<T> is not
-  // available, or the named codec token cannot encode/decode T): delivering to
+  // available, or the codec token cannot encode/decode T): delivering to
   // an SV subscriber or a byte subscriber (subscribe_bytes) throws PublishError
   // — `publish_now` throws straight to the caller; `serial`/`ordered`/`unordered`
   // record it as that subscriber's Failure (rethrown at `Publication::result()`).

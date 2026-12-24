@@ -302,9 +302,10 @@ endclass
 
 `Publisher<T, C>` / `shuttle_publisher #(T, C)` binds a concrete topic to value type `T` and codec
 token `C`, then publishes frames of that type. `C` defaults to `Codec<T>` in C++ and to `T` in SV,
-so a reflected message class works with the one-parameter spelling. An explicit token selects the
-wire format and type tag independently of `T`, for example `Publisher<std::int32_t, shuttle::I32>`
-or `shuttle_publisher #(int, shuttle_i32)` for a native scalar. It owns no broker state beyond the topic name; the binding and counters live
+so a reflected message class and a C++ native scalar such as `Publisher<std::int32_t>` both use
+the one-parameter spelling. An explicit token selects a different wire format and type tag
+independently of `T`; SV needs one for native scalars, for example
+`shuttle_publisher #(int, shuttle_i32)`. It owns no broker state beyond the topic name; the binding and counters live
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
 bound to another tag fails. On the SV side failed construction leaves an invalid handle:

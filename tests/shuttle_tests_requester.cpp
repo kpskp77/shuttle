@@ -453,14 +453,13 @@ void shuttle_tests_requester() {
     (void)second;
   });
 
-  // case17: requester and responder take request/response codecs separately, so both payloads can
-  // be native types with explicit named codec tokens
+  // case17: requester and responder can use native request and response types through their default
+  // Codec<T> tokens
   run_case(__func__, "case17", [] {
-    auto server = shuttle::serve<std::int32_t, std::int32_t, shuttle::I32, shuttle::I32>(
+    auto server = shuttle::serve<std::int32_t, std::int32_t>(
         "rq.native.req", "rq.native.resp",
         [](const std::int32_t& req, const shuttle::Meta&) { return req * 2; });
-    shuttle::Requester<std::int32_t, std::int32_t, shuttle::I32, shuttle::I32> client(
-        "rq.native.req", "rq.native.resp");
+    shuttle::Requester<std::int32_t, std::int32_t> client("rq.native.req", "rq.native.resp");
     auto call = client.send_serial(21);
     auto resps = call.wait_all(1_ms);
     expect_eq(static_cast<long long>(resps.size()), 1, "native int responder answered");

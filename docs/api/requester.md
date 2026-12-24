@@ -4,7 +4,7 @@
 **SV package:** `shuttle_pkg` (`shuttle_requester`, `shuttle_call`, `shuttle_publisher`, `shuttle_subscribe_with_cleanup`)
 
 `Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` is the
-requester’s half of request/response; `Call<TResp, CResp>` / `shuttle_call #(TResp, CResp)` is one
+requester’s half of request/response; `Call<TResp>` / `shuttle_call #(TResp, CResp)` is one
 outstanding request. The codec parameters default to `Codec<TReq>` / `Codec<TResp>` in C++ and to
 `TReq` / `TResp` in SV, so reflected message classes keep the short spelling while native types
 can name explicit codec tokens. The responder’s half is `serve` in C++ and an ordinary subscription
@@ -18,7 +18,7 @@ publishes the handler’s answer through `publish_now` with `NowPolicy::skip`, e
 | Concept | C++ | SystemVerilog |
 |---|---|---|
 | Request side | `Requester<TReq, TResp, CReq, CResp>` | `shuttle_requester #(TReq, TResp, CReq, CResp)` |
-| Outstanding request | `Call<TResp, CResp>` | `shuttle_call #(TResp, CResp)` |
+| Outstanding request | `Call<TResp>` | `shuttle_call #(TResp, CResp)` |
 | Responder registration | `serve` (blocking / nonblocking / cleanup) | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | Response publish | built into `serve` | `shuttle_publisher #(TResp, CResp)::reply` |
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
@@ -42,13 +42,13 @@ class Requester {
   [[nodiscard]] std::size_t inflight() const;
   [[nodiscard]] std::uint64_t stale_responses() const;
 
-  Call<TResp, CResp> send_serial(TReq req, Trigger trig = {}) const;
-  Call<TResp, CResp> send_ordered(TReq req, Trigger trig = {}) const;
-  Call<TResp, CResp> send_unordered(TReq req, Trigger trig = {}) const;
-  Call<TResp, CResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
+  Call<TResp> send_serial(TReq req, Trigger trig = {}) const;
+  Call<TResp> send_ordered(TReq req, Trigger trig = {}) const;
+  Call<TResp> send_unordered(TReq req, Trigger trig = {}) const;
+  Call<TResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
 };
 
-template <typename TResp, typename CResp = Codec<TResp>>
+template <typename TResp>
 class Call {
  public:
   Call() = default;
@@ -248,8 +248,8 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 
 In C++, `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` requires
 `handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. `CReq` and
-`CResp` default to `Codec<TReq>` and `Codec<TResp>`; explicit tokens select the wire codecs, for
-example `serve<std::int32_t, std::int32_t, shuttle::I32, shuttle::I32>`. The nonblocking
+`CResp` default to `Codec<TReq>` and `Codec<TResp>`, which already cover native scalar types;
+an explicit token selects a different wire codec. The nonblocking
 overload takes `nb(handler)` and invokes it synchronously on the publisher’s stack; that handler
 must not block. The four-argument `serve` overload requires both
 `handler(const TReq&, const Meta&) -> TResp` and `on_cleanup(const TReq&, const Meta&) -> void`; it

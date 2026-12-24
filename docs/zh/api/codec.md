@@ -85,8 +85,6 @@ std::string type_tag_of();
 template <typename T, typename C>
 std::string type_tag_of_codec();
 
-// 原生类型的命名令牌：I8、U8、I16、U16、I32、U32、I64、U64、
-// F32、F64、Bool、String。每个令牌都提供 available、tag() 和 encode / decode。
 ```
 
 ```systemverilog [SystemVerilog 反射宏生成]
@@ -99,7 +97,7 @@ static function void decode(const ref byte b[], ref int pos, ref T o);
 
 C++ 的 `Codec<T>` 是整类型的定制点。特化要提供 `available = true`、`encode(Writer&, const T&)` 和 `decode(Reader&)`。`has_codec_v<T>` 是编译期检查，`encode` / `decode` 对它做 `static_assert`。内置特化覆盖 `bool`、整数、浮点、字符串、枚举、`std::vector`、`std::array` 和已注册结构体。
 
-值类型 `T` 和编解码器令牌 `C` 是公开消息入口与 mailbox 的两个独立模板参数：`Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>`、`mailbox<T, C>`，其中 `C` 默认取 `Codec<T>`。因此原生类型有默认编解码器；写成 `Publisher<std::int32_t, shuttle::I32>` 这样的显式令牌时，线格式和类型标签由令牌决定，不需要套一层反射类。命名令牌 `I8`、`U8`、`I16`、`U16`、`I32`、`U32`、`I64`、`U64`、`F32`、`F64`、`Bool` 和 `String` 的标签与 SV 的 `shuttle_i8` / `shuttle_u8` / … / `shuttle_string` 的 `type_tag` 一致。`type_ops<T, C>()` 也按这条规则取标签：令牌定义了 `tag()` 就用它，否则由 `type_tag_of_codec<T, C>()` 退回 `typeid(T).name()`。
+值类型 `T` 和编解码器令牌 `C` 是公开消息入口与 mailbox 的两个独立模板参数：`Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>`、`mailbox<T, C>`，其中 `C` 默认取 `Codec<T>`。因此原生类型本身就有默认编解码器：`Publisher<std::int32_t>` 使用 `Codec<std::int32_t>`，标签是 `"i32"`，与 SV 的 `shuttle_i32::type_tag` 一致。显式给出 `C` 是为了换用另一套编解码实现，比如带独立线格式和标签的自定义令牌。C++ 不提供内置标量编解码器的具名别名；这些名字只存在于 SV 侧（`shuttle_i8`、`shuttle_u8`、…、`shuttle_string`），因为 SV 标量类型无法自带静态编解码方法。`type_ops<T, C>()` 也按同一条规则取标签：令牌定义了 `tag()` 就用它，否则由 `type_tag_of_codec<T, C>()` 退回 `typeid(T).name()`。
 
 C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`。内存分配失败照常抛 `std::bad_alloc`。`decode<T>(bytes)` 先默认构造 `T`，再从偏移 0 的游标解码，最后要求游标停在末尾；有多余字节就抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`。`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。
 

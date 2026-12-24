@@ -267,11 +267,10 @@ void shuttle_tests_mailbox() {
     expect(item.has_value() && item->value.data == 1, "the surviving frame is intact");
   });
 
-  // case15: mailbox takes the value type and codec token separately — a native value type is
-  // decoded from the frame by its explicit codec
+  // case15: a native value type mailbox uses Codec<T> by default and decodes the frame value
   run_case(__func__, "case15", [] {
-    auto box = shuttle::mailbox<std::int32_t, shuttle::I32>("mbx.native.int");
-    shuttle::Publisher<std::int32_t, shuttle::I32> pub("mbx.native.int");
+    auto box = shuttle::mailbox<std::int32_t>("mbx.native.int");
+    shuttle::Publisher<std::int32_t> pub("mbx.native.int");
     pub.publish_now(-7);
     auto item = box.try_recv();
     expect(item.has_value(), "native int mailbox receives a frame");

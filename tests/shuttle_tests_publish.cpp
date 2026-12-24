@@ -1480,12 +1480,12 @@ void shuttle_tests_publish() {
               "the frame still terminates");
   });
 
-  // case47: publisher and subscriber take the codec token separately, so a native value type can
-  // cross the wire without a reflected message class around it
+  // case47: a native value type publishes through its default Codec<T>, without a reflected
+  // message class around it
   run_case(__func__, "case47", [] {
-    shuttle::Publisher<std::int32_t, shuttle::I32> pub("pub.native.int");
+    shuttle::Publisher<std::int32_t> pub("pub.native.int");
     std::vector<std::int32_t> got;
-    auto sub = shuttle::subscribe<std::int32_t, shuttle::I32>(
+    auto sub = shuttle::subscribe<std::int32_t>(
         "pub.native.int", [&](const std::int32_t& v, const shuttle::Meta&) { got.push_back(v); });
     auto h = pub.publish_serial(21);
     expect(h.wait(1_ms), "native int frame completes");

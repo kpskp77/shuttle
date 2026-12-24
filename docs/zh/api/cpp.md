@@ -15,8 +15,8 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 | `<shuttle/publication.hpp>` | `Publication`、`Publication::Failure`、`revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | [发布句柄](publish.md#publication) |
 | `<shuttle/subscription.hpp>` | `Subscription`、`subscribe`、`subscribe_bytes`（各含 blocking / nonblocking / 清理钩子重载） | [订阅](publish.md#subscription) |
 | `<shuttle/publisher.hpp>` | `Publisher<T, C>`：`publish_now`、`publish_serial`、`publish_ordered`、`publish_unordered` | [发布](publish.md#publisher) |
-| `<shuttle/mailbox.hpp>` | `OverflowPolicy`、`Mailbox<T, C>`、`MailboxItem<T>`、`mailbox`、`mailbox_bytes` | [Mailbox](mailbox.md) |
-| `<shuttle/requester.hpp>` | `Requester<TReq, TResp, CReq, CResp>`、`Call<TResp, CResp>`、`serve`（各含 blocking / nonblocking / 清理钩子重载） | [请求与应答](requester.md) |
+| `<shuttle/mailbox.hpp>` | `OverflowPolicy`、`Mailbox<T>`、`MailboxItem<T>`、`mailbox`、`mailbox_bytes` | [Mailbox](mailbox.md) |
+| `<shuttle/requester.hpp>` | `Requester<TReq, TResp, CReq, CResp>`、`Call<TResp>`、`serve`（各含 blocking / nonblocking / 清理钩子重载） | [请求与应答](requester.md) |
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`、`broker::topics()`、`broker::topic_info()` | [内省](publish.md#introspection) |
 | `<shuttle/codec.hpp>` | `Writer`、`Reader`、`Codec<T>`、`FieldsCodec<T>`、`VectorCodec<T, C>`、`ArrayCodec<T, N, C>`、`has_codec_v`、`encode` / `decode`、`type_tag_of`、`SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`、`SHUTTLE_REFLECT`、`SHUTTLE_REFLECT_DERIVED` | [编解码](codec.md) |
 | `<shuttle/exception.hpp>` | `ShuttleError`、`PublishError`、`CapabilityError`、`TypeMismatchError`、`TopicPatternError`、`DecodeError`、`MailboxClosed`、`MailboxOverflowError` | [异常](cpp.md#exceptions) |
