@@ -19,7 +19,7 @@
 // the newest item and counts it in overflowed() (no blocking, no exceptions).
 //
 // Typed and raw twins of the C++ pair: shuttle_mailbox #(T) is Mailbox<T> — it
-// registers with C::type_tag and decodes each frame through shuttle_packer #(T, C) inside the
+// registers with C::type_tag (use shuttle_binding for a tagless codec) and decodes through shuttle_packer #(T, C) inside the
 // nonblocking callback, so try_recv / recv hand back a shuttle_mailbox_item #(T)
 // whose value is already the T (MailboxItem<T> on the C++ side).
 // shuttle_mailbox_bytes is mailbox_bytes: it registers with "*" and keeps the

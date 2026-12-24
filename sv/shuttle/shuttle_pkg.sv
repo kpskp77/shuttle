@@ -87,6 +87,7 @@ package shuttle_pkg;
   `include "shuttle/constants.svh"
   `include "shuttle/meta.svh"
   `include "shuttle/subscription.svh"
+  `include "shuttle/binding.svh"
   `include "shuttle/packer.svh"
   `include "shuttle/mailbox.svh"
   `include "shuttle/publication.svh"

@@ -113,9 +113,8 @@ SHUTTLE_REFLECT(NsTx, addr, code)
 SHUTTLE_REFLECT(codec_ns::QualifiedTx, v)
 
 // A custom field codec: 16-bit little-endian instead of the built-in big-endian codec.
-struct Little16 {
+struct Little16Wire {
   static constexpr bool available = true;
-  static const char* tag() { return "le16"; }
   static void encode(shuttle::Writer& w, const std::uint16_t& v) {
     w.u16(static_cast<std::uint16_t>((v >> 8) | (v << 8)));
   }
@@ -123,6 +122,13 @@ struct Little16 {
     const auto v = r.u16();
     return static_cast<std::uint16_t>((v >> 8) | (v << 8));
   }
+};
+struct Le16Tag {
+  static const char* tag() { return "le16"; }
+};
+using Little16 = shuttle::TaggedCodec<Little16Wire, Le16Tag>;
+struct TaggedStd {
+  static const char* tag() { return "tagged-std"; }
 };
 
 // Unified form: default field codec, custom scalar field codec, and generic container codecs.
@@ -513,6 +519,30 @@ void shuttle_tests_codec() {
     expect(decoded != nullptr && static_cast<std::uint16_t>(
                                      *static_cast<const std::uint16_t*>(decoded.get())) == 0x1234,
            "the explicit codec token decodes the value back");
+  });
+
+  // case17: the logical type tag is independent of the wire codec — a codec without tag()
+  // falls back to TypeTag<T>, and TaggedCodec adds a tag without changing the layout.
+  run_case(__func__, "case17", [] {
+    const auto* wire = shuttle::detail::type_ops<std::uint16_t, Little16Wire>();
+    expect(wire->tag == std::string("u16"),
+           "a wire codec without tag() keeps the value type's default tag");
+    const auto* bound = shuttle::detail::type_ops<std::uint16_t, Little16>();
+    expect(bound->tag == std::string("le16"), "TaggedCodec supplies an explicit logical tag");
+    std::uint16_t in = 0x1234;
+    const std::vector<std::byte> encoded = bound->encode(&in);
+    expect_bytes(encoded, hex({0x34, 0x12}),
+                 "TaggedCodec preserves the wrapped codec's wire layout");
+    const auto decoded = bound->decode(encoded);
+    expect(decoded != nullptr && static_cast<std::uint16_t>(
+                                     *static_cast<const std::uint16_t*>(decoded.get())) == 0x1234,
+           "TaggedCodec decodes through the wrapped codec");
+    expect(shuttle::type_tag_of_codec<
+               std::uint16_t, shuttle::TaggedCodec<shuttle::Codec<std::uint16_t>, TaggedStd>>() ==
+               "tagged-std",
+           "an explicit binding overrides the default type tag");
+    expect(shuttle::type_tag_of_codec<std::uint16_t, Little16Wire>() == "u16",
+           "without a token tag the default TypeTag<T> wins over the wire codec");
   });
 
   report(__func__);

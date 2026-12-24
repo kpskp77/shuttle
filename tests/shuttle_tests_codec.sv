@@ -263,4 +263,39 @@ module shuttle_tests_codec;
     check(h != null && h.done() != 0 && h.subscriber_count() == 1, "native_int.publish_delivered");
     check(rec.count == 1 && rec.last == neg, "native_int.subscriber_got_value");
   endtask
+
+  // A tagless generic codec gets its logical type identity from shuttle_binding.
+  typedef shuttle_binding #(e8_t, shuttle_enum #(e8_t), "e8_t") e8_binding;
+
+  class BindingSink implements shuttle_sink_nb;
+    int count = 0;
+    e8_t last;
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      last = shuttle_packer #(e8_t, e8_binding)::unpack(payload);
+      count++;
+    endfunction
+  endclass
+
+  task automatic case_binding_codec();
+    automatic BindingSink                        rec = new();
+    automatic shuttle_subscription               sub = shuttle_subscribe_nb(
+        "sv.t.binding.e8", rec, e8_binding::type_tag);
+    automatic shuttle_publisher #(e8_t, e8_binding) pub = new("sv.t.binding.e8");
+    automatic byte q[$];
+    automatic byte b[];
+    automatic shuttle_publication h;
+    automatic e8_t got;
+    automatic e8_t v = E8_B;
+
+    check(sub != null && pub != null, "binding.valid");
+    e8_binding::encode(q, v);
+    check(q.size() == 1 && q[0] == 8'hfe, "binding.bytes");
+    b = new[q.size()];
+    foreach (q[i]) b[i] = q[i];
+    got = shuttle_packer #(e8_t, e8_binding)::unpack(b);
+    check(got == v, "binding.unpack");
+    h = pub.publish_now(v, SHUTTLE_NOW_SKIP);
+    check(h != null && h.done() != 0 && h.subscriber_count() == 1, "binding.publish_delivered");
+    check(rec.count == 1 && rec.last == v, "binding.subscriber_got_value");
+  endtask
 endmodule

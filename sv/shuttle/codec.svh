@@ -27,11 +27,13 @@
 //   static function automatic void encode(ref byte q[$], Txn o);
 //   static function automatic void decode(const ref byte b[], ref int pos, Txn o);
 //
-// Type tags belong to codecs: every codec that can be a whole-message codec
-// (reflected classes and the scalar builtins below) carries a `type_tag`
-// matching the C++ named codec token (I32/U32/.../String). A publisher,
-// requester, mailbox or subscription takes the codec token as a separate
-// parameter (defaulting to the data type T); use shuttle_packer #(T, C) to
+// A whole-message codec supplies `type_tag` for the broker's type binding:
+// reflected classes carry their macro-generated tag and the scalar builtins
+// below carry "u8"/.../"string". Generic field codecs (shuttle_enum,
+// shuttle_vec, shuttle_ref) intentionally carry no tag; wrap one in
+// `shuttle_binding #(T, C, "tag")` when it is used as a top-level message
+// codec. A publisher, requester, mailbox or subscription takes the codec token
+// as a separate parameter (defaulting to T); use shuttle_packer #(T, C) to
 // unpack bytes outside a subscription callback.
 //
 // Every codec (builtin below or macro-generated) exposes the same surface:

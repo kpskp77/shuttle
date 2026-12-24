@@ -11,9 +11,10 @@
 //   int v = shuttle_packer #(int, shuttle_i32)::unpack(bytes);
 //
 // T is the value type, C the codec token (defaults to T for a reflected
-// message class, which exposes static decode itself). The decoder fills a
-// default-constructed T, so a class T is allocated by decode; the caller
-// receives the handle.
+// message class, which exposes static decode itself). A tagless generic codec
+// can be wrapped in shuttle_binding #(T, C, "tag") to supply its message
+// identity. The decoder fills a default-constructed T, so a class T is
+// allocated by decode; the caller receives the handle.
 // ============================================================================
 `ifndef SHUTTLE_PACKER_SVH
 `define SHUTTLE_PACKER_SVH

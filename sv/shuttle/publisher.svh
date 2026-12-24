@@ -31,8 +31,8 @@ endfunction
 // The two parameters are the value type T and the codec token C. T defaults
 // to the value type itself for reflected message classes (T exposes static
 // encode / decode / type_tag); a native type needs an explicit codec, e.g.
-// shuttle_publisher #(int, shuttle_i32). The value class needs no codec
-// surface of its own once C is named.
+// shuttle_publisher #(int, shuttle_i32). For a tagless generic codec, pass
+// shuttle_binding #(T, C, "tag") as C.
 class shuttle_publisher #(type T = byte, type C = T);
   local string topic_;
   local bit    valid_;
