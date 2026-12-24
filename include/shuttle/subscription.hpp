@@ -92,12 +92,15 @@ private:
 
 // ── Typed subscription ──────────────────────────────────────────────────
 // Callback signature: void(const T&, const Meta&)
-template <typename T, typename F>
+// CodecToken defaults to Codec<T> (the codec attached to T). A type without an
+// available codec still subscribes on pure-C++ topics under its typeid tag;
+// pass a codec token (I32/U32/... or a user codec) to override.
+template <typename T, typename CodecToken = Codec<T>, typename F>
 Subscription subscribe(std::string pattern, F&& cb) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   return detail::sub_typed(
-      std::move(pattern), detail::type_ops<T>(),
+      std::move(pattern), detail::type_ops<T, CodecToken>(),
       [fn = std::forward<F>(cb)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
@@ -106,12 +109,12 @@ Subscription subscribe(std::string pattern, F&& cb) {
 
 // Nonblocking callback (`publish_now`): the user guarantees the callback
 // never blocks; see the nb() notes in types.hpp
-template <typename T, typename F>
+template <typename T, typename CodecToken = Codec<T>, typename F>
 Subscription subscribe(std::string pattern, NonBlocking<F> cb) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   return detail::sub_typed(
-      std::move(pattern), detail::type_ops<T>(),
+      std::move(pattern), detail::type_ops<T, CodecToken>(),
       [fn = std::move(cb.fn)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
@@ -140,14 +143,14 @@ Subscription subscribe(std::string pattern, NonBlocking<F> cb) {
 // surface) is in `docs/architecture.md`, "Revocation is a decision taken while the
 // frame is in flight". One registration = one entry still holds: this overload is
 // just subscribe<T> with a hook.
-template <typename T, typename F, typename R>
+template <typename T, typename CodecToken = Codec<T>, typename F, typename R>
 Subscription subscribe(std::string pattern, F&& cb, R&& on_cleanup) {
   static_assert(std::is_invocable_v<F&, const T&, const Meta&>,
                 "shuttle: callback signature should be void(const T&, const shuttle::Meta&)");
   static_assert(std::is_invocable_v<R&, const T&, const Meta&>,
                 "shuttle: cleanup hook signature should be void(const T&, const shuttle::Meta&)");
   return detail::sub_typed(
-      std::move(pattern), detail::type_ops<T>(),
+      std::move(pattern), detail::type_ops<T, CodecToken>(),
       [fn = std::forward<F>(cb)](const void* p, const Meta& m) mutable {
         fn(*static_cast<const T*>(p), m);
       },
@@ -159,7 +162,7 @@ Subscription subscribe(std::string pattern, F&& cb, R&& on_cleanup) {
 
 // A nonblocking entry cannot carry a cleanup hook; reject `nb(cb)` with a
 // dedicated deleted overload so the diagnostic names the actual restriction.
-template <typename T, typename F, typename R>
+template <typename T, typename CodecToken = Codec<T>, typename F, typename R>
 Subscription subscribe(std::string pattern, NonBlocking<F> cb, R&& on_cleanup) = delete;
 
 // ── Raw-byte subscription ───────────────────────────────────────────────

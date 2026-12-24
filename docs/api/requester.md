@@ -3,10 +3,12 @@
 **C++ header:** `<shuttle/requester.hpp>` ·
 **SV package:** `shuttle_pkg` (`shuttle_requester`, `shuttle_call`, `shuttle_publisher`, `shuttle_subscribe_with_cleanup`)
 
-`Requester<TReq, TResp>` / `shuttle_requester #(TReq, TResp)` is the requester’s half of
-request/response; `Call<TResp>` / `shuttle_call #(TResp)` is one outstanding request. The
-responder’s half is `serve` in C++ and an ordinary subscription sink calling
-`shuttle_publisher::reply` in SystemVerilog. Both are sugar over the ordinary publish/subscribe
+`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` is the
+requester’s half of request/response; `Call<TResp, CResp>` / `shuttle_call #(TResp, CResp)` is one
+outstanding request. The codec parameters default to `Codec<TReq>` / `Codec<TResp>` in C++ and to
+`TReq` / `TResp` in SV, so reflected message classes keep the short spelling while native types
+can name explicit codec tokens. The responder’s half is `serve` in C++ and an ordinary subscription
+sink calling `shuttle_publisher::reply` in SystemVerilog. Both are sugar over the ordinary publish/subscribe
 primitives plus the frame’s `corr_id`: the requester allocates the id, subscribes a nonblocking
 response entry and routes replies by id; the responder subscribes the request pattern and
 publishes the handler’s answer through `publish_now` with `NowPolicy::skip`, echoing `corr_id`.
@@ -15,10 +17,10 @@ publishes the handler’s answer through `publish_now` with `NowPolicy::skip`, e
 
 | Concept | C++ | SystemVerilog |
 |---|---|---|
-| Request side | `Requester<TReq, TResp>` | `shuttle_requester #(TReq, TResp)` |
-| Outstanding request | `Call<TResp>` | `shuttle_call #(TResp)` |
+| Request side | `Requester<TReq, TResp, CReq, CResp>` | `shuttle_requester #(TReq, TResp, CReq, CResp)` |
+| Outstanding request | `Call<TResp, CResp>` | `shuttle_call #(TResp, CResp)` |
 | Responder registration | `serve` (blocking / nonblocking / cleanup) | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
-| Response publish | built into `serve` | `shuttle_publisher #(TResp)::reply` |
+| Response publish | built into `serve` | `shuttle_publisher #(TResp, CResp)::reply` |
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
 | Receiving | `recv`, `wait_for`, `wait_all` | `recv`, `wait_for`, `wait_all` |
 
@@ -27,7 +29,8 @@ publishes the handler’s answer through `publish_now` with `NowPolicy::skip`, e
 ::: code-group
 
 ```cpp [C++]
-template <typename TReq, typename TResp>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>>
 class Requester {
  public:
   Requester(std::string req_topic, std::string resp_topic);
@@ -39,13 +42,13 @@ class Requester {
   [[nodiscard]] std::size_t inflight() const;
   [[nodiscard]] std::uint64_t stale_responses() const;
 
-  Call<TResp> send_serial(TReq req, Trigger trig = {}) const;
-  Call<TResp> send_ordered(TReq req, Trigger trig = {}) const;
-  Call<TResp> send_unordered(TReq req, Trigger trig = {}) const;
-  Call<TResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
+  Call<TResp, CResp> send_serial(TReq req, Trigger trig = {}) const;
+  Call<TResp, CResp> send_ordered(TReq req, Trigger trig = {}) const;
+  Call<TResp, CResp> send_unordered(TReq req, Trigger trig = {}) const;
+  Call<TResp, CResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
 };
 
-template <typename TResp>
+template <typename TResp, typename CResp = Codec<TResp>>
 class Call {
  public:
   Call() = default;
@@ -66,7 +69,8 @@ class Call {
 ```
 
 ```systemverilog [SystemVerilog]
-class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
+class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = TResp)
+    extends shuttle_reply_target_;
   function new(string req_topic, string resp_topic);
 
   function bit valid();
@@ -76,13 +80,13 @@ class shuttle_requester #(type TReq, type TResp) extends shuttle_reply_target_;
   function int inflight();
   function longint stale_responses();
 
-  function shuttle_call #(TResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
-  function shuttle_call #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
-  function shuttle_call #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
-  function shuttle_call #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp, CResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
+  function shuttle_call #(TResp, CResp) send_serial(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp, CResp) send_ordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp, CResp) send_unordered(TReq req, shuttle_trigger trig = null);
 endclass
 
-class shuttle_call #(type TResp);
+class shuttle_call #(type TResp, type CResp = TResp);
   function int unsigned corr_id();
   function shuttle_publication publication();
   function int queued();
@@ -144,9 +148,9 @@ its slot to expire; later replies are counted stale once the slot is pruned. Cal
 
 ### Reply routing
 
-The response subscription is a nonblocking entry with type `TResp`; it delivers on the responder’s
-stack or inline in `publish_now`. A reply frame is unpacked to `TResp` and routed by `corr_id` to
-the matching call’s queue. Frames whose id has no live, non-cancelled call (timed-out or pruned
+The response subscription is a nonblocking entry with value type `TResp` and codec token `CResp`;
+it delivers on the responder’s stack or inline in `publish_now`. A reply frame is unpacked through
+`CResp` to `TResp` and routed by `corr_id` to the matching call’s queue. Frames whose id has no live, non-cancelled call (timed-out or pruned
 calls, cancelled calls, or replies published after cancellation) are counted in
 `stale_responses()`, never silently dropped; the receive path does not throw for them. A response
 with a wrong type never reaches this requester because it is not a target. `inflight()` reports the
@@ -217,15 +221,19 @@ frame’s `shuttle_publication` or `null` until the publish succeeded; it expose
 ::: code-group
 
 ```cpp [C++]
-template <typename TReq, typename TResp, typename F>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler);
-template <typename TReq, typename TResp, typename F>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    NonBlocking<F> handler);
-template <typename TReq, typename TResp, typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F, typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    F&& handler, R&& on_cleanup);
-template <typename TReq, typename TResp, typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F, typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    NonBlocking<F> handler, R&& on_cleanup) = delete;
 ```
@@ -233,27 +241,32 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 ```systemverilog [SystemVerilog]
 // A responder is an ordinary subscription callback plus a publisher:
 //   shuttle_subscribe / shuttle_subscribe_nb / shuttle_subscribe_with_cleanup
-//   shuttle_publisher #(TResp)::reply(resp, meta)
+//   shuttle_publisher #(TResp, CResp)::reply(resp, meta)
 ```
 
 :::
 
-In C++, `serve<TReq, TResp>(req_pattern, resp_topic, handler)` requires
-`handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. The nonblocking
+In C++, `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` requires
+`handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. `CReq` and
+`CResp` default to `Codec<TReq>` and `Codec<TResp>`; explicit tokens select the wire codecs, for
+example `serve<std::int32_t, std::int32_t, shuttle::I32, shuttle::I32>`. The nonblocking
 overload takes `nb(handler)` and invokes it synchronously on the publisher’s stack; that handler
 must not block. The four-argument `serve` overload requires both
 `handler(const TReq&, const Meta&) -> TResp` and `on_cleanup(const TReq&, const Meta&) -> void`; it
 registers the blocking entry plus the cleanup hook, mirroring the three-argument `subscribe`
 overload. Passing `nb(handler)` with `on_cleanup` is rejected by a deleted overload. The returned
 `Subscription` is the request registration;
-the response publisher is created for `TResp` on `resp_topic`, validating the concrete name and
-binding `TResp` (throwing `TopicPatternError` / `TypeMismatchError` on failure).
+the response publisher is created for `TResp` with codec `CResp` on `resp_topic`, validating the
+concrete name and binding the response tag (throwing `TopicPatternError` / `TypeMismatchError` on
+failure).
 
 In SystemVerilog there is no responder interface class or `serve` factory. A responder is an
 ordinary subscription callback: register a `shuttle_sink`, `shuttle_sink_nb` or
 `shuttle_cleanup_sink` on the request topic with `shuttle_subscribe`, `shuttle_subscribe_nb` or
-`shuttle_subscribe_with_cleanup`, decode the request with `TReq::unpack(payload)`, and answer with
-`shuttle_publisher #(TResp)::reply(resp, meta)`. The sink owns the response publisher; the callback
+`shuttle_subscribe_with_cleanup`, decode the request with
+`shuttle_packer #(TReq, CReq)::unpack(payload)`, and answer with
+`shuttle_publisher #(TResp, CResp)::reply(resp, meta)`. Both codec parameters default to their
+value types, so a reflected message class needs neither written out. The sink owns the response publisher; the callback
 implements no responder interface. `shuttle_subscribe` registers the blocking entry (`task
 invoke`), which may consume simulation time and runs on the background chain. `shuttle_subscribe_nb`
 registers the nonblocking entry (`function void invoke_nb`), invoked inline on the caller’s stack,
@@ -273,7 +286,7 @@ hand-written responder chooses distinct names itself.
 Each request invokes the handler (C++) or sink (SV) with the unpacked `TReq` and metadata. The
 answer is published on `resp_topic` through `publish_now` with `NowPolicy::skip` /
 `SHUTTLE_NOW_SKIP` and the request’s `corr_id`; C++ `serve` publishes the returned `TResp`
-directly, SV calls `shuttle_publisher #(TResp)::reply(resp, meta)`. Blocking subscribers on the
+directly through `CResp`, SV calls `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`. Blocking subscribers on the
 response topic are never reply targets (`skipped()`). A nonblocking responder answers on the
 requester’s stack before `send_now` returns; a blocking responder answers from the background
 chain. C++ reply frames are internal and do not expose their `Publication`; SV `reply` returns the
@@ -354,7 +367,7 @@ class Doubler implements shuttle_sink;
     pub_ = new (resp_topic);
   endfunction
   virtual task invoke(input byte payload[], input shuttle_meta meta);
-    XRqReq  req  = XRqReq::unpack(payload);
+    XRqReq  req  = shuttle_packer #(XRqReq)::unpack(payload);
     XRqResp resp = new();
     #(10ns);                        // a blocking entry may consume time
     resp.data = req.op * 2;
@@ -366,7 +379,7 @@ shuttle_subscription svc = shuttle_subscribe("sv.rq.req", new Doubler("sv.rq.res
                                              XRqReq::type_tag);
 if (svc == null) $fatal(1, "shuttle_subscribe failed");
 
-shuttle_requester #(XRqReq, XRqResp) rq = new("sv.rq.req", "sv.rq.resp");
+shuttle_requester #(XRqReq, XRqResp) rq = new("sv.rq.req", "sv.rq.resp");  // codecs default to XRqReq / XRqResp
 if (!rq.valid()) $fatal(1, "%s", rq.last_error());
 shuttle_call #(XRqResp) call = rq.send_now(req);
 if (call != null) begin

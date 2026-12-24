@@ -43,7 +43,7 @@ module shuttle_demo_trigger;
     int     count = 0;
     UartTx  last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      UartTx m = UartTx::unpack(payload);
+      UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       count++;
       last = m;
     endtask

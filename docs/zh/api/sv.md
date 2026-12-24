@@ -16,8 +16,8 @@ topic 模式沿用 NATS 语法：`*` 匹配一段，`>` 匹配末尾的剩余部
 
 | 单元 | 公开内容 | 参考 |
 | --- | --- | --- |
-| 发布与订阅 | `shuttle_publisher #(T)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup`、`shuttle_meta` | [发布与订阅](publish.md) |
+| 发布与订阅 | `shuttle_publisher #(T, C)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup`、`shuttle_meta` | [发布与订阅](publish.md) |
 | 延迟触发 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [SystemVerilog 触发器](triggers.md#sv-triggers) |
-| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
-| 请求与应答 | `shuttle_requester #(TReq, TResp)`、`shuttle_call #(TResp)`、`shuttle_publisher #(T)::reply` | [请求与应答](requester.md) |
-| 编解码 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string`、`shuttle_vec #(E, C)`、`shuttle_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_vec_ref #(T)`、`shuttle_ref #(T)::free` / `clear` | [编解码](codec.md) |
+| Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
+| 请求与应答 | `shuttle_requester #(TReq, TResp, CReq, CResp)`、`shuttle_call #(TResp, CResp)`、`shuttle_publisher #(TResp, CResp)::reply` | [请求与应答](requester.md) |
+| 编解码 | `shuttle_packer #(T, C)::unpack`、`shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string`、`shuttle_vec #(E, C)`、`shuttle_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_vec_ref #(T)`、`shuttle_ref #(T)::free` / `clear` | [编解码](codec.md) |

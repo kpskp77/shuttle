@@ -6,15 +6,15 @@
 A mailbox is a subscriber with a queue: “wait for the next frame” instead of “run a callback for
 every frame”. It registers a nonblocking entry whose body only pushes into the queue, so it is an
 ordinary subscriber for targeting and counters, and its queue is independent of
-broker state. C++ offers `Mailbox<T>` and `mailbox_bytes`; SystemVerilog mirrors them with
-`shuttle_mailbox #(T)` and `shuttle_mailbox_bytes` as pure-SV queues over `shuttle_subscribe_nb`
+broker state. C++ offers `Mailbox<T, C>` and `mailbox_bytes`; SystemVerilog mirrors them with
+`shuttle_mailbox #(T, C)` and `shuttle_mailbox_bytes` as pure-SV queues over `shuttle_subscribe_nb`
 (no DPI mailbox entry).
 
 ## At a glance
 
 | Concept | C++ | SystemVerilog |
 |---|---|---|
-| Typed mailbox | `Mailbox<T>` | `shuttle_mailbox #(T)` |
+| Typed mailbox | `Mailbox<T, C>` | `shuttle_mailbox #(T, C)` |
 | Raw mailbox | `mailbox_bytes` | `shuttle_mailbox_bytes` |
 | Queue item | `MailboxItem<T>` | `shuttle_mailbox_item #(T)` |
 | Overflow policy | `OverflowPolicy::{drop_oldest,drop_newest,reject}` | `SHUTTLE_OVERFLOW_DROP_OLDEST`, `SHUTTLE_OVERFLOW_DROP_NEWEST` |
@@ -34,7 +34,7 @@ struct MailboxItem {
   Meta meta;
 };
 
-template <typename T>
+template <typename T, typename CodecToken = Codec<T>>
 class Mailbox {
  public:
   Mailbox() = default;
@@ -53,8 +53,8 @@ class Mailbox {
   void close();
 };
 
-template <typename T>
-Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
+template <typename T, typename CodecToken = Codec<T>>
+Mailbox<T, CodecToken> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 inline Mailbox<std::vector<std::byte>> mailbox_bytes(
     std::string pattern, std::size_t capacity = 0,
@@ -73,7 +73,7 @@ class shuttle_mailbox_item #(type T = shuttle_bytes_t);
   function new(input T d, input shuttle_meta m);
 endclass
 
-class shuttle_mailbox #(type T);
+class shuttle_mailbox #(type T, type C = T);
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
 
@@ -109,13 +109,16 @@ endclass
 
 ### Construction and capacity
 
-The C++ factory is the only way to create a mailbox; the constructor is private. `mailbox<T>`
+The C++ factory is the only way to create a mailbox; the constructor is private. `mailbox<T, C>`
 `static_assert`s that `T` is copy-constructible (use `mailbox_bytes` for byte-only payloads), takes
 the queue capacity and overflow policy as arguments, then registers a nonblocking typed subscriber
-with `subscribe<T>`-equivalent entry, so it joins the target set like any other subscription. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an empty
+with `subscribe<T, C>`-equivalent entry, so it joins the target set like any other subscription.
+`C` defaults to `Codec<T>` and names the codec token whose type tag and `decode` produce the queue
+value. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an empty
 filter tag (matching every type tag). Both validate the pattern through subscription registration;
 `TopicPatternError` propagates. In SV the constructor registers through `shuttle_subscribe_nb`:
-`shuttle_mailbox #(T)` uses `T::type_tag`, while `shuttle_mailbox_bytes` uses `"*"` for every tag.
+`shuttle_mailbox #(T, C)` uses `C::type_tag` and decodes with `shuttle_packer #(T, C)`, while
+`shuttle_mailbox_bytes` uses `"*"` for every tag.
 Pattern or type failures leave the SV mailbox unusable; DPI logs the reason.
 
 `capacity == 0` is unbounded. With `capacity > 0`:
@@ -187,11 +190,12 @@ counters are separate from the subscription's delivery-level `dropped` counters.
 
 ### Mailbox item
 
-C++ `Mailbox<T>` returns `MailboxItem<T>`: the value and the frame's `Meta`. SV
+C++ `Mailbox<T, C>` returns `MailboxItem<T>`: the value and the frame's `Meta`. SV
 `shuttle_mailbox_item #(T)` carries `value` of type `T` and the frame's `shuttle_meta`; it mirrors
-`shuttle::MailboxItem<T>`. A typed mailbox decodes each frame with `T::unpack(payload)` inside its
-nonblocking delivery callback, so `try_recv` / `recv` hand back the decoded value (for a reflected
-class, the object handle) directly. `shuttle_mailbox_bytes` uses the default
+`shuttle::MailboxItem<T>`. A typed mailbox decodes each frame with its codec inside its nonblocking delivery callback
+(`T::decode` through the C++ codec token, or `shuttle_packer #(T, C)::unpack(payload)` in SV), so
+`try_recv` / `recv` hand back the decoded value (for a reflected class, the object handle)
+directly. `shuttle_mailbox_bytes` uses the default
 `shuttle_mailbox_item` (`T = shuttle_bytes_t`): its `value` is the raw encoded payload bytes.
 
 ### Self-wait
@@ -212,7 +216,7 @@ does not erase them.
 | Operation | Condition | C++ | SystemVerilog |
 |---|---|---|---|
 | `mailbox<T>` / `mailbox_bytes` / mailbox constructors | malformed pattern | `TopicPatternError` | unusable handle; DPI logs the reason |
-| `mailbox<T>` / typed mailbox | topic already bound to another tag | `TypeMismatchError` | unusable handle; DPI logs the reason |
+| `mailbox<T, C>` / typed mailbox | topic already bound to another tag | `TypeMismatchError` | unusable handle; DPI logs the reason |
 | `mailbox<T>` | `T` not copy-constructible | compile-time `static_assert` | — |
 | `recv()` / `recv(timeout)` / `try_recv()` | invalid handle | `std::logic_error` | `recv` on a `null` handle is a null object dereference |
 | `recv()` | closed and queue drained | `MailboxClosed` | `ok == 0`, `item = null` |
@@ -227,6 +231,7 @@ does not erase them.
 
 ```cpp [C++]
 auto mb = shuttle::mailbox<Resp>("dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
+// Codec token defaults to Codec<Resp>; mailbox<int, shuttle::I32> names one explicitly.
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 
 auto item = mb.recv();                 // blocks; throws MailboxClosed if closed+drained
@@ -240,7 +245,7 @@ mb.close();                            // idempotent; queued items remain readab
 ```
 
 ```systemverilog [SystemVerilog]
-shuttle_mailbox #(Resp) mb;
+shuttle_mailbox #(Resp) mb;  // C defaults to Resp; shuttle_mailbox #(int, shuttle_i32) names a codec
 shuttle_mailbox_item #(Resp) item;
 bit ok;
 

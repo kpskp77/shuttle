@@ -20,7 +20,7 @@ module shuttle_tests_xlang;
     int    count = 0;
     XChain last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XChain c = XChain::unpack(payload);
+      XChain c = shuttle_packer #(XChain)::unpack(payload);
       count++;
       last = c;
     endtask
@@ -31,7 +31,7 @@ module shuttle_tests_xlang;
     int    count = 0;
     XTrack last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XTrack t = XTrack::unpack(payload);
+      XTrack t = shuttle_packer #(XTrack)::unpack(payload);
       count++;
       last = t;
     endtask
@@ -43,7 +43,7 @@ module shuttle_tests_xlang;
     string  tag = "";
     XNsMsg  last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XNsMsg m = XNsMsg::unpack(payload);
+      XNsMsg m = shuttle_packer #(XNsMsg)::unpack(payload);
       count++;
       tag = meta.type_tag;
       last = m;
@@ -109,7 +109,7 @@ module shuttle_tests_xlang;
     shuttle_publisher #(XMsg) nested;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       last = m;
       if (nested != null) void'(nested.publish_serial(m));
@@ -310,7 +310,7 @@ module shuttle_tests_xlang;
     int     count = 0;
     XRawMsg last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XRawMsg m = XRawMsg::unpack(payload);
+      XRawMsg m = shuttle_packer #(XRawMsg)::unpack(payload);
       count++;
       last = m;
     endtask
@@ -361,7 +361,7 @@ module shuttle_tests_xlang;
     shuttle_publisher #(XMsg) answer;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       #(delay_ns * 1ns);
       if (shuttle_c_frame_revoked_() != 0) begin

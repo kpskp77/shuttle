@@ -27,7 +27,7 @@ module shuttle_tests_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
-      req       = XRqReq::unpack(payload);
+      req       = shuttle_packer #(XRqReq)::unpack(payload);
       resp      = new();
       resp.data = req.op * 2 + 1;
       void'(pub_.reply(resp, meta));
@@ -43,7 +43,7 @@ module shuttle_tests_requester;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
-      req       = XRqReq::unpack(payload);
+      req       = shuttle_packer #(XRqReq)::unpack(payload);
       resp      = new();
       resp.data = req.op * 2;
       void'(pub_.reply(resp, meta));
@@ -60,7 +60,7 @@ module shuttle_tests_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
-      req = XRqReq::unpack(payload);
+      req = shuttle_packer #(XRqReq)::unpack(payload);
       #(1ns);
       resp      = new();
       resp.data = req.op + 1000;
@@ -79,7 +79,7 @@ module shuttle_tests_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
-      req = XRqReq::unpack(payload);
+      req = shuttle_packer #(XRqReq)::unpack(payload);
       entered++;
       #(10ns);
       resp      = new();
@@ -101,7 +101,7 @@ module shuttle_tests_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
-      req = XRqReq::unpack(payload);
+      req = shuttle_packer #(XRqReq)::unpack(payload);
       entered++;
       gate.wait_done();           // an in-weave blocking point: cancellable, unlike #(N)
       left_at   = weave_now();
@@ -199,7 +199,7 @@ module shuttle_tests_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
-      req = XRqReq::unpack(payload);
+      req = shuttle_packer #(XRqReq)::unpack(payload);
       entered++;
       gate.wait_done();          // cancelled by the revocation, so the answer below is dropped
       resp      = new();
@@ -208,7 +208,7 @@ module shuttle_tests_requester;
     endtask
     virtual function void cleanup(input byte payload[], input shuttle_meta meta);
       XRqReq req;
-      req = XRqReq::unpack(payload);
+      req = shuttle_packer #(XRqReq)::unpack(payload);
       hook_count++;
       hook_op  = req.op;
       hook_seq = meta.topic_seq;
@@ -227,7 +227,7 @@ module shuttle_tests_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
-      req = XRqReq::unpack(payload);
+      req = shuttle_packer #(XRqReq)::unpack(payload);
       entered++;
       #(10ns);
       resp      = new();
@@ -521,4 +521,37 @@ module shuttle_tests_requester;
     end
   endtask
 
+  // ── Native request/response with explicit codecs: both codec parameters are independent of
+  //    the payload types on the requester and responder sides ───────────────────────────────
+  class SvNativeIntResp implements shuttle_sink_nb;
+    local shuttle_publisher #(int, shuttle_i32) pub_;
+    function new(string resp_topic);
+      pub_ = new (resp_topic);
+    endfunction
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      int req = shuttle_packer #(int, shuttle_i32)::unpack(payload);
+      int resp = req * 2;
+      void'(pub_.reply(resp, meta));
+    endfunction
+  endclass
+
+  task automatic case_sv_requester_native();
+    automatic SvNativeIntResp resp = new ("sv.rq.native.resp");
+    automatic shuttle_subscription svc = shuttle_subscribe_nb(
+        "sv.rq.native.req", resp, shuttle_i32::type_tag);
+    automatic shuttle_requester #(int, int, shuttle_i32, shuttle_i32) rq = new (
+        "sv.rq.native.req", "sv.rq.native.resp");
+    automatic shuttle_call #(int, shuttle_i32) call;
+    automatic int reply;
+    automatic bit ok;
+
+    check(rq.valid() && svc != null, "svrq.native_valid");
+    call = rq.send_now(21);
+    check(call != null, "svrq.native_call");
+    if (call != null) begin
+      check(call.queued() == 1, "svrq.native_inline_reply");
+      call.recv(ok, reply, weave_us(1));
+      check(ok == 1 && reply == 42, "svrq.native_reply_value");
+    end
+  endtask
 endmodule

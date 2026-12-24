@@ -19,7 +19,7 @@
 // the newest item and counts it in overflowed() (no blocking, no exceptions).
 //
 // Typed and raw twins of the C++ pair: shuttle_mailbox #(T) is Mailbox<T> — it
-// registers with T::type_tag and decodes each frame through T::unpack inside the
+// registers with C::type_tag and decodes each frame through shuttle_packer #(T, C) inside the
 // nonblocking callback, so try_recv / recv hand back a shuttle_mailbox_item #(T)
 // whose value is already the T (MailboxItem<T> on the C++ side).
 // shuttle_mailbox_bytes is mailbox_bytes: it registers with "*" and keeps the
@@ -154,14 +154,14 @@ endclass
 
 // Typed nonblocking entry: decode happens here, on the delivery stack, so the
 // queue stores T values and a reader never touches payload bytes.
-class shuttle_mailbox_sink_ #(type T) extends shuttle_mailbox_queue_ #(T)
+class shuttle_mailbox_sink_ #(type T, type C = T) extends shuttle_mailbox_queue_ #(T)
     implements shuttle_sink_nb;
   function new(int capacity, int overflow, string pattern);
     super.new(capacity, overflow, pattern);
   endfunction
 
   virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    push_(T::unpack(payload), meta);
+    push_(shuttle_packer #(T, C)::unpack(payload), meta);
   endfunction
 endclass
 
@@ -177,14 +177,14 @@ class shuttle_mailbox_sink_bytes_ extends shuttle_mailbox_queue_ #(shuttle_bytes
   endfunction
 endclass
 
-class shuttle_mailbox #(type T);
+class shuttle_mailbox #(type T, type C = T);
   local shuttle_subscription         sub_;   // nonblocking registration
-  local shuttle_mailbox_sink_ #(T) sink_; // owns the queue; must outlive the registration
+  local shuttle_mailbox_sink_ #(T, C) sink_; // owns the queue; must outlive the registration
 
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
     sink_ = new(capacity, overflow, pattern);
-    sub_  = shuttle_subscribe_nb(pattern, sink_, T::type_tag);
+    sub_  = shuttle_subscribe_nb(pattern, sink_, C::type_tag);
   endfunction
 
   function bit valid();

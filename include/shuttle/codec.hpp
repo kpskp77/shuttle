@@ -29,6 +29,7 @@
 #include <string>
 #include <type_traits>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
 namespace shuttle {
@@ -264,6 +265,7 @@ inline constexpr bool has_codec_v = Codec<T>::available;
 template <>
 struct Codec<bool> {
   static constexpr bool available = true;
+  static const char* tag() { return "bool"; }
   static void encode(Writer& w, const bool& v) { w.u8(v ? 1 : 0); }
   static bool decode(Reader& r) { return r.u8() != 0; }
 };
@@ -272,6 +274,16 @@ struct Codec<bool> {
 template <typename T>
 struct Codec<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>>> {
   static constexpr bool available = true;
+  static const char* tag() {
+    if constexpr (sizeof(T) == 1)
+      return std::is_signed_v<T> ? "i8" : "u8";
+    else if constexpr (sizeof(T) == 2)
+      return std::is_signed_v<T> ? "i16" : "u16";
+    else if constexpr (sizeof(T) == 4)
+      return std::is_signed_v<T> ? "i32" : "u32";
+    else
+      return std::is_signed_v<T> ? "i64" : "u64";
+  }
   using U = std::make_unsigned_t<T>;
   static void encode(Writer& w, const T& v) {
     const U u = static_cast<U>(v);
@@ -304,6 +316,7 @@ struct Codec<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, boo
 template <typename T>
 struct Codec<T, std::enable_if_t<std::is_floating_point_v<T>>> {
   static constexpr bool available = true;
+  static const char* tag() { return sizeof(T) == 4 ? "f32" : "f64"; }
   static void encode(Writer& w, const T& v) {
     if constexpr (sizeof(T) == 4) {
       std::uint32_t u;
@@ -334,6 +347,7 @@ struct Codec<T, std::enable_if_t<std::is_floating_point_v<T>>> {
 template <>
 struct Codec<std::string> {
   static constexpr bool available = true;
+  static const char* tag() { return "string"; }
   static void encode(Writer& w, const std::string& v) {
     if (v.size() > UINT32_MAX) throw PublishError("shuttle: string exceeds uint32 length limit");
     w.reserve(w.size() + 4 + v.size());  // length prefix + payload in one growth step
@@ -447,6 +461,29 @@ struct has_codec_tag : std::false_type {};
 template <typename T>
 struct has_codec_tag<T, std::void_t<decltype(Codec<T>::tag())>> : std::true_type {};
 
+template <typename C, typename = void>
+struct has_codec_token_tag : std::false_type {};
+template <typename C>
+struct has_codec_token_tag<C, std::void_t<decltype(C::tag())>> : std::true_type {};
+
+// A codec token is usable as a cross-language codec when it advertises
+// available, can encode T, and decodes back to T.
+template <typename T, typename C, typename = void>
+struct codec_available : std::false_type {};
+template <typename T, typename C>
+struct codec_available<
+    T, C,
+    std::void_t<decltype(C::available),
+                decltype(C::encode(std::declval<Writer&>(), std::declval<const T&>())),
+                decltype(C::decode(std::declval<Reader&>()))>>
+    : std::bool_constant<
+          C::available &&
+          std::is_void_v<decltype(C::encode(std::declval<Writer&>(), std::declval<const T&>()))> &&
+          std::is_convertible_v<decltype(C::decode(std::declval<Reader&>())), T>> {};
+
+template <typename T, typename C>
+inline constexpr bool codec_available_v = codec_available<T, C>::value;
+
 struct DefaultFieldCodec {};
 template <typename Field, typename Token>
 struct ResolveFieldCodec {
@@ -495,6 +532,108 @@ template <typename T>
 std::string type_tag_of() {
   return TypeTag<T>::get();
 }
+
+// Type tag selected by a codec token: the token's tag when it has one, the
+// compiler's typeid name otherwise (so a no-tag codec topic stays a C++-internal
+// identity and never matches an SV type tag).
+template <typename T, typename C>
+std::string type_tag_of_codec() {
+  if constexpr (detail::has_codec_token_tag<C>::value)
+    return C::tag();
+  else
+    return typeid(T).name();
+}
+
+// ── Named codec tokens ──────────────────────────────────────────────────
+// Explicit codec names whose tags match the SV built-in codec type_tag
+// values (sv/shuttle/codec.svh). Use them as the second template argument
+// when the C++ type should cross the language boundary:
+//   Publisher<int, I32> pub("topic");
+//   subscribe<int, U32>("topic", fn);
+// The tags are width-based and endianness-independent (big-endian wire).
+struct I8 {
+  static constexpr bool available = true;
+  static const char* tag() { return "i8"; }
+  static void encode(Writer& w, const std::int8_t& v) { Codec<std::int8_t>::encode(w, v); }
+  static std::int8_t decode(Reader& r) { return Codec<std::int8_t>::decode(r); }
+};
+
+struct U8 {
+  static constexpr bool available = true;
+  static const char* tag() { return "u8"; }
+  static void encode(Writer& w, const std::uint8_t& v) { Codec<std::uint8_t>::encode(w, v); }
+  static std::uint8_t decode(Reader& r) { return Codec<std::uint8_t>::decode(r); }
+};
+
+struct I16 {
+  static constexpr bool available = true;
+  static const char* tag() { return "i16"; }
+  static void encode(Writer& w, const std::int16_t& v) { Codec<std::int16_t>::encode(w, v); }
+  static std::int16_t decode(Reader& r) { return Codec<std::int16_t>::decode(r); }
+};
+
+struct U16 {
+  static constexpr bool available = true;
+  static const char* tag() { return "u16"; }
+  static void encode(Writer& w, const std::uint16_t& v) { Codec<std::uint16_t>::encode(w, v); }
+  static std::uint16_t decode(Reader& r) { return Codec<std::uint16_t>::decode(r); }
+};
+
+struct I32 {
+  static constexpr bool available = true;
+  static const char* tag() { return "i32"; }
+  static void encode(Writer& w, const std::int32_t& v) { Codec<std::int32_t>::encode(w, v); }
+  static std::int32_t decode(Reader& r) { return Codec<std::int32_t>::decode(r); }
+};
+
+struct U32 {
+  static constexpr bool available = true;
+  static const char* tag() { return "u32"; }
+  static void encode(Writer& w, const std::uint32_t& v) { Codec<std::uint32_t>::encode(w, v); }
+  static std::uint32_t decode(Reader& r) { return Codec<std::uint32_t>::decode(r); }
+};
+
+struct I64 {
+  static constexpr bool available = true;
+  static const char* tag() { return "i64"; }
+  static void encode(Writer& w, const std::int64_t& v) { Codec<std::int64_t>::encode(w, v); }
+  static std::int64_t decode(Reader& r) { return Codec<std::int64_t>::decode(r); }
+};
+
+struct U64 {
+  static constexpr bool available = true;
+  static const char* tag() { return "u64"; }
+  static void encode(Writer& w, const std::uint64_t& v) { Codec<std::uint64_t>::encode(w, v); }
+  static std::uint64_t decode(Reader& r) { return Codec<std::uint64_t>::decode(r); }
+};
+
+struct F32 {
+  static constexpr bool available = true;
+  static const char* tag() { return "f32"; }
+  static void encode(Writer& w, const float& v) { Codec<float>::encode(w, v); }
+  static float decode(Reader& r) { return Codec<float>::decode(r); }
+};
+
+struct F64 {
+  static constexpr bool available = true;
+  static const char* tag() { return "f64"; }
+  static void encode(Writer& w, const double& v) { Codec<double>::encode(w, v); }
+  static double decode(Reader& r) { return Codec<double>::decode(r); }
+};
+
+struct Bool {
+  static constexpr bool available = true;
+  static const char* tag() { return "bool"; }
+  static void encode(Writer& w, const bool& v) { Codec<bool>::encode(w, v); }
+  static bool decode(Reader& r) { return Codec<bool>::decode(r); }
+};
+
+struct String {
+  static constexpr bool available = true;
+  static const char* tag() { return "string"; }
+  static void encode(Writer& w, const std::string& v) { Codec<std::string>::encode(w, v); }
+  static std::string decode(Reader& r) { return Codec<std::string>::decode(r); }
+};
 
 }  // namespace shuttle
 

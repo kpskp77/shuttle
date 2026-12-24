@@ -53,11 +53,11 @@ module shuttle_tests_ref;
     endfunction
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       n++;
-      last = FObj::unpack(payload);
+      last = shuttle_packer #(FObj)::unpack(payload);
     endtask
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       n++;
-      last = FObj::unpack(payload);
+      last = shuttle_packer #(FObj)::unpack(payload);
     endfunction
   endclass
 
@@ -74,7 +74,7 @@ module shuttle_tests_ref;
       stamp = 0;
     endfunction
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      last = FObj::unpack(payload);
+      last = shuttle_packer #(FObj)::unpack(payload);
       #(100ns);
       stamp = weave_now();
       n++;
@@ -96,7 +96,7 @@ module shuttle_tests_ref;
           "ref.vec_count");
     raw = new[q.size()];
     foreach (q[i]) raw[i] = q[i];
-    got = FObjVecMsg::unpack(raw);
+    got = shuttle_packer #(FObjVecMsg)::unpack(raw);
     check(got != null, "ref.vec_unpack");
     if (got != null) begin
       check(got.objs.size() == 2, "ref.vec_elements");
@@ -217,12 +217,12 @@ module shuttle_tests_ref;
       hook_seq  = -1;
     endfunction
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      last = FObj::unpack(payload);
+      last = shuttle_packer #(FObj)::unpack(payload);
       n++;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
     virtual function void cleanup(input byte payload[], input shuttle_meta meta);
-      hook_last = FObj::unpack(payload);
+      hook_last = shuttle_packer #(FObj)::unpack(payload);
       hook_n++;
       hook_seq = meta.topic_seq;
     endfunction
@@ -248,10 +248,10 @@ module shuttle_tests_ref;
     SObj last_s;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       if (meta.type_tag == "FObj") begin
-        last_f = FObj::unpack(payload);
+        last_f = shuttle_packer #(FObj)::unpack(payload);
         f_n++;
       end else if (meta.type_tag == "SObj") begin
-        last_s = SObj::unpack(payload);
+        last_s = shuttle_packer #(SObj)::unpack(payload);
         s_n++;
       end
     endfunction
@@ -354,7 +354,7 @@ module shuttle_tests_ref;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       AskObj req;
       RspVal r;
-      req    = AskObj::unpack(payload);
+      req    = shuttle_packer #(AskObj)::unpack(payload);
       r      = new ();
       // Reading the object here is possible only because the frame carried a reference.
       r.mode = req.mode;

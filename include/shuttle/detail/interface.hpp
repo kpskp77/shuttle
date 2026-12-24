@@ -44,31 +44,38 @@ enum class Capability {
 struct TypeOps {
   const char* tag;  // type tag: the type-binding identity of a topic (consistent across languages)
 
-  // nullptr means the type is not cross-language capable (no SHUTTLE_REFLECT):
-  // delivering to an SV subscriber or a byte subscriber (subscribe_bytes)
-  // throws PublishError — `publish_now` throws straight to the caller;
-  // `serial`/`ordered`/`unordered` record it as that subscriber's Failure (rethrown at
-  // `Publication::result()`).
+  // nullptr means the type has no cross-language codec (Codec<T> is not
+  // available, or the named codec token cannot encode/decode T): delivering to
+  // an SV subscriber or a byte subscriber (subscribe_bytes) throws PublishError
+  // — `publish_now` throws straight to the caller; `serial`/`ordered`/`unordered`
+  // record it as that subscriber's Failure (rethrown at `Publication::result()`).
   std::vector<std::byte> (*encode)(const void* obj);
   // materialize an object from a byte stream (SV → C++ direction); nullptr as above.
   std::shared_ptr<const void> (*decode)(const std::vector<std::byte>&);
 };
 
-template <typename T>
+template <typename T, typename CodecToken = Codec<T>>
 const TypeOps* type_ops() {
-  static const std::string tag = type_tag_of<T>();
+  static const std::string tag = type_tag_of_codec<T, CodecToken>();
   static const TypeOps ops{
       tag.c_str(),
       []() -> std::vector<std::byte> (*)(const void*) {
-        if constexpr (has_codec_v<T>) {
-          return [](const void* p) { return encode(*static_cast<const T*>(p)); };
+        if constexpr (codec_available_v<T, CodecToken>) {
+          return [](const void* p) {
+            Writer w;
+            CodecToken::encode(w, *static_cast<const T*>(p));
+            return w.take();
+          };
         }
         return nullptr;
       }(),
       []() -> std::shared_ptr<const void> (*)(const std::vector<std::byte>&) {
-        if constexpr (has_codec_v<T>) {
+        if constexpr (codec_available_v<T, CodecToken>) {
           return [](const std::vector<std::byte>& b) -> std::shared_ptr<const void> {
-            return std::make_shared<const T>(decode<T>(b));
+            Reader r(b);
+            T v = CodecToken::decode(r);
+            if (!r.eof()) throw DecodeError("shuttle: trailing extra bytes after decode");
+            return std::make_shared<const T>(std::move(v));
           };
         }
         return nullptr;

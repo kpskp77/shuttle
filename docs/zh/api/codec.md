@@ -1,8 +1,8 @@
 # 编解码与二进制布局 {#codec}
 
-**C++ 头文件：** `<shuttle/codec.hpp>` · **SV 源码：** `sv/shuttle/codec.svh`、`sv/shuttle/reflect.svh`
+**C++ 头文件：** `<shuttle/codec.hpp>` · **SV 源码：** `sv/shuttle/codec.svh`、`sv/shuttle/reflect.svh`、`sv/shuttle/packer.svh`
 
-C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节订阅者读到的 payload、mailbox 里存的值，都按这套规则编码。一个类型经字段编解码器 token 编码：反射结构体或反射类按声明顺序列出字段，并给每个字段指定编解码器；手写的整对象编解码器可以包住这份字段列表，也可以完全替换它。同一概念在两种语言里的写法并列如下。
+C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节订阅者读到的 payload、mailbox 里存的值，都按这套规则编码。一个类型经编解码器令牌编码，令牌与值类型分开：反射结构体或反射类按声明顺序列出字段，并给每个字段指定编解码器；手写的整对象编解码器可以包住这份字段列表，也可以完全替换它。同一概念在两种语言里的写法并列如下。
 
 ## 类型映射 {#type-mapping}
 
@@ -81,11 +81,16 @@ T decode(const std::vector<std::byte>& bytes);
 
 template <typename T>
 std::string type_tag_of();
+
+template <typename T, typename C>
+std::string type_tag_of_codec();
+
+// 原生类型的命名令牌：I8、U8、I16、U16、I32、U32、I64、U64、
+// F32、F64、Bool、String。每个令牌都提供 available、tag() 和 encode / decode。
 ```
 
 ```systemverilog [SystemVerilog 反射宏生成]
 localparam string type_tag = "T";
-static function T unpack(const ref byte b[]);
 static function void encode(ref byte q[$], input T o);
 static function void decode(const ref byte b[], ref int pos, ref T o);
 ```
@@ -94,11 +99,15 @@ static function void decode(const ref byte b[], ref int pos, ref T o);
 
 C++ 的 `Codec<T>` 是整类型的定制点。特化要提供 `available = true`、`encode(Writer&, const T&)` 和 `decode(Reader&)`。`has_codec_v<T>` 是编译期检查，`encode` / `decode` 对它做 `static_assert`。内置特化覆盖 `bool`、整数、浮点、字符串、枚举、`std::vector`、`std::array` 和已注册结构体。
 
+值类型 `T` 和编解码器令牌 `C` 是公开消息入口与 mailbox 的两个独立模板参数：`Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>`、`mailbox<T, C>`，其中 `C` 默认取 `Codec<T>`。因此原生类型有默认编解码器；写成 `Publisher<std::int32_t, shuttle::I32>` 这样的显式令牌时，线格式和类型标签由令牌决定，不需要套一层反射类。命名令牌 `I8`、`U8`、`I16`、`U16`、`I32`、`U32`、`I64`、`U64`、`F32`、`F64`、`Bool` 和 `String` 的标签与 SV 的 `shuttle_i8` / `shuttle_u8` / … / `shuttle_string` 的 `type_tag` 一致。`type_ops<T, C>()` 也按这条规则取标签：令牌定义了 `tag()` 就用它，否则由 `type_tag_of_codec<T, C>()` 退回 `typeid(T).name()`。
+
 C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`。内存分配失败照常抛 `std::bad_alloc`。`decode<T>(bytes)` 先默认构造 `T`，再从偏移 0 的游标解码，最后要求游标停在末尾；有多余字节就抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`。`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。
 
 C++ 的 `type_tag_of<T>()` 在特化定义了 `tag()` 时返回它，否则返回 `typeid(T).name()`。只有 `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 给出的标签可以移植：它是结构体名的字符串形式，SV 的 `type_tag` 必须和它一致才能跨语言投递。没有反射的类型仍可凭 `typeid` 拼写在纯 C++ topic 上工作，但这个拼写依赖编译器，不能用于跨语言边界。
 
-SV 侧的 `T` 必须遵循反射宏生成的消息类约定：`type_tag`、静态方法 `unpack`、`encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。
+SV 侧的反射消息类遵循编解码类约定：提供 `type_tag`、静态 `encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过所选令牌 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式令牌时 `C` 就是类本身。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_u8` … `shuttle_string`）提供同样的 `type_tag`、`encode` 和 `decode`，用作原生类型的显式令牌，例如 `shuttle_publisher #(int, shuttle_i32)`。
+
+SV 的反射类不再生成 `unpack`。要把 payload 字节还原成值，统一写 `shuttle_packer #(T, C)::unpack`：`T` 是值类型，`C` 是编解码器令牌；反射类省略令牌时默认取 `T`。`int v = shuttle_packer #(int, shuttle_i32)::unpack(b);` 用显式编解码器解原生值，`UartTx tx = shuttle_packer #(UartTx)::unpack(b);` 用反射类自带的编解码器。
 
 ## 反射宏
 
@@ -216,7 +225,7 @@ shuttle_mailbox #(FObj) box = new ("demo.obj");
 FObj obj = new ();
 pub.publish_serial(obj);
 
-// sink：FObj got = FObj::unpack(payload);
+// sink：FObj got = shuttle_packer #(FObj)::unpack(payload);
 // 有类型的 mailbox 读取方：item.value 已经是解出的 FObj。
 shuttle_mailbox_item #(FObj) item;
 if (box.try_recv(item)) begin
@@ -235,10 +244,10 @@ endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
 ```
 
-引用队列使用 `shuttle_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`pack`、`encode`、`decode` 和 `unpack` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
+引用队列使用 `shuttle_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`pack`、`encode` 和 `decode` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
 
-- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T)`、`shuttle_mailbox #(T)::new(topic, ...)`、`shuttle_subscribe*(pattern, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp)` / 应答发布者的 `reply`。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
-- sink 拿到原始 `byte payload[]`，调用 `T::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，项里存的就是 `T` 值（或对象句柄），读取方不需要再解。
+- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C)`、`shuttle_mailbox #(T, C)::new(topic, ...)`、`shuttle_subscribe*(pattern, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp, CReq, CResp)` / 应答发布者的 `reply`。第二个模板参数可以单独指定编解码器令牌，原生标量因此也能直接当载荷类型。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
+- sink 拿到原始 `byte payload[]`，调用 `shuttle_packer #(T)::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，项里存的就是 `T` 值（或对象句柄），读取方不需要再解。
 - 需要处理多个标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用 `"*"` 订阅，把每个标签的原始字节排进队列。有类型的 mailbox 在构造上只收一个标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、邮箱或订阅入口。
 - 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起放在字段里。
 - `shuttle_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧都不再需要解出该对象后再调用。被释放的 id 解码时解析为 `null` 并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
@@ -278,7 +287,7 @@ endclass
 
 ## Payload 辅助（仅 SystemVerilog）
 
-`shuttle_frame_bytes_(output byte b[])` 是唯一的 payload 拉取辅助函数：它查询当前分发上下文的 payload 长度，分配 `b = new [n]` 并填入内容。它只能在 `shuttle_sink::invoke` / `shuttle_sink_nb::invoke_nb` 函数体内使用（依据同一时刻只有一个活动进程的约定），不能从任意 SV 进程里调用。带类型消息类改用各自的 `unpack(payload)`。
+`shuttle_frame_bytes_(output byte b[])` 是唯一的 payload 拉取辅助函数：它查询当前分发上下文的 payload 长度，分配 `b = new [n]` 并填入内容。它只能在 `shuttle_sink::invoke` / `shuttle_sink_nb::invoke_nb` 函数体内使用（依据同一时刻只有一个活动进程的约定），不能从任意 SV 进程里调用。带类型消息类改用 `shuttle_packer #(T, C)::unpack(payload)`，默认 `C = T`。
 
 ## 示例
 

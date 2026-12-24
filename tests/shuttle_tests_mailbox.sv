@@ -80,11 +80,23 @@ module shuttle_tests_mailbox;
       h = raw_pub.publish_now(raw_msg, SHUTTLE_NOW_SKIP);
       check(raw_box.size() == 1, "mbox.bytes_now");
       check(raw_box.try_recv(raw_item), "mbox.bytes_recv");
-      got = XMsg::unpack(raw_item.value);
+      got = shuttle_packer #(XMsg)::unpack(raw_item.value);
       check(got.addr == 32'h801 && got.data == 32'h802, "mbox.bytes_payload");
       check(raw_item.meta.topic_name == "sv.t.mboxbytes", "mbox.bytes_meta");
       raw_box.close();
     end
   endtask
 
+  // Native scalar mailbox with an explicit codec token: the queue stores decoded int values.
+  task automatic case_mailbox_native();
+    automatic shuttle_mailbox #(int, shuttle_i32) box = new("sv.t.mbxnative");
+    automatic shuttle_publisher #(int, shuttle_i32) pub = new("sv.t.mbxnative");
+    automatic shuttle_mailbox_item #(int) item;
+    automatic shuttle_publication h;
+    check(pub.publish_now(-7, SHUTTLE_NOW_SKIP) != null, "mbx_native.published");
+    check(box.try_recv(item) != 0, "mbx_native.try_recv");
+    check(item != null && item.value == -7, "mbx_native.value");
+    check(box.received() == 1, "mbx_native.received");
+    box.close();
+  endtask
 endmodule

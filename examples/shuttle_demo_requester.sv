@@ -26,7 +26,7 @@ module shuttle_demo_requester;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       UartTx req;
       UartTx resp;
-      req       = UartTx::unpack(payload);
+      req       = shuttle_packer #(UartTx)::unpack(payload);
       resp      = new();
       resp.addr = req.addr;
       resp.data = req.data + 1;
@@ -44,7 +44,7 @@ module shuttle_demo_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       UartTx req;
       UartTx resp;
-      req = UartTx::unpack(payload);
+      req = shuttle_packer #(UartTx)::unpack(payload);
       #(5ns);  // stand-in for a responder that must wait (a device model, a bus handshake)
       resp      = new();
       resp.addr = req.addr;

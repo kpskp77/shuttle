@@ -78,7 +78,7 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
-| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`, the reflection macros, and the `shuttle_ref #(T)` handle codec). |
+| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`, the reflection macros, and the `shuttle_ref #(T)` handle codec). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -376,7 +376,7 @@ duration is built with `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave
 carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time` argument cannot
 do that job: it crosses a scope boundary as a bare tick count in the **caller's** timeunit, so a
 `timeunit 1ns` testbench passing `1_000_000` to this `timeunit 1ps` package asked for 1 ms, and
-the deadline then mixed two units. Every shifted bound — `shuttle_mailbox #(T)::recv` / `shuttle_mailbox_bytes::recv`,
+the deadline then mixed two units. Every shifted bound — `shuttle_mailbox #(T, C)::recv` / `shuttle_mailbox_bytes::recv`,
 `shuttle_call::recv` / `wait_for` / `wait_all` — is therefore
 `longint timeout_fs`, 0 meaning wait forever; a `#delay` in SV code keeps its own unit suffix.
 

@@ -31,14 +31,14 @@ module shuttle_demo_revoke;
     longint hook_seq = -1;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      UartTx m = UartTx::unpack(payload);
+      UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       blk_count++;
       last = m;
       #(10ns);  // stand-in for a device handler that cannot be interrupted mid-operation
     endtask
 
     virtual function void cleanup(input byte payload[], input shuttle_meta meta);
-      UartTx m = UartTx::unpack(payload);
+      UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       hook_count++;
       hook_last = m;
       hook_seq  = meta.topic_seq;

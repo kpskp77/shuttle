@@ -263,8 +263,10 @@ struct MailboxAccess {
 }  // namespace detail
 
 // Typed mailbox: one copy of T per queued frame, so T must be copy
-// constructible (use mailbox_bytes for byte-only payloads).
-template <typename T>
+// constructible (use mailbox_bytes for byte-only payloads). CodecToken
+// defaults to Codec<T>, the codec attached to T; pass I32 / U32 / ... or a
+// user codec to override.
+template <typename T, typename CodecToken = Codec<T>>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest) {
   static_assert(std::is_copy_constructible_v<T>,
@@ -272,7 +274,7 @@ Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                 "non-copyable payloads");
   auto state = std::make_shared<detail::MailboxState<T>>(capacity, overflow, pattern);
   auto sub = detail::sub_typed(
-      std::move(pattern), detail::type_ops<T>(),
+      std::move(pattern), detail::type_ops<T, CodecToken>(),
       [state](const void* payload, const Meta& meta) {
         detail::mailbox_push(*state, T{*static_cast<const T*>(payload)}, meta);
       },

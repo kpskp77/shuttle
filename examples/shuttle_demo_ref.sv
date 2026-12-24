@@ -47,7 +47,7 @@ module shuttle_demo_ref;
     Sample last;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       count++;
-      last = Sample::unpack(payload);
+      last = shuttle_packer #(Sample)::unpack(payload);
     endfunction
   endclass
 
@@ -92,7 +92,7 @@ module shuttle_demo_ref;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
       SampleAsk req;
       SampleAnswer r;
-      req    = SampleAsk::unpack(payload);
+      req    = shuttle_packer #(SampleAsk)::unpack(payload);
       r      = new ();
       r.mode = req.mode;
       r.seq  = (req.obj != null) ? req.obj.seq + req.obj.hist.size() : -1;

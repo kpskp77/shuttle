@@ -45,7 +45,7 @@
 //       q.delete();
 //       q = {>>{t.addr, t.data}};   // ← must use {>>{...}} (1-bit slices, MSB first)
 //     endfunction
-//     static function automatic Txn unpack(byte b[]);
+//     shuttle_packer #(Txn)::unpack(bytes)
 //       Txn t = new();
 //       {>>{t.addr, t.data}} = b;
 //       return t;
@@ -87,6 +87,7 @@ package shuttle_pkg;
   `include "shuttle/constants.svh"
   `include "shuttle/meta.svh"
   `include "shuttle/subscription.svh"
+  `include "shuttle/packer.svh"
   `include "shuttle/mailbox.svh"
   `include "shuttle/publication.svh"
   `include "shuttle/trigger.svh"

@@ -30,8 +30,8 @@ and payload helpers are documented on the pages that use them.
 
 | Unit | Public surface | Reference |
 | --- | --- | --- |
-| Publishing and subscribing | `shuttle_publisher #(T)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup`, `shuttle_meta` | [Publishing and subscribing](publish.md) |
+| Publishing and subscribing | `shuttle_publisher #(T, C)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup`, `shuttle_meta` | [Publishing and subscribing](publish.md) |
 | Triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [SystemVerilog triggers](triggers.md#sv-triggers) |
-| Mailbox | `shuttle_mailbox #(T)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
-| Request and response | `shuttle_requester #(TReq, TResp)`, `shuttle_call #(TResp)`, `shuttle_publisher #(T)::reply` | [Request and response](requester.md) |
-| Codec | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string`, `shuttle_vec #(E, C)`, `shuttle_vec_enum #(E)`, generated `encode` / `decode`, `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_vec_ref #(T)`, `shuttle_ref #(T)::free` / `clear` | [Codec](codec.md) |
+| Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
+| Request and response | `shuttle_requester #(TReq, TResp, CReq, CResp)`, `shuttle_call #(TResp, CResp)`, `shuttle_publisher #(TResp, CResp)::reply` | [Request and response](requester.md) |
+| Codec | `shuttle_packer #(T, C)::unpack`, `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_u8` … `shuttle_vec_string`, `shuttle_vec #(E, C)`, `shuttle_vec_enum #(E)`, generated `encode` / `decode`, `` `shuttle_this(shuttle_ref #(T)) ``, `shuttle_vec_ref #(T)`, `shuttle_ref #(T)::free` / `clear` | [Codec](codec.md) |

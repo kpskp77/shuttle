@@ -121,7 +121,7 @@ module shuttle_tests_codec;
     check(q[15] == 8'h5a, "codec_enum.tail");
     b = new[q.size()];
     foreach (q[i]) b[i] = q[i];
-    got = EnumMsg::unpack(b);
+    got = shuttle_packer #(EnumMsg)::unpack(b);
     check(got != null, "codec_enum.unpack");
     if (got != null) begin
       check(got.e8 == E8_B, "codec_enum.roundtrip_e8");
@@ -163,7 +163,7 @@ module shuttle_tests_codec;
           "codec_enum_vec.empty_len");
     b = new[q.size()];
     foreach (q[i]) b[i] = q[i];
-    got = EnumVecMsg::unpack(b);
+    got = shuttle_packer #(EnumVecMsg)::unpack(b);
     check(got != null, "codec_enum_vec.unpack");
     if (got != null) begin
       check(got.e8s.size() == 2 && got.e8s[0] == E8_B && got.e8s[1] == E8_A,
@@ -206,7 +206,7 @@ module shuttle_tests_codec;
           "codec_unified.whole_codec_and_fields");
     b = new[q.size()];
     foreach (q[i]) b[i] = q[i];
-    got = UnifiedMsg::unpack(b);
+    got = shuttle_packer #(UnifiedMsg)::unpack(b);
     check(got != null, "codec_unified.unpack");
     if (got != null) begin
       check(got.xored == 8'h12, "codec_unified.roundtrip_scalar");
@@ -228,5 +228,39 @@ module shuttle_tests_codec;
     Payload::decode(fb, pos, p2);
     check(p2 != null && p2.code == 16'hbeef && p2.tag == 8'h42,
           "codec_unified.decode");
+  endtask
+  // Native scalar with an explicit codec token: T and C are independent, so int can be
+  // published and unpacked through shuttle_i32 without a reflected message class.
+  class NativeIntSink implements shuttle_sink_nb;
+    int count = 0;
+    int last;
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      last = shuttle_packer #(int, shuttle_i32)::unpack(payload);
+      count++;
+    endfunction
+  endclass
+
+  task automatic case_native_codec();
+    automatic NativeIntSink                      rec = new();
+    automatic shuttle_subscription               sub = shuttle_subscribe_nb(
+        "sv.t.native.int", rec, shuttle_i32::type_tag);
+    automatic shuttle_publisher #(int, shuttle_i32) pub = new("sv.t.native.int");
+    automatic byte q[$];
+    automatic byte b[];
+    automatic shuttle_publication h;
+    automatic int got;
+    automatic int neg = -7;
+
+    check(sub != null && pub != null, "native_int.valid");
+    shuttle_i32::encode(q, neg);
+    check(q.size() == 4 && q[0] == 8'hff && q[1] == 8'hff && q[2] == 8'hff && q[3] == 8'hf9,
+          "native_int.bytes");
+    b = new[q.size()];
+    foreach (q[i]) b[i] = q[i];
+    got = shuttle_packer #(int, shuttle_i32)::unpack(b);
+    check(got == neg, "native_int.unpack");
+    h = pub.publish_now(neg, SHUTTLE_NOW_SKIP);
+    check(h != null && h.done() != 0 && h.subscriber_count() == 1, "native_int.publish_delivered");
+    check(rec.count == 1 && rec.last == neg, "native_int.subscriber_got_value");
   endtask
 endmodule

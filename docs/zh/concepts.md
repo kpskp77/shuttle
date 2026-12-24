@@ -32,7 +32,7 @@ shuttle 用到的部分：
 
 **topic** 是用点分隔的名字，比如 `uart0.tx`。发布方只能写具体名字；订阅方可以写 NATS 风格的通配 pattern，其中 `*` 匹配一段，`>` 匹配结尾的一段或多段，比如 `uart0.*`、`uart0.*.rx`、`uart0.>`。发布名或声明名里不能出现通配符。
 
-每个 topic 只绑定一个 **type tag**，也就是只对应一种数据类型；topic 第一次带着某个 tag 出现时完成绑定。C++ 构造 `Publisher<T>(topic)`，或在具体 topic 上注册带类型订阅，都在调用当时完成绑定；SV 构造 `shuttle_publisher #(T)`，或在具体 topic 上注册带类型订阅，也在构造或注册当时完成绑定。通配 pattern 上的带类型订阅只携带 tag，不绑定 topic；SV 原始字节订阅没有 tag。尚未绑定的 topic 收到第一次发布时，按这一帧的 tag 完成绑定，例如一次原始字节发布。发布者固定具体 topic 和 type tag；订阅者固定自己的 type tag，名字可以是具体 topic 或通配 pattern。原始字节订阅（C++ `subscribe_bytes`、SV `"*"`）没有类型过滤，所有 tag 都匹配。字节订阅者收到的是帧的编码字节，不是 C++ 对象；带类型发布要投递给它，`T` 必须带编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍可正常收到，但通配字节订阅要求匹配范围内每个带类型发布者的类型都带编解码器。跨语言投递要求两边使用相同的 tag 字符串。
+每个 topic 只绑定一个 **type tag**，也就是只对应一种数据类型；topic 第一次带着某个 tag 出现时完成绑定。C++ 构造 `Publisher<T, C>(topic)`，或在具体 topic 上注册带类型订阅，都在调用当时完成绑定；SV 构造 `shuttle_publisher #(T, C)`，或在具体 topic 上注册带类型订阅，也在构造或注册当时完成绑定。通配 pattern 上的带类型订阅只携带 tag，不绑定 topic；SV 原始字节订阅没有 tag。尚未绑定的 topic 收到第一次发布时，按这一帧的 tag 完成绑定，例如一次原始字节发布。发布者固定具体 topic 和 type tag；订阅者固定自己的 type tag，名字可以是具体 topic 或通配 pattern。原始字节订阅（C++ `subscribe_bytes`、SV `"*"`）没有类型过滤，所有 tag 都匹配。字节订阅者收到的是帧的编码字节，不是 C++ 对象；带类型发布要投递给它，`T` 必须带编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍可正常收到，但通配字节订阅要求匹配范围内每个带类型发布者的类型都带编解码器。跨语言投递要求两边使用相同的 tag 字符串。
 
 绑定冲突是错误，抛 `TypeMismatchError`：声明、构造某 topic 的发布者、向某 topic 发布，或在具体 topic 上注册订阅时使用的 tag 与已绑定 tag 不一致；首次绑定使用的 tag 与已有具体类型订阅声明的 tag 不一致（通配订阅不参与这项检查）。SV 发布者因此在构造时失败会留下无效句柄：`valid()` 返回假，`last_error()` 给出原因。通配类型订阅的 tag 与帧不一致不算错误；它只是不成为这一帧的目标，收不到投递，也不计入计数器。原始字节订阅匹配所有 tag，也从不声明类型绑定。
 
@@ -60,8 +60,8 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 
 | 入口 | C++ 注册 | SV 注册 | 能否消耗仿真时间 |
 |---|---|---|---|
-| blocking | `subscribe<T>(pattern, cb)` | `shuttle_subscribe(pattern, sink, tag)` | 能 |
-| nonblocking | `subscribe<T>(pattern, nb(cb))` | `shuttle_subscribe_nb(pattern, sink_nb, tag)` | 不能（零延迟） |
+| blocking | `subscribe<T, C>(pattern, cb)` | `shuttle_subscribe(pattern, sink, tag)` | 能 |
+| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscribe_nb(pattern, sink_nb, tag)` | 不能（零延迟） |
 
 入口决定回调能在哪里运行：
 
@@ -76,7 +76,7 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 
 ### 四种发布方式
 
-`Publisher<T>`（C++）和 `shuttle_publisher #(T)`（SV）提供同样的四个发布方法。方法名只表示**调度方式**；回调走哪个入口，由订阅者注册时决定：
+`Publisher<T, C>`（C++）和 `shuttle_publisher #(T, C)`（SV）提供同样的四个发布方法。值类型和编解码器令牌分开给出：令牌默认取值类型，也可以显式指定，例如用 `shuttle_i32` 配合 `int` 直接发布原生标量。方法名只表示**调度方式**；回调走哪个入口，由订阅者注册时决定：
 
 | 方式 | 回调在哪里执行 | 顺序 | 句柄 |
 |---|---|---|---|
@@ -139,7 +139,7 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 
 关键在撤销被接受的时刻。当时目标还在排队或正在运行，最终都记 `revoked`，不管回调随后正常返回还是观察到取消。只有在撤销被接受前已经结束的目标才记 `delivered`。取消只在一个 weave 内阻塞点打断回调；处于 weave 外阻塞或 shield 保护的段落可能继续跑完，但目标仍记 `revoked`。
 
-清理钩子是订阅注册的一部分：注册订阅者时一起提供（C++ 用 `subscribe<T>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`），作用于这个订阅者收到的每一帧。某个目标处于活动状态时，如果有帧针对它被撤销，撤销方会在发出取消之前调用钩子一次。钩子不能阻塞，必须幂等。钩子执行时，被撤销的回调可能还没有停下，因为取消只在一个 weave 内阻塞点落地；钩子必须容忍回调继续使用帧。
+清理钩子是订阅注册的一部分：注册订阅者时一起提供（C++ 用 `subscribe<T, C>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`），作用于这个订阅者收到的每一帧。某个目标处于活动状态时，如果有帧针对它被撤销，撤销方会在发出取消之前调用钩子一次。钩子不能阻塞，必须幂等。钩子执行时，被撤销的回调可能还没有停下，因为取消只在一个 weave 内阻塞点落地；钩子必须容忍回调继续使用帧。
 
 批量撤销 `revoke_topic` / `revoke_all` 遵循同一规则：只把调用时仍在途的帧转入撤销，并返回本次新转入的数量。
 

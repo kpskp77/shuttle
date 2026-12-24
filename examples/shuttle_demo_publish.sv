@@ -24,14 +24,14 @@ module shuttle_demo_publish;
 
     // Blocking callback: runs in a broker background simulation process; consuming simulation time is allowed
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      UartTx tx = UartTx::unpack(payload);
+      UartTx tx = shuttle_packer #(UartTx)::unpack(payload);
       $display("[monitor] seq=%0d addr=0x%08h data=0x%08h", meta.topic_seq, tx.addr, tx.data);
       #(10ns);
     endtask
 
     // Nonblocking callback: `publish_now` executes it synchronously inside the publisher's process; a function is compiler-enforced zero-delay
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-      last = UartTx::unpack(payload);
+      last = shuttle_packer #(UartTx)::unpack(payload);
       last_stamp = meta.stamp;
       nb_count++;
     endfunction

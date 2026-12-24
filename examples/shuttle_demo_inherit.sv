@@ -14,7 +14,7 @@ module shuttle_demo_inherit;
     int        count = 0;
     UartTagged last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      UartTagged t = UartTagged::unpack(payload);
+      UartTagged t = shuttle_packer #(UartTagged)::unpack(payload);
       count++;
       last = t;
     endtask

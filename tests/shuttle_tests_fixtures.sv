@@ -147,7 +147,7 @@ package shuttle_tests_fixtures;
     XMsg    last;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       blk_count++;
       last = m;
       order.push_back(int'(m.addr));
@@ -156,7 +156,7 @@ package shuttle_tests_fixtures;
     endtask
 
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       nb_count++;
       last = m;
       order.push_back(int'(m.addr));

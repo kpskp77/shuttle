@@ -42,7 +42,7 @@ module shuttle_tests_publish;
     int  count = 0;
     XMsg last;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       last = m;
     endfunction
@@ -200,14 +200,14 @@ module shuttle_tests_publish;
     longint hook_seq = -1;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       blk_count++;
       last = m;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
 
     virtual function void cleanup(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       hook_count++;
       hook_last = m;
       hook_seq  = meta.topic_seq;
@@ -565,7 +565,7 @@ module shuttle_tests_publish;
     int unsigned last_corr = 0;
     XMsg         last;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-      XMsg m = XMsg::unpack(payload);
+      XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       last      = m;
       last_corr = meta.corr_id;

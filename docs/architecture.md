@@ -31,8 +31,8 @@ Consequences that are used everywhere below:
 
 ```
 ┌───────────────────────────────────────── user code ──────────────────────────────────────────┐
-│  C++: Publisher<T>  subscribe<T>  Publication  Subscription  Trigger                         │
-│  SV : shuttle_publisher #(T)  shuttle_subscribe  sink(_nb)  handle                           │
+│  C++: Publisher<T,C>  subscribe<T,C>  Publication  Subscription  Trigger                    │
+│  SV : shuttle_publisher #(T,C)  shuttle_subscribe  sink(_nb)  handle                         │
 └───────────────────────┬───────────────────────────────────────────────────┬──────────────────┘
                         │ include/shuttle/*.hpp                             │ sv/shuttle/shuttle_pkg.sv
 ┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
@@ -68,8 +68,9 @@ Consequences that are used everywhere below:
 - The C++ ↔ SV boundary itself — payload passing, scope, the import/export tables, the byte layout
   — is defined authoritatively in [backends.md](backends.md).
 - `include/shuttle/detail/interface.hpp` holds the broker entry declarations (`pub_*` / `sub_*`,
-  `TypeOps` / `type_ops<T>`) that the public templates need. It is installed because
-  `Publisher<T>`, `subscribe<T>`, `Mailbox` and `Requester` compile in the user's translation unit,
+  `TypeOps` / `type_ops<T, C>`) that the public templates need. It is installed because
+  `Publisher<T, C>`, `subscribe<T, C>`, `Mailbox<T, C>` and `Requester<TReq, TResp, CReq, CResp>`
+  compile in the user's translation unit,
   but user code includes it only indirectly through those public headers.
 - `mailbox.hpp` and `requester.hpp` are header-only components: no `.cpp`, no exported symbols,
   zero broker state. Their state lives in the header objects themselves.
@@ -323,7 +324,7 @@ it runs *before* the cancel — after the cancel the callback is in an unwinding
 that runs later would race the very code it is supposed to repair.
 
 The hook is a property of the registration, not of the frame: it is passed at subscribe time
-(`subscribe<T>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)`,
+(`subscribe<T, C>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)`,
 `shuttle_subscribe_with_cleanup`), which makes
 it statically known, one-shot, and visible in the subscriber's type. Every target of a frame is
 revocable whether or not its registration carries a hook; the hook decides only *where* the cleanup
@@ -350,7 +351,7 @@ overload, because a C++ responder is a plain callable and may block. A nonblocki
 `on_cleanup` is rejected by a deleted overload. SV has no
 responder interfaces or `serve` factory: a callback registers an ordinary `shuttle_sink` /
 `shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup` when it
-needs a hook) and answers inside it with `shuttle_publisher #(TResp)::reply`, which echoes
+needs a hook) and answers inside it with `shuttle_publisher #(TResp, CResp)::reply`, which echoes
 `corr_id`. The hook travels through the same `shuttle_subscribe_with_cleanup` call that creates
 the registration, and no adapter picks a shape or decides *when* a service has finished.
 
@@ -423,7 +424,7 @@ Target selection happens once, at the publish call (`Broker::match_subs(topic, t
 target: no `target_count`, no delivery unit, no `dropped`, absent from `subscriber_count()`.
 `deliver` therefore never re-checks the tag.
 
-Why: `subscribe<T>("uart.*")` subscribes to *type-T events under `uart.*`*; a frame of another
+Why: `subscribe<T, C>("uart.*")` subscribes to *type-T events under `uart.*`*; a frame of another
 type was never its frame. Mis-typed tags are caught earlier, as `TypeMismatchError`, by
 `Broker::check_filter_early` at subscription and `Broker::check_bind_compat` at first bind.
 Concrete typed subscriptions bind eagerly on both sides: C++ `sub_typed` through
@@ -581,7 +582,7 @@ frames reach blocking entries there per the publisher's own policy.
 `serve` is C++ sugar that owns its subscription and publishes the handler's return value:
 `TResp fn(req, meta)` lets the return type decide the shape. SV keeps no responder interface or
 `serve` factory: register `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` on the request
-topic and call `shuttle_publisher #(TResp)::reply(resp, meta)` inside the callback. The registration
+topic and call `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` inside the callback. The registration
 call picks the entry (`shuttle_subscribe`, `shuttle_subscribe_nb` or
 `shuttle_subscribe_with_cleanup`), so one registration still means one entry. The callback decodes
 the request payload itself, which leaves one object free to answer more than one response type
@@ -625,7 +626,8 @@ would queue the reply behind the callback that published it; the constructors th
 
 ### The SV requester is the same design, with the counter across the DPI
 
-`shuttle_requester #(TReq, TResp)` / `shuttle_call #(TResp)` mirror `Requester` / `Call` shape for
+`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp, CResp)` mirror `Requester` /
+`Call` shape for
 shape: the call slot is registered before the frame goes out (an nb responder answers inside the
 publish call), `wait_for` bounds the whole wait with one deadline, and `wait_all` reads its
 expected count from the request frame's `subscriber_count()`. One piece cannot live in SV and
@@ -646,7 +648,7 @@ drop cancelled calls, and replies for those are counted in `stale_responses()`.
 
 ### Mailbox is a subscriber plus a queue, not a new delivery mechanism
 
-`Mailbox<T>` composes two existing capabilities: a subscriber identity via the ordinary
+`Mailbox<T, C>` composes two existing capabilities: a subscriber identity via the ordinary
 `detail::sub_typed` / `sub_raw` registration with a **fixed nonblocking entry**, and its own
 `std::deque` + `weave::Event`. The broker gains no state and no exported symbols — hence the
 header-only implementation. The entry must be nonblocking because the mailbox's callback only
@@ -664,9 +666,10 @@ the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_
 SV over `shuttle_subscribe_nb` and weave's SV-only notification (`weave_notify`: `notify()` /
 `wait_notify()` / `wait_notify_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
-SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T)`
-registers with `T::type_tag`, decodes each frame with `T::unpack` inside its nonblocking delivery
-callback, and hands back `shuttle_mailbox_item #(T)` (`T value` + `shuttle_meta`), the SV mirror
+SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T, C)`
+registers with `C::type_tag`, decodes each frame with `shuttle_packer #(T, C)::unpack` inside its
+nonblocking delivery callback, and hands back `shuttle_mailbox_item #(T)` (`T value` +
+`shuttle_meta`), the SV mirror
 of `MailboxItem<T>`; `shuttle_mailbox_bytes` registers with `"*"` and queues raw payload bytes as
 a default `shuttle_mailbox_item`. Decoding belongs to the mailbox, so a reflected class handle
 arrives at the reader already decoded.
@@ -829,14 +832,14 @@ is the ordinary reflection block with `shuttle_this(shuttle_ref #(T))` as its on
 `shuttle_this(k)` is the whole-object counterpart of `shuttle_base(T)`: it passes the class
 handle to the codec instead of a member, and `shuttle_ref #(T)` is a field codec like
 `shuttle_u32`: it encodes a 4-byte big-endian table id and resolves it back to the handle. The object stays in an SV-side per-`T` table, the class keeps
-the ordinary reflected message surface (`type_tag`, `pack`, `encode` / `decode`, `unpack`),
+the ordinary reflected message surface (`type_tag`, `pack`, `encode` / `decode`),
 and the tag is the macro's default class token.
 
 Nothing downstream of the codec learns about references. The generated surface is the ordinary
 message-class and field-codec surface, so `FObj` is a payload type for `shuttle_publisher #(FObj)`,
 `shuttle_requester #(FObj, Rsp)`, `shuttle_mailbox #(FObj)`, the `shuttle_subscribe*` entries and
 `shuttle_field(obj, FObj)`; the framework has no reference branch
-and no external ref wrapper. A sink gets the raw `byte payload[]` and calls `T::unpack(payload)`;
+and no external ref wrapper. A sink gets the raw `byte payload[]` and calls `shuttle_packer #(T, C)::unpack(payload)`;
 a typed mailbox decodes inside its delivery callback, while `shuttle_mailbox_bytes` under `"*"`
 queues raw bytes. A receiver that handles several tags selects the arm on `meta.type_tag`. There is no `shuttle_ref_publisher`,
 `shuttle_ref_subscription`, `shuttle_ref_mailbox` or `shuttle_ref_sink` family. A null handle logs
@@ -995,7 +998,7 @@ touch, an import/export needs no `c_name` mapping because the two declarations s
 symbol, and a rename that forgets one half fails to link instead of silently binding to the wrong
 entry. What stays unsuffixed is what the concepts page shows: `shuttle_meta`'s fields, the
 `SHUTTLE_*` localparams, the interface method names (`invoke`, `invoke_nb`, `cleanup`), and the public class
-methods — including a reflected class's `T::unpack()`.
+methods — plus the codec class methods (`encode` / `decode`) and `shuttle_packer #(T, C)::unpack()`.
 
 ## Layering of the public surface
 
@@ -1006,15 +1009,16 @@ shuttle/types.hpp        NowPolicy
 shuttle/exception.hpp    ShuttleError → PublishError / CapabilityError / TypeMismatchError /
                          TopicPatternError / DecodeError / MailboxClosed / MailboxOverflowError
 shuttle/meta.hpp         Meta{topic_name, topic_seq, type_tag, stamp, corr_id}
-shuttle/codec.hpp        Writer / Reader (big-endian) + SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
+shuttle/codec.hpp        Codec<T> capability + named tokens / Writer / Reader (big-endian) +
+                         SHUTTLE_REFLECT / SHUTTLE_REFLECT_DERIVED
 shuttle/trigger.hpp      Trigger + after/after_all/after_any factories
 shuttle/gate.hpp         Gate — manual release raced with a Trigger (header-only)
 shuttle/publication.hpp  Publication (handle over shared PubState)
-shuttle/subscription.hpp subscribe<T> / subscribe_bytes (blocking / nonblocking /
+shuttle/subscription.hpp subscribe<T, C> / subscribe_bytes (blocking / nonblocking /
                          cleanup overloads) / Subscription (pulls detail/interface.hpp)
-shuttle/publisher.hpp    Publisher<T> (pulls detail/interface.hpp)
-shuttle/mailbox.hpp      Mailbox<T> + OverflowPolicy — header-only, no broker state
-shuttle/requester.hpp    Requester / Call / serve — header-only, no broker state
+shuttle/publisher.hpp    Publisher<T, C> (pulls detail/interface.hpp)
+shuttle/mailbox.hpp      Mailbox<T, C> + OverflowPolicy — header-only, no broker state
+shuttle/requester.hpp    Requester<TReq, TResp, CReq, CResp> / Call / serve — header-only, no broker state
 shuttle/broker.hpp       read-only introspection (shuttle::broker::topic_info …)
 shuttle.hpp              umbrella
 ```

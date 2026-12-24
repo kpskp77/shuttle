@@ -14,7 +14,7 @@ module shuttle_demo_nested;
     int       count = 0;
     UartBurst last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      UartBurst b = UartBurst::unpack(payload);
+      UartBurst b = shuttle_packer #(UartBurst)::unpack(payload);
       count++;
       last = b;
     endtask

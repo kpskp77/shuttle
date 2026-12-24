@@ -306,7 +306,8 @@ struct CallAccess {
 }  // namespace detail
 
 // Request side: publishes on the request topic and demultiplexes the responses.
-template <typename TReq, typename TResp>
+// CReq/CResp are the codec tokens (default Codec<TReq> / Codec<TResp>).
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>>
 class Requester {
 public:
   Requester(std::string req_topic, std::string resp_topic)
@@ -343,21 +344,21 @@ public:
     return send_impl(std::move(req), [trig = std::move(trig)](const std::shared_ptr<State>& st,
                                                               TReq&& msg, std::uint32_t corr_id) {
       return detail::pub_serial(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
-                                detail::type_ops<TReq>(), trig, corr_id);
+                                detail::type_ops<TReq, CReq>(), trig, corr_id);
     });
   }
   Call<TResp> send_ordered(TReq req, Trigger trig = {}) const {
     return send_impl(std::move(req), [trig = std::move(trig)](const std::shared_ptr<State>& st,
                                                               TReq&& msg, std::uint32_t corr_id) {
       return detail::pub_ordered(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
-                                 detail::type_ops<TReq>(), trig, corr_id);
+                                 detail::type_ops<TReq, CReq>(), trig, corr_id);
     });
   }
   Call<TResp> send_unordered(TReq req, Trigger trig = {}) const {
     return send_impl(std::move(req), [trig = std::move(trig)](const std::shared_ptr<State>& st,
                                                               TReq&& msg, std::uint32_t corr_id) {
       return detail::pub_unordered(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
-                                   detail::type_ops<TReq>(), trig, corr_id);
+                                   detail::type_ops<TReq, CReq>(), trig, corr_id);
     });
   }
   // Synchronous flavor: only the nonblocking-entry responders run on the
@@ -366,7 +367,7 @@ public:
     return send_impl(std::move(req), [policy](const std::shared_ptr<State>& st, TReq&& msg,
                                               std::uint32_t corr_id) {
       return detail::pub_now(st->pub.topic(), std::make_shared<const TReq>(std::move(msg)),
-                             detail::type_ops<TReq>(), policy, corr_id);
+                             detail::type_ops<TReq, CReq>(), policy, corr_id);
     });
   }
 
@@ -380,7 +381,7 @@ private:
       std::weak_ptr<detail::ResponseTable<TResp>> weak = table_;
       // `resp_topic` (the parameter) is already moved into the member above.
       table_->sub = detail::sub_typed(
-          this->resp_topic, detail::type_ops<TResp>(),
+          this->resp_topic, detail::type_ops<TResp, CResp>(),
           [weak](const void* payload, const Meta& meta) {
             auto t = weak.lock();
             if (!t) return;
@@ -390,7 +391,7 @@ private:
           detail::Capability::nonblocking);
     }
 
-    Publisher<TReq> pub;
+    Publisher<TReq, CReq> pub;
     std::shared_ptr<detail::ResponseTable<TResp>> table_;
     std::string resp_topic;
   };
@@ -444,12 +445,12 @@ private:
 // apart by Meta::corr_id.
 namespace detail {
 
-template <typename TReq, typename TResp, typename F>
+template <typename TReq, typename TResp, typename CReq, typename CResp, typename F>
 auto serve_body(std::string resp_topic, F&& handler) {
   static_assert(
       std::is_invocable_r_v<TResp, F&, const TReq&, const Meta&>,
       "shuttle: serve handler signature should be TResp(const TReq&, const shuttle::Meta&)");
-  auto resp_pub = std::make_shared<Publisher<TResp>>(std::move(resp_topic));
+  auto resp_pub = std::make_shared<Publisher<TResp, CResp>>(std::move(resp_topic));
   return [resp_pub, fn = std::forward<F>(handler)](const TReq& req, const Meta& meta) mutable {
     TResp resp = fn(req, meta);
     // Same as resp_pub->publish_now(resp), plus the correlation id that the
@@ -459,31 +460,35 @@ auto serve_body(std::string resp_topic, F&& handler) {
     // nonblocking subscriber (in particular the requester) is served inline, so
     // the reply exists before the publisher returns.
     detail::pub_now(resp_pub->topic(), std::make_shared<const TResp>(std::move(resp)),
-                    detail::type_ops<TResp>(), NowPolicy::skip, meta.corr_id);
+                    detail::type_ops<TResp, CResp>(), NowPolicy::skip, meta.corr_id);
   };
 }
 
 }  // namespace detail
 
-template <typename TReq, typename TResp, typename F>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
+          typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string req_name = req_pattern;  // diagnostics after the move
   const std::string resp_name = resp_topic;  // diagnostics after the move
-  auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::forward<F>(handler));
-  auto sub = subscribe<TReq>(std::move(req_pattern), std::move(body));
+  auto body =
+      detail::serve_body<TReq, TResp, CReq, CResp>(std::move(resp_topic), std::forward<F>(handler));
+  auto sub = subscribe<TReq, CReq>(std::move(req_pattern), std::move(body));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (blocking entry)",
                                    req_name, resp_name);
   return sub;
 }
 
-template <typename TReq, typename TResp, typename F>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
+          typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<F> handler) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string req_name = req_pattern;  // diagnostics after the move
   const std::string resp_name = resp_topic;  // diagnostics after the move
-  auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::move(handler.fn));
-  auto sub = subscribe<TReq>(std::move(req_pattern), nb(std::move(body)));
+  auto body =
+      detail::serve_body<TReq, TResp, CReq, CResp>(std::move(resp_topic), std::move(handler.fn));
+  auto sub = subscribe<TReq, CReq>(std::move(req_pattern), nb(std::move(body)));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (nonblocking entry)",
                                    req_name, resp_name);
   return sub;
@@ -495,19 +500,23 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
 // next in-weave blocking point — the target settles `revoked` whatever the handler then does,
 // including returning normally. A nonblocking entry cannot carry a cleanup hook; reject
 // `nb(handler)` with a dedicated deleted overload so the diagnostic names the actual restriction.
-template <typename TReq, typename TResp, typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
+          typename F, typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler, R&& on_cleanup) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string req_name = req_pattern;  // diagnostics after the move
   const std::string resp_name = resp_topic;  // diagnostics after the move
-  auto body = detail::serve_body<TReq, TResp>(std::move(resp_topic), std::forward<F>(handler));
-  auto sub = subscribe<TReq>(std::move(req_pattern), std::move(body), std::forward<R>(on_cleanup));
+  auto body =
+      detail::serve_body<TReq, TResp, CReq, CResp>(std::move(resp_topic), std::forward<F>(handler));
+  auto sub =
+      subscribe<TReq, CReq>(std::move(req_pattern), std::move(body), std::forward<R>(on_cleanup));
   detail::trace_requester()->debug("responder registered on '{}' -> '{}' (blocking entry, cleanup)",
                                    req_name, resp_name);
   return sub;
 }
 
-template <typename TReq, typename TResp, typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
+          typename F, typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<F> handler,
                    R&& on_cleanup) = delete;
 

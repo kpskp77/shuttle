@@ -22,9 +22,9 @@
 //   endclass
 //
 // BEGIN opens a single dual-mode `_codec_` (packing switch) and emits the
-// message-class convention shuttle_publisher #(T) expects (type_tag / unpack)
-// plus the codec-surface entry points used when this class is a nested field
-// of another message (encode / decode). Each FIELD is one (field,
+// message-class convention (type_tag) plus the codec-surface entry points
+// used when this class is a nested field of another message (encode /
+// decode). Each FIELD is one (field,
 // codec) pair; the codec token must name a class exposing the uniform codec
 // (sv/shuttle/codec.svh builtins, another reflected message, or shuttle_ref #(T)).
 // `shuttle_this(k)` passes the whole object to `k` instead of a member; it is the
@@ -54,12 +54,6 @@ static function automatic void decode(const ref byte b[], ref int pos, ref T o);
   byte q_[$]; \
   if (o == null) o = new(); \
   T::_codec_(q_, b, pos, o, 1'b0); \
-endfunction \
-static function automatic T unpack(const ref byte b[]); \
-  T o = new(); \
-  int pos = 0; \
-  T::decode(b, pos, o); \
-  return o; \
 endfunction \
 static function automatic void _codec_(ref byte q[$], const ref byte b[], ref int pos, ref T o, \
                                        input bit packing);

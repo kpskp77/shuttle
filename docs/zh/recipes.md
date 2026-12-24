@@ -52,7 +52,7 @@ module uart_monitor;
     UartTx last;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      last = UartTx::unpack(payload);
+      last = shuttle_packer #(UartTx)::unpack(payload);
       count++;
       $display("uart0.tx seq=%0d addr=0x%08h data=0x%08h",
                meta.topic_seq, last.addr, last.data);
@@ -230,7 +230,7 @@ class RegBlock implements shuttle_sink;
   endfunction
 
   virtual task invoke(input byte payload[], input shuttle_meta meta);
-    RegReq req = RegReq::unpack(payload);
+    RegReq req = shuttle_packer #(RegReq)::unpack(payload);
     RegResp resp = new();
     #(10ns);
     resp.status = (req.addr < 32'h100) ? 0 : 1;

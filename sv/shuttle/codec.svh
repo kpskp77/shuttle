@@ -20,13 +20,19 @@
 //     `shuttle_reflect_end
 //   endclass
 //
-// The macros generate the message-class convention shuttle_publisher #(T) expects:
+// The macros generate the message-class convention the broker expects:
 //   localparam string type_tag = "Txn";   // must equal the C++ struct name
-//   static function automatic Txn unpack(const ref byte b[]);   // whole-frame (sinks)
-// plus the codec-surface entry points used when this class appears as a
+// plus the codec-surface entry points used when this class is a
 // nested field of another message:
 //   static function automatic void encode(ref byte q[$], Txn o);
 //   static function automatic void decode(const ref byte b[], ref int pos, Txn o);
+//
+// Type tags belong to codecs: every codec that can be a whole-message codec
+// (reflected classes and the scalar builtins below) carries a `type_tag`
+// matching the C++ named codec token (I32/U32/.../String). A publisher,
+// requester, mailbox or subscription takes the codec token as a separate
+// parameter (defaulting to the data type T); use shuttle_packer #(T, C) to
+// unpack bytes outside a subscription callback.
 //
 // Every codec (builtin below or macro-generated) exposes the same surface:
 //   static function void encode(ref byte q[$], input <t> v);       // copy-in: any
@@ -79,6 +85,7 @@
 // copy-back narrows/widens or reinterprets two's complement — matching the
 // C++ encode/decode of the same field types.
 class shuttle_u8;
+  localparam string type_tag = "u8";
   static function void encode(ref byte q[$], input byte v);
     q.push_back(v);
   endfunction
@@ -89,6 +96,7 @@ class shuttle_u8;
 endclass
 
 class shuttle_u16;
+  localparam string type_tag = "u16";
   static function void encode(ref byte q[$], input shortint unsigned v);
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
@@ -102,6 +110,7 @@ class shuttle_u16;
 endclass
 
 class shuttle_u32;
+  localparam string type_tag = "u32";
   static function void encode(ref byte q[$], input int unsigned v);
     q.push_back(byte'(v >> 24));
     q.push_back(byte'(v >> 16));
@@ -118,6 +127,7 @@ class shuttle_u32;
 endclass
 
 class shuttle_u64;
+  localparam string type_tag = "u64";
   static function void encode(ref byte q[$], input longint unsigned v);
     q.push_back(byte'(v >> 56));
     q.push_back(byte'(v >> 48));
@@ -142,6 +152,7 @@ class shuttle_u64;
 endclass
 
 class shuttle_i8;
+  localparam string type_tag = "i8";
   static function void encode(ref byte q[$], input byte v);
     q.push_back(v);
   endfunction
@@ -152,6 +163,7 @@ class shuttle_i8;
 endclass
 
 class shuttle_i16;
+  localparam string type_tag = "i16";
   static function void encode(ref byte q[$], input shortint v);
     q.push_back(byte'(v >> 8));
     q.push_back(byte'(v));
@@ -165,6 +177,7 @@ class shuttle_i16;
 endclass
 
 class shuttle_i32;
+  localparam string type_tag = "i32";
   static function void encode(ref byte q[$], input int v);
     q.push_back(byte'(v >> 24));
     q.push_back(byte'(v >> 16));
@@ -181,6 +194,7 @@ class shuttle_i32;
 endclass
 
 class shuttle_i64;
+  localparam string type_tag = "i64";
   static function void encode(ref byte q[$], input longint v);
     q.push_back(byte'(v >> 56));
     q.push_back(byte'(v >> 48));
@@ -205,6 +219,7 @@ class shuttle_i64;
 endclass
 
 class shuttle_f32;
+  localparam string type_tag = "f32";
   static function void encode(ref byte q[$], input shortreal v);
     shuttle_u32::encode(q, $shortrealtobits(v));
   endfunction
@@ -216,6 +231,7 @@ class shuttle_f32;
 endclass
 
 class shuttle_f64;
+  localparam string type_tag = "f64";
   static function void encode(ref byte q[$], input real v);
     shuttle_u64::encode(q, $realtobits(v));
   endfunction
@@ -227,6 +243,7 @@ class shuttle_f64;
 endclass
 
 class shuttle_bool;
+  localparam string type_tag = "bool";
   static function void encode(ref byte q[$], input bit v);
     q.push_back(v ? 8'd1 : 8'd0);
   endfunction
@@ -237,6 +254,7 @@ class shuttle_bool;
 endclass
 
 class shuttle_string;
+  localparam string type_tag = "string";
   static function void encode(ref byte q[$], input string v);
     int n;
     n = v.len();
@@ -395,7 +413,7 @@ endclass
 //     `shuttle_reflect_end
 //   endclass
 //
-// That gives Sample the standard message surface (type_tag / pack / unpack / encode /
+// That gives Sample the standard message surface (type_tag / encode /
 // decode), so it is a payload for publishers, subscriptions, mailboxes and
 // requesters and also a field codec for other reflected messages. A field of another
 // message names the class codec directly:

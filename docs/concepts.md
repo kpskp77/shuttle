@@ -65,9 +65,9 @@ subscription may use a pattern with NATS-style wildcards (`*` for one segment,
 valid in a published or declared topic name.
 
 Each topic binds exactly one **type tag** — one data type — the first time
-it is named with a tag. Constructing `Publisher<T>(topic)` or registering a
+it is named with a tag. Constructing `Publisher<T, C>(topic)` or registering a
 typed subscription on a concrete topic binds the topic at that call in C++; in
-SV, constructing `shuttle_publisher #(T)` or registering a typed subscription
+SV, constructing `shuttle_publisher #(T, C)` or registering a typed subscription
 on a concrete topic binds it at construction or registration. A typed
 subscription on a wildcard pattern carries a tag without binding a topic; an
 SV raw-byte subscription has no tag. A first publish to a topic still unbound
@@ -126,8 +126,8 @@ exactly one **entry**, fixed at the registering call — never a runtime flag:
 
 | Entry | C++ registration | SV registration | May consume simulation time |
 |---|---|---|---|
-| blocking | `subscribe<T>(pattern, cb)` | `shuttle_subscribe(pattern, sink, tag)` | yes |
-| nonblocking | `subscribe<T>(pattern, nb(cb))` | `shuttle_subscribe_nb(pattern, sink_nb, tag)` | no (zero-delay) |
+| blocking | `subscribe<T, C>(pattern, cb)` | `shuttle_subscribe(pattern, sink, tag)` | yes |
+| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscribe_nb(pattern, sink_nb, tag)` | no (zero-delay) |
 
 The entry decides *where* the callback may run:
 
@@ -152,7 +152,7 @@ blocking point inside `publish_now`, it suspends the publisher itself.
 
 ### Publish flavors
 
-`Publisher<T>` (C++) and `shuttle_publisher #(T)` (SV) offer the same four
+`Publisher<T, C>` (C++) and `shuttle_publisher #(T, C)` (SV) offer the same four
 flavors. Method names express **scheduling only**; the subscriber's entry
 decides the callback kind:
 
@@ -268,7 +268,7 @@ an in-weave blocking point; out-of-weave blocking and shielded spans may run to 
 target still settles `revoked`.
 
 The cleanup hook is part of a subscription registration: you supply it when registering the
-subscriber (`subscribe<T>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)` on
+subscriber (`subscribe<T, C>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)` on
 the C++ side, `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup` on the SV side), and it applies to every
 frame that subscriber receives. It runs once when a frame targeting that subscriber is revoked while the target is active,
 in the revoking process and before the cancellation is issued. It must not block and must be

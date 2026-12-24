@@ -27,7 +27,7 @@ module shuttle_demo_namespace;
     int     count = 0;
     UartCfg last;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
-      UartCfg c = UartCfg::unpack(payload);
+      UartCfg c = shuttle_packer #(UartCfg)::unpack(payload);
       count++;
       last = c;
     endtask

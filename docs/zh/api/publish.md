@@ -11,7 +11,7 @@
 |---|---|---|
 | 单帧完成句柄 | `Publication` | `shuttle_publication` |
 | 注册句柄 | `Subscription` | `shuttle_subscription` |
-| 带类型的发布者 | `Publisher<T>` | `shuttle_publisher #(T)` |
+| 带类型的发布者 | `Publisher<T, C>` | `shuttle_publisher #(T, C)` |
 | 帧元数据 | `Meta` | `shuttle_meta` |
 | 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe_bytes`（各含 blocking / nonblocking / 清理钩子重载） | `shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` |
 | 撤销与等待 | `revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | `shuttle_revoke_*`、`shuttle_wait_*`、`shuttle_quiesce_*` |
@@ -111,7 +111,7 @@ endclass
 
 :::
 
-`subscribe<T>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时收到帧内的 `const T&` 和 `const Meta&`。blocking 回调可以消耗仿真时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。nonblocking 回调不能消耗仿真时间，也不能进入阻塞点。它可以在发布方自己的调用栈帧上运行，仅限 `publish_now` 的同步段；也可以由后台投递任务调用。`nb(cb)` 保存同样的回调签名，注册为 nonblocking 入口；`nb(f)` / `NonBlocking<F>` 让重载决议选中该入口，因为 `NonBlocking<F>` 重载比无约束的 `F&&` 更特化。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内进入阻塞点时，发布方自己的进程就会挂起，这违反了契约。
+`subscribe<T, C>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时收到帧内的 `const T&` 和 `const Meta&`。blocking 回调可以消耗仿真时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。nonblocking 回调不能消耗仿真时间，也不能进入阻塞点。它可以在发布方自己的调用栈帧上运行，仅限 `publish_now` 的同步段；也可以由后台投递任务调用。`nb(cb)` 保存同样的回调签名，注册为 nonblocking 入口；`nb(f)` / `NonBlocking<F>` 让重载决议选中该入口，因为 `NonBlocking<F>` 重载比无约束的 `F&&` 更特化。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内进入阻塞点时，发布方自己的进程就会挂起，这违反了契约。
 
 `subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，绝不会按 `T` 重新解释。`ByteCallback` 是原始字节回调的存储形态。字节订阅者看到的是帧的编码视图，带类型帧投递给它（或投递给 SV 订阅者）之前，发布类型必须有编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍可直接收到；匹配到的字节订阅者或 SV 订阅者则抛出 `PublishError`，错误文本为 `shuttle: type of topic ... is not encodable; cannot deliver to SV/byte subscribers`，该目标记入 `Failure` 并计入 `failed`，回调不执行。通配字节订阅因此要求匹配范围内每个带类型发布者的类型都带编解码器。
 
@@ -119,11 +119,11 @@ endclass
 
 反方向也有对应的错误：带类型订阅者收到 `raw_ops` 帧时抛出 `PublishError`，文本为 `shuttle: frame of topic ... was not materialized as a C++ object (type unbound)`。
 
-SV 没有闭包。要把两种行为放进一个入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次：两个句柄、两个入口。broker 从不会替 SV 接收方重新解释 payload 字节，因此 `"*"` 过滤器能收到任意 tag 的帧。用反射宏生成的 `T::unpack(payload)` 解包，也可以直接处理字节。在分发回调内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组；它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从任意 SV 进程里调用。
+SV 没有闭包。要把两种行为放进一个入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次：两个句柄、两个入口。broker 从不会替 SV 接收方重新解释 payload 字节，因此 `"*"` 过滤器能收到任意 tag 的帧。用 `shuttle_packer #(T)::unpack(payload)` 解包，有编解码器令牌时写成 `shuttle_packer #(T, C)::unpack(payload)`；也可以直接处理字节。在分发回调内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组；它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从任意 SV 进程里调用。
 
 ### 清理钩子
 
-三参数重载 `subscribe<T>(pattern, cb, on_cleanup)`、`subscribe_bytes(pattern, cb, on_cleanup)` 与
+三参数重载 `subscribe<T, C>(pattern, cb, on_cleanup)`、`subscribe_bytes(pattern, cb, on_cleanup)` 与
 `shuttle_subscribe_with_cleanup` 注册 blocking 入口并附带清理钩子。`nb(cb)` 和 `on_cleanup` 一起传入时，
 会被一个 `deleted` 重载拒绝。钩子属于这次注册本身；**帧以该订阅者为目标、且目标仍活跃时被撤销，钩子运行一次**。它在撤销进程里同步运行，位置早于回调任务在下一个 weave 内阻塞点被取消的时刻，收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调收到的编码字节相同（带类型帧先编码，原始帧原样传入）；SV 钩子收到原始 payload 字节和元数据（只在本次调用期间有效）。钩子不能阻塞，必须幂等，并释放回调获取的资源。只有 blocking 入口支持钩子，没有 nonblocking 变体。
 
@@ -189,7 +189,7 @@ C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 
 ::: code-group
 
 ```cpp [C++]
-template <typename T>
+template <typename T, typename CodecToken = Codec<T>>
 class Publisher {
  public:
   explicit Publisher(std::string topic);
@@ -204,7 +204,7 @@ class Publisher {
 ```
 
 ```systemverilog [SystemVerilog]
-class shuttle_publisher #(type T = byte);
+class shuttle_publisher #(type T = byte, type C = T);
   function new(string topic);
 
   function bit valid();
@@ -220,11 +220,11 @@ endclass
 
 :::
 
-`Publisher<T>` / `shuttle_publisher #(T)` 把具体 topic 绑定到消息类型 `T`，并发布该类型的帧。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
+`Publisher<T, C>` / `shuttle_publisher #(T, C)` 把具体 topic 绑定到值类型 `T` 与编解码器令牌 `C`，并发布该类型的帧。C++ 的 `C` 默认是 `Codec<T>`，SV 默认是 `T`，所以普通消息类只写一个模板参数也能用。显式给出令牌时，线格式和类型标签由编解码器决定，与 `T` 无关，例如 `Publisher<std::int32_t, shuttle::I32>` 或 `shuttle_publisher #(int, shuttle_i32)` 可以发布原生标量。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
 
 `publish_*` 按值接收 `T msg`，再把一份 `const T` 副本存进帧。右值先移动到参数，再移动到帧里；左值被复制。订阅者收到帧内的 `const T&`，回调结束后仍需使用时，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定或序号。
 
-SV 侧的 `T` 必须遵循消息类约定：一个 `localparam string type_tag`，以及静态的 `encode(ref byte q[$], input T o)`、`decode(const ref byte b[], ref int pos, ref T o)` 和 `unpack(const ref byte b[])`（反射宏会生成这几项）。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布都发送 `T::type_tag`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
+SV 侧由 `C` 提供静态的 `type_tag`、`encode(ref byte q[$], input T o)` 和 `decode(const ref byte b[], ref int pos, ref T o)`。反射宏会在消息类上生成这三项，原生类型则由内置标量编解码器提供。默认 `C = T` 时，反射类用自己的编解码器；写成 `shuttle_publisher #(int, shuttle_i32)` 时，编解码器来自第二个参数。框架通过 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布都发送 `C::type_tag`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
 
 ### 发布方式与顺序
 
@@ -441,8 +441,8 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | 投递时的回调 | 回调抛异常、帧无法解码或物化、字节订阅者遇到不可编码类型 | 记录 `Failure` 并计入 `failed`；同步段内 nonblocking 目标的异常在段末由 `publish_now` 重抛 | 失败记录在 publication 上；SV 不抛异常 |
 | 撤销时的清理钩子 | 钩子抛异常 | 记录 `Failure`，目标按 `failed` 结算 | — |
 | `unsubscribe()` | 目标正在运行或已经进入投递 | 该目标按 `retired` 结算，不产生 `Failure` | 该目标按 `retired` 结算，不产生 `Failure` |
-| `Publisher<T>(topic)` | topic 名称为空、畸形或含通配符 | `TopicPatternError` | `valid() == false`，记 error，原因见 `last_error()` |
-| `Publisher<T>(topic)` | topic 已经绑定到其他类型标签 | `TypeMismatchError` | `valid() == false`，记 error，原因见 `last_error()` |
+| `Publisher<T, C>(topic)` | topic 名称为空、畸形或含通配符 | `TopicPatternError` | `valid() == false`，记 error，原因见 `last_error()` |
+| `Publisher<T, C>(topic)` | topic 已经绑定到其他类型标签 | `TypeMismatchError` | `valid() == false`，记 error，原因见 `last_error()` |
 | `publish_now` | 存在 blocking 目标且策略为 `reject` / `SHUTTLE_NOW_REJECT` | 发布前抛 `CapabilityError` | 返回 `null`，写 debug 行 |
 | `publish_now` | 同步回调抛异常；嵌套 `publish_now` 超过 `kMaxNowDepth`（8） | 深度超限抛 `PublishError`；否则完成所有目标和 defer 交接后重抛第一条订阅者异常 | — |
 | `publish_now` / 后台发布 | 字节订阅者或 SV 订阅者无法编码 payload | `publish_now` 中的 nonblocking 目标：同步段结束后重抛 `PublishError`；defer/blocking 目标与后台发布：记录 `Failure`，由 `result()` 重抛 | 失败记录在 publication 上 |
@@ -504,7 +504,7 @@ if (auto info = shuttle::broker::topic_info("uart0.tx"); info.has_value()) {
 ```systemverilog [SystemVerilog]
 class TxSink implements shuttle_sink;
   virtual task invoke(input byte payload[], input shuttle_meta meta);
-    UartTx tx = UartTx::unpack(payload);
+    UartTx tx = shuttle_packer #(UartTx)::unpack(payload);
     // may consume simulation time
   endtask
 endclass
