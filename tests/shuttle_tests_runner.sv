@@ -29,22 +29,28 @@ package shuttle_tests_runner;
     `shuttle_reflect_end
   endclass
 
-  // Per-case rendezvous between the two languages. This side publishes a retained marker on
-  // "xlang.hs.sv.<name>" and waits (bounded — the bound is a watchdog, not the synchronization)
-  // for the C++ marker on "xlang.hs.cpp.<name>"; the C++ side does the mirror image. The retained
-  // replay makes the pairing order-free, so a new cross-language case needs exactly one
-  // xlang_barrier("<case>") call on each side and no call-list timing to reason about.
+  // Per-case rendezvous between the two languages. This side republishes a marker on
+  // "xlang.hs.sv.<name>" until the C++ marker arrives on "xlang.hs.cpp.<name>"; the C++ side does
+  // the mirror image and sends one confirmation after seeing ours. The peers must be registered
+  // before either side publishes, so a marker is sent only after the local mailbox exists; the
+  // repeated sends cover the case where the peer registers after an early marker. A new
+  // cross-language case needs exactly one xlang_barrier("<case>") call on each side.
   task automatic xlang_barrier(input string name);
     automatic shuttle_publisher #(XHs) mine = new({"xlang.hs.sv.", name});
     automatic shuttle_mailbox #(XHs) peer = new({"xlang.hs.cpp.", name});
     automatic XHs m = new();
     automatic bit seen = 0;
-    mine.set_retained(1);
-    void'(mine.publish_serial(m));
-    for (int i = 0; i < 100_000 && !seen; i++) begin
+    for (int i = 0; i < 2000 && !seen; i++) begin
+      automatic shuttle_publication h = mine.publish_serial(m);
+      h.wait_done();
+      for (int j = 0; j < 10 && peer.size() == 0; j++) #(10us);
       seen = (peer.size() != 0);
-      if (!seen) #(10us);
     end
+    if (seen) begin
+      automatic shuttle_publication confirm = mine.publish_serial(m);
+      confirm.wait_done();
+    end
+    peer.close();
     check(seen, {"xlang.hs.", name, ".sv_seen_cpp"});
   endtask
 

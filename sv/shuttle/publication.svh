@@ -91,8 +91,8 @@ endclass
 // ── Batch revocation (corresponds to shuttle::revoke_topic / revoke_all) ──
 // Revoke every in-flight publication whose topic name matches `pattern` (NATS
 // wildcards) / every in-flight publication; returns how many frames this call
-// newly revoked. Active set only: future frames, retained values and topic
-// sequence numbers are untouched, and neither call waits for the cancelled
+// newly revoked. Active set only: future frames and topic sequence numbers
+// are untouched, and neither call waits for the cancelled
 // deliveries to unwind.
 function automatic int shuttle_revoke_topic(string pattern);
   return shuttle_c_revoke_topic_(pattern);

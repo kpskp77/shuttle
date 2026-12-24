@@ -96,7 +96,7 @@ const std::string& last_error() {
 Publication ext_pub_now(std::string_view topic, std::string_view tag, std::vector<std::byte> frame,
                         NowPolicy policy, std::uint32_t corr_id) {
   Broker& b = Broker::get();
-  // decide before building the frame: reject consumes no seq / refreshes no retained
+  // decide before building the frame: reject consumes no seq and publishes nothing
   b.now_preflight(topic, tag, policy);
   auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
   trace_svdpi()->trace("sv publish_now '{}' type={} seq={} pow={} corr={}", topic, tag,

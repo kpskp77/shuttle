@@ -1,7 +1,7 @@
 // Mailbox self-checks: a mailbox is a subscription with a queue — synchronous
 // fill by publish_now, background fill by serial/ordered, receive with and
-// without a deadline, capacity/overflow policies, close semantics, retained
-// replay, wildcard patterns, and the request/response round trip it enables.
+// without a deadline, capacity/overflow policies, close semantics, wildcard
+// patterns, and the request/response round trip it enables.
 //
 // Independent namespace (mbx.*), shared broker singleton: every assertion only
 // refers to topics owned by its own case.
@@ -184,18 +184,6 @@ void shuttle_tests_mailbox() {
     box.close();
     waiter.await();
     expect(closed_threw, "a receiver blocked on an empty mailbox is woken by close()");
-  });
-
-  // case10: retained replay reaches a mailbox created afterwards (it is an ordinary subscriber)
-  run_case(__func__, "case10", [] {
-    shuttle::Publisher<MbxResp> pub("mbx.retained");
-    pub.set_retained(true);
-    pub.publish_now(MbxResp{42});
-
-    auto box = shuttle::mailbox<MbxResp>("mbx.retained");
-    auto item = box.try_recv();
-    expect(item.has_value(), "a new mailbox receives the retained frame");
-    expect(item.has_value() && item->value.data == 42, "retained payload delivered");
   });
 
   // case11: wildcard pattern — one mailbox collects several topics, meta.topic_name tells them

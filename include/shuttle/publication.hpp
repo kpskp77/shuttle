@@ -194,7 +194,7 @@ private:
 // `pattern` (NATS wildcards, same syntax as a subscription pattern) / every
 // in-flight publication. Both return how many frames this call newly revoked
 // (frames that were already done or already revoked are not counted), and both
-// apply to the active set only: future frames are unaffected, retained values
+// apply to the active set only: future frames are unaffected, historical state
 // and topic sequence numbers are untouched, and neither waits for the cancelled
 // deliveries to unwind (use the frames' handles for that). A revoked frame
 // stops counting as active immediately, so calling either twice in a row

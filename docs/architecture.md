@@ -38,7 +38,7 @@ Consequences that are used everywhere below:
 ┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
 │  broker core (src/broker/)                   │         │  sv/shuttle/shuttle_pkg.sv                     │
 │  Topic table / wildcards / type binding      │         │  registry / sub / handle            │
-│  four publish schedulings / retained         │<──DPI──>│  trigger / event / publisher        │
+│  four publish schedulings / bindings         │<──DPI──>│  trigger / event / publisher        │
 │  C++ API and handles: src/*.cpp              │         │  frame pull + {>>{}} packing        │
 └─────────┬─────────────────────────▲──────────┘         └─────────────────────────────────────┘
           │ backend-agnostic        │ backend boundary (7-entry detail::backend facade,
@@ -112,7 +112,7 @@ background chain, after `publish_now` returns.
 
 | Policy | Behavior | Timing consequence |
 |---|---|---|
-| `reject` | throws `CapabilityError` (C++) / returns null + last_error (SV) | the frame is never published: no `seq`, retained or counter advances |
+| `reject` | throws `CapabilityError` (C++) / returns null + last_error (SV) | the frame is never published: no `seq` or counter advances |
 | `skip` | drops those targets, counted in `skipped()` | other targets unaffected |
 | `defer` (default) | hands the frame's blocking targets to the topic's serial chain (the nonblocking ones run now) | those callbacks run after `publish_now` returns |
 
@@ -396,7 +396,7 @@ Scope of a revocation call is a snapshot, never a policy:
 
 Both bulk forms return the number of frames this call moved into revoking, so a second call returns
 0 and nothing is re-run; they do not wait for anything (`wait()` still does the waiting), do not
-touch retained values, topic sequences, or topic lifetimes, and do not block future publishes.
+touch topic sequences or topic lifetimes, and do not block future publishes.
 Matching needs a registry of in-flight publications (`Broker::active_pubs`, filled at publish, erased
 in `pub_complete`), and a bulk call takes a snapshot of it before revoking — a hook may publish or
 complete frames, and iterating the live map would make that a self-inflicted invalidation.
@@ -504,22 +504,22 @@ slot list.
 
 ### Wildcards belong to subscription patterns only
 
-Publish, `topic_declare` and `topic_set_retained` take concrete names; `>` must stand alone in the
-last segment of a pattern, `*` alone in any segment; empty segments and empty strings are rejected
-on both sides (`TopicPatternError`). Validation runs **before any state is built**.
+Publish and `topic_declare` take concrete names; `>` must stand alone in the last segment of a
+pattern, `*` alone in any segment; empty segments and empty strings are rejected on both sides
+(`TopicPatternError`). Validation runs **before any state is built**.
 
 Why publish-side rejection matters: routing is string comparison, so allowing
 `publish_serial("uart.*")` would erect a phantom topic named `uart.*` in the `topics` table — with
-its own `seq`, binding and retained slot — and it would really fan out to `uart.*`, `uart.>` and
+its own `seq` and binding — and it would really fan out to `uart.*`, `uart.>` and
 `>` subscribers. It looks like broadcasting to a subtree; it is a name coincidence, and `uart0.*`
 subscribers would not receive it. Worse, `check_bind_compat` skips wildcard subscribers, so the
 misuse would not even surface a wrong tag. Why subscription-side validation matters: `match`
 accepts the rest of the pattern once it sees `>`, so `a.>.b` silently degenerates to `a.>`; `a.rx*`
 only matches the literal `a.rx*`. Both are "registered successfully, never receives" silences.
 
-Read-only queries (`topic_retained`) do not validate: an illegal name simply reads as "never
-bound". In `now_preflight`, name validation precedes the policy decision — the same illegal name
-must not change its error with `NowPolicy`.
+Read-only queries (`topics` / `topic_info`) do not validate: an illegal or unknown name simply
+yields no result. In `now_preflight`, name validation precedes the policy decision — the same
+illegal name must not change its error with `NowPolicy`.
 
 ### `topic_name` and `topic_seq` are two orthogonal axes, and the publisher cannot see its own seq
 
@@ -530,9 +530,8 @@ identify a frame); `Meta::topic_seq` answers "which frame on that channel" (per-
 - a single global seq makes the gap between adjacent frames on one topic meaningless, while all
   counters are per-topic and `topic_seq` exists precisely to be reconciled with them (a gap means a
   missed frame; on the `serial` chain it must be strictly increasing);
-- name alone makes frames indistinguishable — a retained replay could not be told from a live
-  frame (a late subscriber first sees the *old* `topic_seq`, then live frames continue: the jump is
-  the "replayed history" signal);
+- name alone makes frames indistinguishable — a callback could not tell two publications on the
+  same topic apart, and counters are per-topic while frames of one topic need their own ordering;
 - the name itself cannot go: a wildcard registration matches several concrete names, so a callback
   must learn the concrete source; the `topics` table is keyed by it. Frames always carry the
   concrete name; patterns never enter `Meta`.
@@ -876,11 +875,9 @@ Four constraints follow from the reference being a table index:
 - ids are allocated monotonically and never reused, so a stale reference resolves to null with a
   loud error line when the frame is decoded and never a silent alias onto a newer object.
 - the table holds a strong reference, so the owner calls `shuttle_ref #(T)::free(obj)` (or `clear()`)
-  only after every in-flight and retained frame carrying that reference has been decoded. A typed
-  mailbox decodes on delivery: a retained replay is delivered when a subscriber registers, so a
-  mutation made before that registration is visible, while an already-queued item holds the
-  handle decoded at delivery. Freeing before a later decode still turns an early free into a
-  loud failure instead of a dangling read.
+  only after every in-flight frame carrying that reference has been decoded. A typed mailbox
+  decodes on delivery, so an already-queued item holds the handle decoded at delivery. Freeing
+  before a later decode still turns an early free into a loud failure instead of a dangling read.
 - the same object published twice keeps one reference, so a hot publisher does not grow the table
   per frame; growth follows distinct objects, and `free` is the only way it shrinks. `clear()`
   drops every binding for that `T`.
@@ -940,10 +937,10 @@ twice.
 
 | Logger | Covers |
 | --- | --- |
-| `shuttle.broker` | type binding, single-target delivery, retained replay |
+| `shuttle.broker` | type binding, single-target delivery |
 | `shuttle.sub` | subscription lifecycle from both halves: registration, unsubscription, deliveries that arrive after unsubscribe |
 | `shuttle.dispatch` | publish scheduling: units, chain-tail handoffs, completion, recorded failures, timed waits |
-| `shuttle.pub` | the publish entry points and `Publication::wait`; SV: accepted frames, rejected `publish_now`, retained toggle |
+| `shuttle.pub` | the publish entry points and `Publication::wait`; SV: accepted frames, rejected `publish_now` |
 | `shuttle.trigger` | `after_any` races; SV: a trigger built from a dead edge |
 | `shuttle.svdpi` | the external facade (`ext_*` / `pub_*`), i.e. the SV side of the same operations |
 | `shuttle.mailbox` | queue overflow, receive timeouts, close — both halves |
@@ -977,7 +974,7 @@ are not diagnostics and stay `$display`.
 
 Level convention is weave's: `debug` for the lifecycle and failure-diagnosis events you want when
 a run hangs or fails, `trace` for the hot bookkeeping paths (per-frame delivery, chain handoffs,
-retained replay, reply routing), `error` for a failure the caller would otherwise swallow. `error`
+reply routing), `error` for a failure the caller would otherwise swallow. `error`
 and above outrank the default `info`, so a failing run prints its reason unasked — and since no
 diagnostic uses `$error` any more, `tests/run-eda.sh` fails a run whose log carries an `[error]`
 line, which keeps the defect as loud as the simulator's own error count made it. `$fatal` stays

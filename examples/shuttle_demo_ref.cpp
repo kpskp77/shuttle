@@ -32,17 +32,17 @@ void shuttle_demo_ref() {
   // so the wait simply times out (Simulated time, like the mailbox demo's recv(1ms)).
   shuttle::Mailbox<Sample> finished = shuttle::mailbox<Sample>("ref.demo.done");
 
-  // Announce: retained, so the SV half sees it whenever it gets there — it may start later than
-  // this demo, and it must not publish its request before the echo topic has a subscriber.
-  shuttle::Publisher<Sample> ready("ref.demo.ready");
-  ready.set_retained(true);
-  ready.publish_serial(Sample{0}).wait();
-
   // Forward: receive a reference frame, publish the same bytes back on the reply topic. No
-  // resolution, no lookup, no bookkeeping — an id is opaque here.
+  // resolution, no lookup, no bookkeeping — an id is opaque here. This subscription must exist
+  // before the SV half learns that the demo is up.
   shuttle::Publisher<Sample> echo("ref.demo.resp");
   auto forward = shuttle::subscribe<Sample>(
       "ref.demo.req", [&](const Sample& r, const shuttle::Meta&) { echo.publish_now(r); });
+
+  // Announce: republish the ready frame until the SV half reports completion through
+  // "ref.demo.done". The SV half may start later than this demo, and it must not publish its
+  // request before the echo subscription above exists.
+  shuttle::Publisher<Sample> ready("ref.demo.ready");
 
   // Self-check on a private topic pair, so this demo passes on the systemc backend too, where no
   // SV half runs and the mirror type is all there is.
@@ -60,5 +60,10 @@ void shuttle_demo_ref() {
 
   // Bounded: a missing SV half (systemc) answers nothing, and that is not a failure here — the SV
   // side owns the assertions about the echo.
-  (void)finished.recv(20_ms);
+  bool done = false;
+  for (int i = 0; i < 20 && !done; ++i) {
+    ready.publish_serial(Sample{0}).wait();
+    done = finished.recv(1_ms).has_value();
+  }
+  (void)done;
 }

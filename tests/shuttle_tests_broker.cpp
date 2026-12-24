@@ -1,4 +1,4 @@
-// Broker and subscription-semantics self-checks: wildcard matching, retained, unsubscribe,
+// Broker and subscription-semantics self-checks: wildcard matching, unsubscribe,
 //
 // These cases use independent topic namespaces (bkr.*) and share no state;
 // the broker is a process-level singleton, so assertions only reference topics
@@ -104,39 +104,6 @@ void shuttle_tests_broker() {
     expect_eq(static_cast<long long>(rec->frames), 1, "received only the frame of the exact topic");
   });
 
-  // case4: retained — once enabled, a new subscriber immediately receives the latest frame
-  run_case(__func__, "case4", [] {
-    shuttle::Publisher<BkrTx> pub("bkr.ret.tx");
-    pub.set_retained(true);
-    pub.publish_now(BkrTx{0x13, 0xC3}, shuttle::NowPolicy::skip);
-
-    BkrTx seen{};
-    std::size_t frames = 0;
-    auto late = shuttle::subscribe<BkrTx>("bkr.ret.tx",
-                                          shuttle::nb([&](const BkrTx& tx, const shuttle::Meta&) {
-                                            seen = tx;
-                                            ++frames;
-                                          }));
-    expect_eq(static_cast<long long>(frames), 1, "retained frame replayed synchronously");
-    expect(seen.addr == 0x13, "retained frame carries the most recent publication");
-
-    pub.publish_now(BkrTx{0x14, 0xC4}, shuttle::NowPolicy::skip);
-    expect_eq(static_cast<long long>(frames), 2, "normal delivery continues after the replay");
-  });
-
-  // case5: after retained is turned off, new subscribers receive no historical frame
-  run_case(__func__, "case5", [] {
-    shuttle::Publisher<BkrTx> pub("bkr.ret.off");
-    pub.set_retained(true);
-    pub.publish_now(BkrTx{0x20, 0x20}, shuttle::NowPolicy::skip);
-    pub.set_retained(false);
-
-    std::size_t frames = 0;
-    auto late = shuttle::subscribe<BkrTx>(
-        "bkr.ret.off", shuttle::nb([&](const BkrTx&, const shuttle::Meta&) { ++frames; }));
-    expect_eq(static_cast<long long>(frames), 0, "no replay after retained is disabled");
-  });
-
   // case6: after an explicit unsubscribe (idempotent) nothing arrives anymore; received() reflects
   // delivered frames
   run_case(__func__, "case6", [] {
@@ -191,7 +158,6 @@ void shuttle_tests_broker() {
     expect(info->type_tag == "BkrTx", "type tag comes from SHUTTLE_REFLECT");
     expect(info->published >= 1, "published counter");
     expect(info->delivered >= 1, "delivered counter");
-    expect(!info->retained, "retained is off by default");
 
     expect(!shuttle::broker::topic_info("bkr.info.absent").has_value(),
            "a topic that never appeared returns nullopt");
@@ -346,9 +312,9 @@ void shuttle_tests_broker() {
   });
 
   // case14: wildcards belong to subscription patterns only. Using a wildcard-bearing name for
-  // publish / type declaration / retained is a user error and must be reported before any state is
-  // created — otherwise the topics table keeps a phantom topic "whose name contains *", with its
-  // own seq / type binding / retained slot, and since routing is string comparison, pub("a.*")
+  // publish / type declaration is a user error and must be reported before any state is created —
+  // otherwise the topics table keeps a phantom topic "whose name contains *", with its own seq /
+  // type binding, and since routing is string comparison, pub("a.*")
   // silently fans out to the a.* / a.> / > subscribers (looking like a "broadcast", but really a
   // name colliding with a pattern).
   run_case(__func__, "case14", [] {
@@ -375,16 +341,7 @@ void shuttle_tests_broker() {
     }
     expect(!constructed, "Publisher rejects wildcard topics");
 
-    // 3) a wildcard-bearing retained declaration → rejected
-    bool retained = false;
-    try {
-      shuttle::detail::topic_set_retained("bkr.ret.*", true);
-      retained = true;
-    } catch (const shuttle::TopicPatternError&) {
-    }
-    expect(!retained, "topic_set_retained rejects wildcard names");
-
-    // 4) subscription-pattern syntax: ">" must be the last segment, no empty segments, no wildcards
+    // 3) subscription-pattern syntax: ">" must be the last segment, no empty segments, no wildcards
     // inside a plain segment, not empty
     auto rejected = [](const std::string& pattern) {
       try {

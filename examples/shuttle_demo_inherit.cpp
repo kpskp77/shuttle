@@ -10,15 +10,19 @@
 
 #include "shuttle_demo_msgs.hpp"
 
+using namespace weave::literals;
+
 void shuttle_demo_inherit() {
   // ── Inherited message types: each level delegates its base subobject to the base codec ──
-  // Retained for the same reason as the burst above: the SV demo decodes the frame whenever it
-  // subscribes. The encoded length is the sum over the chain (4 + 4 + 1 bytes).
+  // The SV demo republishes "uart0.tag.ready" after subscribing, so waiting for it (bounded; on
+  // systemc nobody answers) keeps the SV target registered before the publish. The encoded
+  // length is the sum over the chain (4 + 4 + 1 bytes).
   UartTagged tag_last{};
   auto tag_sub = shuttle::subscribe<UartTagged>(
       "uart0.tag", [&tag_last](const UartTagged& t, const shuttle::Meta&) { tag_last = t; });
+  auto armed = shuttle::mailbox<UartTx>("uart0.tag.ready");
+  (void)armed.recv(50_ms);
   shuttle::Publisher<UartTagged> tag_pub("uart0.tag");
-  tag_pub.set_retained(true);
   UartTagged tagged{};
   tagged.addr = 0x30;
   tagged.data = 0xCAFE;

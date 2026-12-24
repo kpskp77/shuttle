@@ -91,9 +91,9 @@ frame is not an error: it is simply not a target of that frame and is counted
 in no counter. A raw-byte subscription matches every tag and never declares a
 binding.
 
-A topic can optionally retain its latest published message (`set_retained(true)`).
-A new subscription then receives that message at registration; only the latest
-one is kept, with no history or QoS level.
+The broker keeps no payload between frames. A subscriber receives only frames whose target
+snapshot already included its registration; a publish that has fixed its target set never adds a
+subscriber registered afterwards.
 
 ### Frame
 
@@ -199,7 +199,7 @@ be called on the publisher's stack):
 - `NowPolicy::skip` — drops them from this frame's target set; counted in
   `skipped()` and in the `skipped` component of `dropped()`.
 - `NowPolicy::reject` — throws `CapabilityError`; the frame is never published
-  (type binding, seq, and the retained snapshot are untouched).
+  (type binding and seq are untouched).
 
 #### Trigger
 
@@ -256,8 +256,8 @@ Counter names mirror those outcomes:
 are orthogonal: a revocation targets a `Publication`, an unsubscription targets a `Subscriber`, and a
 revoked frame still counts an unsubscribed subscriber's target as `retired`, not `revoked`.
 
-Revocation is nonblocking and idempotent, acts only on frames still in flight (never future publishes
-or retained values), and is best effort rather than rollback: the callback may already have changed
+Revocation is nonblocking and idempotent, acts only on frames still in flight (never future
+publishes), and is best effort rather than rollback: the callback may already have changed
 application state when the revocation takes effect.
 
 What matters is when the revocation is accepted. A target still queued or running at that moment
@@ -284,8 +284,7 @@ A **mailbox** is a subscription with a queue: "wait for the next frame"
 instead of "let a callback handle each frame". It registers the nonblocking
 entry (the internal callback only copies into the queue), so `publish_now`
 fills a mailbox synchronously. A mailbox is an ordinary subscriber: it counts
-in `subscriber_count()`, receives retained replays, and honours wildcard
-patterns.
+in `subscriber_count()` and honours wildcard patterns.
 
 Bounded mailboxes choose an overflow policy — drop the oldest frame, drop the
 newest frame, or reject new frames — and reject blocking policies because a

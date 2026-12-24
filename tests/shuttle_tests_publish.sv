@@ -1,5 +1,5 @@
 // ============================================================================
-// shuttle_tests_publish.sv — publish_now / serial / ordered / unordered, entry routing, retained, snapshot
+// shuttle_tests_publish.sv — publish_now / serial / ordered / unordered, entry routing, snapshot
 //
 // Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_tests_fixtures.sv →
 //                shuttle_tests_runner.sv → the suite modules → shuttle_tests.sv (vcs is handed the
@@ -146,37 +146,6 @@ module shuttle_tests_publish;
     h = pub.publish_ordered(m);
     h.wait_done();
     check(rec.count == 2, "nb_bg.ordered_hits_nonblocking_entry");
-  endtask
-
-  // ── retained: replay the latest frame when a new subscriber registers ──────────────────────────────
-  task automatic case_retained();
-    automatic Rec                 first = new();
-    automatic shuttle_subscription         s1    = shuttle_subscribe("sv.t.ret", first, "XMsg");
-    automatic shuttle_publisher #(XMsg) pub   = new("sv.t.ret");
-    automatic XMsg                m     = new();
-    automatic shuttle_publication      h;
-    automatic Rec                 late;
-    automatic shuttle_subscription         s2;
-    pub.set_retained(1);
-    m.addr = 32'hACE;
-    m.data = 32'h1;
-    h = pub.publish_serial(m);
-    h.wait_done();
-    check(first.blk_count == 1, "retained.first_sub");
-
-    late = new();
-    s2   = shuttle_subscribe("sv.t.ret", late, "XMsg");
-    // the late subscriber's blocking callback is replayed via a background process, so the scheduler must advance: publish one more frame and wait for it
-    for (int i = 0; i < 5 && late.blk_count == 0; i++) begin
-      h = pub.publish_serial(m);
-      h.wait_done();
-    end
-    check(late.blk_count >= 1, "retained.catchup_to_late_sub");
-    check(late.last.addr == 32'hACE, "retained.catchup_payload");
-
-    pub.set_retained(0);
-    late = null;
-    s2   = null;
   endtask
 
   // ── Multiple publishers on one topic: both deliver, seq is globally monotonic within the topic ─────────────

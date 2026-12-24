@@ -5,7 +5,7 @@
 
 A mailbox is a subscriber with a queue: “wait for the next frame” instead of “run a callback for
 every frame”. It registers a nonblocking entry whose body only pushes into the queue, so it is an
-ordinary subscriber for targeting, retained replay and counters, and its queue is independent of
+ordinary subscriber for targeting and counters, and its queue is independent of
 broker state. C++ offers `Mailbox<T>` and `mailbox_bytes`; SystemVerilog mirrors them with
 `shuttle_mailbox #(T)` and `shuttle_mailbox_bytes` as pure-SV queues over `shuttle_subscribe_nb`
 (no DPI mailbox entry).
@@ -112,8 +112,7 @@ endclass
 The C++ factory is the only way to create a mailbox; the constructor is private. `mailbox<T>`
 `static_assert`s that `T` is copy-constructible (use `mailbox_bytes` for byte-only payloads), takes
 the queue capacity and overflow policy as arguments, then registers a nonblocking typed subscriber
-with `subscribe<T>`-equivalent entry, so it joins the target set and receives retained replay like
-any other subscription. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an empty
+with `subscribe<T>`-equivalent entry, so it joins the target set like any other subscription. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an empty
 filter tag (matching every type tag). Both validate the pattern through subscription registration;
 `TopicPatternError` propagates. In SV the constructor registers through `shuttle_subscribe_nb`:
 `shuttle_mailbox #(T)` uses `T::type_tag`, while `shuttle_mailbox_bytes` uses `"*"` for every tag.

@@ -98,20 +98,6 @@ Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> 
       b.start_unordered(std::move(env), std::move(targets), std::move(trig)));
 }
 
-void topic_set_retained(const std::string& topic, bool on) {
-  Broker::check_topic_name(topic);
-  Topic& t = Broker::get().topic_for(topic);
-  t.retained_on = on;
-  if (!on) t.retained_env.reset();
-  trace_pub()->debug("retained {} for topic '{}'", on ? "enabled" : "cleared", topic);
-}
-
-bool topic_retained(const std::string& topic) {
-  const Broker& b = Broker::get();
-  const auto it = b.topics.find(topic);
-  return it != b.topics.end() && it->second.retained_on;
-}
-
 }  // namespace shuttle::detail
 
 namespace shuttle {

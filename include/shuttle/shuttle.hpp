@@ -16,7 +16,7 @@
 //     call stack — nonblocking may, blocking only from background scheduling;
 //     `serial`/`ordered`/`unordered` deliver to both entries, `publish_now` only to
 //     nonblocking;
-//   · Hierarchical topic names + wildcard subscription + retained (latched);
+//   · Hierarchical topic names + wildcard subscription;
 //   · Mailbox (mailbox.hpp): a subscription with a queue — "wait for the next
 //     frame" with an optional timeout, the building block for request/response;
 //   · Requester/Call/serve (requester.hpp): request/response sugar on top of the

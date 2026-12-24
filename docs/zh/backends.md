@@ -77,7 +77,6 @@ Import 由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`sv/shuttle/shuttl
 | `shuttle_c_frame_revoked_` | function | `() → int` | 正在投递给 SV 的这一帧是否已被撤销（0 = 否，不在任何投递里调用也是 0）。SV 的 `shuttle_publisher::reply` 在发布前读它，据此不发布一个已经无人等待的回执。它不是结算通道：目标的终态来自 `Broker::revoke_pub` 接受撤销时记下的槽位。 |
 | `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | 按句柄删除外部订阅者。 |
 | `shuttle_c_sub_stat_` | function | `(int sv_sid, int kind) → int` | 订阅计数查询；`kind` 0–2 = received / dropped / revoked；未知 `sv_sid` 返回 −1。退订后仍可查询。 |
-| `shuttle_c_set_retained_` | function | `(string topic, bit retained)` | 打开或关闭某个 topic 的 retained 锁存器。 |
 | `shuttle_c_take_corr_id_` | function | `() → int` | 从 `shuttle::Requester` 用的那个计数器里取下一个请求/响应关联 id，绝不返回 0。留在 C++ 侧，SV 请求者与 C++ 请求者才不会在同一响应 topic 上给两个调用发出同一个 id。 |
 | `shuttle_c_last_error_` | function | `() → string` | 本进程最近的错误信息（所有用返回码报错的入口共用这个通道）。 |
 | `shuttle_c_frame_len_` | function | `() → int` | 帧拉取协议：停放在 `g_frame` 的帧的字节长度。 |
@@ -131,7 +130,7 @@ VCS 2018.09 上实测：SV 进程调用过返回 `string` 的 import（如 `shut
 
 - `dispatch`、`dispatch_nb`、`revoke` 与 `wait_sv_trigger`（bridge.cpp）在 export 调用外面套 `SvScopeGuard`。凡是要回调进 SV 的入口都带上它，于是不管 broker 当时处在哪个作用域，export 都在 `shuttle_pkg` 里解析。
 - 发布 import 可能间接驱动 weave（建任务、进入阻塞点），却不需要自己做作用域切换：weave 的 DPI 后端在每个自己的 import 外面套了作用域守卫，所以无论调用方碰巧处在哪个作用域，它的 export 都能解析。shuttle 因此从不直接调用 weave 的 export，也从不为 `weave_pkg` 切作用域。当年删掉 `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE`，是因为从 dpi.cpp import weave 的 export 会绕过 weave 自己的守卫，让 shuttle 重新耦合到 weave 的包布局上。
-- 从不调 export 的条目不需要守卫：`shuttle_c_set_retained_`、`shuttle_c_take_corr_id_` 与只读查询（`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`、`shuttle_c_sub_stat_`，以及帧拉取那两个函数——它们只运行在已经套好守卫的 export 函数体内）。
+- 从不调 export 的条目不需要守卫：`shuttle_c_take_corr_id_` 与只读查询（`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`、`shuttle_c_sub_stat_`，以及帧拉取那两个函数——它们只运行在已经套好守卫的 export 函数体内）。
 - 包名本身可用 `-DSHUTTLE_SV_PACKAGE=` 覆盖；只有 shuttle 自己的包需要它。
 
 ### publish_now 的同步段只能触碰 nonblocking 入口

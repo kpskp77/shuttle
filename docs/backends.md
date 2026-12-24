@@ -146,7 +146,6 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). SV `shuttle_publisher::reply` reads it before publishing to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
 | `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
 | `shuttle_c_sub_stat_` | function | `(int sv_sid, int kind) → int` | Subscription counter query; `kind` 0–2 = received / dropped / revoked; unknown `sv_sid` returns −1. Counters stay readable after unsubscribe. |
-| `shuttle_c_set_retained_` | function | `(string topic, bit retained)` | Enables/disables the retained latch on a topic. |
 | `shuttle_c_take_corr_id_` | function | `() → int` | Allocates the next request/response correlation id from the counter `shuttle::Requester` uses; never 0. Kept C++-side so an SV requester and a C++ requester cannot mint the same id for two calls on one response topic. |
 | `shuttle_c_last_error_` | function | `() → string` | The most recent error message on this process (the error channel for every entry that reports failure as a return code). |
 | `shuttle_c_frame_len_` | function | `() → int` | Frame-pull protocol: byte length of the frame parked in `g_frame`. |
@@ -236,8 +235,8 @@ The consequences:
   `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE` approach was deleted precisely
   because importing weave's exports from dpi.cpp would bypass weave's own
   guard and re-couple shuttle to weave's package layout.
-- Entries that never call an export need no guard: `shuttle_c_set_retained_`,
-  `shuttle_c_take_corr_id_`, and the read-only queries (`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`,
+- Entries that never call an export need no guard: `shuttle_c_take_corr_id_`,
+  and the read-only queries (`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`,
   `shuttle_c_sub_stat_`, and the frame-pull pair, which only runs inside an export body already under
   a guard).
 - The package name itself can be overridden with `-DSHUTTLE_SV_PACKAGE=`; only

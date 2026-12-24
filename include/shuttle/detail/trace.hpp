@@ -13,7 +13,7 @@
 // line and a C++ line about the same object land in one stream, in simulation
 // order). The modules are:
 //
-//   broker     type binding, single-target delivery, retained replay
+//   broker     type binding, single-target delivery, subscription lifecycle
 //   sub        subscription lifecycle: registration, unsubscription, retired deliveries
 //   dispatch   publish scheduling: units, chain-tail handoffs, completion, failures
 //   pub        the publish entry points and Publication::wait
@@ -26,7 +26,7 @@
 // failure-diagnosis events you want when a run hangs or fails (subscriber
 // register/remove, topic type binding, publish-unit creation, publication
 // completion, recorded failures); trace = the hot bookkeeping paths (per-frame
-// delivery, chain handoffs, retained replay, wait outcomes); error = a failure
+// delivery, chain handoffs, subscription lifecycle, wait outcomes); error = a failure
 // the caller would otherwise swallow (the SV half has no exceptions, so the
 // sites that used to print `$error` log here; tests/run-eda.sh treats an
 // `[error]` line as a failed run). The default level
@@ -51,7 +51,7 @@
 
 namespace shuttle::detail {
 
-// Type binding, single-target delivery, retained replay.
+// Type binding, single-target delivery, subscription lifecycle.
 inline std::shared_ptr<spdlog::logger> trace_broker() {
   static const auto log = simlog::get("shuttle.broker");
   return log;

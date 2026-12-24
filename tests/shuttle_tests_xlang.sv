@@ -60,15 +60,14 @@ module shuttle_tests_xlang;
     automatic shuttle_publication      h;
     automatic bit                 ok;
 
-    // 1) ready broadcast (retained): the C++ side receives it whether it subscribes before or after
-    ready_pub.set_retained(1);
+    // rendezvous with C++ case1 (its ready subscriber is registered and the service below exists)
+    xlang_barrier("case1");
+
+    // ready frame: C++ subscribed before the barrier, so the ready target is already registered
     m.addr = 32'h1;
     m.data = 32'h0;
     h = ready_pub.publish_serial(m);
     h.wait_done();
-
-    // rendezvous with C++ case1 (registration above is complete, so case2's publish has a target)
-    xlang_barrier("case1");
 
     // 2) wait until the C++ side has sent all 3 frames (10us steps, up to 50ms of simulation time)
     for (int i = 0; i < 5000 && rec.blk_count < 3; i++) #(10us);
@@ -89,6 +88,13 @@ module shuttle_tests_xlang;
       ok = (h.first_error() == "");
       check(ok, "xlang.sv2cpp.no_failure");
     end
+
+    // case4 registers its mailbox before this barrier; publish the ready frame only after it passes.
+    xlang_barrier("case4");
+    m.addr = 32'h2;
+    m.data = 32'h0;
+    h = ready_pub.publish_serial(m);
+    h.wait_done();
     g_xlang_done++;
   endtask
 
@@ -125,17 +131,17 @@ module shuttle_tests_xlang;
     sub         = shuttle_subscribe("xlang.mixed.tx", sink, "XMsg");
     check(sub != null, "xlang.mixed.sink_registered");
 
-    // ready broadcast (retained): the C++ side subscribes after this, so it becomes the second and
-    // third target of the frame it publishes below
-    ready.set_retained(1);
+    // rendezvous with C++ case6 (the sink and the nested publisher above are ready, and the C++
+    // ready subscriber is registered)
+    xlang_barrier("case6");
+
+    // ready frame: the C++ subscriber now exists, so it is the second target of the frame it
+    // publishes below
     note.addr = 32'h1;
     note.data = 32'h0;
     h = ready.publish_serial(note);
     h.wait_done();
     check(h.done() && h.first_error() == "", "xlang.mixed.ready_no_failure");
-
-    // rendezvous with C++ case6 (the sink and the nested publisher above are ready)
-    xlang_barrier("case6");
 
     // the frame itself comes from the C++ side (0xA1/0xB2); bounded so a broken handshake fails loudly
     for (int i = 0; i < 20000 && sink.count == 0; i++) #(10us);
@@ -150,8 +156,9 @@ module shuttle_tests_xlang;
   // ── Cross-language nested message types: C++ side in tests/shuttle_tests_xlang.cpp case7 ─────────
   // The C++ publisher sends one XTrack with negative coordinates; we decode it with the generated
   // nested codec, verify every field, and answer with another XTrack so the C++ side exercises
-  // Codec<XTrack> recursing Codec<XPoint> on the way back. Handshake: we subscribe first and
-  // announce readiness with a retained frame, so the C++ publish always has its target.
+  // Codec<XTrack> recursing Codec<XPoint> on the way back. Handshake: the C++ ready subscriber
+  // registers before the barrier and we announce readiness after ours passes, so the C++ publish
+  // always has its target.
   task automatic case_xlang_nested();
     automatic NestRec               rec       = new();
     automatic shuttle_subscription           sub       = shuttle_subscribe("xlang.nest.cpp2sv", rec, "XTrack");
@@ -163,16 +170,15 @@ module shuttle_tests_xlang;
 
     check(sub != null, "xlang.nest.subscribed");
 
-    // ready broadcast (retained): the C++ side subscribes after this and gets the frame replayed
-    ready_pub.set_retained(1);
+    // rendezvous with C++ case7
+    xlang_barrier("case7");
+
+    // ready frame: the C++ subscriber registered before the barrier
     m.id = 1;
     h = ready_pub.publish_serial(m);
     h.wait_done();
     ok = (h.first_error() == "");
     check(ok, "xlang.nest.ready_no_failure");
-
-    // rendezvous with C++ case7
-    xlang_barrier("case7");
 
     // wait for the C++-side nested frame; bounded so a broken handshake fails loudly
     for (int i = 0; i < 5000 && rec.count < 1; i++) #(10us);
@@ -213,8 +219,10 @@ module shuttle_tests_xlang;
 
     check(sub != null, "xlang.inherit.subscribed");
 
-    // ready broadcast (retained): the C++ side subscribes after this and gets the frame replayed
-    ready_pub.set_retained(1);
+    // rendezvous with C++ case8
+    xlang_barrier("case8");
+
+    // ready frame: the C++ subscriber registered before the barrier
     m.seq   = 1;
     m.level = 0;
     m.flag  = 0;
@@ -222,9 +230,6 @@ module shuttle_tests_xlang;
     h.wait_done();
     ok = (h.first_error() == "");
     check(ok, "xlang.inherit.ready_no_failure");
-
-    // rendezvous with C++ case8
-    xlang_barrier("case8");
 
     // wait for the C++-side frame; bounded so a broken handshake fails loudly
     for (int i = 0; i < 5000 && rec.count < 1; i++) #(10us);
@@ -263,17 +268,16 @@ module shuttle_tests_xlang;
 
     check(sub != null, "xlang.ns.subscribed");
 
-    // ready broadcast (retained): the C++ side subscribes after this and gets the frame replayed
-    ready_pub.set_retained(1);
+    // rendezvous with C++ case9
+    xlang_barrier("case9");
+
+    // ready frame: the C++ subscriber registered before the barrier
     m.code  = 1;
     m.delta = 0;
     h = ready_pub.publish_serial(m);
     h.wait_done();
     ok = (h.first_error() == "");
     check(ok, "xlang.ns.ready_no_failure");
-
-    // rendezvous with C++ case9
-    xlang_barrier("case9");
 
     // wait for the C++-side frame; bounded so a broken handshake fails loudly
     for (int i = 0; i < 5000 && rec.count < 1; i++) #(10us);

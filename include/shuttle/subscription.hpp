@@ -21,7 +21,7 @@
 // itself). Each level is either a plain level, a "*" occupying a whole
 // level, or a ">" occupying a whole level and only allowed as the last one;
 // empty levels, the empty string, "a.>.b", and "a.rx*" all throw
-// TopicPatternError (names used for publish/declare/retained must not contain
+// TopicPatternError (names used for publish/declare must not contain
 // wildcards at all). A topic may have multiple subscribers (many-to-many);
 // each subscriber independently receives every published frame.
 

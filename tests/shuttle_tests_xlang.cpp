@@ -3,9 +3,10 @@
 //
 // Paired with the cross-language tasks in tests/shuttle_tests.sv (forked concurrently on the SV
 // side). Every case pair rendezvouses through xlang_barrier("<case>") before touching business
-// topics: each side publishes a retained marker on its own handshake topic and waits for the
-// peer's, so the pairing is order-free and adding a case needs no call-list timing. Cases:
-//   1. case1 waits for the SV-side ready signal on "xlang.sv_ready" (retained);
+// topics: each side republishes a marker on its own handshake topic until the peer's arrives, so
+// adding a case needs no call-list timing. A ready subscriber registers before the barrier; its
+// publisher sends the ready frame only after the barrier proves both sides are registered. Cases:
+//   1. case1 waits for the SV-side ready signal on "xlang.sv_ready";
 //   2. case2 publishes 3 frames in order on "xlang.cpp2sv", waiting for each — completion means
 //   all 3 SV-side callbacks have already finished (that is exactly the Publication completion
 //   semantics);
@@ -158,23 +159,22 @@ SHUTTLE_REFLECT(XNsMsg, code, delta)
 
 namespace {
 
-constexpr const char* kReadyTopic = "xlang.sv_ready";      // SV → C++ ready broadcast (retained)
+constexpr const char* kReadyTopic = "xlang.sv_ready";      // SV → C++ ready frame
 constexpr const char* kToSvTopic = "xlang.cpp2sv";         // C++ → SV
 constexpr const char* kFromSvTopic = "xlang.sv2cpp";       // SV → C++
 constexpr const char* kMixedTopic = "xlang.mixed.tx";      // mixed target set: SV sink + C++ subs
 constexpr const char* kMixedMonTopic = "xlang.mixed.mon";  // published by the SV sink itself
-constexpr const char* kMixedReadyTopic =
-    "xlang.mixed.ready";                                     // SV → C++ ready broadcast (retained)
-constexpr const char* kNestReadyTopic = "xlang.nest.ready";  // SV → C++ ready (retained)
-constexpr const char* kNestToSvTopic = "xlang.nest.cpp2sv";  // C++ → SV, nested types
+constexpr const char* kMixedReadyTopic = "xlang.mixed.ready";    // SV → C++ ready frame
+constexpr const char* kNestReadyTopic = "xlang.nest.ready";      // SV → C++ ready frame
+constexpr const char* kNestToSvTopic = "xlang.nest.cpp2sv";      // C++ → SV, nested types
 constexpr const char* kNestFromSvTopic = "xlang.nest.sv2cpp";    // SV → C++, nested types
-constexpr const char* kInhReadyTopic = "xlang.inherit.ready";    // SV → C++ ready (retained)
+constexpr const char* kInhReadyTopic = "xlang.inherit.ready";    // SV → C++ ready frame
 constexpr const char* kInhToSvTopic = "xlang.inherit.cpp2sv";    // C++ → SV, inheritance chain
 constexpr const char* kInhFromSvTopic = "xlang.inherit.sv2cpp";  // SV → C++, inheritance chain
-constexpr const char* kNsReadyTopic = "xlang.ns.ready";          // SV → C++ ready (retained)
+constexpr const char* kNsReadyTopic = "xlang.ns.ready";          // SV → C++ ready frame
 constexpr const char* kNsToSvTopic = "xlang.ns.cpp2sv";          // C++ → SV, namespaced C++ type
 constexpr const char* kNsFromSvTopic = "xlang.ns.sv2cpp";        // SV → C++, namespaced C++ type
-constexpr const char* kRqSvReadyTopic = "xlang.rqsv.ready";      // C++ → SV ready (retained)
+constexpr const char* kRqSvReadyTopic = "xlang.rqsv.ready";      // C++ → SV ready frame
 constexpr const char* kRqSvReqTopic = "xlang.rqsv.req";          // SV requester → C++ responder
 constexpr const char* kRqSvRespTopic = "xlang.rqsv.resp";        // C++ responder → SV requester
 // Concurrent revocations (case12): two blocking SV sinks, one answer topic. The sinks differ only
@@ -185,29 +185,35 @@ constexpr const char* kRevTopicB = "xlang.rev.b";            // live frame's top
 constexpr const char* kRevAnswerTopic = "xlang.rev.answer";  // what an unrevoked sink answers on
 
 // Per-case rendezvous with the SV side (the mirror task is xlang_barrier in tests/
-// shuttle_tests_runner.sv): publish a retained marker on "xlang.hs.cpp.<name>", then wait
-// (bounded — the bound is a watchdog, not the synchronization) for the SV marker on
-// "xlang.hs.sv.<name>". The retained replay makes the pairing order-free, so a new
-// cross-language case needs exactly one xlang_barrier("<case>") on each side and no call-list
-// timing to reason about. Chained cases need no barrier of their own: case2/3/4 pair with the
-// same SV task as case1, whose barrier already proves that task passed its registration point.
+// shuttle_tests_runner.sv): register the marker subscriber on "xlang.hs.sv.<name>" first, then
+// republish our mark on "xlang.hs.cpp.<name>" until the SV marker arrives, and publish one
+// confirmation after seeing it. The subscriber must exist before the SV side can publish, so a
+// marker is sent only after the local subscriber is registered; repeated sends cover an SV
+// registration that happens after an early marker. A new cross-language case needs exactly one
+// xlang_barrier("<case>") on each side. Chained cases need no barrier of their own: case2/3/4
+// pair with the same SV task as case1, whose barrier already proves that task passed its
+// registration point.
 void xlang_barrier(const char* name) {
   weave::Event ev;
   shuttle::Subscription peer = shuttle::subscribe_bytes(
       "xlang.hs.sv." + std::string(name),
       [&ev](const std::vector<std::byte>&, const shuttle::Meta&) { ev.set(); });
   shuttle::Publisher<XHs> mine("xlang.hs.cpp." + std::string(name));
-  mine.set_retained(true);
-  mine.publish_serial(XHs{1}).wait();
-  for (int i = 0; i < 2000 && !ev.is_set(); ++i) weave::sleep(100_us);
-  expect(ev.is_set(), "xlang_barrier: the SV peer never showed up for this case");
+  bool seen = false;
+  for (int i = 0; i < 2000 && !seen; ++i) {
+    mine.publish_serial(XHs{1}).wait();
+    for (int j = 0; j < 10 && !ev.is_set(); ++j) weave::sleep(100_us);
+    seen = ev.is_set();
+  }
+  if (seen) mine.publish_serial(XHs{1}).wait();
+  expect(seen, "xlang_barrier: the SV peer never showed up for this case");
   (void)peer;
 }
 
 // State shared across cases (subscription handles must outlive the test, so they live in a heap
 // holder)
 struct XlangState {
-  shuttle::Subscription ready;    // retained ready frame
+  shuttle::Subscription ready;    // SV ready frame
   shuttle::Subscription from_sv;  // SV → C++
   weave::Event ready_ev;
   std::vector<XMsg> got;
@@ -257,11 +263,10 @@ struct XlangState {
 void shuttle_tests_xlang() {
   auto st = std::make_shared<XlangState>();
 
-  // case1: wait for the SV-side ready signal (subscribing to "xlang.sv_ready"; retained semantics
-  // guarantee no loss). The barrier first proves the SV task has subscribed on "xlang.cpp2sv" and
-  // published its retained ready frame.
+  // case1: wait for the SV-side ready signal on "xlang.sv_ready". Subscribe first, then pass the
+  // barrier: the SV task publishes the ready frame only after its own barrier returns, so the
+  // subscriber is already registered and cannot miss it.
   run_case(__func__, "case1", [st] {
-    xlang_barrier("case1");
     st->ready = shuttle::subscribe_bytes(
         kReadyTopic, [st](const std::vector<std::byte>& bytes, const shuttle::Meta& meta) {
           ++st->ready_frames;
@@ -270,7 +275,7 @@ void shuttle_tests_xlang() {
           expect(meta.type_tag == "XMsg", "the ready frame type tag comes from the SV class XMsg");
           st->ready_ev.set();
         });
-
+    xlang_barrier("case1");
     for (int i = 0; i < 200 && !st->ready_ev.is_set(); ++i) weave::sleep(100_us);
     expect(st->ready_ev.is_set(), "never saw the SV-side ready broadcast (xlang.sv_ready)");
     expect_eq(static_cast<long long>(st->ready_frames), 1, "exactly one ready frame");
@@ -319,13 +324,14 @@ void shuttle_tests_xlang() {
   });
 
   // case4: an SV-published frame reaches a C++ mailbox. It registers through the same nonblocking
-  // delivery path as a callback subscription, so cross-language frames land in the queue unchanged;
-  // the retained ready broadcast makes the assertion independent of the publish/receive order.
+  // delivery path as a callback subscription, so cross-language frames land in the queue unchanged.
+  // The mailbox exists before the barrier; the SV task publishes a fresh ready frame after it.
   run_case(__func__, "case4", [st] {
     (void)st;
-    auto box = shuttle::mailbox_bytes(kReadyTopic);  // retained: replayed on subscribe
+    auto box = shuttle::mailbox_bytes(kReadyTopic);
+    xlang_barrier("case4");
     auto item = box.recv(1_ms);
-    expect(item.has_value(), "the retained SV broadcast is replayed into a new C++ mailbox");
+    expect(item.has_value(), "the SV ready frame reaches a registered C++ mailbox");
     expect_eq(static_cast<long long>(item->value.size()), 8,
               "the ready frame keeps its encoded length in the mailbox");
     expect(item->meta.type_tag == "XMsg", "type_tag survives the cross-language hop");
@@ -333,11 +339,11 @@ void shuttle_tests_xlang() {
   });
 
   // case5: cross-language request/response — a C++ Requester calls the SV responder registered by
-  // case_rq_xlang in tests/shuttle_tests_requester.sv. The barrier proves the responder exists
-  // and its retained ready frame is already latched, so the mailbox recv below cannot miss it.
+  // case_rq_xlang in tests/shuttle_tests_requester.sv. The mailbox exists before the barrier; the
+  // SV task announces readiness after the barrier, so the recv below cannot miss it.
   run_case(__func__, "case5", [] {
-    xlang_barrier("case5");
     auto ready = shuttle::mailbox_bytes("rq.xlang.ready");
+    xlang_barrier("case5");
     expect(ready.recv(50_ms).has_value(), "the SV responder announced readiness");
 
     shuttle::Requester<XRqReq, XRqResp> client("rq.xlang.req", "rq.xlang.resp");
@@ -357,7 +363,6 @@ void shuttle_tests_xlang() {
   // fails with "weave: blocking primitive outside task context" and shows up as a subscriber
   // failure instead of a delivery.
   run_case(__func__, "case6", [st] {
-    xlang_barrier("case6");
     st->mixed_ready = shuttle::subscribe_bytes(
         kMixedReadyTopic,
         shuttle::nb([st](const std::vector<std::byte>& bytes, const shuttle::Meta& meta) {
@@ -365,6 +370,7 @@ void shuttle_tests_xlang() {
           expect(meta.type_tag == "XMsg", "the mixed ready frame type tag comes from XMsg");
           st->mixed_ready_ev.set();
         }));
+    xlang_barrier("case6");
     for (int i = 0; i < 2000 && !st->mixed_ready_ev.is_set(); ++i) weave::sleep(100_us);
     expect(st->mixed_ready_ev.is_set(),
            "never saw the SV-side ready broadcast (xlang.mixed.ready) — the SV sink registers on "
@@ -417,12 +423,12 @@ void shuttle_tests_xlang() {
   // crossing the language boundary in both directions. The C++ frame is decoded by the SV-side
   // XTrack class (whose `shuttle_field(origin, XPoint)` entries delegate to XPoint's generated
   // codec); the SV response is decoded here by Codec<XTrack> recursing Codec<XPoint>. Handshake:
-  // the SV side subscribes first and announces readiness with a retained frame, so the C++
-  // publish below always has its target. Negative coordinates check two's-complement decoding on
+  // the ready subscriber registers before the barrier and the SV side announces readiness after
+  // its own passes, so the C++ publish below always has its target. Negative coordinates check
+  // two's-complement decoding on
   // both sides; the ready frame's 20-byte encoded length checks the inline nested layout
   // (u32 id + 2 x (i32 x + i32 y), no length prefix).
   run_case(__func__, "case7", [st] {
-    xlang_barrier("case7");
     st->nest_ready = shuttle::subscribe_bytes(
         kNestReadyTopic, [st](const std::vector<std::byte>& bytes, const shuttle::Meta& meta) {
           expect(bytes.size() == 20, "the nested ready frame encoded length should be 20 bytes");
@@ -430,6 +436,7 @@ void shuttle_tests_xlang() {
                  "the nested ready frame type tag comes from the SV class XTrack");
           st->nest_ready_ev.set();
         });
+    xlang_barrier("case7");
     for (int i = 0; i < 2000 && !st->nest_ready_ev.is_set(); ++i) weave::sleep(100_us);
     expect(st->nest_ready_ev.is_set(), "never saw the SV-side ready broadcast (xlang.nest.ready)");
 
@@ -466,7 +473,6 @@ void shuttle_tests_xlang() {
 
   // case8: inheritance chain — each level delegates its base subobject to the base codec
   run_case(__func__, "case8", [st] {
-    xlang_barrier("case8");
     st->inh_ready = shuttle::subscribe_bytes(
         kInhReadyTopic, [st](const std::vector<std::byte>& bytes, const shuttle::Meta& meta) {
           expect(bytes.size() == 7,
@@ -475,6 +481,7 @@ void shuttle_tests_xlang() {
                  "the chain ready frame type tag comes from the SV class XChain");
           st->inh_ready_ev.set();
         });
+    xlang_barrier("case8");
     for (int i = 0; i < 2000 && !st->inh_ready_ev.is_set(); ++i) weave::sleep(100_us);
     expect(st->inh_ready_ev.is_set(),
            "never saw the SV-side ready broadcast (xlang.inherit.ready)");
@@ -510,13 +517,13 @@ void shuttle_tests_xlang() {
   });
 
   // case9: a message type declared inside a C++ namespace, matched against the SV class of the
-  // same unqualified name through a global alias. The handshake mirrors case7/case8: the SV side
-  // subscribes first and announces readiness with a retained frame; the C++ frame must reach it
+  // same unqualified name through a global alias. The handshake mirrors case7/case8: the ready
+  // subscriber registers before the barrier and the SV side announces readiness after its own
+  // passes; the C++ frame must reach it
   // tagged "XNsMsg" (the alias spelling — not "xlang_ns::XNsMsg"), and the SV reply must decode
   // back here under the same tag. The ready frame's 6-byte encoded length pins u32 + i16 with no
   // padding, and the negative delta checks the signed field across the DPI.
   run_case(__func__, "case9", [st] {
-    xlang_barrier("case9");
     st->ns_ready = shuttle::subscribe_bytes(
         kNsReadyTopic, [st](const std::vector<std::byte>& bytes, const shuttle::Meta& meta) {
           expect(bytes.size() == 6, "the namespaced ready frame encoded length should be 6 bytes");
@@ -524,6 +531,7 @@ void shuttle_tests_xlang() {
                  "the namespaced ready tag is the unqualified alias spelling");
           st->ns_ready_ev.set();
         });
+    xlang_barrier("case9");
     for (int i = 0; i < 2000 && !st->ns_ready_ev.is_set(); ++i) weave::sleep(100_us);
     expect(st->ns_ready_ev.is_set(), "never saw the SV-side ready broadcast (xlang.ns.ready)");
 
@@ -582,10 +590,9 @@ void shuttle_tests_xlang() {
     // as soon as both sides pass the barrier, so a publish-before-register would race the request.
     xlang_barrier("case10");
 
-    // Announce readiness only once the responder exists: the SV side sends its request as soon as
-    // it sees this frame.
+    // Announce readiness only once the responder exists and the barrier has passed: the SV side
+    // created its ready mailbox before the barrier and sends its request once it sees this frame.
     shuttle::Publisher<XMsg> ready(kRqSvReadyTopic);
-    ready.set_retained(true);
     auto h = ready.publish_now(XMsg{0x9, 0});
     expect(h.done(), "the ready broadcast completed");
 

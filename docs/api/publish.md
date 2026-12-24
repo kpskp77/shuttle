@@ -279,8 +279,6 @@ class Publisher {
   Publication publish_ordered(T msg, Trigger trig = {}) const;
   Publication publish_unordered(T msg, Trigger trig = {}) const;
 
-  void set_retained(bool r) const;
-  [[nodiscard]] bool retained() const;
   [[nodiscard]] const std::string& topic() const noexcept;
 };
 ```
@@ -297,8 +295,6 @@ class shuttle_publisher #(type T = byte);
   function shuttle_publication publish_ordered(T msg, shuttle_trigger trig = null);
   function shuttle_publication publish_unordered(T msg, shuttle_trigger trig = null);
   function shuttle_publication reply(T msg, shuttle_meta request);
-
-  function void set_retained(bit r);
 endclass
 ```
 
@@ -309,8 +305,8 @@ frames of that type. It owns no broker state beyond the topic name; the binding 
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
 bound to another tag fails. On the SV side failed construction leaves an invalid handle:
-`valid()` is false, `last_error()` holds the reason, publish methods return `null`, and
-`set_retained` is a no-op. Each copy refers to the same topic; constructing another publisher for
+`valid()` is false, `last_error()` holds the reason and publish methods return `null`. Each copy
+refers to the same topic; constructing another publisher for
 the same topic is allowed because it reuses the binding, and all publishers of a topic share its
 sequence and chains.
 
@@ -318,8 +314,7 @@ sequence and chains.
 into the parameter and then into the frame; an lvalue is copied. Subscribers receive the frame's
 `const T&` and must copy if they need one past the callback. The publisher object may be destroyed
 immediately after publishing; the frame holds its own `const T` payload and the broker owns the
-rest of the frame state. Destroying a publisher does not remove the topic binding, retained frame
-or sequence.
+rest of the frame state. Destroying a publisher does not remove the topic binding or sequence.
 
 On the SV side `T` must follow the message-class convention: a `localparam string type_tag` plus
 the static `encode(ref byte q[$], input T o)`, `decode(const ref byte b[], ref int pos, ref T o)`
@@ -350,8 +345,8 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 
 :::
 
-- `reject` / `SHUTTLE_NOW_REJECT` — fail before the frame is published; type binding, topic
-  sequence number and retained state stay untouched. C++ throws `CapabilityError`; SV returns
+- `reject` / `SHUTTLE_NOW_REJECT` — fail before the frame is published; type binding and topic
+  sequence number stay untouched. C++ throws `CapabilityError`; SV returns
   `null` and logs only a debug line (a reject is an expected outcome).
 - `skip` / `SHUTTLE_NOW_SKIP` — remove those targets from this frame's target set; they are not in
   `subscriber_count()`, are counted only in `skipped()` and in the `skipped` component of
@@ -399,16 +394,7 @@ positive pub id; that error line carries the reason. Failures of background deli
 exception, decode failure, trigger failure) are not exceptions of the C++ publish call either; they
 are recorded on the returned `Publication` as `Failure` records and counted in `failed`.
 
-### Retained and failure
-
-`set_retained(true)` enables latching for the topic. Once enabled, each published frame is stored as
-the topic's latest frame; new matching subscribers receive that frame on registration. Only the
-latest frame is replayed. C++ and nonblocking entries complete the replay inside the registration
-call; the SV blocking entry is replayed asynchronously through a background simulation process.
-`set_retained(false)` clears the latch and drops the cached frame. The replay obeys normal name ∩
-type targeting; retained state is not affected by topic sequence numbers or by `revoke_*`.
-`retained()` reports whether the latch is enabled (false for an unknown topic); SV has no
-`retained()` query and `set_retained` has no return value (an invalid topic logs through DPI).
+### Failures and cancellation
 
 Cancellation of an SV wait (`SHUTTLE_WAIT_CANCELLED`) is a revocation observation, not a `Failure`.
 Subscriber failure never prevents other subscribers from being attempted.
@@ -590,8 +576,7 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
 return how many frames this call newly moved into revoking. A pattern goes through the
 subscription-pattern validator; C++ throws `TopicPatternError` before any frame is touched, while
 SV returns 0 and logs an error line on the error channel. Only frames in flight at the call are
-affected: future publishes, retained values, topic sequence numbers and topic lifetimes are
-untouched. Neither function waits for cancelled deliveries to unwind. A second call over the same
+affected: future publishes, topic sequence numbers and topic lifetimes are untouched. Neither function waits for cancelled deliveries to unwind. A second call over the same
 frames returns 0.
 
 **Batch waits.** `wait_topic` and `wait_all` take a snapshot of the active frames at the call and
@@ -629,7 +614,6 @@ namespace shuttle::broker {
 struct TopicInfo {
   std::string name;
   std::string type_tag;          // empty if no type binding has been formed yet
-  bool retained = false;
 
   std::uint64_t published = 0;
   std::uint64_t delivered = 0;
@@ -653,7 +637,7 @@ Each entry is a snapshot of the topic's counters at the call; later publishes do
 
 `topic_info(name)` returns the same snapshot for one topic or `std::nullopt` if the topic has never
 published. `name` is the concrete topic; `type_tag` is empty until a type binding is formed
-(for example by a pure wildcard subscriber without a publish). `retained` mirrors the latch state.
+(for example by a pure wildcard subscriber without a publish).
 
 `published` counts frames published on this topic; `delivered`, `failed`, `retired`, `skipped` and
 `revoked` count target outcomes, so a frame with several targets adds once per target.
@@ -699,7 +683,6 @@ SV wrapper adds no duplicate lifecycle line.
 | `publish_serial` / `publish_ordered` / `publish_unordered` | DPI returns no positive pub id | — | returns `null`, logs an error |
 | `reply` with a revoked request | request frame revoked | — | withholds the answer, logs a debug line, returns `null` |
 | `wait_done` | timeout or failure | — | logs `error`; normal/cancelled completion logs `trace` |
-| `set_retained` | malformed or wildcard topic name | `TopicPatternError` | logs through DPI; no return value |
 
 Error-level lines mark failures the caller might otherwise miss: failed registration,
 `publish_serial` / `publish_ordered` / `publish_unordered` failure, `wait_done` timeout/failure,
@@ -740,9 +723,6 @@ auto h3 = pub.publish_serial(msg, shuttle::after(ev));
 auto h4 = pub.publish_ordered(msg, shuttle::after(10_us));
 auto h5 = pub.publish_unordered(msg, shuttle::after(10_us));
 
-pub.set_retained(true);
-if (pub.retained()) { /* latch enabled */ }
-
 if (!h0.wait(1_ms)) { /* deadline */ }
 if (!h0.failures().empty()) {
   for (const auto& f : h0.failures()) { /* f.subscriber, f.error */ }
@@ -755,7 +735,7 @@ if (!shuttle::wait_all(1_ms)) { /* still busy */ }
 shuttle::quiesce_topic("uart0.*");
 
 for (const auto& info : shuttle::broker::topics()) {
-  if (info.retained) { /* ... */ }
+  // inspect each topic snapshot
 }
 if (auto info = shuttle::broker::topic_info("uart0.tx"); info.has_value()) {
   // counters and topic metadata
@@ -779,7 +759,6 @@ shuttle_publication h1 = pub.publish_now(tx, SHUTTLE_NOW_SKIP);
 shuttle_publication h2 = pub.publish_serial(tx);    // immediate trigger
 shuttle_publication h3 = pub.publish_serial(tx, shuttle_trigger::after_delay(weave_us(2)));
 
-pub.set_retained(1);
 if (h0 != null) begin
   h0.wait_done(weave_ms(1));
   if (h0.first_error() != "") begin

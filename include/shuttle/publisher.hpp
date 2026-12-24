@@ -88,7 +88,7 @@ public:
   // later invocation (covered by the handle's done()); skip drops them
   // (counted in skipped() and the skipped component of dropped); reject
   // throws CapabilityError and the frame is never published — type binding,
-  // seq, and the retained snapshot are all left untouched. The two target
+  // seq, and all topic state are left untouched. The two target
   // groups are partitioned by "the one entry that registration used" and do
   // not interfere with each other. If a callback throws during the
   // synchronous section: that target counts as failed, the remaining targets
@@ -126,13 +126,6 @@ public:
     return detail::pub_unordered(topic_, std::make_shared<const T>(std::move(msg)),
                                  detail::type_ops<T>(), std::move(trig));
   }
-
-  // retained (latched): once enabled, the broker caches the latest frame and
-  // replays it to new subscribers (the SV blocking entry is replayed
-  // asynchronously via a background simulation process; all others complete
-  // within the registration call)
-  void set_retained(bool r) const { detail::topic_set_retained(topic_, r); }
-  [[nodiscard]] bool retained() const { return detail::topic_retained(topic_); }
 
   [[nodiscard]] const std::string& topic() const noexcept { return topic_; }
 

@@ -199,8 +199,6 @@ class Publisher {
   Publication publish_ordered(T msg, Trigger trig = {}) const;
   Publication publish_unordered(T msg, Trigger trig = {}) const;
 
-  void set_retained(bool r) const;
-  [[nodiscard]] bool retained() const;
   [[nodiscard]] const std::string& topic() const noexcept;
 };
 ```
@@ -217,16 +215,14 @@ class shuttle_publisher #(type T = byte);
   function shuttle_publication publish_ordered(T msg, shuttle_trigger trig = null);
   function shuttle_publication publish_unordered(T msg, shuttle_trigger trig = null);
   function shuttle_publication reply(T msg, shuttle_meta request);
-
-  function void set_retained(bit r);
 endclass
 ```
 
 :::
 
-`Publisher<T>` / `shuttle_publisher #(T)` 把具体 topic 绑定到消息类型 `T`，并发布该类型的帧。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`，`set_retained` 不做任何事。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
+`Publisher<T>` / `shuttle_publisher #(T)` 把具体 topic 绑定到消息类型 `T`，并发布该类型的帧。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
 
-`publish_*` 按值接收 `T msg`，再把一份 `const T` 副本存进帧。右值先移动到参数，再移动到帧里；左值被复制。订阅者收到帧内的 `const T&`，回调结束后仍需使用时，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定、retained 帧或序号。
+`publish_*` 按值接收 `T msg`，再把一份 `const T` 副本存进帧。右值先移动到参数，再移动到帧里；左值被复制。订阅者收到帧内的 `const T&`，回调结束后仍需使用时，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定或序号。
 
 SV 侧的 `T` 必须遵循消息类约定：一个 `localparam string type_tag`，以及静态的 `encode(ref byte q[$], input T o)`、`decode(const ref byte b[], ref int pos, ref T o)` 和 `unpack(const ref byte b[])`（反射宏会生成这几项）。框架通过 `T::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布都发送 `T::type_tag`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
 
@@ -248,7 +244,7 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 
 :::
 
-- `reject` / `SHUTTLE_NOW_REJECT`：在发布前失败；类型绑定、topic 序号和 retained 状态都不改动。C++ 抛 `CapabilityError`；SV 返回 `null`，只写 debug 行，因为 reject 是预期内的结果。
+- `reject` / `SHUTTLE_NOW_REJECT`：在发布前失败；类型绑定和 topic 序号都不改动。C++ 抛 `CapabilityError`；SV 返回 `null`，只写 debug 行，因为 reject 是预期内的结果。
 - `skip` / `SHUTTLE_NOW_SKIP`：把这类目标从本次目标集合里拿掉；它们不计入 `subscriber_count()`，只计入 `skipped()` 和 `dropped()` 的 `skipped` 分量。帧仍会投递给其余目标。
 - `defer` / `SHUTTLE_NOW_DEFER`（默认）：把这类目标交给该 topic 的后台串行链（与 `publish_serial` 共用）；返回的句柄覆盖它们的完成，同一 topic 的后台顺序仍然是发布调用顺序。SV 句柄对整帧有效，包含被推迟的目标。
 
@@ -262,9 +258,7 @@ localparam int SHUTTLE_NOW_DEFER  = 2;  // default: hand to the topic's backgrou
 
 四种发布方式都不会挂起。唯一例外是 nonblocking 订阅者违反契约，在 `publish_now` 的回调里进入阻塞点，使发布方进程挂起；这是用户错误，需要用户修正。带触发器的后台帧先等 `trig` 再启动投递单元，这个等待不在发布调用里。SV 在 DPI 调用没有返回正的 pub id 时返回 `null` 并记 error，具体原因就在这条日志里。后台投递失败包括回调异常、解码失败和触发器失败，它们不会作为 C++ 发布调用的异常抛出；失败记录在返回的 `Publication` 的 `Failure` 里，并计入 `failed`。
 
-### retained 与失败
-
-`set_retained(true)` 打开该 topic 的锁存。打开后，每一帧发布时都保存为该 topic 的最新帧；新的匹配订阅者在注册时收到这一帧。只有最新一帧会重放。C++ 和 nonblocking 入口在注册调用内完成重放；SV blocking 入口由后台仿真进程异步重放。`set_retained(false)` 关闭锁存并丢弃缓存帧。重放遵守普通名字 ∩ 类型过滤；topic 序号和 `revoke_*` 不影响 retained 状态。`retained()` 报告锁存是否打开；未知 topic 返回 false。SV 没有 `retained()` 查询，`set_retained` 也没有返回值；topic 非法时经 DPI 记日志。
+### 失败与取消
 
 SV 侧的取消等待（`SHUTTLE_WAIT_CANCELLED`）属于撤销观察，不是 `Failure`。某个订阅者失败不会阻止其他订阅者被尝试。
 
@@ -385,7 +379,7 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
 
 :::
 
-**撤销。** `revoke_topic` 和 `revoke_all` 先取调用时的活动帧快照，再返回本次调用新推入撤销状态的帧数。模式会先经过订阅模式校验；C++ 在触碰任何帧之前抛 `TopicPatternError`，SV 返回 0 并在错误通道写一条 error。批量撤销只影响调用时在途的帧：之后的发布、retained 值、topic 序号和 topic 生命周期都不受影响。这两个函数都不等待被取消的投递展开；对同一批帧再调一次返回 0。
+**撤销。** `revoke_topic` 和 `revoke_all` 先取调用时的活动帧快照，再返回本次调用新推入撤销状态的帧数。模式会先经过订阅模式校验；C++ 在触碰任何帧之前抛 `TopicPatternError`，SV 返回 0 并在错误通道写一条 error。批量撤销只影响调用时在途的帧：之后的发布、topic 序号和 topic 生命周期都不受影响。这两个函数都不等待被取消的投递展开；对同一批帧再调一次返回 0。
 
 **批量等待。** `wait_topic` 和 `wait_all` 只等待调用时的活动帧快照；取快照之后才发布的帧不在其中。C++ 的 `wait_topic` 返回快照大小，没有匹配时为 0；带时限的形式在快照完成时返回 `true`，截止先到则返回 `false`。SV 的 `shuttle_wait_topic` / `shuttle_wait_all` 挂起在同一份快照上，`0` 表示一直等，超时或失败记一条 error。被撤销的帧仍会完成，也会满足等待。失败不会汇总：需要错误时，从保留的句柄读取 `failures()` / `first_error()`。在投递回调里调用 `wait_all` 一定致命，因为快照总包含正在投递的帧；`wait_topic` 只在模式覆盖当前具体 topic 时致命。在回调里等待无关 topic 合法。
 
@@ -403,7 +397,6 @@ namespace shuttle::broker {
 struct TopicInfo {
   std::string name;
   std::string type_tag;          // empty if no type binding has been formed yet
-  bool retained = false;
 
   std::uint64_t published = 0;
   std::uint64_t delivered = 0;
@@ -423,7 +416,7 @@ std::optional<TopicInfo> topic_info(std::string_view name);
 
 `topics()` 列出至少发布过一帧的 topic；只由发布者声明、或只被订阅过但从未发布过的 topic 不在其中。条目按 topic 名称排序。每个条目是调用时该 topic 计数器的快照；之后的发布不会更新已有副本。
 
-`topic_info(name)` 返回单个 topic 的同种快照；topic 从未发布过时返回 `std::nullopt`。`name` 是具体 topic；`type_tag` 在类型绑定形成前为空，例如只有通配符订阅者而没有发布时。`retained` 反映锁存状态。
+`topic_info(name)` 返回单个 topic 的同种快照；topic 从未发布过时返回 `std::nullopt`。`name` 是具体 topic；`type_tag` 在类型绑定形成前为空，例如只有通配符订阅者而没有发布时。
 
 `published` 统计该 topic 上发布的帧数；`delivered`、`failed`、`retired`、`skipped` 和 `revoked` 统计目标结局，所以多目标帧会按目标各加一次。计数器满足 `dropped = retired + skipped + failed + revoked`。`deferred` 是累计交给后台串行链的目标投递数，由 `publish_now` 在 `defer` 下产生；它是路由计数，不是终态，同一次投递稍后还会计入某个终态。
 
@@ -458,7 +451,6 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | `publish_serial` / `publish_ordered` / `publish_unordered` | DPI 没有返回正的 pub id | — | 返回 `null` 并记 error |
 | `reply` 遇到已撤销请求 | 请求帧已撤销 | — | 扣下应答，写 debug 行并返回 `null` |
 | `wait_done` | 超时或失败 | — | 记 `error`；正常或取消完成记 `trace` |
-| `set_retained` | topic 名称畸形或含通配符 | `TopicPatternError` | 经 DPI 记日志；没有返回值 |
 
 `error` 级日志标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_ordered` / `publish_unordered` 失败、`wait_done` 超时/失败、批量等待或静默超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。自等待会在第一个阻塞点之前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内遇到阻塞点，发布方自己的进程会挂起，违反 nonblocking 入口的契约。
 
@@ -492,9 +484,6 @@ auto h3 = pub.publish_serial(msg, shuttle::after(ev));
 auto h4 = pub.publish_ordered(msg, shuttle::after(10_us));
 auto h5 = pub.publish_unordered(msg, shuttle::after(10_us));
 
-pub.set_retained(true);
-if (pub.retained()) { /* latch enabled */ }
-
 if (!h0.wait(1_ms)) { /* deadline */ }
 if (!h0.failures().empty()) {
   for (const auto& f : h0.failures()) { /* f.subscriber, f.error */ }
@@ -507,7 +496,7 @@ if (!shuttle::wait_all(1_ms)) { /* still busy */ }
 shuttle::quiesce_topic("uart0.*");
 
 for (const auto& info : shuttle::broker::topics()) {
-  if (info.retained) { /* ... */ }
+  // inspect each topic snapshot
 }
 if (auto info = shuttle::broker::topic_info("uart0.tx"); info.has_value()) {
   // counters and topic metadata
@@ -531,7 +520,6 @@ shuttle_publication h1 = pub.publish_now(tx, SHUTTLE_NOW_SKIP);
 shuttle_publication h2 = pub.publish_serial(tx);    // immediate trigger
 shuttle_publication h3 = pub.publish_serial(tx, shuttle_trigger::after_delay(weave_us(2)));
 
-pub.set_retained(1);
 if (h0 != null) begin
   h0.wait_done(weave_ms(1));
   if (h0.first_error() != "") begin

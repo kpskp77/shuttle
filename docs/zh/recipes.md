@@ -259,64 +259,6 @@ endtask
 
 `wait_all` 按请求帧的目标数等应答，每个目标一个。如果请求 topic 上还有只旁观的订阅者，改用 `wait_for(<应答方数量>, timeout)`。`call.cancel()` 只放弃等待方，之后到达的应答记为 stale；`call.revoke()` 还会结算请求帧并运行清理钩子。requester 不会隐式取消。SV 侧只有 `shuttle_publisher::reply()` 这一个应答入口；请求已撤销时，broker 会扣下应答。
 
-## 让晚创建的订阅者拿到配置
-
-配置在初始化时发布一次，之后创建的组件仍要读到它。retained 让 broker 在注册时重放最新一帧。
-
-C++ 侧：
-
-```cpp
-struct Config {
-  std::uint32_t base;
-  std::uint32_t stride;
-};
-SHUTTLE_REFLECT(Config, base, stride)
-
-void configure() {
-  shuttle::Publisher<Config> pub("soc.config");
-  pub.set_retained(true);
-  pub.publish_serial(Config{0x1000, 4}).wait();
-
-  // 发布之后才创建的组件仍能拿到 base 和 stride。
-  Config seen{};
-  auto late = shuttle::subscribe<Config>(
-      "soc.config", shuttle::nb([&](const Config& cfg, const shuttle::Meta&) {
-        seen = cfg;
-      }));
-  if (seen.base != 0x1000 || seen.stride != 4)
-    throw std::runtime_error("retained configuration was not replayed");
-}
-```
-
-SV 侧用 nonblocking sink，让重放在 `shuttle_subscribe_nb` 内完成：
-
-```systemverilog
-class ConfigSink implements shuttle_sink_nb;
-  Config last;
-  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    last = Config::unpack(payload);
-  endfunction
-endclass
-
-task automatic read_config();
-  shuttle_publisher #(Config) pub = new("soc.config");
-  Config cfg = new();
-  cfg.base = 32'h1000;
-  cfg.stride = 4;
-  pub.set_retained(1);
-  pub.publish_serial(cfg).wait_done();
-
-  ConfigSink sink = new();
-  shuttle_subscription sub =
-      shuttle_subscribe_nb("soc.config", sink, Config::type_tag);
-  if (sub == null) $fatal(1, "shuttle_subscribe failed");
-  if (sink.last == null || sink.last.base != 32'h1000)
-    $fatal(1, "retained configuration was not replayed");
-endtask
-```
-
-retained 每个具体 topic 只锁存一帧；再发布一帧就替换，调用 `set_retained(false)` 会清掉锁存。它不保存历史，也不会重放多帧。nonblocking 入口和 C++ 订阅者在注册时同步收到重放；SV blocking 入口通过后台回调收到重放。
-
 ## 等时钟边沿或手动放行后再发激励
 
 复位序列结束后，下一笔事务才能开始。trigger 在发布调用时固定帧和订阅者快照，条件成立后再启动回调。
@@ -443,7 +385,7 @@ task automatic reset_job();
 endtask
 ```
 
-`cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。回调停在 weave 外阻塞时，那段延时仍可能跑完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不碰之后发布的帧和 retained 值。
+`cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。回调停在 weave 外阻塞时，那段延时仍可能跑完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不碰之后发布的帧。
 
 ## 排查挂死和计数器不一致
 

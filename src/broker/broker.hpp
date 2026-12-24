@@ -5,7 +5,7 @@
 //
 // model.hpp holds only data; this header declares the operations. Definitions
 // are split by responsibility:
-//   broker.cpp    routing, validation, binding, delivery, subscription, retained;
+//   broker.cpp    routing, validation, binding, delivery, subscription;
 //   dispatch.cpp  background delivery units, publish_now, completion accounting, waiting.
 // svdpi/facade.cpp may reuse the same entry points, but the systemc backend
 // still only knows the broker through backend/backend.hpp.
@@ -36,7 +36,7 @@ public:
   // SV-facing publications only (pub_id ↔ handle translation).
   std::map<int, std::shared_ptr<PubState>> pubs;
   // SV-facing subscriptions only (sv_sid ↔ state translation for handle
-  // queries); retained after unsubscribe so counters stay readable.
+  // queries); kept after unsubscribe so counters stay readable.
   std::map<int, std::shared_ptr<Subscriber>> external_subs;
   // Every publication that has not completed yet, ordered by creation: the
   // addressable set of Publication::revoke / revoke_topic / revoke_all.
@@ -69,10 +69,10 @@ public:
   // owning topic is passed in: every caller already holds it, so the retired
   // path does not need a second map lookup. `pub`/`idx` name the target slot the
   // frame is being delivered for (default: no slot — a pass with no publication,
-  // as the retained catch-up straight-path is). `pub` is the frame the target
-  // belongs to (null for the retained catch-up path, which has no frame and no
-  // revocation): it publishes the frame's revocation flag to the backend for the
-  // duration of the dispatch, and `idx` lets the return path read
+  // as the registration straight-path is). `pub` is the frame the target
+  // belongs to (null when no frame is attached): it publishes the frame's
+  // revocation flag to the backend for the duration of the dispatch, and `idx`
+  // lets the return path read
   // `TargetSlot::revoke_seen` — the one fact that outranks a normal return.
   Delivery deliver(const std::shared_ptr<Subscriber>& sub, const Envelope& env, Topic& topic,
                    const std::shared_ptr<PubState>& pub = nullptr, std::size_t idx = 0);
@@ -90,7 +90,7 @@ public:
   static Publication::Failure failure_of(std::string label, std::exception_ptr error);
 
   // Build the immutable frame: bind the type, assign seq, read the backend
-  // time, and update the retained snapshot. `corr_id` is publisher-supplied and
+  // time. `corr_id` is publisher-supplied and
   // stored as-is (0 = uncorrelated).
   std::shared_ptr<const Envelope> make_envelope(std::string_view topic,
                                                 std::shared_ptr<const void> payload,
@@ -146,8 +146,7 @@ public:
   void quiesce_matching(std::string_view pattern, bool all);
   bool quiesce_matching(std::string_view pattern, bool all, weave::duration timeout);
 
-  // Subscription registration, retained replay, and unsubscription.
-  void retained_catchup(const std::shared_ptr<Subscriber>& sub);
+  // Subscription registration and unsubscription.
   std::shared_ptr<Subscriber> register_sub(std::string pattern, SubKind kind, Capability cap,
                                            std::string filter_tag, const TypeOps* ops,
                                            EnvelopeCallback on_message, int handle = 0,

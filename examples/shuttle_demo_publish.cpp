@@ -1,5 +1,5 @@
 // Publish demo: subscriptions with both callback capabilities, all four publish flavors,
-// retained, wildcards, introspection and multi-publisher.
+// wildcards, introspection and multi-publisher.
 //
 // Subject file of the C++ half of the uart demo (the SV mirror is
 // examples/shuttle_demo_<subject>.sv): exposes void shuttle_demo_<subject>(), called in
@@ -70,17 +70,6 @@ void shuttle_demo_publish() {
   h4.wait();
   if (!h4.done() || h4.subscriber_count() == 0)
     throw std::logic_error("shuttle_demo_publish: publish_unordered completion state abnormal");
-
-  // ── retained (latched): a new subscriber immediately receives the latest frame ──
-  pub.set_retained(true);
-  pub.publish_now(UartTx{0x13, 0xC3}, shuttle::NowPolicy::skip);
-  bool got_retained = false;
-  auto late_joiner = shuttle::subscribe<UartTx>(
-      "uart0.tx", shuttle::nb([&](const UartTx& tx, const shuttle::Meta&) {
-        got_retained =
-            (tx.addr == 0x13);  // the retained frame arrives synchronously at subscribe time
-      }));
-  if (!got_retained) throw std::logic_error("shuttle_demo_publish: retained frame not delivered");
 
   // ── Wildcards + raw-byte subscription ──────────────────────────────────
   // "uart0.>" matches any number of further levels; byte subscriptions are for

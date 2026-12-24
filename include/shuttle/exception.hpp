@@ -41,7 +41,7 @@ public:
 };
 
 // Syntax error in a topic / subscription pattern: a wildcard appeared in a name used for publish,
-// type declaration, or retained; or in a subscription pattern ">" is not the last level, an empty
+// type declaration; or in a subscription pattern ">" is not the last level, an empty
 // level appears, or a wildcard is embedded inside a plain level
 class TopicPatternError : public ShuttleError {
 public:

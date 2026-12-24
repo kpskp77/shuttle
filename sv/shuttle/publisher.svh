@@ -185,16 +185,6 @@ class shuttle_publisher #(type T = byte);
         "reply", 1'b1);
   endfunction
 
-  // retained (latched): once enabled, the broker caches the latest frame
-  // and new subscribers receive it immediately
-  function void set_retained(bit r);
-    string state = "cleared";
-    if (!valid_) return;
-    if (r) state = "enabled";
-    trace_pub_().debug($sformatf("retained %s for topic '%s'", state, topic_));
-    shuttle_c_set_retained_(topic_, r);
-  endfunction
-
 endclass
 
 `endif  // SHUTTLE_PUBLISHER_SVH

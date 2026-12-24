@@ -14,7 +14,7 @@
 // with a callback that copies the frame into the queue. It therefore joins the
 // target set of every matching publication, shows up in
 // Publication::subscriber_count(), receives
-// retained replays and honours wildcard patterns exactly like any subscription.
+// honours wildcard patterns exactly like any other subscription.
 // There is no third entry kind and no broker-side mailbox state.
 //
 // It registers the **nonblocking** entry because the internal callback only

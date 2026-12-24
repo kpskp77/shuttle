@@ -7,8 +7,8 @@
 //                                      synchronously inside the revoking process, before the
 //                                      callback is cancelled at its next in-weave blocking point;
 //   · shuttle::revoke_topic(pattern) / shuttle::revoke_all()
-//                                    — batch forms over the *in-flight* set (never future frames,
-//                                      retained values or topic sequences), returning how many
+//                                    — batch forms over the *in-flight* set (never future frames
+//                                      or topic sequences), returning how many
 //                                      frames this call newly revoked (0 on a repeat).
 // Revocation is not a delivery path: a revoked target settles `revoked` (counted in finished()),
 // produces no Failure, and its callback never gets to finish — CancelledError is injected at the

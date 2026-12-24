@@ -23,7 +23,7 @@
 ┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
 │  broker core (src/broker/)                   │         │  sv/shuttle/shuttle_pkg.sv                     │
 │  Topic table / wildcards / type binding      │         │  registry / sub / handle            │
-│  four publish schedulings / retained         │<──DPI──>│  trigger / event / publisher        │
+│  four publish schedulings / bindings         │<──DPI──>│  trigger / event / publisher        │
 │  C++ API and handles: src/*.cpp              │         │  frame pull + {>>{}} packing        │
 └─────────┬─────────────────────────▲──────────┘         └─────────────────────────────────────┘
           │ backend-agnostic        │ backend boundary (7-entry detail::backend facade,
@@ -68,7 +68,7 @@
 
 | 策略 | 行为 | 时间后果 |
 |---|---|---|
-| `reject` | C++ 抛 `CapabilityError`，SV 返回 null 并设置 last_error | 该帧从未发布：`seq`、retained 和计数器都不前进 |
+| `reject` | C++ 抛 `CapabilityError`，SV 返回 null 并设置 last_error | 该帧从未发布：`seq` 和计数器都不前进 |
 | `skip` | 去掉这些目标，计入 `skipped()` | 其他目标不受影响 |
 | `defer`（默认） | 把帧里的 blocking 目标交给该 topic 的串行链；nonblocking 目标当场跑完 | 这些回调在 `publish_now` 返回后执行 |
 
@@ -173,7 +173,7 @@ export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，�
 - `revoke_topic(pattern)`：所有在途帧中 `meta.topic_name` 具体名匹配该模式的帧（NATS 语法，与订阅用同一个匹配器）。它匹配的是帧的主题名，不是订阅模式，所以形参用 `string_view` 就够，broker 状态也不用跟着动。
 - `revoke_all()`：所有在途帧。
 
-两个批量形式都返回“本次调用新推进到撤销中的帧数”，所以第二次调用返回 0，也不会重跑任何东西。它们都不等待（等待仍由 `wait()` 负责），不碰 retained 值、topic 序号、topic 生命期，也不阻止后续发布。匹配需要一张在途发布登记表（`Broker::active_pubs`，发布时加入，`pub_complete` 里删除）。批量调用先取快照，再逐个撤销，因为钩子可能自己发布或完成帧；直接遍历活表会把迭代器弄失效。
+两个批量形式都返回“本次调用新推进到撤销中的帧数”，所以第二次调用返回 0，也不会重跑任何东西。它们都不等待（等待仍由 `wait()` 负责），不碰 topic 序号、topic 生命期，也不阻止后续发布。匹配需要一张在途发布登记表（`Broker::active_pubs`，发布时加入，`pub_complete` 里删除）。批量调用先取快照，再逐个撤销，因为钩子可能自己发布或完成帧；直接遍历活表会把迭代器弄失效。
 
 两个特例可以从模型直接推出，不需要单独的规则：
 
@@ -222,18 +222,18 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 ### 通配符只属于订阅模式
 
-发布、`topic_declare`、`topic_set_retained` 只收具体名字。`>` 必须独占模式的末段，`*` 必须独占某一段；两侧都拒绝空段和空字符串（`TopicPatternError`）。校验必须在**建立任何状态之前**运行。
+发布和 `topic_declare` 只收具体名字。`>` 必须独占模式的末段，`*` 必须独占某一段；两侧都拒绝空段和空字符串（`TopicPatternError`）。校验必须在**建立任何状态之前**运行。
 
-发布侧为什么必须拒绝？路由靠字符串比对。允许 `publish_serial("uart.*")` 后，`topics` 表里就会立起一个叫 `uart.*` 的幻影 topic，自带 `seq`、绑定和 retained 槽，而且真的会扇出给 `uart.*`、`uart.>`、`>` 三类订阅者。看着像向子树广播，实际只是名字碰巧相同，`uart0.*` 的订阅者收不到它。更糟的是 `check_bind_compat` 会跳过通配符订阅者，连标签写错都不会露头。订阅侧为什么必须校验？`match` 遇到 `>` 就放行剩余模式，于是 `a.>.b` 静默退化成 `a.>`；`a.rx*` 只能匹配字面量 `a.rx*`。两种都是“注册成功、永远收不到”，一声不响。
+发布侧为什么必须拒绝？路由靠字符串比对。允许 `publish_serial("uart.*")` 后，`topics` 表里就会立起一个叫 `uart.*` 的幻影 topic，自带 `seq` 和绑定，而且真的会扇出给 `uart.*`、`uart.>`、`>` 三类订阅者。看着像向子树广播，实际只是名字碰巧相同，`uart0.*` 的订阅者收不到它。更糟的是 `check_bind_compat` 会跳过通配符订阅者，连标签写错都不会露头。订阅侧为什么必须校验？`match` 遇到 `>` 就放行剩余模式，于是 `a.>.b` 静默退化成 `a.>`；`a.rx*` 只能匹配字面量 `a.rx*`。两种都是“注册成功、永远收不到”，一声不响。
 
-只读查询（`topic_retained`）不做校验，非法名字按“从未绑定”处理。`now_preflight` 中名字校验排在策略判定之前：同一个非法名字不应该因为 `NowPolicy` 不同而报出不同的错。
+只读查询（`topics` / `topic_info`）不做校验，非法或未知名字都得不到结果。`now_preflight` 中名字校验排在策略判定之前：同一个非法名字不应该因为 `NowPolicy` 不同而报出不同的错。
 
 ### `topic_name` 与 `topic_seq` 是两条正交轴，发布方看不到自己的 seq
 
 `Meta::topic_name` 回答“哪条信道”：同一个 topic 的所有帧共享它，单靠它标不出具体某一帧。`Meta::topic_seq` 回答“这条信道上的第几帧”，按 topic 从 1 编号，所以 `a.1` 和 `b.1` 可以同时存在。两者合在一起，才能在 broker 存活期内唯一标识一帧。两者都不能少：
 
 - 只保留一个全局序号，同一 topic 相邻帧之间的间隔就没有意义，而所有计数器都按 topic 统计；`topic_seq` 的意义正是和这些计数器对上（跳号说明丢帧；`serial` 链上必须严格递增）。
-- 光有名字分不清帧。retained 补发帧和实时帧无法区分：迟到的订阅者先看到*旧的* `topic_seq`，随后实时帧继续前进，这一跳就表示“补发的历史”。
+- 光有名字分不清帧：同一 topic 上两次发布无法区分，而计数器按 topic 统计，同一 topic 的帧也需要自己的顺序。
 - 名字也不能去掉：一个通配符注册可以匹配多个具体名字，回调必须知道具体来源；`topics` 表也拿它做键。帧永远携带具体名字，模式从不进入 `Meta`。
 
 `topic_seq` 原样跨过 DPI（`longint topic_seq`），C++ 日志与 SV `$display` 按 `(topic_name, topic_seq)` 对齐。它永远当不了请求-应答的关联号，因为发布方看不到自己帧的 `topic_seq`（见下面的关联号决策）。字段名带作用域前缀，是因为裸 `seq` 曾被误当成全局序号。
@@ -353,7 +353,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 - `T` 在每个提到它的对端都必须是同一个类类型（声明在 package 里，或放进两侧共同 include 的文件）。表和生成的标签都按 `T` 特化，也没有运行时注册步骤。标签就是普通反射宏给出的类名：C++ 镜像结构体换了名字时，要么让订阅方过滤那个拼写，要么把结构体命名成与标签一致。
 - id 单调分配，永不复用。过期引用在解码时解析为 `null` 并写一条 error，绝不会静默指到新对象上。
-- 表持有强引用。持有方要等所有携带该引用的在途帧和 retained 帧都解码完，再调用 `shuttle_ref #(T)::free(obj)` 或 `shuttle_ref #(T)::clear()`。有类型的 mailbox 在投递时解码：retained 重放在订阅者注册时送达，所以注册前改过的对象会出现在这份重放里；已经入队的项保存投递当时解出的句柄。如果后面的解码还没发生就提前 `free`，解码方会记一条可见的错误，不会读到悬空对象。
+- 表持有强引用。持有方要等所有携带该引用的在途帧都解码完，再调用 `shuttle_ref #(T)::free(obj)` 或 `shuttle_ref #(T)::clear()`。有类型的 mailbox 在投递时解码，已经入队的项保存投递当时解出的句柄。如果后面的解码还没发生就提前 `free`，解码方会记一条可见的错误，不会读到悬空对象。
 - 同一个对象发布两次只占一个引用，高频发布方不会逐帧撑大表；表只随不同对象增长，`free` 是唯一的收缩途径。`clear()` 删除 `T` 的全部绑定。
 
 机制是纯 SV：没有 DPI 入口，也没有 broker 状态，因为只有持有方去解析，另一侧把引用当数据。它不是第二条消息通路：帧照旧走 broker，带 broker 的计数、顺序与完成语义，引用只决定载荷里那个数字是什么意思。整张对象图这样搬运，是用户自己把几样东西拼起来用，与 `Mailbox` / `Requester` 同一个思路。
@@ -376,10 +376,10 @@ broker 写出的每一行诊断都走 simlog：不用 `printf`，不用 `std::co
 
 | logger | 覆盖范围 |
 | --- | --- |
-| `shuttle.broker` | 类型绑定、单目标投递、retained 重放 |
+| `shuttle.broker` | 类型绑定、单目标投递 |
 | `shuttle.sub` | 两侧的订阅生命周期：注册、退订、退订之后才到的投递 |
 | `shuttle.dispatch` | 发布调度：投递单元、链尾交接、完成、记录的失败、带超时的等待 |
-| `shuttle.pub` | 发布入口与 `Publication::wait`；SV 的那部分：接受的帧、拒绝的 `publish_now`、retained 开关 |
+| `shuttle.pub` | 发布入口与 `Publication::wait`；SV 的那部分：接受的帧、拒绝的 `publish_now` |
 | `shuttle.trigger` | `after_any` 的赛跑；SV 的那部分：给一条永不触发的边沿建出的触发器 |
 | `shuttle.svdpi` | 外部门面（`ext_*` / `pub_*`），即同一批操作的 SV 侧 |
 | `shuttle.mailbox` | 队列溢出、收信超时、关闭——两侧同一个对象 |
@@ -395,7 +395,7 @@ SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 
 一个事件只报一次。失败由拥有那条路径的模块报，级别 `error`：失败的 `wait_done`、遭拒的 `publish_serial`、非法的 `subscribe`、投到帧用不了的入口的订阅。上面不再叠一行 `$error`。本来就安静的路径才写 `debug`：reject 策略下的 `publish_now`、请求主题与回复主题同名的响应方。同一条规则也约束两侧的分工：SV 的订阅由 `shuttle_register_` 报（`shuttle.sub`，`error`），所以 `src/backend/svdpi/facade.cpp` 里 `ext_sub` 的 catch 只把原因交给 last-error 通道，不再多写一行。注册成功由 broker 的 `register_sub` 报（它已经把句柄写成 `sv sid N`）；`unsubscribe()` 同样安静，交给 `Broker::remove_sub`。测试通过标记不是诊断，仍用 `$display`。
 
-级别约定与 weave 一致：`debug` 给跑挂或失败时才需要看的生命周期与诊断事件，`trace` 给热路径上的记账（逐帧投递、链尾交接、retained 重放、回复分派），`error` 给调用方自己察觉不到的失败。`error` 及更高级别压过默认的 `info`，跑出问题的那一次不设 `SIMLOG_LEVEL` 也会把原因打出来。诊断不用 `$error` 之后，`tests/run-eda.sh` 把日志里带 `[error]` 行的运行判为失败，让这类缺陷和仿真器自己的错误计数一样显眼。`$fatal` 只留在运行无法继续的地方：编解码帧里的字符串长度超出缓冲区时中止解码，而不是读越界。spdlog 先查级别再格式化，级别关掉的 C++ 行只花一次级别检查，不分配内存。simlog 不是后端 API，后端唯一的门仍是 `src/backend/backend.hpp`。
+级别约定与 weave 一致：`debug` 给跑挂或失败时才需要看的生命周期与诊断事件，`trace` 给热路径上的记账（逐帧投递、链尾交接、回复分派），`error` 给调用方自己察觉不到的失败。`error` 及更高级别压过默认的 `info`，跑出问题的那一次不设 `SIMLOG_LEVEL` 也会把原因打出来。诊断不用 `$error` 之后，`tests/run-eda.sh` 把日志里带 `[error]` 行的运行判为失败，让这类缺陷和仿真器自己的错误计数一样显眼。`$fatal` 只留在运行无法继续的地方：编解码帧里的字符串长度超出缓冲区时中止解码，而不是读越界。spdlog 先查级别再格式化，级别关掉的 C++ 行只花一次级别检查，不分配内存。simlog 不是后端 API，后端唯一的门仍是 `src/backend/backend.hpp`。
 
 ## SV 包用尾下划线标出非公开的那一半
 

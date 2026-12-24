@@ -70,7 +70,6 @@ module shuttle_tests;
     m_publish.case_nb_in_background();
     m_broker.case_dual_registration();
     m_trigger.case_trigger();
-    m_publish.case_retained();
     m_publish.case_multi_pub();
     m_broker.case_unsubscribe();
     m_broker.case_retired();

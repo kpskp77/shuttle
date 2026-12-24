@@ -36,7 +36,7 @@ shuttle 用到的部分：
 
 绑定冲突是错误，抛 `TypeMismatchError`：声明、构造某 topic 的发布者、向某 topic 发布，或在具体 topic 上注册订阅时使用的 tag 与已绑定 tag 不一致；首次绑定使用的 tag 与已有具体类型订阅声明的 tag 不一致（通配订阅不参与这项检查）。SV 发布者因此在构造时失败会留下无效句柄：`valid()` 返回假，`last_error()` 给出原因。通配类型订阅的 tag 与帧不一致不算错误；它只是不成为这一帧的目标，收不到投递，也不计入计数器。原始字节订阅匹配所有 tag，也从不声明类型绑定。
 
-topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。新订阅在注册时会收到这条消息；broker 只保留最新一条，没有历史，也没有 QoS 等级。
+broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中已有它注册的帧；一次发布一旦固定目标集合，之后才注册的订阅者不会被加进去。
 
 ### 帧
 
@@ -99,7 +99,7 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 - `NowPolicy::defer`（默认）：交给该 topic 的后台串行链，返回的 `Publication` 会跟踪它们的完成。
 - `NowPolicy::skip`：从本帧目标集合中去掉，计入 `skipped()`，也计入 `dropped()` 的 skipped 分量。
-- `NowPolicy::reject`：抛 `CapabilityError`。帧根本不会发布，类型绑定、seq 和 retained 快照都不动。
+- `NowPolicy::reject`：抛 `CapabilityError`。帧根本不会发布，类型绑定和 seq 都不动。
 
 #### Trigger
 
@@ -135,7 +135,7 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 `unsubscribe()` 表示“这个订阅者退出”，`revoke()` 表示“这一帧不要送到”。两者针对的对象不同：撤销作用于 `Publication`，退订作用于订阅者；已经退订的目标即使被撤销扫到，仍记 `retired`，不记 `revoked`。
 
-撤销不阻塞、可重复调用，只处理调用时仍在途的帧，不影响之后发布的帧或 retained 值。它尽力而为，不回滚：撤销生效时，回调可能已经改过应用状态。
+撤销不阻塞、可重复调用，只处理调用时仍在途的帧，不影响之后发布的帧。它尽力而为，不回滚：撤销生效时，回调可能已经改过应用状态。
 
 关键在撤销被接受的时刻。当时目标还在排队或正在运行，最终都记 `revoked`，不管回调随后正常返回还是观察到取消。只有在撤销被接受前已经结束的目标才记 `delivered`。取消只在一个 weave 内阻塞点打断回调；处于 weave 外阻塞或 shield 保护的段落可能继续跑完，但目标仍记 `revoked`。
 
@@ -145,7 +145,7 @@ topic 可以选择保留最新一条已发布消息（`set_retained(true)`）。
 
 ### Mailbox
 
-**Mailbox** 是有队列的订阅：用来“等下一帧”，而不是“每来一帧都执行回调”。它注册的是 nonblocking 入口，内部回调只把帧拷进队列，所以 `publish_now` 可以同步把帧填进 mailbox。Mailbox 仍然是普通订阅者：计入 `subscriber_count()`，会收到 retained 重放，也支持通配 pattern。
+**Mailbox** 是有队列的订阅：用来“等下一帧”，而不是“每来一帧都执行回调”。它注册的是 nonblocking 入口，内部回调只把帧拷进队列，所以 `publish_now` 可以同步把帧填进 mailbox。Mailbox 仍然是普通订阅者：计入 `subscriber_count()`，也支持通配 pattern。
 
 有界 mailbox 要选择溢出策略：丢弃最旧帧、丢弃最新帧或拒绝新帧。它不接受阻塞式策略，因为投递回调绝不能阻塞。队列溢出和订阅层丢帧分开计数。
 

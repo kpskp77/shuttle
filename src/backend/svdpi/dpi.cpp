@@ -395,14 +395,6 @@ int shuttle_c_sub_stat_(int sv_sid, int kind) {
   return v > 2147483647LL ? 2147483647 : static_cast<int>(v);
 }
 
-void shuttle_c_set_retained_(const char* topic, int retained) {
-  try {
-    shuttle::detail::topic_set_retained(topic ? topic : "", retained != 0);
-  } catch (const std::exception& e) {
-    set_last_error(e.what());
-  }
-}
-
 // Revocation of one frame: 1 = accepted (this call changed the frame's state),
 // 0 = already done or already revoked, -1 = unknown pub_id.
 int shuttle_c_pub_revoke_(int pub_id) {

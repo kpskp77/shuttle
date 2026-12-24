@@ -1,5 +1,5 @@
 // Broker state operations: routing and syntax, type binding, single-target
-// delivery, subscription, and retained.
+// delivery and subscription.
 // Background tasks and the publication completion state machine live in
 // dispatch.cpp in the same directory.
 //
@@ -20,7 +20,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <weave/task.hpp>
 #include <weave/time.hpp>
 
 #include "backend/backend.hpp"
@@ -77,10 +76,9 @@ void Broker::check_segments(std::string_view name, const char* what) {
 void Broker::check_topic_name(std::string_view topic) {
   if (topic.empty()) throw TopicPatternError("shuttle: topic name must not be empty");
   if (has_wildcard(topic))
-    throw TopicPatternError(
-        std::string("shuttle: topic \"") + std::string(topic) +
-        "\" contains a wildcard; * and > belong only to subscription "
-        "patterns — publish / type declaration / retained require a concrete topic name");
+    throw TopicPatternError(std::string("shuttle: topic \"") + std::string(topic) +
+                            "\" contains a wildcard; * and > belong only to subscription "
+                            "patterns — publish / type declaration require a concrete topic name");
   check_segments(topic, "topic name");
 }
 
@@ -184,7 +182,7 @@ void Broker::bind_topic_tag(std::string_view topic, std::string_view tag) {
                             std::string(tag));
 }
 
-// reject must be decided before any side effects — type binding, seq, retained;
+// reject must be decided before any side effects — type binding and seq;
 // syntax validation in turn precedes the policy decision. Counting in place
 // keeps the preflight allocation-free (it runs on every reject-policy publish,
 // and the frame is usually rejected or accepted immediately).
@@ -318,8 +316,8 @@ const char* kind_name(SubKind kind) {
   return "?";
 }
 
-// Complete an already-bound frame: environment, seq, backend time, retained
-// snapshot. Shared by the typed and the raw-byte entry points so the frame
+// Complete an already-bound frame: environment, seq, and backend time.
+// Shared by the typed and the raw-byte entry points so the frame
 // layout and counter updates exist in exactly one place.
 std::shared_ptr<const Envelope> finish_envelope(Topic& t, std::shared_ptr<const void> payload,
                                                 const TypeOps* ops, std::uint32_t corr_id) {
@@ -336,7 +334,6 @@ std::shared_ptr<const Envelope> finish_envelope(Topic& t, std::shared_ptr<const 
   env->meta.stamp = weave::now();
   env->meta.corr_id = corr_id;
   ++t.published;
-  if (t.retained_on) t.retained_env = env;
   return env;
 }
 
@@ -399,27 +396,7 @@ std::shared_ptr<const Envelope> Broker::make_envelope_bytes(std::string_view top
   return finish_envelope(t, t.binding->ops->decode(bytes), t.binding->ops, corr_id);
 }
 
-// ── Retained and subscription lifecycle ──────────────────────────────────
-
-void Broker::retained_catchup(const std::shared_ptr<Subscriber>& sub) {
-  for (auto& [name, t] : topics) {
-    if (!t.retained_on || !t.retained_env || !match(sub->pattern, name)) continue;
-    if (!type_matches(*sub, t.retained_env->meta.type_tag)) continue;
-    trace_broker()->trace("retained replay: {} <- topic '{}' seq={}", describe(sub), name,
-                          t.retained_env->meta.topic_seq);
-    if (sub->kind == SubKind::external && sub->cap == Capability::blocking) {
-      // The SV blocking entry is invoked via an export task and must not be
-      // replayed from within a possibly-function context.
-      auto env_copy = t.retained_env;
-      Topic* topic_state = &t;  // map nodes are stable: `topics` is append-only
-      weave::create_task("shuttle-retained", [this, sub, env_copy, topic_state]() {
-        if (deliver(sub, *env_copy, *topic_state) == Delivery::delivered) ++topic_state->delivered;
-      });
-    } else {
-      if (deliver(sub, *t.retained_env, t) == Delivery::delivered) ++t.delivered;
-    }
-  }
-}
+// ── Subscription lifecycle ───────────────────────────────────────────────
 
 std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind kind, Capability cap,
                                                  std::string filter_tag, const TypeOps* ops,
@@ -450,7 +427,6 @@ std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind ki
       sub->cap == Capability::nonblocking ? "nonblocking" : "blocking",
       sub->filter_tag.empty() ? std::string_view("*") : std::string_view(sub->filter_tag),
       sub->has_cleanup ? " cleanup" : "");
-  retained_catchup(sub);
   return sub;
 }
 

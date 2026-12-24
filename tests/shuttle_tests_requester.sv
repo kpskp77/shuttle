@@ -308,22 +308,23 @@ module shuttle_tests_requester;
 
   // ── Cross-language request/response: the responder service the C++ requester case (case5 in
   //    tests/shuttle_tests_xlang.cpp) calls ─────────
-  // Subscribe, announce readiness (retained — the C++ side may subscribe before or after it is
-  // published), then rendezvous with the C++ case through xlang_barrier. The task runs in the
-  // forked cross-language group (see shuttle_tests.sv), so its position in the SV case list
-  // carries no timing meaning.
+  // Subscribe, rendezvous with the C++ case through xlang_barrier, then announce readiness: the
+  // C++ side created its ready mailbox before the barrier, so the ready frame cannot miss it. The
+  // task runs in the forked cross-language group (see shuttle_tests.sv), so its position in the
+  // SV case list carries no timing meaning.
   task automatic case_rq_xlang();
     automatic SvRqPlusOne                    hdl = new ("rq.xlang.resp");
     automatic shuttle_subscription           svc = shuttle_subscribe("rq.xlang.req", hdl,
                                                                      XRqReq::type_tag);
     automatic shuttle_publisher #(XMsg) ready = new("rq.xlang.ready");
     automatic XMsg                note  = new();
+    automatic shuttle_publication hready;
     note.addr = 32'h1;
     note.data = 32'h0;
-    ready.set_retained(1);
-    void'(ready.publish_serial(note));
     check(svc != null, "rq_xlang.responder_registered");
     xlang_barrier("case5");
+    hready = ready.publish_serial(note);
+    hready.wait_done();
     g_xlang_done++;
   endtask
 
@@ -421,8 +422,8 @@ module shuttle_tests_requester;
     check(!nameless.valid() && nameless.last_error() != "", "svrq.empty_topic_invalid");
   endtask
 
-  // ── Cross-language request/response, SV requester side: the C++ responder is case9 of
-  //    tests/shuttle_tests_xlang.cpp (serve() with an nb handler plus a retained ready frame) ─────────────
+  // ── Cross-language request/response, SV requester side: the C++ responder is case10 of
+  //    tests/shuttle_tests_xlang.cpp (serve() with an nb handler plus a ready frame) ─────────────
   task automatic case_rq_sv_requester();
     automatic shuttle_mailbox #(XMsg)               ready = new ("xlang.rqsv.ready");
     automatic shuttle_requester #(XRqReq, XRqResp) rq = new ("xlang.rqsv.req", "xlang.rqsv.resp");
@@ -432,12 +433,12 @@ module shuttle_tests_requester;
 
     check(rq.valid(), "rqsv.valid");
 
-    // Rendezvous with C++ case10: its serve() responder is registered before the C++ barrier,
-    // so once both sides pass, the request below always has its target.
+    // Rendezvous with C++ case10: its serve() responder is registered and this mailbox exists
+    // before both sides pass, so once both sides pass, the request below always has its target.
     xlang_barrier("case10");
 
-    // The C++ responder also announces itself with a retained frame; the wait cannot span other
-    // cases anymore, but stays bounded so a broken handshake fails loudly instead of hanging.
+    // The C++ responder announces itself with a ready frame after the barrier; the wait stays
+    // bounded so a broken handshake fails loudly instead of hanging.
     for (int i = 0; i < 100_000 && ready.size() == 0; i++) #(10us);  // up to 1s
     check(ready.size() == 1, "rqsv.ready_seen");
 

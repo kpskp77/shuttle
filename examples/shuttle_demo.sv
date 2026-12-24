@@ -30,11 +30,11 @@ module shuttle_demo;
   shuttle_demo_revoke    m_revoke();
 
   initial begin : demo
-    m_publish.run();      // both entries, publish_now / serial / ordered, retained, multi-publisher
+    m_publish.run();      // both entries, publish_now / serial / ordered, multi-publisher
     m_anytype.run();      // one "*" registration over two types, and the typed registration for contrast
-    m_nested.run();       // retained UartBurst from the C++ side
-    m_inherit.run();      // retained UartTagged from the C++ side
-    m_namespace.run();    // retained UartCfg whose C++ type lives in namespace demo_hw
+    m_nested.run();       // UartBurst from the C++ side, after a ready handshake
+    m_inherit.run();      // UartTagged from the C++ side, after a ready handshake
+    m_namespace.run();    // UartCfg from the C++ side, after a ready handshake; type in demo_hw
     m_ref.run();          // object references: published here, echoed by the C++ mirror, resolved here,
                           // and carried inside a request/response as a reflected field
     m_mailbox.run();      // pure-SV mailbox, bounded queue, close()

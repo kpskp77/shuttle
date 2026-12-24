@@ -284,28 +284,6 @@ module shuttle_tests_ref;
     shuttle_ref #(SObj)::free(sobj);
   endtask
 
-  task automatic case_ref_retained();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.retained");
-    automatic shuttle_mailbox #(FObj)  box = null;
-    automatic shuttle_mailbox_item #(FObj) item;
-    automatic FObj                     obj = null;
-    automatic FObj                     got = null;
-    automatic shuttle_publication      h = null;
-    obj = new (9, "nine");
-    obj.hist.push_back(1);
-    pub.set_retained(1);
-    h = pub.publish_serial(obj);
-    if (h != null) h.wait_done();
-    // A subscriber that arrives after the publish still resolves: the retained frame carries
-    // the reference, and the table lookup happens when the retained frame is delivered.
-    box = new ("ref.retained");
-    check(box.size() == 1, "ref.retained_replayed");
-    check(box.try_recv(item), "ref.retained_recv");
-    got = item.value;
-    check(got == obj && got.hist.size() == 1, "ref.retained_same_handle");
-    shuttle_ref #(FObj)::free(obj);
-  endtask
-
   task automatic case_ref_lifetime();
     automatic shuttle_publisher #(FObj) pub = new ("ref.lifetime");
     automatic shuttle_mailbox #(FObj)  box = new ("ref.lifetime");
@@ -493,7 +471,6 @@ module shuttle_tests_ref;
     case_ref_revoke();
     case_ref_blocking_time();
     case_ref_multi();
-    case_ref_retained();
     case_ref_lifetime();
     case_ref_requester();
   endtask

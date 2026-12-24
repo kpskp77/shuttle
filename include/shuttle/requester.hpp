@@ -40,7 +40,7 @@
 // A Call holds the only reference to its slot; the Requester keeps a weak
 // reference, so dropping the handle (or cancel()) frees the slot and any reply
 // that arrives afterwards is counted in stale_responses() and discarded. This is
-// also what makes retained response topics harmless (still not recommended).
+// also what makes a shared response topic harmless (still not recommended).
 //
 // ── Scope ───────────────────────────────────────────────────────────────
 // This is C++-side sugar; SV has no responder interface or serve factory. The SV answer

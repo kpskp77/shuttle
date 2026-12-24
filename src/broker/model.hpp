@@ -159,8 +159,6 @@ struct Topic {
   // Unbound = byte-stream-only publications; the optional makes "bound but
   // without an operation table" inexpressible.
   std::optional<Binding> binding;
-  bool retained_on = false;
-  std::shared_ptr<const Envelope> retained_env;
   std::uint64_t seq = 0;
   std::uint64_t published = 0;
   std::uint64_t delivered = 0;

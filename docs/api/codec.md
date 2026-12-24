@@ -354,16 +354,16 @@ null element is written as id 0. `shuttle_ref #(T)` provides the two lifetime ve
 - A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
   no typedef is needed. Request/response uses the ordinary `shuttle_requester`, a plain sink and
   `shuttle_publisher::reply`, and may carry handles next to data this way.
-- `shuttle_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight or retained
-  frame still needs to decode that object. A frame whose id was freed resolves to `null` and logs
+- `shuttle_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight frame
+  still needs to decode that object. A frame whose id was freed resolves to `null` and logs
   an error when decoded (never a silent alias); encoding `null` logs an error and writes id `0`,
   which decodes back to `null`. `shuttle_ref #(T)::clear()` drops every binding for `T`. There is
   no `alloc`, id→object lookup, id-table access or lookup DPI entry. `free` is named so because
   VCS 2018.09 reserves `release`.
 
 The table, the encoding and the resolution stay in `sv/shuttle/codec.svh`; the broker never learns
-about references, so name ∩ type targeting, retained replay, triggers, ordering and cross-language
-routing behave exactly as for a value frame. Codec generation is the same reflection mechanism as
+about references, so name ∩ type targeting, triggers, ordering and cross-language routing behave
+exactly as for a value frame. Codec generation is the same reflection mechanism as
 the value form, so there is no reference-specific branch in the publisher, requester, mailbox or
 subscription code.
 

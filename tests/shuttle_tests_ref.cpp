@@ -3,7 +3,7 @@
 //
 // Paired with case_ref_xlang in tests/shuttle_tests_ref.sv. In the encoding this is a plain u32 —
 // class FObj on the SV side, struct FObj here — so the frame lives inside the broker's existing
-// type space: serial/ordered/retained, triggers and cross-language routing all apply
+// type space: serial/ordered, triggers and cross-language routing all apply
 // unchanged. This suite plays the peer that does not own the object: it never resolves the
 // reference, it only routes it back, which is exactly the indirection's promise.
 //
@@ -48,19 +48,22 @@ constexpr const char* kEchoReqTopic = "ref.echo.req";    // SV → C++, carries 
 constexpr const char* kEchoRespTopic = "ref.echo.resp";  // C++ → SV, routes it back
 
 // Per-case rendezvous with the SV side (the mirror task is xlang_barrier in tests/
-// shuttle_tests_runner.sv): publish a retained marker on "xlang.hs.cpp.<name>", then wait
-// (bounded — the bound is a watchdog, not the synchronization) for the SV marker on
-// "xlang.hs.sv.<name>". The retained replay makes the pairing order-free.
+// shuttle_tests_runner.sv): register the marker subscriber first, republish our mark until the
+// SV marker arrives, then publish one confirmation.
 void xlang_barrier(const char* name) {
   weave::Event ev;
   shuttle::Subscription peer = shuttle::subscribe_bytes(
       "xlang.hs.sv." + std::string(name),
       [&ev](const std::vector<std::byte>&, const shuttle::Meta&) { ev.set(); });
   shuttle::Publisher<XHs> mine("xlang.hs.cpp." + std::string(name));
-  mine.set_retained(true);
-  mine.publish_serial(XHs{1}).wait();
-  for (int i = 0; i < 2000 && !ev.is_set(); ++i) weave::sleep(100_us);
-  expect(ev.is_set(), "xlang_barrier: the SV peer never showed up for this case");
+  bool seen = false;
+  for (int i = 0; i < 2000 && !seen; ++i) {
+    mine.publish_serial(XHs{1}).wait();
+    for (int j = 0; j < 10 && !ev.is_set(); ++j) weave::sleep(100_us);
+    seen = ev.is_set();
+  }
+  if (seen) mine.publish_serial(XHs{1}).wait();
+  expect(seen, "xlang_barrier: the SV peer never showed up for this case");
   (void)peer;
 }
 

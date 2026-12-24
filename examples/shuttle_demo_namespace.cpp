@@ -15,6 +15,9 @@
 #include <cstdint>
 #include <shuttle/shuttle.hpp>
 #include <stdexcept>
+#include <weave/weave.hpp>
+
+#include "shuttle_demo_msgs.hpp"
 
 namespace demo_hw {
 struct UartCfg {
@@ -26,11 +29,14 @@ struct UartCfg {
 using UartCfg = demo_hw::UartCfg;
 SHUTTLE_REFLECT(UartCfg, baud, mode)
 
+using namespace weave::literals;
+
 void shuttle_demo_namespace() {
   // ── A message type from a namespace, registered through its global alias ──
-  // Retained for the same reason as the nested and inherited demos: the SV demo decodes the frame
-  // whenever it subscribes. The subscriber also asserts the tag, so a regression to the qualified
-  // spelling fails here instead of silently dropping the SV peer.
+  // The SV demo republishes "cfg.ns.uart.ready" after subscribing, so waiting for it (bounded;
+  // on systemc nobody answers) keeps the SV target registered before the publish. The subscriber
+  // also asserts the tag, so a regression to the qualified spelling fails here instead of
+  // silently dropping the SV peer.
   UartCfg cfg_last{};
   auto cfg_sub = shuttle::subscribe<UartCfg>(
       "cfg.ns.uart", [&cfg_last](const UartCfg& c, const shuttle::Meta& meta) {
@@ -38,8 +44,9 @@ void shuttle_demo_namespace() {
           throw std::logic_error("shuttle_demo_namespace: tag must be the alias spelling");
         cfg_last = c;
       });
+  auto armed = shuttle::mailbox<UartTx>("cfg.ns.uart.ready");
+  (void)armed.recv(50_ms);
   shuttle::Publisher<UartCfg> cfg_pub("cfg.ns.uart");
-  cfg_pub.set_retained(true);
   cfg_pub.publish_serial(UartCfg{115200, 3}).wait();
   if (cfg_last.baud != 115200 || cfg_last.mode != 3)
     throw std::logic_error("shuttle_demo_namespace: namespaced message round trip failed");

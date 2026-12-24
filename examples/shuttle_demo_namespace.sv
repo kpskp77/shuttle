@@ -4,13 +4,14 @@
 // Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → this file.
 // The C++ type is `demo_hw::UartCfg` in examples/shuttle_demo_namespace.cpp, reflected through
 // the global alias `UartCfg`: SHUTTLE_REFLECT must run at global scope and its first argument
-// doubles as the type tag, so "UartCfg" (the alias spelling) is the type_tag below. The C++ publish
-// is retained, so this subscriber sees the frame even when it registers after the publish.
+// doubles as the type tag, so "UartCfg" (the alias spelling) is the type_tag below. The module
+// republishes a ready frame until the C++ demo's frame arrives, so registration precedes publish.
 // ============================================================================
 
 module shuttle_demo_namespace;
   timeunit 1ns; timeprecision 1ps;
   import shuttle_pkg::*;
+  import shuttle_demo_msgs::*;
 
   // ── Counterpart of `struct demo_hw::UartCfg { uint32_t baud; uint8_t mode; }` ──
   class UartCfg;
@@ -32,13 +33,20 @@ module shuttle_demo_namespace;
     endtask
   endclass
 
-  // ── Decode the retained UartCfg published by shuttle_demo_namespace.cpp ──
+  // ── Decode the UartCfg published by shuttle_demo_namespace.cpp ──
   // The assertions run silently — a wrong field fails the demo through $error, like everywhere else.
   task automatic run();
     automatic CfgRec                crec = new();
     automatic shuttle_subscription  csub = shuttle_subscribe("cfg.ns.uart", crec, UartCfg::type_tag);
-    // The C++ demo publishes retained, but stay bounded: a broken handshake must fail loudly.
-    for (int i = 0; i < 5000 && crec.count < 1; i++) #(10us);
+    automatic shuttle_publisher #(UartTx) ready_pub = new("cfg.ns.uart.ready");
+    automatic UartTx               ready_m = new();
+    // Republish the ready frame until the config arrives; bounded so a broken handshake fails
+    // loudly.
+    for (int i = 0; i < 5000 && crec.count < 1; i++) begin
+      automatic shuttle_publication rh = ready_pub.publish_serial(ready_m);
+      rh.wait_done();
+      #(10us);
+    end
     if (crec.count != 1) $error("namespaced message was not delivered");
     if (crec.last != null) begin
       if (crec.last.baud !== 32'd115200) $error("namespaced message: baud wrong");

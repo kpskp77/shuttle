@@ -280,68 +280,6 @@ waiter and counts later replies as stale; `call.revoke()` also settles the reque
 cleanup hooks. A requester never cancels implicitly. On the SV side, `shuttle_publisher::reply()`
 is the only answer verb; the response is withheld when the request has already been revoked.
 
-## Keep configuration for late subscribers
-
-A configuration value is published once during initialization and must still be available to a
-component constructed later. Retained makes the broker replay the latest frame at registration.
-
-C++ side:
-
-```cpp
-struct Config {
-  std::uint32_t base;
-  std::uint32_t stride;
-};
-SHUTTLE_REFLECT(Config, base, stride)
-
-void configure() {
-  shuttle::Publisher<Config> pub("soc.config");
-  pub.set_retained(true);
-  pub.publish_serial(Config{0x1000, 4}).wait();
-
-  // A component created after the publish still receives base and stride.
-  Config seen{};
-  auto late = shuttle::subscribe<Config>(
-      "soc.config", shuttle::nb([&](const Config& cfg, const shuttle::Meta&) {
-        seen = cfg;
-      }));
-  if (seen.base != 0x1000 || seen.stride != 4)
-    throw std::runtime_error("retained configuration was not replayed");
-}
-```
-
-SV side, with a nonblocking sink so replay happens during `shuttle_subscribe_nb`:
-
-```systemverilog
-class ConfigSink implements shuttle_sink_nb;
-  Config last;
-  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-    last = Config::unpack(payload);
-  endfunction
-endclass
-
-task automatic read_config();
-  shuttle_publisher #(Config) pub = new("soc.config");
-  Config cfg = new();
-  cfg.base = 32'h1000;
-  cfg.stride = 4;
-  pub.set_retained(1);
-  pub.publish_serial(cfg).wait_done();
-
-  ConfigSink sink = new();
-  shuttle_subscription sub =
-      shuttle_subscribe_nb("soc.config", sink, Config::type_tag);
-  if (sub == null) $fatal(1, "shuttle_subscribe failed");
-  if (sink.last == null || sink.last.base != 32'h1000)
-    $fatal(1, "retained configuration was not replayed");
-endtask
-```
-
-Retained stores one latest frame per concrete topic; publishing a new retained frame replaces it,
-and `set_retained(false)` clears the latch. There is no history and no replay of multiple frames.
-Replay is synchronous for nonblocking entries and for C++ subscribers; an SV blocking entry receives
-the replay through its background callback.
-
 ## Hold stimulus until a clock edge or manual release
 
 A reset sequence must finish before the next transaction starts. A trigger snapshots the frame at
@@ -479,7 +417,7 @@ endtask
 A callback stopped in out-of-weave blocking can still finish its delay, but its target settles
 `revoked`; an answer it computes afterwards is withheld. `Publication::revoke()` handles one frame,
 `revoke_topic` and `revoke_all` handle the in-flight set at the call and never touch future
-publishes or retained values.
+publishes.
 
 ## Find why a test hangs or counters disagree
 

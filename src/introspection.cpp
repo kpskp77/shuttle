@@ -26,7 +26,6 @@ std::optional<TopicInfo> topic_info(std::string_view name) {
   TopicInfo info;
   info.name = std::string(name);
   info.type_tag = t.binding ? t.binding->tag : "";
-  info.retained = t.retained_on;
   info.published = t.published;
   info.delivered = t.delivered;
   info.dropped = t.dropped();

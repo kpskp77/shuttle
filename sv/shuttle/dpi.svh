@@ -69,7 +69,6 @@ import "DPI-C" context function void shuttle_c_unsubscribe_(int sv_sid);
 // Subscription counter query: kind 0=received 1=dropped 2=revoked; counters stay
 // readable after unsubscribe. Unknown sv_sid returns -1.
 import "DPI-C" context function int shuttle_c_sub_stat_(int sv_sid, int kind);
-import "DPI-C" context function void shuttle_c_set_retained_(string topic, bit retained);
 // Request/response: the corr_id allocation point.
 // The correlation id sequence lives on the C++ side (the Requester's counter),
 // so an SV Requester shares one id sequence with C++.

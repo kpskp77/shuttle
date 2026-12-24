@@ -100,9 +100,6 @@ module shuttle_demo_publish;
     // If you do not need the trigger snapshot, the cheaper recipe is to publish from the waiter —
     //   fork begin e.wait_edge(); pub.publish_serial(tx); end join_none
 
-    // ── retained (latched): once enabled, a new subscriber receives the latest frame replayed at registration time (here we only flip the switch) ────
-    pub.set_retained(1);
-
     // ── One-to-many: multiple publisher instances share the same topic and subscriber set ──────────────────
     // (Same as C++: multiple shuttle_publisher #(UartTx) instances all bind the "uart0.tx" type tag,
     //  each publishes independently, and every subscriber independently receives every published frame)

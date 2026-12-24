@@ -51,8 +51,8 @@ module shuttle_demo_ref;
     endfunction
   endclass
 
-  // The C++ interposer announces itself with a retained frame on "ref.demo.ready"; this sink only
-  // counts frames — the payload is a reference this side never resolves (no object behind it).
+  // The C++ interposer republishes a ready frame on "ref.demo.ready"; this sink only counts
+  // frames — the payload is a reference this side never resolves (no object behind it).
   class ReadyWatch implements shuttle_sink_nb;
     int count = 0;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
@@ -115,8 +115,10 @@ module shuttle_demo_ref;
     automatic shuttle_publication                h;
     automatic shuttle_publisher #(Sample)        fin = new ("ref.demo.done");
 
-    // The echo topic must have a subscriber before the request goes out; the C++ retained frame
-    // says it is there, and bounds the handshake so a broken demo fails instead of hanging.
+    // The echo topic must have a subscriber before the request goes out; the C++ ready frame
+    // says it is there, and bounds the handshake so a broken demo fails instead of hanging. The
+    // C++ side keeps republishing until "ref.demo.done" arrives, so a ready frame sent before
+    // this subscription is not lost.
     for (int i = 0; i < 5000 && ready.count == 0; i++) #(10us);
     if (ready.count == 0) $error("reference demo: the C++ interposer never announced itself");
 

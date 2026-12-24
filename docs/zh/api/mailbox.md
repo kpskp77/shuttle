@@ -3,7 +3,7 @@
 **C++ 头文件：** `<shuttle/mailbox.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_mailbox`、`shuttle_mailbox_bytes`、`shuttle_mailbox_item`）
 
-mailbox 是带队列的订阅者：它把“每帧都跑回调”换成“等下一帧”。它注册一个 nonblocking 入口，入口只负责把帧推进队列。因此它和普通订阅者一样参与目标集合、retained 重放和计数器，队列本身独立于 broker 状态。C++ 提供 `Mailbox<T>` 和 `mailbox_bytes`；SystemVerilog 用 `shuttle_mailbox #(T)` 和 `shuttle_mailbox_bytes` 对应它们，二者都是建立在 `shuttle_subscribe_nb` 上的纯 SV 队列，不需要 DPI mailbox 入口。
+mailbox 是带队列的订阅者：它把“每帧都跑回调”换成“等下一帧”。它注册一个 nonblocking 入口，入口只负责把帧推进队列。因此它和普通订阅者一样进入目标集合、参与计数，队列本身独立于 broker 状态。C++ 提供 `Mailbox<T>` 和 `mailbox_bytes`；SystemVerilog 用 `shuttle_mailbox #(T)` 和 `shuttle_mailbox_bytes` 对应它们，二者都是建立在 `shuttle_subscribe_nb` 上的纯 SV 队列，不需要 DPI mailbox 入口。
 
 ## 速览
 
@@ -104,7 +104,7 @@ endclass
 
 ### 构造与容量
 
-C++ 的 mailbox 只能由工厂函数创建，构造函数是私有的。`mailbox<T>` 用 `static_assert` 要求 `T` 可拷贝构造；只传字节时改用 `mailbox_bytes`。工厂直接接收队列容量和溢出策略，然后注册一个 nonblocking 带类型订阅者，入口与 `subscribe<T>` 等价。它因此进入目标集合，也像其他订阅一样接收 retained 重放。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两种工厂都通过订阅注册校验模式，`TopicPatternError` 向外传播。SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T)` 用 `T::type_tag`，`shuttle_mailbox_bytes` 用 `"*"` 收下所有 tag。模式或类型失败会让 SV mailbox 不可用，DPI 会记录原因。
+C++ 的 mailbox 只能由工厂函数创建，构造函数是私有的。`mailbox<T>` 用 `static_assert` 要求 `T` 可拷贝构造；只传字节时改用 `mailbox_bytes`。工厂直接接收队列容量和溢出策略，然后注册一个 nonblocking 带类型订阅者，入口与 `subscribe<T>` 等价。它因此进入目标集合，也像其他订阅一样受通配模式约束。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两种工厂都通过订阅注册校验模式，`TopicPatternError` 向外传播。SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T)` 用 `T::type_tag`，`shuttle_mailbox_bytes` 用 `"*"` 收下所有 tag。模式或类型失败会让 SV mailbox 不可用，DPI 会记录原因。
 
 `capacity == 0` 表示无界。`capacity > 0` 时按策略处理：
 

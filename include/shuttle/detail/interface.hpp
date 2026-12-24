@@ -119,9 +119,5 @@ Subscription sub_typed(std::string topic_pattern, const TypeOps* ops, ErasedCall
 Subscription sub_raw(std::string topic_pattern, ByteCallback cb, Capability cap,
                      ByteCallback on_cleanup = {});
 
-// retained (latched): once enabled, new subscribers immediately receive the latest frame
-void topic_set_retained(const std::string& topic, bool on);
-bool topic_retained(const std::string& topic);
-
 }  // namespace detail
 }  // namespace shuttle
