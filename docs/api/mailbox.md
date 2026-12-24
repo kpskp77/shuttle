@@ -73,7 +73,7 @@ class shuttle_mailbox_item #(type T = shuttle_bytes_t);
   function new(input T d, input shuttle_meta m);
 endclass
 
-class shuttle_mailbox #(type T, type C = T, parameter string TAG = $typename(T));
+class shuttle_mailbox #(type T, type C = T);
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
 
@@ -118,7 +118,7 @@ with `subscribe<T, C>`-equivalent entry, so it joins the target set like any oth
 tag is `type_tag_of<T>()`. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an
 empty filter tag (matching every type tag). Both validate the pattern through subscription
 registration; `TopicPatternError` propagates. In SV the constructor registers through
-`shuttle_subscribe_nb`: `shuttle_mailbox #(T, C, TAG)` filters on `TAG` (default `$typename(T)`)
+`shuttle_subscribe_nb`: `shuttle_mailbox #(T, C)` filters on `shuttle_type_tag #(T)::get()`
 and decodes with `shuttle_packer #(T, C)`, while `shuttle_mailbox_bytes` uses `"*"` for every tag.
 Pattern or type failures leave the SV mailbox unusable; DPI logs the reason.
 
@@ -245,7 +245,7 @@ mb.close();                            // idempotent; queued items remain readab
 ```
 
 ```systemverilog [SystemVerilog]
-shuttle_mailbox #(Resp) mb;  // C defaults to Resp; TAG defaults to $typename(Resp)
+shuttle_mailbox #(Resp) mb;  // C defaults to Resp; tag resolved from Resp
 shuttle_mailbox_item #(Resp) item;
 bit ok;
 

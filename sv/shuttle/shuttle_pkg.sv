@@ -3,8 +3,8 @@
 //
 // This file is an AGGREGATOR: the package body is split into functional
 // fragments (`include`d below, one concern per file — trace / dpi / constants /
-// meta / subscription / mailbox / edge / publication / trigger / publisher / requester /
-// dispatch / codec), so each part can be read and reviewed on its own. Compile THIS file
+// type_tag / meta / subscription / mailbox / edge / publication / trigger / publisher /
+// requester / dispatch / codec), so each part can be read and reviewed on its own. Compile THIS file
 // only; the fragments are not standalone compilation units. The shuttle_reflect_begin
 // / shuttle_field / shuttle_reflect_end macros (sv/shuttle/reflect.svh) are
 // included after `endpackage` because `define has compilation-unit scope.
@@ -40,7 +40,7 @@
 //   class Txn;
 //     int unsigned addr;
 //     int unsigned data;
-//     localparam string type_tag = "Txn";         // must equal the C++ struct name
+//     localparam string type_tag = "Txn";  // registered by reflection; matches C++
 //     static function automatic void encode(ref byte q[$], Txn t);
 //       q.delete();
 //       q = {>>{t.addr, t.data}};   // ← must use {>>{...}} (1-bit slices, MSB first)
@@ -85,6 +85,7 @@ package shuttle_pkg;
   `include "shuttle/trace.svh"
   `include "shuttle/dpi.svh"
   `include "shuttle/constants.svh"
+  `include "shuttle/type_tag.svh"
   `include "shuttle/meta.svh"
   `include "shuttle/subscription.svh"
   `include "shuttle/packer.svh"

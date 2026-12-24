@@ -19,7 +19,7 @@ module shuttle_demo_requester;
   //    pub.reply, which echoes meta.corr_id — the answer never mentions the id. A nonblocking
   //    sink answers on the requester's stack, so send_now already has the reply queued.
   class UartEcho implements shuttle_sink_nb;
-    local shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub_;
+    local shuttle_publisher #(UartTx) pub_;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
@@ -37,7 +37,7 @@ module shuttle_demo_requester;
   // ── Blocking sink: the entry is a task, so the answer may take simulation time. It cannot answer
   //    on the requester's stack (send_serial/send_ordered/send_unordered), and the requester waits.
   class UartSlowEcho implements shuttle_sink;
-    local shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub_;
+    local shuttle_publisher #(UartTx) pub_;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
@@ -55,7 +55,7 @@ module shuttle_demo_requester;
 
   // ── Stuck sink: blocks far longer than any wait here — the target of Call::revoke() ──
   class UartStuck implements shuttle_sink;
-    local shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub_;
+    local shuttle_publisher #(UartTx) pub_;
     int entered = 0;
     function new(string resp_topic);
       pub_ = new (resp_topic);
@@ -72,7 +72,7 @@ module shuttle_demo_requester;
   // ── Cleanup sink: like the blocking echo, plus a cleanup hook the broker runs synchronously
   //    inside the revoking process, before the handler is cancelled ──
   class UartClean implements shuttle_cleanup_sink;
-    local shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub_;
+    local shuttle_publisher #(UartTx) pub_;
     int entered = 0;
     int cleaned = 0;
     function new(string resp_topic);
@@ -94,7 +94,7 @@ module shuttle_demo_requester;
     automatic UartEcho                             hdl = new ("uart0.rpc.resp");
     automatic shuttle_subscription                 svc = shuttle_subscribe_nb("uart0.rpc.req", hdl,
                                                                               UartTx::type_tag);
-    automatic shuttle_requester #(UartTx, UartTx, UartTx, UartTx, UartTx::type_tag, UartTx::type_tag) rq   = new ("uart0.rpc.req", "uart0.rpc.resp");
+    automatic shuttle_requester #(UartTx, UartTx) rq   = new ("uart0.rpc.req", "uart0.rpc.resp");
     automatic UartTx                              each[$];
     automatic shuttle_call #(UartTx)              call;
     automatic UartTx                              answer;
@@ -129,7 +129,7 @@ module shuttle_demo_requester;
       automatic shuttle_subscription                slow = shuttle_subscribe("uart0.rpc.slow.req",
                                                                                  slow_h,
                                                                                  UartTx::type_tag);
-      automatic shuttle_requester #(UartTx, UartTx, UartTx, UartTx, UartTx::type_tag, UartTx::type_tag) srq = new ("uart0.rpc.slow.req",
+      automatic shuttle_requester #(UartTx, UartTx) srq = new ("uart0.rpc.slow.req",
                                                               "uart0.rpc.slow.resp");
       if (slow == null) $error("responder: slow subscription failed");
       if (!srq.valid()) $error("requester: %0s", srq.last_error());
@@ -151,7 +151,7 @@ module shuttle_demo_requester;
                                                                  UartTx::type_tag);
       automatic shuttle_subscription svc3 = shuttle_subscribe_nb("uart0.rpc.conc.req", hdl3,
                                                                  UartTx::type_tag);
-      automatic shuttle_requester #(UartTx, UartTx, UartTx, UartTx, UartTx::type_tag, UartTx::type_tag) crq = new ("uart0.rpc.conc.req",
+      automatic shuttle_requester #(UartTx, UartTx) crq = new ("uart0.rpc.conc.req",
                                                               "uart0.rpc.conc.resp");
       call = crq.send_ordered(tx);
       call.wait_all(each, weave_us(1));
@@ -169,7 +169,7 @@ module shuttle_demo_requester;
                                                                  UartTx::type_tag);
       automatic shuttle_subscription svc3 = shuttle_subscribe_nb("uart0.rpc.unord.req", hdl3,
                                                                  UartTx::type_tag);
-      automatic shuttle_requester #(UartTx, UartTx, UartTx, UartTx, UartTx::type_tag, UartTx::type_tag) urq = new ("uart0.rpc.unord.req",
+      automatic shuttle_requester #(UartTx, UartTx) urq = new ("uart0.rpc.unord.req",
                                                               "uart0.rpc.unord.resp");
       call = urq.send_unordered(tx);
       call.wait_all(each, weave_us(1));
@@ -199,7 +199,7 @@ module shuttle_demo_requester;
       automatic UartStuck            stk = new ("uart0.rpc.stuck.resp");
       automatic shuttle_subscription stk_svc = shuttle_subscribe("uart0.rpc.stuck.req", stk,
                                                                  UartTx::type_tag);
-      automatic shuttle_requester #(UartTx, UartTx, UartTx, UartTx, UartTx::type_tag, UartTx::type_tag) stk_rq = new ("uart0.rpc.stuck.req",
+      automatic shuttle_requester #(UartTx, UartTx) stk_rq = new ("uart0.rpc.stuck.req",
                                                                  "uart0.rpc.stuck.resp");
       call = stk_rq.send_serial(tx);
       for (int i = 0; i < 1_000 && stk.entered == 0; i++) #(1ns);
@@ -221,7 +221,7 @@ module shuttle_demo_requester;
       automatic UartClean            cln = new ("uart0.rpc.clean.resp");
       automatic shuttle_subscription cln_svc = shuttle_subscribe_with_cleanup(
           "uart0.rpc.clean.req", cln, UartTx::type_tag);
-      automatic shuttle_requester #(UartTx, UartTx, UartTx, UartTx, UartTx::type_tag, UartTx::type_tag) cln_rq = new ("uart0.rpc.clean.req",
+      automatic shuttle_requester #(UartTx, UartTx) cln_rq = new ("uart0.rpc.clean.req",
                                                                  "uart0.rpc.clean.resp");
       call = cln_rq.send_serial(tx);
       for (int i = 0; i < 1_000 && cln.entered == 0; i++) #(1ns);

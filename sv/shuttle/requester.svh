@@ -201,13 +201,13 @@ class shuttle_call #(type TResp, type CResp = TResp);
 endclass
 
 // ── Requester ──────────────────────────────────────────────────────────
-class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = TResp,
-                          parameter string TREQ_TAG = $typename(TReq),
-                          parameter string TRESP_TAG = $typename(TResp))
+class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = TResp)
     extends shuttle_reply_target_;
   local string                    req_topic_;
   local string                    resp_topic_;
-  local shuttle_publisher #(TReq, CReq, TREQ_TAG) pub_;
+  local string                    treq_tag_;
+  local string                    tresp_tag_;
+  local shuttle_publisher #(TReq, CReq) pub_;
   local shuttle_call #(TResp, CResp)     calls_[int unsigned];
   local longint                   stale_;
   local string                    error_;
@@ -235,8 +235,10 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
                                         req_topic));
       return;
     end
+    treq_tag_   = shuttle_type_tag #(TReq)::get();
+    tresp_tag_  = shuttle_type_tag #(TResp)::get();
     sink = new (this);
-    sub  = shuttle_subscribe_nb(resp_topic_, sink, TRESP_TAG);
+    sub  = shuttle_subscribe_nb(resp_topic_, sink, tresp_tag_);
     if (sub == null) begin
       error_ = shuttle_c_last_error_();
       trace_requester_().debug($sformatf("requester failed (response topic '%s'): %s", resp_topic_,
@@ -361,7 +363,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
     call = begin_call_(corr_id);
     if (call == null) return null;
     pack_req_(req, payload);
-    return finish_(call, shuttle_c_publish_now_(req_topic_, TREQ_TAG, payload, policy, corr_id));
+    return finish_(call, shuttle_c_publish_now_(req_topic_, treq_tag_, payload, policy, corr_id));
   endfunction
 
   // Send through publish_serial: background chain, replies arrive later (recv /
@@ -377,7 +379,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
     if (call == null) return null;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_req_(req, payload);
-    return finish_(call, shuttle_c_publish_serial_(req_topic_, TREQ_TAG, payload, kind, arg, name,
+    return finish_(call, shuttle_c_publish_serial_(req_topic_, treq_tag_, payload, kind, arg, name,
                                                 corr_id));
   endfunction
 
@@ -394,7 +396,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_req_(req, payload);
     return finish_(
-        call, shuttle_c_publish_ordered_(req_topic_, TREQ_TAG, payload, kind, arg, name,
+        call, shuttle_c_publish_ordered_(req_topic_, treq_tag_, payload, kind, arg, name,
                                            corr_id));
   endfunction
 
@@ -412,7 +414,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_req_(req, payload);
     return finish_(
-        call, shuttle_c_publish_unordered_(req_topic_, TREQ_TAG, payload, kind, arg, name,
+        call, shuttle_c_publish_unordered_(req_topic_, treq_tag_, payload, kind, arg, name,
                                              corr_id));
   endfunction
 endclass

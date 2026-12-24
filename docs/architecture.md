@@ -351,7 +351,7 @@ overload, because a C++ responder is a plain callable and may block. A nonblocki
 `on_cleanup` is rejected by a deleted overload. SV has no
 responder interfaces or `serve` factory: a callback registers an ordinary `shuttle_sink` /
 `shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup` when it
-needs a hook) and answers inside it with `shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply`, which echoes
+needs a hook) and answers inside it with `shuttle_publisher #(TResp, CResp)::reply`, which echoes
 `corr_id`. The hook travels through the same `shuttle_subscribe_with_cleanup` call that creates
 the registration, and no adapter picks a shape or decides *when* a service has finished.
 
@@ -442,11 +442,17 @@ internal, though — no user-facing
 entry point lets a caller spell it empty. The wildcard has a spelling of its own, `"*"` (the same
 `*` topic patterns use), and `svdpi` translates it to the empty filter: `subscription_tag` accepts
 `"*"`, refuses `""`, and `publication_tag` refuses both (a frame names one type). The tag is a
-required argument of the SV subscription entry points, and where it can be omitted it defaults to
-`$typename(T)`, never to `""`. An empty default would make "the tag was forgotten" and "every type
-is wanted" the same expression, and nothing downstream could tell them apart: external payloads
-are never reinterpreted, so the mistake would surface as a mis-decoded payload inside the SV
-callback, far from the call site that made it.
+required argument of the SV subscription entry points: a sink is not parameterized by the value
+type. Handles that are parameterized by `T` (`shuttle_publisher`, `shuttle_mailbox`,
+`shuttle_requester`) take no tag argument; they resolve it through the registry factory
+`shuttle_type_tag #(T)::get()`, keyed by `$typename(T)`. The registry gives built-in scalars the
+canonical C++ names, reflection registers a class's `type_tag`, and an enum or hand-written type
+registers with `` `shuttle_register_type ``. A type can hold only one tag: a conflicting
+registration and a lookup of an unregistered type are fatal, so every handle for `T` agrees
+without each call site repeating a spelling. The resolved tag is never `""`. An empty tag would
+make "the tag was forgotten" and "every type is wanted" the same expression, and nothing
+downstream could tell them apart: external payloads are never reinterpreted, so the mistake would
+surface as a mis-decoded payload inside the SV callback, far from the call site that made it.
 
 A byte subscriber is a serialized view of the frame: delivery hands it `envelope_bytes(env)`, which
 requires the frame type's `TypeOps::encode`. A type without a codec still reaches typed C++
@@ -582,7 +588,7 @@ frames reach blocking entries there per the publisher's own policy.
 `serve` is C++ sugar that owns its subscription and publishes the handler's return value:
 `TResp fn(req, meta)` lets the return type decide the shape. SV keeps no responder interface or
 `serve` factory: register `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` on the request
-topic and call `shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply(resp, meta)` inside the callback. The registration
+topic and call `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` inside the callback. The registration
 call picks the entry (`shuttle_subscribe`, `shuttle_subscribe_nb` or
 `shuttle_subscribe_with_cleanup`), so one registration still means one entry. The callback decodes
 the request payload itself, which leaves one object free to answer more than one response type
@@ -626,7 +632,7 @@ would queue the reply behind the callback that published it; the constructors th
 
 ### The SV requester is the same design, with the counter across the DPI
 
-`shuttle_requester #(TReq, TResp, CReq, CResp, TREQ_TAG, TRESP_TAG)` / `shuttle_call #(TResp, CResp)` mirror `Requester` /
+`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp, CResp)` mirror `Requester` /
 `Call` shape for
 shape: the call slot is registered before the frame goes out (an nb responder answers inside the
 publish call), `wait_for` bounds the whole wait with one deadline, and `wait_all` reads its
@@ -666,8 +672,8 @@ the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_
 SV over `shuttle_subscribe_nb` and weave's SV-only notification (`weave_notify`: `notify()` /
 `wait_notify()` / `wait_notify_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
-SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T, C, TAG)`
-registers with `TAG` (defaulting to `$typename(T)`), decodes each frame with
+SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T, C)`
+registers with `shuttle_type_tag #(T)::get()`, decodes each frame with
 `shuttle_packer #(T, C)::unpack` inside its
 nonblocking delivery callback, and hands back `shuttle_mailbox_item #(T)` (`T value` +
 `shuttle_meta`), the SV mirror

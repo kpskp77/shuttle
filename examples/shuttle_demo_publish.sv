@@ -42,7 +42,7 @@ module shuttle_demo_publish;
   shuttle_subscription sub_nb;  // nonblocking entry
 
   task automatic run();
-    automatic shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub = new("uart0.tx");
+    automatic shuttle_publisher #(UartTx) pub = new("uart0.tx");
     automatic shuttle_publication h;
     automatic UartTx       tx  = new();
 
@@ -101,10 +101,10 @@ module shuttle_demo_publish;
     //   fork begin e.wait_edge(); pub.publish_serial(tx); end join_none
 
     // ── One-to-many: multiple publisher instances share the same topic and subscriber set ──────────────────
-    // (Same as C++: multiple shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) instances all bind the "uart0.tx" type tag,
+    // (Same as C++: multiple shuttle_publisher #(UartTx) instances all bind the "uart0.tx" type tag,
     //  each publishes independently, and every subscriber independently receives every published frame)
     begin
-      automatic shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub_b = new("uart0.tx");
+      automatic shuttle_publisher #(UartTx) pub_b = new("uart0.tx");
       tx.addr = 32'h15; tx.data = 32'h55;
       begin
         automatic shuttle_publication hn = pub_b.publish_now(tx, SHUTTLE_NOW_SKIP);

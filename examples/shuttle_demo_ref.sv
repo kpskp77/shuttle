@@ -85,7 +85,7 @@ module shuttle_demo_ref;
   // table to the sender's handle, not to a copy. A plain sink answers through pub.reply, which
   // echoes meta.corr_id back to the requester.
   class SampleEcho implements shuttle_sink_nb;
-    local shuttle_publisher #(SampleAnswer, SampleAnswer, SampleAnswer::type_tag) pub_;
+    local shuttle_publisher #(SampleAnswer) pub_;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
@@ -101,8 +101,8 @@ module shuttle_demo_ref;
   endclass
 
   task automatic run();
-    automatic shuttle_publisher #(Sample, Sample, Sample::type_tag)        pub = new ("ref.demo.req");
-    automatic shuttle_mailbox #(Sample, Sample, Sample::type_tag)          box = new ("ref.demo.resp");
+    automatic shuttle_publisher #(Sample)        pub = new ("ref.demo.req");
+    automatic shuttle_mailbox #(Sample)          box = new ("ref.demo.resp");
     automatic SampleWatch                        watch = new ();
     automatic ReadyWatch                         ready = new ();
     automatic shuttle_subscription               hit = shuttle_subscribe_nb("ref.demo.req", watch,
@@ -113,7 +113,7 @@ module shuttle_demo_ref;
     automatic Sample                             got = null;
     automatic shuttle_mailbox_item #(Sample)     item;
     automatic shuttle_publication                h;
-    automatic shuttle_publisher #(Sample, Sample, Sample::type_tag)        fin = new ("ref.demo.done");
+    automatic shuttle_publisher #(Sample)        fin = new ("ref.demo.done");
 
     // The echo topic must have a subscriber before the request goes out; the C++ ready frame
     // says it is there, and bounds the handshake so a broken demo fails instead of hanging. The
@@ -142,7 +142,7 @@ module shuttle_demo_ref;
       automatic SampleEcho                                   echo_h = new ("ref.demo.answer");
       automatic shuttle_subscription                         svc    = shuttle_subscribe_nb(
           "ref.demo.ask", echo_h, SampleAsk::type_tag);
-      automatic shuttle_requester #(SampleAsk, SampleAnswer, SampleAsk, SampleAnswer, SampleAsk::type_tag, SampleAnswer::type_tag) rq     = new ("ref.demo.ask",
+      automatic shuttle_requester #(SampleAsk, SampleAnswer) rq     = new ("ref.demo.ask",
           "ref.demo.answer");
       automatic SampleAsk                 ask    = new ();
       automatic shuttle_call #(SampleAnswer) call;

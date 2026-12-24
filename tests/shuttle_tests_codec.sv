@@ -21,6 +21,9 @@ module shuttle_tests_codec;
     E64_B = 64'hfffffffffffffffe
   } e64_t;
 
+  // e8_t is used as a whole message payload, so its type tag must be registered.
+  `shuttle_register_type(e8_t, "e8_t")
+
   class EnumMsg;
     e8_t         e8;
     e16_t        e16;
@@ -244,7 +247,7 @@ module shuttle_tests_codec;
     automatic NativeIntSink                      rec = new();
     automatic shuttle_subscription               sub = shuttle_subscribe_nb(
         "sv.t.native.int", rec, "i32");
-    automatic shuttle_publisher #(int, shuttle_i32, "i32") pub = new("sv.t.native.int");
+    automatic shuttle_publisher #(int, shuttle_i32) pub = new("sv.t.native.int");
     automatic byte q[$];
     automatic byte b[];
     automatic shuttle_publication h;
@@ -280,7 +283,7 @@ module shuttle_tests_codec;
     automatic BindingSink                        rec = new();
     automatic shuttle_subscription               sub = shuttle_subscribe_nb(
         "sv.t.enum.e8", rec, "e8_t");
-    automatic shuttle_publisher #(e8_t, e8_codec, "e8_t") pub = new("sv.t.enum.e8");
+    automatic shuttle_publisher #(e8_t, e8_codec) pub = new("sv.t.enum.e8");
     automatic byte q[$];
     automatic byte b[];
     automatic shuttle_publication h;
@@ -300,12 +303,12 @@ module shuttle_tests_codec;
     check(rec.count == 1 && rec.last == v, "enum_whole.subscriber_got_value");
   endtask
 
-  // The default tag of a publisher is $typename(T); a same-language subscriber can use the same
-  // expression when no portable name is needed.
+  // The default tag of a publisher comes from the registry: int resolves to the canonical "i32"
+  // spelling, the same tag a C++ publisher sends.
   task automatic case_default_tag();
     automatic NativeIntSink                      rec = new();
     automatic shuttle_subscription               sub = shuttle_subscribe_nb(
-        "sv.t.default.tag", rec, $typename(int));
+        "sv.t.default.tag", rec, "i32");
     automatic shuttle_publisher #(int, shuttle_i32) pub = new("sv.t.default.tag");
     automatic shuttle_publication h;
 
@@ -314,5 +317,25 @@ module shuttle_tests_codec;
     check(h != null && h.done() != 0 && h.subscriber_count() == 1,
           "default_tag.publish_delivered");
     check(rec.count == 1 && rec.last == 11, "default_tag.subscriber_got_value");
+  endtask
+
+  // The registry resolves T to the same tag everywhere: builtin canonical names, reflected class
+  // type_tag, and an explicitly registered enum.
+  task automatic case_type_tag_factory();
+    check(shuttle_type_tag #(byte)::get() == "i8", "type_tag.i8");
+    check(shuttle_type_tag #(byte unsigned)::get() == "u8", "type_tag.u8");
+    check(shuttle_type_tag #(shortint)::get() == "i16", "type_tag.i16");
+    check(shuttle_type_tag #(shortint unsigned)::get() == "u16", "type_tag.u16");
+    check(shuttle_type_tag #(int)::get() == "i32", "type_tag.i32");
+    check(shuttle_type_tag #(int unsigned)::get() == "u32", "type_tag.u32");
+    check(shuttle_type_tag #(longint)::get() == "i64", "type_tag.i64");
+    check(shuttle_type_tag #(longint unsigned)::get() == "u64", "type_tag.u64");
+    check(shuttle_type_tag #(shortreal)::get() == "f32", "type_tag.f32");
+    check(shuttle_type_tag #(real)::get() == "f64", "type_tag.f64");
+    check(shuttle_type_tag #(bit)::get() == "bool", "type_tag.bool");
+    check(shuttle_type_tag #(string)::get() == "string", "type_tag.string");
+    check(shuttle_type_tag #(EnumMsg)::get() == EnumMsg::type_tag,
+          "type_tag.reflected_matches_class");
+    check(shuttle_type_tag #(e8_t)::get() == "e8_t", "type_tag.registered_enum");
   endtask
 endmodule

@@ -21,20 +21,20 @@
 //   endclass
 //
 // The macros generate the message-class convention the broker expects:
-//   localparam string type_tag = "Txn";   // portable type identity (optional
-//                                         // for same-language delivery)
+//   localparam string type_tag = "Txn";   // portable type identity, registered
+//                                         // in the SV type tag registry
 // plus the codec-surface entry points used when this class is a
 // nested field of another message:
 //   static function automatic void encode(ref byte q[$], Txn o);
 //   static function automatic void decode(const ref byte b[], ref int pos, Txn o);
 //
 // A codec is only a byte layout: encode/decode, no tag. The broker type tag is
-// separate and passed explicitly to shuttle_publisher / shuttle_subscribe /
-// shuttle_mailbox / shuttle_requester (publisher/mailbox/requester default it
-// to $typename(T); use the reflected class's type_tag or the C++ type name for
-// cross-language topics). A publisher, requester, mailbox or subscription takes
-// the codec token as a separate parameter (defaulting to T) and shuttle_packer
-// #(T, C) unpacks bytes outside a subscription callback.
+// separate: SV publisher, mailbox and requester handles resolve it for T through
+// shuttle_type_tag #(T)::get() (built-in names, reflection-registered type_tag,
+// or `shuttle_register_type for other types), while subscription entries take
+// the tag string explicitly. A publisher, requester, mailbox or subscription
+// takes the codec token as a separate parameter (defaulting to T) and
+// shuttle_packer #(T, C) unpacks bytes outside a subscription callback.
 //
 // Every codec (builtin below or macro-generated) exposes the same surface:
 //   static function void encode(ref byte q[$], input <t> v);       // copy-in: any

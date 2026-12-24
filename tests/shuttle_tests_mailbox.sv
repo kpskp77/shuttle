@@ -17,15 +17,15 @@ module shuttle_tests_mailbox;
 
   // ── Mailbox: subscription + queue, pure SV (weave's weave_notify only) ────────────────
   task automatic case_mailbox();
-    automatic shuttle_mailbox #(XMsg, XMsg, XMsg::type_tag)   box    = new("sv.t.mbox");
-    automatic shuttle_publisher #(XMsg, XMsg, XMsg::type_tag) pub    = new("sv.t.mbox");
+    automatic shuttle_mailbox #(XMsg)   box    = new("sv.t.mbox");
+    automatic shuttle_publisher #(XMsg) pub    = new("sv.t.mbox");
     automatic XMsg                m      = new();
     automatic shuttle_mailbox_item #(XMsg) item;
     automatic bit                 ok;
     automatic XMsg                got;
     automatic shuttle_publication      h;
-    automatic shuttle_mailbox #(XMsg, XMsg, XMsg::type_tag)   cap_box = new("sv.t.mboxcap", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
-    automatic shuttle_publisher #(XMsg, XMsg, XMsg::type_tag) pub2  = new("sv.t.mboxcap");
+    automatic shuttle_mailbox #(XMsg)   cap_box = new("sv.t.mboxcap", 2, SHUTTLE_OVERFLOW_DROP_NEWEST);
+    automatic shuttle_publisher #(XMsg) pub2  = new("sv.t.mboxcap");
 
     // nonblocking fill: publish_now delivers to the nonblocking entry synchronously
     m.addr = 32'h701;
@@ -72,7 +72,7 @@ module shuttle_tests_mailbox;
     // Raw bytes twin: wildcard subscription, undecoded payload bytes in item.value.
     begin
       automatic shuttle_mailbox_bytes raw_box = new("sv.t.mboxbytes");
-      automatic shuttle_publisher #(XMsg, XMsg, XMsg::type_tag) raw_pub = new("sv.t.mboxbytes");
+      automatic shuttle_publisher #(XMsg) raw_pub = new("sv.t.mboxbytes");
       automatic shuttle_mailbox_item raw_item;
       automatic XMsg raw_msg = new();
       raw_msg.addr = 32'h801;

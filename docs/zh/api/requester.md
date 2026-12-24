@@ -3,13 +3,13 @@
 **C++ 头文件：** `<shuttle/requester.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_requester`、`shuttle_call`、`shuttle_publisher`、`shuttle_subscribe_with_cleanup`）
 
-`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp, TREQ_TAG, TRESP_TAG)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp, CResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `void`，纯 C++ 请求 / 应答不需要编解码器；帧跨 SV 或字节边界时才传编解码器（例如 `Codec<TReq>`）。SV 的编解码器参数默认取 `TReq` / `TResp`，标签参数默认取 `$typename(TReq)` / `$typename(TResp)`；跨语言 topic 传 `TReq::type_tag`。编解码器不决定标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由回复；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数的答案，同时回显 `corr_id`。
+`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp, CResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `void`，纯 C++ 请求 / 应答不需要编解码器；帧跨 SV 或字节边界时才传编解码器（例如 `Codec<TReq>`）。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由回复；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数的答案，同时回显 `corr_id`。
 
 ## 速览
 
 | 概念 | C++ | SystemVerilog |
 |---|---|---|
-| 请求方 | `Requester<TReq, TResp, CReq, CResp>` | `shuttle_requester #(TReq, TResp, CReq, CResp, TREQ_TAG, TRESP_TAG)` |
+| 请求方 | `Requester<TReq, TResp, CReq, CResp>` | `shuttle_requester #(TReq, TResp, CReq, CResp)` |
 | 未完成请求 | `Call<TResp>` | `shuttle_call #(TResp, CResp)` |
 | 应答方注册 | `serve`（blocking / nonblocking / 清理钩子） | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | 应答发布 | `serve` 内置 | `shuttle_publisher #(TResp, CResp)::reply` |
@@ -61,9 +61,7 @@ class Call {
 ```
 
 ```systemverilog [SystemVerilog]
-class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = TResp,
-                          parameter string TREQ_TAG = $typename(TReq),
-                          parameter string TRESP_TAG = $typename(TResp))
+class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = TResp)
     extends shuttle_reply_target_;
   function new(string req_topic, string resp_topic);
 
@@ -158,20 +156,20 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 ```systemverilog [SystemVerilog]
 // A responder is an ordinary subscription callback plus a publisher:
 //   shuttle_subscribe / shuttle_subscribe_nb / shuttle_subscribe_with_cleanup
-//   shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply(resp, meta)
+//   shuttle_publisher #(TResp, CResp)::reply(resp, meta)
 ```
 
 :::
 
 C++ 的 `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` 要求 `handler(const TReq&, const Meta&) -> TResp`，这是 blocking 处理函数，可以挂起。`CReq` 和 `CResp` 默认取 `void`；只有帧跨 SV 或字节边界时才传编解码器。nonblocking 重载接受 `nb(handler)`，在发布方栈上同步调用处理函数，处理函数不得阻塞。四参数 `serve` 重载同时要求 `handler(const TReq&, const Meta&) -> TResp` 和 `on_cleanup(const TReq&, const Meta&) -> void`，注册的是 blocking 入口加清理钩子，形式对应 `subscribe` 的三参数重载；nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。返回的 `Subscription` 是请求注册。应答发布者为 `TResp` 建在 `resp_topic` 上，创建时校验具体名称并绑定 `TResp`，失败时抛 `TopicPatternError` 或 `TypeMismatchError`。
 
-SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个普通订阅回调：用 `shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup` 在请求 topic 上注册 `shuttle_sink`、`shuttle_sink_nb` 或 `shuttle_cleanup_sink`，用 `shuttle_packer #(TReq, CReq)::unpack(payload)` 解码请求，再用 `shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply(resp, meta)` 回应答。订阅过滤参数是请求标签；跨语言应答方传 `TReq::type_tag`。sink 持有应答发布者；回调不需要实现应答方接口。`shuttle_subscribe` 注册 blocking 入口（`task invoke`），它可以消耗仿真时间，运行在后台串行链上。`shuttle_subscribe_nb` 注册 nonblocking 入口（`function void invoke_nb`），它在调用方栈上同步执行，包括在 `send_now` 内；这个回调不得进入阻塞点。一次注册只有一个入口；同一个对象同时需要 blocking 和 nonblocking 入口时，要注册两次。
+SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个普通订阅回调：用 `shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup` 在请求 topic 上注册 `shuttle_sink`、`shuttle_sink_nb` 或 `shuttle_cleanup_sink`，用 `shuttle_packer #(TReq, CReq)::unpack(payload)` 解码请求，再用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` 回应答。订阅过滤参数是请求类型标签：`shuttle_type_tag #(TReq)::get()`，跨语言应答方也可以直接写 `TReq::type_tag`。sink 持有应答发布者；回调不需要实现应答方接口。`shuttle_subscribe` 注册 blocking 入口（`task invoke`），它可以消耗仿真时间，运行在后台串行链上。`shuttle_subscribe_nb` 注册 nonblocking 入口（`function void invoke_nb`），它在调用方栈上同步执行，包括在 `send_now` 内；这个回调不得进入阻塞点。一次注册只有一个入口；同一个对象同时需要 blocking 和 nonblocking 入口时，要注册两次。
 
 ### topic 与回复
 
 请求 `req_pattern` 可以是订阅模式，允许通配符；应答 `resp_topic` 是具体 topic。两者都不能为空，字符串也不能相同；否则 C++ 的 `serve` 在创建任何订阅或发布者之前抛 `std::invalid_argument`。应答 topic 若等于请求模式，会让串行链死锁，因此这种组合直接拒绝。SV 的订阅按普通路径校验请求模式，应答发布者也按普通路径校验应答 topic；`shuttle_requester` 在构造时拒绝相同的 topic 对，手写应答方要自己选不同的名字。
 
-每个请求把解包后的 `TReq` 和元数据交给处理函数（C++）或 sink（SV）。答案通过 `publish_now` 加 `NowPolicy::skip` / `SHUTTLE_NOW_SKIP` 发布到 `resp_topic`，并带上请求的 `corr_id`；C++ 的 `serve` 直接发布处理函数返回的 `TResp`，SV 调用 `shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply(resp, meta)`。应答 topic 上的 blocking 订阅者绝不会成为回复目标，而是计入 `skipped()`。nonblocking 应答方在 `send_now` 返回之前就已在请求方栈上回答；blocking 应答方则在后台串行链上回答。C++ 的应答帧属于内部状态，不暴露其 `Publication`；SV 的 `reply` 返回应答的 `shuttle_publication`。SV 返回 null 并写一条 debug 日志表示请求帧已撤销、答案被扣留，这种情况不是错误；发布失败会写 error 并返回 null。
+每个请求把解包后的 `TReq` 和元数据交给处理函数（C++）或 sink（SV）。答案通过 `publish_now` 加 `NowPolicy::skip` / `SHUTTLE_NOW_SKIP` 发布到 `resp_topic`，并带上请求的 `corr_id`；C++ 的 `serve` 直接发布处理函数返回的 `TResp`，SV 调用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`。应答 topic 上的 blocking 订阅者绝不会成为回复目标，而是计入 `skipped()`。nonblocking 应答方在 `send_now` 返回之前就已在请求方栈上回答；blocking 应答方则在后台串行链上回答。C++ 的应答帧属于内部状态，不暴露其 `Publication`；SV 的 `reply` 返回应答的 `shuttle_publication`。SV 返回 null 并写一条 debug 日志表示请求帧已撤销、答案被扣留，这种情况不是错误；发布失败会写 error 并返回 null。
 
 撤销后的请求按撤销规则处理：broker 结算请求目标，撤销之后才计算出的回复不会作为回复投递，以请求帧的终态为准。处理函数抛异常时按普通投递失败规则处理：C++ 中异常成为该请求目标的 `Failure`，不会抛给请求方；SV 没有异常，回调和发布失败都走普通订阅和发布者路径报告。`serve` / `shuttle_subscribe` 从不等待请求完成，也不管理 `Call` 对象；调用由请求方自己持有。应答投递失败会记日志，或记录在内部应答帧上；请求目标除非处理函数抛异常（C++）或被撤销，否则按正常规则结算。
 
@@ -226,7 +224,7 @@ client.inflight(); client.stale_responses();
 
 ```systemverilog [SystemVerilog]
 class Doubler implements shuttle_sink;
-  local shuttle_publisher #(XRqResp, XRqResp, XRqResp::type_tag) pub_;
+  local shuttle_publisher #(XRqResp) pub_;
   function new(string resp_topic);
     pub_ = new (resp_topic);
   endfunction
@@ -243,7 +241,7 @@ shuttle_subscription svc = shuttle_subscribe("sv.rq.req", new Doubler("sv.rq.res
                                              XRqReq::type_tag);
 if (svc == null) $fatal(1, "shuttle_subscribe failed");
 
-shuttle_requester #(XRqReq, XRqResp, XRqReq, XRqResp, XRqReq::type_tag, XRqResp::type_tag) rq =
+shuttle_requester #(XRqReq, XRqResp) rq =
     new("sv.rq.req", "sv.rq.resp");
 if (!rq.valid()) $fatal(1, "%s", rq.last_error());
 shuttle_call #(XRqResp) call = rq.send_now(req);  // CResp 默认取 XRqResp

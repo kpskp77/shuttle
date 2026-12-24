@@ -79,7 +79,11 @@ every tag. A byte subscriber receives the frame's encoded bytes rather than the
 C++ object, so a typed publication reaching it requires `T` to have a codec. A
 type without a codec still delivers to typed C++ subscribers, but a wildcard
 byte subscription requires every matched typed publisher's type to have a
-codec. Cross-language delivery requires both sides to agree on the tag string.
+codec. Cross-language delivery requires both sides to agree on the tag string. On the SV side
+that string comes from a registry: built-in scalars have canonical names, reflected classes
+register their `type_tag` automatically, and other types register with
+`` `shuttle_register_type ``. Handles derive the tag from `T`, and a conflicting registration is
+fatal, so one type cannot acquire two spellings.
 
 Binding conflicts are errors (`TypeMismatchError`): using a tag other than
 the bound tag to declare a topic, construct its publisher, publish to it, or

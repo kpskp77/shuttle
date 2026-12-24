@@ -68,7 +68,7 @@ class shuttle_mailbox_item #(type T = shuttle_bytes_t);
   function new(input T d, input shuttle_meta m);
 endclass
 
-class shuttle_mailbox #(type T, type C = T, parameter string TAG = $typename(T));
+class shuttle_mailbox #(type T, type C = T);
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
 
@@ -104,7 +104,7 @@ endclass
 
 ### 构造与容量
 
-C++ 的 mailbox 只能由工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造；只传字节时改用 `mailbox_bytes`。`C` 默认是 `void`，纯 C++ 投递不需要编解码器；只有帧以字节形式到达时才传编解码器（例如 `Codec<T>`），它不改变类型标签。订阅的标签来自 `type_tag_of<T>()`。工厂直接接收队列容量和溢出策略，然后注册一个 nonblocking 带类型订阅者，入口与 `subscribe<T, C>` 等价。它因此进入目标集合，也像其他订阅一样受通配模式约束。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两种工厂都通过订阅注册校验模式，`TopicPatternError` 向外传播。SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C, TAG)` 按 `TAG` 过滤（默认是 `$typename(T)`），并用 `shuttle_packer #(T, C)` 解码；`shuttle_mailbox_bytes` 用 `"*"` 收下所有 tag。模式或类型失败会让 SV mailbox 不可用，DPI 会记录原因。
+C++ 的 mailbox 只能由工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造；只传字节时改用 `mailbox_bytes`。`C` 默认是 `void`，纯 C++ 投递不需要编解码器；只有帧以字节形式到达时才传编解码器（例如 `Codec<T>`），它不改变类型标签。订阅的标签来自 `type_tag_of<T>()`。工厂直接接收队列容量和溢出策略，然后注册一个 nonblocking 带类型订阅者，入口与 `subscribe<T, C>` 等价。它因此进入目标集合，也像其他订阅一样受通配模式约束。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两种工厂都通过订阅注册校验模式，`TopicPatternError` 向外传播。SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C)` 用 `shuttle_type_tag #(T)::get()` 作为过滤标签，并用 `shuttle_packer #(T, C)` 解码；`shuttle_mailbox_bytes` 用 `"*"` 收下所有 tag。模式或类型失败会让 SV mailbox 不可用，DPI 会记录原因。
 
 `capacity == 0` 表示无界。`capacity > 0` 时按策略处理：
 
@@ -179,7 +179,7 @@ mb.close();                            // idempotent; queued items remain readab
 ```
 
 ```systemverilog [SystemVerilog]
-shuttle_mailbox #(Resp) mb;  // C 默认等于 Resp；TAG 默认是 $typename(Resp)
+shuttle_mailbox #(Resp) mb;  // C 默认等于 Resp；标签从 Resp 解析
 shuttle_mailbox_item #(Resp) item;
 bit ok;
 

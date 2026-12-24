@@ -203,7 +203,7 @@ pub.publish_serial(msg, gate.trigger());     // starts immediately: fire is stic
 ```
 
 ```systemverilog [SystemVerilog]
-shuttle_publisher #(Txn, Txn, Txn::type_tag) pub = new("uart0.tx");
+shuttle_publisher #(Txn) pub = new("uart0.tx");
 shuttle_trigger d  = shuttle_trigger::after_delay(weave_us(2));
 shuttle_trigger p  = shuttle_trigger::after_pub(other);
 shuttle_trigger e  = shuttle_trigger::after_edge(weave_edge("clk"));

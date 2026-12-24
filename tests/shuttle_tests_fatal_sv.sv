@@ -16,7 +16,7 @@ module shuttle_tests_fatal_sv;
   import shuttle_tests_fixtures::*;
 
   class FatalSink implements shuttle_sink;
-    shuttle_publisher #(XMsg, XMsg, XMsg::type_tag) pub;
+    shuttle_publisher #(XMsg) pub;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       XMsg              echo  = new();
@@ -32,7 +32,7 @@ module shuttle_tests_fatal_sv;
 
   initial begin : run_fatal_sv
     automatic FatalSink               sink = new();
-    automatic shuttle_publisher #(XMsg, XMsg, XMsg::type_tag) pub = new("fatal.sv.selfwait");
+    automatic shuttle_publisher #(XMsg) pub = new("fatal.sv.selfwait");
     automatic XMsg                    m    = new();
     automatic shuttle_subscription    sub;
     sink.pub = pub;

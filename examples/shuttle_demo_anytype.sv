@@ -50,8 +50,8 @@ module shuttle_demo_anytype;
     automatic shuttle_subscription typed_sub =
         shuttle_subscribe_nb("any.sv.*", typed, UartTx::type_tag);
 
-    automatic shuttle_publisher #(UartTx, UartTx, UartTx::type_tag)    txp = new ("any.sv.tx");
-    automatic shuttle_publisher #(UartBurst, UartBurst, UartBurst::type_tag) bp  = new ("any.sv.burst");
+    automatic shuttle_publisher #(UartTx)    txp = new ("any.sv.tx");
+    automatic shuttle_publisher #(UartBurst) bp  = new ("any.sv.burst");
 
     // Two types on two topics: one topic binds one type, so "any type" spans the pattern.
     tx.addr = 32'h11;

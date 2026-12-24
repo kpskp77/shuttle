@@ -45,6 +45,8 @@
 //   packing bit                  1 = pack this field, 0 = unpack it
 `define shuttle_reflect_begin(T) \
 localparam string type_tag = `"T`"; \
+static local bit type_tag_registered_ = \
+    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), type_tag); \
 static function automatic void encode(ref byte q[$], input T o); \
   byte b_[]; \
   int pos_ = 0; \

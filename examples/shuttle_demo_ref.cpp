@@ -10,9 +10,8 @@
 // data in the encoding, so a peer that only routes it needs no table, no lifetime rules and no
 // knowledge of any object.
 //
-// The tag is "Sample" because the SV publisher declares it explicitly (a cross-language peer passes
-// the mirror's spelling; the SV default $typename would carry the declaring scope). Here the plain
-// global struct name already is that spelling.
+// The tag is "Sample": the reflection macro registers the SV class name in the type tag registry,
+// and the plain global C++ struct uses the same spelling.
 
 #include <cstdint>
 #include <shuttle/shuttle.hpp>
@@ -30,7 +29,8 @@ void shuttle_demo_ref() {
   // subscription alive: the SV demos run on their own schedule, and a forwarding peer that
   // returned early would silently drop the request. On the systemc backend nobody publishes it,
   // so the wait simply times out (Simulated time, like the mailbox demo's recv(1ms)).
-  shuttle::Mailbox<Sample, shuttle::Codec<Sample>> finished = shuttle::mailbox<Sample, shuttle::Codec<Sample>>("ref.demo.done");
+  shuttle::Mailbox<Sample> finished =
+      shuttle::mailbox<Sample, shuttle::Codec<Sample>>("ref.demo.done");
 
   // Forward: receive a reference frame, publish the same bytes back on the reply topic. No
   // resolution, no lookup, no bookkeeping — an id is opaque here. This subscription must exist
@@ -48,8 +48,8 @@ void shuttle_demo_ref() {
   // SV half runs and the mirror type is all there is.
   shuttle::Publisher<Sample, shuttle::Codec<Sample>> loop("ref.cpp.req");
   Sample back{};
-  auto mirror =
-      shuttle::subscribe<Sample, shuttle::Codec<Sample>>("ref.cpp.req", [&](const Sample& r, const shuttle::Meta& meta) {
+  auto mirror = shuttle::subscribe<Sample, shuttle::Codec<Sample>>(
+      "ref.cpp.req", [&](const Sample& r, const shuttle::Meta& meta) {
         if (meta.type_tag != "Sample")
           throw std::logic_error("shuttle_demo_ref: tag must be the struct name");
         back = r;

@@ -17,7 +17,7 @@ callback's body.
 |---|---|---|
 | Completion handle for one frame | `Publication` | `shuttle_publication` |
 | Registration handle | `Subscription` | `shuttle_subscription` |
-| Typed publisher | `Publisher<T, C>` | `shuttle_publisher #(T, C, TAG)` |
+| Typed publisher | `Publisher<T, C>` | `shuttle_publisher #(T, C)` |
 | Frame metadata | `Meta` | `shuttle_meta` |
 | Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe_bytes` (blocking / nonblocking / cleanup overloads) | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
 | Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
@@ -287,7 +287,7 @@ class Publisher {
 ```
 
 ```systemverilog [SystemVerilog]
-class shuttle_publisher #(type T = byte, type C = T, parameter string TAG = $typename(T));
+class shuttle_publisher #(type T = byte, type C = T);
   function new(string topic);
 
   function bit valid();
@@ -303,16 +303,17 @@ endclass
 
 :::
 
-`Publisher<T, C>` / `shuttle_publisher #(T, C, TAG)` binds a concrete topic to value type `T` and
+`Publisher<T, C>` / `shuttle_publisher #(T, C)` binds a concrete topic to value type `T` and
 codec token `C`, then publishes frames of that type. In C++ `C` defaults to `void`: a typed frame
 delivered within C++ carries the shared `T` and needs no byte codec. Pass an explicit codec such
 as `Codec<T>` when the frame must be encoded for an SV subscriber or a byte subscriber, for
 example `Publisher<std::int32_t, Codec<std::int32_t>>`; a custom token selects another wire
 layout. In SV `C` defaults to `T`, so a reflected message class carries its own codec and a native
 scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_i32)`. The type tag is
-separate from the codec: C++ takes it from `TypeTag<T>`, while SV's `TAG` defaults to
-`$typename(T)` and should be set to `T::type_tag` (or the C++ tag spelling) on cross-language
-topics. It owns no broker state beyond the topic name; the binding and counters live
+separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
+`shuttle_type_tag #(T)::get()`, whose registry gives built-in scalars canonical names and
+receives reflected class tags automatically (see [Codec](codec.md)). The resolved tag is never
+empty. It owns no broker state beyond the topic name; the binding and counters live
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
 bound to another tag fails. On the SV side failed construction leaves an invalid handle:
@@ -332,8 +333,9 @@ On the SV side `C` supplies the static `encode(ref byte q[$], input T o)` and
 them on a message class, and the built-in scalar codecs supply them for native types. With the
 default `C = T`, a reflected class carries its own codec; `shuttle_publisher #(int, shuttle_i32)`
 takes the codec from the second parameter instead. The framework packs through `C::encode`, so a
-handle class can be null without dereferencing `this`. `TAG` is sent on every publish; the empty
-tag and `"*"` are rejected at the DPI boundary (wildcards belong to subscriptions only).
+handle class can be null without dereferencing `this`. The resolved tag is sent on every
+publish; the empty tag and `"*"` are rejected at the DPI boundary (wildcards belong to
+subscriptions only).
 
 ### Publishing modes and ordering
 
@@ -768,7 +770,7 @@ endclass
 shuttle_subscription s1 = shuttle_subscribe("uart0.tx", new TxSink(), UartTx::type_tag);
 if (s1 == null) $fatal(1, "shuttle_subscribe failed");
 
-shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub = new ("uart0.tx");
+shuttle_publisher #(UartTx) pub = new ("uart0.tx");
 shuttle_publication h0 = pub.publish_now(tx);       // SHUTTLE_NOW_DEFER default
 shuttle_publication h1 = pub.publish_now(tx, SHUTTLE_NOW_SKIP);
 shuttle_publication h2 = pub.publish_serial(tx);    // immediate trigger

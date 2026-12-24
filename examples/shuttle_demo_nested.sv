@@ -26,7 +26,7 @@ module shuttle_demo_nested;
   task automatic run();
     automatic BurstRec              brec = new();
     automatic shuttle_subscription  bsub = shuttle_subscribe("uart0.burst", brec, UartBurst::type_tag);
-    automatic shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) ready_pub = new("uart0.burst.ready");
+    automatic shuttle_publisher #(UartTx) ready_pub = new("uart0.burst.ready");
     automatic UartTx               ready_m = new();
     // Republish the ready frame until the burst arrives; bounded so a broken handshake fails
     // loudly instead of hanging the demo.
