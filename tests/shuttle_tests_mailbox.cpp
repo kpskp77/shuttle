@@ -207,7 +207,7 @@ void shuttle_tests_mailbox() {
   run_case(__func__, "case12", [] {
     auto box = shuttle::mailbox_bytes("mbx.bytes");
     auto alias = box;  // shared semantics
-    shuttle::Publisher<MbxResp> pub("mbx.bytes");
+    shuttle::Publisher<MbxResp, shuttle::Codec<MbxResp>> pub("mbx.bytes");
     pub.publish_now(MbxResp{0x01020304});
 
     expect_eq(static_cast<long long>(alias.size()), 1, "copies share the queue");

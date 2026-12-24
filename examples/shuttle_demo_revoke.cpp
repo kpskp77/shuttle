@@ -43,7 +43,7 @@ void shuttle_demo_revoke() {
     int completed = 0;
     int hook_calls = 0;
     std::uint32_t hook_id = 0;
-    auto sub = shuttle::subscribe<RevJob>(
+    auto sub = shuttle::subscribe<RevJob, shuttle::Codec<RevJob>>(
         "rev.job",
         [&](const RevJob&, const shuttle::Meta&) {
           entered = true;
@@ -59,7 +59,7 @@ void shuttle_demo_revoke() {
           ++hook_calls;
           hook_id = j.id;
         });
-    shuttle::Publisher<RevJob> pub("rev.job");
+    shuttle::Publisher<RevJob, shuttle::Codec<RevJob>> pub("rev.job");
     auto h = pub.publish_serial(RevJob{7});
     while (!entered)
       weave::sleep(1_us);  // the callback is now parked at the blocking point in gate.wait()
@@ -84,18 +84,18 @@ void shuttle_demo_revoke() {
   // Both match the concrete topic name of in-flight frames only. The first call
   // sweeps the frames under one prefix; the second sweeps what is left.
   {
-    shuttle::Publisher<RevJob> pub_a("rev.batch.alpha");
-    shuttle::Publisher<RevJob> pub_b("rev.batch.beta");
-    shuttle::Publisher<RevJob> pub_c("rev.other");
+    shuttle::Publisher<RevJob, shuttle::Codec<RevJob>> pub_a("rev.batch.alpha");
+    shuttle::Publisher<RevJob, shuttle::Codec<RevJob>> pub_b("rev.batch.beta");
+    shuttle::Publisher<RevJob, shuttle::Codec<RevJob>> pub_c("rev.other");
     weave::Event gate;
     int entered = 0;
     auto blocker = [&](const RevJob&, const shuttle::Meta&) {
       ++entered;
       gate.wait();
     };
-    auto sa = shuttle::subscribe<RevJob>("rev.batch.alpha", blocker);
-    auto sb = shuttle::subscribe<RevJob>("rev.batch.beta", blocker);
-    auto sc = shuttle::subscribe<RevJob>("rev.other", blocker);
+    auto sa = shuttle::subscribe<RevJob, shuttle::Codec<RevJob>>("rev.batch.alpha", blocker);
+    auto sb = shuttle::subscribe<RevJob, shuttle::Codec<RevJob>>("rev.batch.beta", blocker);
+    auto sc = shuttle::subscribe<RevJob, shuttle::Codec<RevJob>>("rev.other", blocker);
     auto ha = pub_a.publish_serial(RevJob{1});
     auto hb = pub_b.publish_serial(RevJob{2});
     auto hc = pub_c.publish_serial(RevJob{3});
@@ -124,8 +124,8 @@ void shuttle_demo_revoke() {
   // no Failure) — the other terminal states are revoked (above) and failed.
   {
     auto quitter =
-        shuttle::subscribe<RevJob>("rev.retire", [](const RevJob&, const shuttle::Meta&) {});
-    shuttle::Publisher<RevJob> pub("rev.retire");
+        shuttle::subscribe<RevJob, shuttle::Codec<RevJob>>("rev.retire", [](const RevJob&, const shuttle::Meta&) {});
+    shuttle::Publisher<RevJob, shuttle::Codec<RevJob>> pub("rev.retire");
     auto h = pub.publish_serial(RevJob{9}, shuttle::after(1_us));  // snapshot now, deliver later
     quitter.unsubscribe();                                         // before the trigger fires
     h.wait();

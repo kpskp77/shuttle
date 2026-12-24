@@ -40,14 +40,14 @@ void shuttle_demo_anytype() {
 
   // The contrast: a typed registration on the same pattern is a target of exactly one tag.
   int tx_frames = 0;
-  auto tx_only = shuttle::subscribe<UartTx>(
+  auto tx_only = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>(
       "any.v.*", [&](const UartTx&, const shuttle::Meta&) { ++tx_frames; });
 
   // ── Two types on two topics ──────────────────────────────────────────
   // One topic binds one type (`Publisher<T>` binds it at construction), so "any type" is
   // exercised across the pattern, not on one name.
-  shuttle::Publisher<UartTx> tx_pub("any.v.tx");
-  shuttle::Publisher<UartBurst> burst_pub("any.v.burst");
+  shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> tx_pub("any.v.tx");
+  shuttle::Publisher<UartBurst, shuttle::Codec<UartBurst>> burst_pub("any.v.burst");
 
   tx_pub.publish_serial(UartTx{0x11, 0x5a}).wait();
   burst_pub.publish_serial(UartBurst{2, UartTx{0x21, 0x01}, UartTx{0x22, 0x02}}).wait();

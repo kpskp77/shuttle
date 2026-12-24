@@ -28,12 +28,12 @@ function automatic void shuttle_trig_scalars_(shuttle_trigger trig, output int k
 endfunction
 
 // ── Typed publisher ────────────────────────────────────────────────────
-// The two parameters are the value type T and the codec token C. T defaults
-// to the value type itself for reflected message classes (T exposes static
-// encode / decode / type_tag); a native type needs an explicit codec, e.g.
-// shuttle_publisher #(int, shuttle_i32). For a tagless generic codec, pass
-// shuttle_binding #(T, C, "tag") as C.
-class shuttle_publisher #(type T = byte, type C = T);
+// T is the value type; C is the byte codec (defaults to T, whose reflected
+// methods encode/decode it, or pass a codec such as shuttle_i32 for a native
+// type). TAG is the broker type identity, independent of C: it defaults to the
+// SV type name and can be set explicitly to the C++ type name for
+// cross-language topics, e.g. shuttle_publisher #(int, shuttle_i32, "i32").
+class shuttle_publisher #(type T = byte, type C = T, parameter string TAG = $typename(T));
   local string topic_;
   local bit    valid_;
   local string error_;
@@ -45,7 +45,7 @@ class shuttle_publisher #(type T = byte, type C = T);
     topic_ = topic;
     valid_ = 0;
     error_ = "";
-    if (shuttle_c_declare_topic_(topic_, C::type_tag) == 0) begin
+    if (shuttle_c_declare_topic_(topic_, TAG) == 0) begin
       valid_ = 1;
     end else begin
       error_ = shuttle_c_last_error_();
@@ -115,7 +115,7 @@ class shuttle_publisher #(type T = byte, type C = T);
     byte payload[];
     if (!valid_) return null;
     pack_payload_(msg, payload);
-    return wrap_(shuttle_c_publish_now_(topic_, C::type_tag, payload, policy, 0), "now", 1'b0);
+    return wrap_(shuttle_c_publish_now_(topic_, TAG, payload, policy, 0), "now", 1'b0);
   endfunction
 
   // `publish_serial`: background single-chain, in-order callbacks
@@ -128,7 +128,7 @@ class shuttle_publisher #(type T = byte, type C = T);
     if (!valid_) return null;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_payload_(msg, payload);
-    return wrap_(shuttle_c_publish_serial_(topic_, C::type_tag, payload, kind, arg, name, 0),
+    return wrap_(shuttle_c_publish_serial_(topic_, TAG, payload, kind, arg, name, 0),
                 "serial", 1'b1);
   endfunction
 
@@ -142,7 +142,7 @@ class shuttle_publisher #(type T = byte, type C = T);
     if (!valid_) return null;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_payload_(msg, payload);
-    return wrap_(shuttle_c_publish_ordered_(topic_, C::type_tag, payload, kind, arg, name, 0),
+    return wrap_(shuttle_c_publish_ordered_(topic_, TAG, payload, kind, arg, name, 0),
                 "ordered", 1'b1);
   endfunction
 
@@ -156,7 +156,7 @@ class shuttle_publisher #(type T = byte, type C = T);
     if (!valid_) return null;
     shuttle_trig_scalars_(trig, kind, arg, name);
     pack_payload_(msg, payload);
-    return wrap_(shuttle_c_publish_unordered_(topic_, C::type_tag, payload, kind, arg, name, 0),
+    return wrap_(shuttle_c_publish_unordered_(topic_, TAG, payload, kind, arg, name, 0),
                 "unordered", 1'b1);
   endfunction
 
@@ -183,7 +183,7 @@ class shuttle_publisher #(type T = byte, type C = T);
     end
     pack_payload_(msg, payload);
     return wrap_(
-        shuttle_c_publish_now_(topic_, C::type_tag, payload, SHUTTLE_NOW_SKIP, request.corr_id),
+        shuttle_c_publish_now_(topic_, TAG, payload, SHUTTLE_NOW_SKIP, request.corr_id),
         "reply", 1'b1);
   endfunction
 

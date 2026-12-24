@@ -18,10 +18,12 @@
 // Capacity: capacity == 0 is unbounded; a bounded mailbox drops the oldest or
 // the newest item and counts it in overflowed() (no blocking, no exceptions).
 //
-// Typed and raw twins of the C++ pair: shuttle_mailbox #(T) is Mailbox<T> — it
-// registers with C::type_tag (use shuttle_binding for a tagless codec) and decodes through shuttle_packer #(T, C) inside the
-// nonblocking callback, so try_recv / recv hand back a shuttle_mailbox_item #(T)
-// whose value is already the T (MailboxItem<T> on the C++ side).
+// Typed and raw twins of the C++ pair: shuttle_mailbox #(T, C, TAG) is Mailbox<T>
+// — C is the byte codec (defaults to T) and TAG is the broker type identity
+// (defaults to $typename(T)); it registers with TAG and decodes through
+// shuttle_packer #(T, C) inside the nonblocking callback, so try_recv / recv
+// hand back a shuttle_mailbox_item #(T) whose value is already the T
+// (MailboxItem<T> on the C++ side).
 // shuttle_mailbox_bytes is mailbox_bytes: it registers with "*" and keeps the
 // encoded payload bytes for wildcard readers or types without an SV counterpart.
 
@@ -177,14 +179,14 @@ class shuttle_mailbox_sink_bytes_ extends shuttle_mailbox_queue_ #(shuttle_bytes
   endfunction
 endclass
 
-class shuttle_mailbox #(type T, type C = T);
+class shuttle_mailbox #(type T, type C = T, parameter string TAG = $typename(T));
   local shuttle_subscription         sub_;   // nonblocking registration
   local shuttle_mailbox_sink_ #(T, C) sink_; // owns the queue; must outlive the registration
 
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
     sink_ = new(capacity, overflow, pattern);
-    sub_  = shuttle_subscribe_nb(pattern, sink_, C::type_tag);
+    sub_  = shuttle_subscribe_nb(pattern, sink_, TAG);
   endfunction
 
   function bit valid();

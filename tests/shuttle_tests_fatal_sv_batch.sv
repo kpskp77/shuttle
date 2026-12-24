@@ -16,7 +16,7 @@ module shuttle_tests_fatal_sv_batch;
   import shuttle_tests_fixtures::*;
 
   class BatchWaitSink implements shuttle_sink;
-    shuttle_publisher #(XMsg) pub;
+    shuttle_publisher #(XMsg, XMsg, XMsg::type_tag) pub;
 
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       shuttle_wait_all();
@@ -27,7 +27,7 @@ module shuttle_tests_fatal_sv_batch;
 
   initial begin : run_fatal_sv_batch
     automatic BatchWaitSink               sink = new();
-    automatic shuttle_publisher #(XMsg) pub = new("fatal.sv.batch");
+    automatic shuttle_publisher #(XMsg, XMsg, XMsg::type_tag) pub = new("fatal.sv.batch");
     automatic XMsg                    m    = new();
     automatic shuttle_subscription    sub;
     sink.pub = pub;

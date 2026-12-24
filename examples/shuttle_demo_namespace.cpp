@@ -38,15 +38,15 @@ void shuttle_demo_namespace() {
   // also asserts the tag, so a regression to the qualified spelling fails here instead of
   // silently dropping the SV peer.
   UartCfg cfg_last{};
-  auto cfg_sub = shuttle::subscribe<UartCfg>(
+  auto cfg_sub = shuttle::subscribe<UartCfg, shuttle::Codec<UartCfg>>(
       "cfg.ns.uart", [&cfg_last](const UartCfg& c, const shuttle::Meta& meta) {
         if (meta.type_tag != "UartCfg")
           throw std::logic_error("shuttle_demo_namespace: tag must be the alias spelling");
         cfg_last = c;
       });
-  auto armed = shuttle::mailbox<UartTx>("cfg.ns.uart.ready");
+  auto armed = shuttle::mailbox<UartTx, shuttle::Codec<UartTx>>("cfg.ns.uart.ready");
   (void)armed.recv(50_ms);
-  shuttle::Publisher<UartCfg> cfg_pub("cfg.ns.uart");
+  shuttle::Publisher<UartCfg, shuttle::Codec<UartCfg>> cfg_pub("cfg.ns.uart");
   cfg_pub.publish_serial(UartCfg{115200, 3}).wait();
   if (cfg_last.baud != 115200 || cfg_last.mode != 3)
     throw std::logic_error("shuttle_demo_namespace: namespaced message round trip failed");

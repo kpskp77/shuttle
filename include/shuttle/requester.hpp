@@ -306,8 +306,9 @@ struct CallAccess {
 }  // namespace detail
 
 // Request side: publishes on the request topic and demultiplexes the responses.
-// CReq/CResp are the codec tokens (default Codec<TReq> / Codec<TResp>).
-template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>>
+// CReq/CResp are optional byte codec tokens (default void: pure-C++ request/reply needs no
+// codec; pass a codec when bytes cross an SV or byte boundary; the codec never sets the tag).
+template <typename TReq, typename TResp, typename CReq = void, typename CResp = void>
 class Requester {
 public:
   Requester(std::string req_topic, std::string resp_topic)
@@ -466,8 +467,7 @@ auto serve_body(std::string resp_topic, F&& handler) {
 
 }  // namespace detail
 
-template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
-          typename F>
+template <typename TReq, typename TResp, typename CReq = void, typename CResp = void, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string req_name = req_pattern;  // diagnostics after the move
@@ -480,8 +480,7 @@ Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler)
   return sub;
 }
 
-template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
-          typename F>
+template <typename TReq, typename TResp, typename CReq = void, typename CResp = void, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<F> handler) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string req_name = req_pattern;  // diagnostics after the move
@@ -500,8 +499,8 @@ Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<
 // next in-weave blocking point — the target settles `revoked` whatever the handler then does,
 // including returning normally. A nonblocking entry cannot carry a cleanup hook; reject
 // `nb(handler)` with a dedicated deleted overload so the diagnostic names the actual restriction.
-template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
-          typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = void, typename CResp = void, typename F,
+          typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler, R&& on_cleanup) {
   detail::check_topics(req_pattern, resp_topic);
   const std::string req_name = req_pattern;  // diagnostics after the move
@@ -515,8 +514,8 @@ Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler,
   return sub;
 }
 
-template <typename TReq, typename TResp, typename CReq = Codec<TReq>, typename CResp = Codec<TResp>,
-          typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = void, typename CResp = void, typename F,
+          typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic, NonBlocking<F> handler,
                    R&& on_cleanup) = delete;
 

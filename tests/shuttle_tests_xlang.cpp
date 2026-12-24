@@ -198,7 +198,7 @@ void xlang_barrier(const char* name) {
   shuttle::Subscription peer = shuttle::subscribe_bytes(
       "xlang.hs.sv." + std::string(name),
       [&ev](const std::vector<std::byte>&, const shuttle::Meta&) { ev.set(); });
-  shuttle::Publisher<XHs> mine("xlang.hs.cpp." + std::string(name));
+  shuttle::Publisher<XHs, shuttle::Codec<XHs>> mine("xlang.hs.cpp." + std::string(name));
   bool seen = false;
   for (int i = 0; i < 2000 && !seen; ++i) {
     mine.publish_serial(XHs{1}).wait();
@@ -286,13 +286,13 @@ void shuttle_tests_xlang() {
     // subscribe first: the SV side sends back only after receiving the 3 frames, and the handle
     // must stay alive for the whole test
     st->from_sv =
-        shuttle::subscribe<XMsg>(kFromSvTopic, [st](const XMsg& m, const shuttle::Meta& meta) {
+        shuttle::subscribe<XMsg, shuttle::Codec<XMsg>>(kFromSvTopic, [st](const XMsg& m, const shuttle::Meta& meta) {
           st->got.push_back(m);
           st->seqs.push_back(meta.topic_seq);
           st->tags.push_back(std::string(meta.type_tag));
         });
 
-    shuttle::Publisher<XMsg> pub(kToSvTopic);
+    shuttle::Publisher<XMsg, shuttle::Codec<XMsg>> pub(kToSvTopic);
     for (std::uint32_t i = 1; i <= 3; ++i) {
       auto h = pub.publish_serial(XMsg{i, i * 0x100});
       expect_eq(static_cast<long long>(h.subscriber_count()), 1,
@@ -346,7 +346,7 @@ void shuttle_tests_xlang() {
     xlang_barrier("case5");
     expect(ready.recv(50_ms).has_value(), "the SV responder announced readiness");
 
-    shuttle::Requester<XRqReq, XRqResp> client("rq.xlang.req", "rq.xlang.resp");
+    shuttle::Requester<XRqReq, XRqResp, shuttle::Codec<XRqReq>, shuttle::Codec<XRqResp>> client("rq.xlang.req", "rq.xlang.resp");
     auto call = client.send_serial(XRqReq{20});
     expect_eq(static_cast<long long>(call.publication().subscriber_count()), 1,
               "the SV responder is the only target");
@@ -379,17 +379,17 @@ void shuttle_tests_xlang() {
     // Both C++ subscribers block. The victim is the one that used to blow up: it is served after
     // the SV entry, whose callback has already forced a nested C++ frame through the simulator.
     st->mixed_victim =
-        shuttle::subscribe<XMsg>(kMixedTopic, [st](const XMsg&, const shuttle::Meta&) {
+        shuttle::subscribe<XMsg, shuttle::Codec<XMsg>>(kMixedTopic, [st](const XMsg&, const shuttle::Meta&) {
           ++st->mixed_hits;
           weave::sleep(1_us);
         });
     st->mixed_monitor =
-        shuttle::subscribe<XMsg>(kMixedMonTopic, [st](const XMsg&, const shuttle::Meta&) {
+        shuttle::subscribe<XMsg, shuttle::Codec<XMsg>>(kMixedMonTopic, [st](const XMsg&, const shuttle::Meta&) {
           ++st->mixed_mon_hits;
           weave::sleep(1_us);
         });
 
-    shuttle::Publisher<XMsg> pub(kMixedTopic);
+    shuttle::Publisher<XMsg, shuttle::Codec<XMsg>> pub(kMixedTopic);
     auto h = pub.publish_serial(XMsg{0xA1, 0xB2});
     h.wait();
     for (const auto& f : h.failures()) {
@@ -440,13 +440,13 @@ void shuttle_tests_xlang() {
     for (int i = 0; i < 2000 && !st->nest_ready_ev.is_set(); ++i) weave::sleep(100_us);
     expect(st->nest_ready_ev.is_set(), "never saw the SV-side ready broadcast (xlang.nest.ready)");
 
-    st->nest_from_sv = shuttle::subscribe<XTrack>(
+    st->nest_from_sv = shuttle::subscribe<XTrack, shuttle::Codec<XTrack>>(
         kNestFromSvTopic, [st](const XTrack& t, const shuttle::Meta& meta) {
           st->nest_got.push_back(t);
           st->nest_tags.push_back(std::string(meta.type_tag));
         });
 
-    shuttle::Publisher<XTrack> pub(kNestToSvTopic);
+    shuttle::Publisher<XTrack, shuttle::Codec<XTrack>> pub(kNestToSvTopic);
     XTrack out;
     out.id = 0xC0FFEE01u;
     out.origin = XPoint{-100, 200};
@@ -486,13 +486,13 @@ void shuttle_tests_xlang() {
     expect(st->inh_ready_ev.is_set(),
            "never saw the SV-side ready broadcast (xlang.inherit.ready)");
 
-    st->inh_from_sv = shuttle::subscribe<XChain>(
+    st->inh_from_sv = shuttle::subscribe<XChain, shuttle::Codec<XChain>>(
         kInhFromSvTopic, [st](const XChain& c, const shuttle::Meta& meta) {
           st->inh_got.push_back(c);
           st->inh_tags.push_back(std::string(meta.type_tag));
         });
 
-    shuttle::Publisher<XChain> pub(kInhToSvTopic);
+    shuttle::Publisher<XChain, shuttle::Codec<XChain>> pub(kInhToSvTopic);
     XChain out;
     out.seq = 0xC0FFEE02u;
     out.level = -7;
@@ -535,13 +535,13 @@ void shuttle_tests_xlang() {
     for (int i = 0; i < 2000 && !st->ns_ready_ev.is_set(); ++i) weave::sleep(100_us);
     expect(st->ns_ready_ev.is_set(), "never saw the SV-side ready broadcast (xlang.ns.ready)");
 
-    st->ns_from_sv = shuttle::subscribe<XNsMsg>(kNsFromSvTopic,
+    st->ns_from_sv = shuttle::subscribe<XNsMsg, shuttle::Codec<XNsMsg>>(kNsFromSvTopic,
                                                 [st](const XNsMsg& m, const shuttle::Meta& meta) {
                                                   st->ns_got.push_back(m);
                                                   st->ns_tags.push_back(std::string(meta.type_tag));
                                                 });
 
-    shuttle::Publisher<XNsMsg> pub(kNsToSvTopic);
+    shuttle::Publisher<XNsMsg, shuttle::Codec<XNsMsg>> pub(kNsToSvTopic);
     XNsMsg out;
     out.code = 0xC0FFEE03u;
     out.delta = -9;
@@ -571,7 +571,7 @@ void shuttle_tests_xlang() {
   // NowPolicy::skip) never reaches it — the skip shows up in its dropped().
   run_case(__func__, "case10", [] {
     auto hits = std::make_shared<std::size_t>(0);
-    auto server = shuttle::serve<XRqReq, XRqResp>(
+    auto server = shuttle::serve<XRqReq, XRqResp, shuttle::Codec<XRqReq>, shuttle::Codec<XRqResp>>(
         kRqSvReqTopic, kRqSvRespTopic,
         shuttle::nb([hits](const XRqReq& req, const shuttle::Meta& meta) {
           ++*hits;
@@ -582,7 +582,7 @@ void shuttle_tests_xlang() {
 
     // A blocking C++ observer on the response topic: legal to register, never a reply target.
     std::size_t blocking_seen = 0;
-    auto blocking = shuttle::subscribe<XRqResp>(
+    auto blocking = shuttle::subscribe<XRqResp, shuttle::Codec<XRqResp>>(
         kRqSvRespTopic,
         [&blocking_seen](const XRqResp&, const shuttle::Meta&) { ++blocking_seen; });
 
@@ -592,7 +592,7 @@ void shuttle_tests_xlang() {
 
     // Announce readiness only once the responder exists and the barrier has passed: the SV side
     // created its ready mailbox before the barrier and sends its request once it sees this frame.
-    shuttle::Publisher<XMsg> ready(kRqSvReadyTopic);
+    shuttle::Publisher<XMsg, shuttle::Codec<XMsg>> ready(kRqSvReadyTopic);
     auto h = ready.publish_now(XMsg{0x9, 0});
     expect(h.done(), "the ready broadcast completed");
 
@@ -615,7 +615,7 @@ void shuttle_tests_xlang() {
     xlang_barrier("case11_bind");
 
     auto hits = std::make_shared<std::size_t>(0);
-    st->raw_sub = shuttle::subscribe<XRawMsg>(
+    st->raw_sub = shuttle::subscribe<XRawMsg, shuttle::Codec<XRawMsg>>(
         "xlang.raw.>", shuttle::nb([hits](const XRawMsg&, const shuttle::Meta&) { ++*hits; }));
 
     // Rendezvous: the SV side now publishes its second frame, which hits this typed subscriber.
@@ -644,8 +644,8 @@ void shuttle_tests_xlang() {
           ++st->rev_answer_hits;
         }));
 
-    shuttle::Publisher<XMsg> pub_a(kRevTopicA);
-    shuttle::Publisher<XMsg> pub_b(kRevTopicB);
+    shuttle::Publisher<XMsg, shuttle::Codec<XMsg>> pub_a(kRevTopicA);
+    shuttle::Publisher<XMsg, shuttle::Codec<XMsg>> pub_b(kRevTopicB);
     auto ha = pub_a.publish_serial(XMsg{0xA0, 0x01});
     auto hb = pub_b.publish_serial(XMsg{0xB0, 0x02});
     expect_eq(static_cast<long long>(ha.subscriber_count()), 1, "sink A is the only target");

@@ -64,8 +64,8 @@ std::shared_ptr<ByteTaps> tap(shuttle::Subscription& keep, std::string pattern) 
 void shuttle_tests_broker() {
   // case1: wildcards — "*" matches exactly one level
   run_case(__func__, "case1", [] {
-    shuttle::Publisher<BkrTx> pub_a("bkr.w.a");
-    shuttle::Publisher<BkrTx> pub_ab("bkr.w.a.b");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_a("bkr.w.a");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_ab("bkr.w.a.b");
     shuttle::Subscription keep;
     auto rec = tap(keep, "bkr.w.*");
 
@@ -78,8 +78,8 @@ void shuttle_tests_broker() {
 
   // case2: wildcards — ">" matches any number of further levels (at least one)
   run_case(__func__, "case2", [] {
-    shuttle::Publisher<BkrTx> pub_a("bkr.m.a");
-    shuttle::Publisher<BkrTx> pub_ab("bkr.m.a.b");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_a("bkr.m.a");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_ab("bkr.m.a.b");
     shuttle::Subscription keep;
     auto rec = tap(keep, "bkr.m.>");
 
@@ -93,8 +93,8 @@ void shuttle_tests_broker() {
 
   // case3: an exact topic does not leak across topics
   run_case(__func__, "case3", [] {
-    shuttle::Publisher<BkrTx> pub_x("bkr.x.one");
-    shuttle::Publisher<BkrTx> pub_y("bkr.x.two");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_x("bkr.x.one");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_y("bkr.x.two");
     shuttle::Subscription keep;
     auto rec = tap(keep, "bkr.x.one");
 
@@ -107,7 +107,7 @@ void shuttle_tests_broker() {
   // case6: after an explicit unsubscribe (idempotent) nothing arrives anymore; received() reflects
   // delivered frames
   run_case(__func__, "case6", [] {
-    shuttle::Publisher<BkrTx> pub("bkr.unsub");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub("bkr.unsub");
     std::size_t frames = 0;
     auto sub = shuttle::subscribe<BkrTx>(
         "bkr.unsub", shuttle::nb([&](const BkrTx&, const shuttle::Meta&) { ++frames; }));
@@ -131,7 +131,7 @@ void shuttle_tests_broker() {
 
   // case7: handle shared semantics — the last destruction unsubscribes automatically
   run_case(__func__, "case7", [] {
-    shuttle::Publisher<BkrTx> pub("bkr.raii");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub("bkr.raii");
     std::size_t frames = 0;
     {
       auto a = shuttle::subscribe<BkrTx>(
@@ -147,7 +147,7 @@ void shuttle_tests_broker() {
 
   // case8: introspection — topic_info counters
   run_case(__func__, "case8", [] {
-    shuttle::Publisher<BkrTx> pub("bkr.info");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub("bkr.info");
     auto s1 = shuttle::subscribe<BkrTx>("bkr.info",
                                         shuttle::nb([](const BkrTx&, const shuttle::Meta&) {}));
     pub.publish_now(BkrTx{1, 1}, shuttle::NowPolicy::skip);
@@ -170,8 +170,8 @@ void shuttle_tests_broker() {
 
   // case9: many-to-many — two Publishers on one topic, Meta.topic_seq globally monotonic per topic
   run_case(__func__, "case9", [] {
-    shuttle::Publisher<BkrTx> pub_a("bkr.multi");
-    shuttle::Publisher<BkrTx> pub_b("bkr.multi");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_a("bkr.multi");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_b("bkr.multi");
     std::vector<std::uint64_t> seqs;
     std::vector<std::uint32_t> addrs;
     auto sub = shuttle::subscribe<BkrTx>("bkr.multi",
@@ -193,12 +193,12 @@ void shuttle_tests_broker() {
   // case10: type-binding conflict — publishing/subscribing the same topic with a different type is
   // rejected
   run_case(__func__, "case10", [] {
-    shuttle::Publisher<BkrTx> pub("bkr.typed");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub("bkr.typed");
     pub.publish_now(BkrTx{1, 1}, shuttle::NowPolicy::skip);
 
     bool threw = false;
     try {
-      shuttle::Publisher<BkrOther> bad("bkr.typed");  // construction declares the type
+      shuttle::Publisher<BkrOther, shuttle::Codec<BkrOther>> bad("bkr.typed");  // construction declares the type
     } catch (const shuttle::TypeMismatchError&) {
       threw = true;
     }
@@ -227,8 +227,8 @@ void shuttle_tests_broker() {
     auto wild = shuttle::subscribe<BkrTx>(
         "bkr.mix.>", shuttle::nb([&](const BkrTx&, const shuttle::Meta&) { ++uart_frames; }));
 
-    shuttle::Publisher<BkrTx> pub_u("bkr.mix.uart");
-    shuttle::Publisher<BkrOther> pub_o("bkr.mix.other");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub_u("bkr.mix.uart");
+    shuttle::Publisher<BkrOther, shuttle::Codec<BkrOther>> pub_o("bkr.mix.other");
     pub_u.publish_now(BkrTx{1, 1}, shuttle::NowPolicy::skip);
     pub_o.publish_now(BkrOther{7}, shuttle::NowPolicy::skip);
 
@@ -246,7 +246,7 @@ void shuttle_tests_broker() {
   // deleted from the registry and shuttle_c_sub_retired_ reports it back. Both languages share one
   // rule.
   run_case(__func__, "case12", [] {
-    shuttle::Publisher<BkrTx> pub("bkr.inflight");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> pub("bkr.inflight");
     std::size_t a_frames = 0;
     std::size_t b_frames = 0;
     shuttle::Subscription a;
@@ -295,8 +295,8 @@ void shuttle_tests_broker() {
   // This boundary is the easiest place for the matcher to go wrong when rewritten from "split into
   // a vector then compare" to "compare segment views".
   run_case(__func__, "case13", [] {
-    shuttle::Publisher<BkrTx> p_prefix("bkr.deep");
-    shuttle::Publisher<BkrTx> p_child("bkr.deep.x");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> p_prefix("bkr.deep");
+    shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> p_child("bkr.deep.x");
     shuttle::Subscription keep_a;
     shuttle::Subscription keep_b;
     auto gt = tap(keep_a, "bkr.deep.>");
@@ -335,7 +335,7 @@ void shuttle_tests_broker() {
     // 2) the Publisher constructor (which goes through topic_declare internally) rejects as well
     bool constructed = false;
     try {
-      shuttle::Publisher<BkrTx> bad("bkr.bad2.*");
+      shuttle::Publisher<BkrTx, shuttle::Codec<BkrTx>> bad("bkr.bad2.*");
       constructed = true;
     } catch (const shuttle::TopicPatternError&) {
     }

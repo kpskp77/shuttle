@@ -17,7 +17,7 @@ callback's body.
 |---|---|---|
 | Completion handle for one frame | `Publication` | `shuttle_publication` |
 | Registration handle | `Subscription` | `shuttle_subscription` |
-| Typed publisher | `Publisher<T, C>` | `shuttle_publisher #(T, C)` |
+| Typed publisher | `Publisher<T, C>` | `shuttle_publisher #(T, C, TAG)` |
 | Frame metadata | `Meta` | `shuttle_meta` |
 | Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe_bytes` (blocking / nonblocking / cleanup overloads) | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
 | Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
@@ -133,7 +133,10 @@ endclass
 :::
 
 `subscribe<T, C>` requires `cb(const T&, const Meta&)`; the callable receives the frame's `const T&`
-and `const Meta&`. A blocking callback may consume simulation time; it runs in a background
+and `const Meta&`. `C` defaults to `void` and controls only materialization from a byte stream: a
+C++ typed subscriber whose topic is published only by C++ typed publishers needs no codec, while
+a subscriber that must decode frames arriving from SV or raw bytes passes `Codec<T>`. A blocking
+callback may consume simulation time; it runs in a background
 delivery task and can be cancelled at its in-weave blocking points when the frame is revoked. A
 nonblocking callback must not consume simulation time or reach a blocking point. It can run on the
 publisher's own stack frame, only in `publish_now`'s synchronous section, or in a background
@@ -269,7 +272,7 @@ object per delivery.
 ::: code-group
 
 ```cpp [C++]
-template <typename T, typename CodecToken = Codec<T>>
+template <typename T, typename CodecToken = void>
 class Publisher {
  public:
   explicit Publisher(std::string topic);
@@ -284,7 +287,7 @@ class Publisher {
 ```
 
 ```systemverilog [SystemVerilog]
-class shuttle_publisher #(type T = byte, type C = T);
+class shuttle_publisher #(type T = byte, type C = T, parameter string TAG = $typename(T));
   function new(string topic);
 
   function bit valid();
@@ -300,12 +303,16 @@ endclass
 
 :::
 
-`Publisher<T, C>` / `shuttle_publisher #(T, C)` binds a concrete topic to value type `T` and codec
-token `C`, then publishes frames of that type. `C` defaults to `Codec<T>` in C++ and to `T` in SV,
-so a reflected message class and a C++ native scalar such as `Publisher<std::int32_t>` both use
-the one-parameter spelling. An explicit token selects a different wire format and type tag
-independently of `T`; SV needs one for native scalars, for example
-`shuttle_publisher #(int, shuttle_i32)`. It owns no broker state beyond the topic name; the binding and counters live
+`Publisher<T, C>` / `shuttle_publisher #(T, C, TAG)` binds a concrete topic to value type `T` and
+codec token `C`, then publishes frames of that type. In C++ `C` defaults to `void`: a typed frame
+delivered within C++ carries the shared `T` and needs no byte codec. Pass an explicit codec such
+as `Codec<T>` when the frame must be encoded for an SV subscriber or a byte subscriber, for
+example `Publisher<std::int32_t, Codec<std::int32_t>>`; a custom token selects another wire
+layout. In SV `C` defaults to `T`, so a reflected message class carries its own codec and a native
+scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_i32)`. The type tag is
+separate from the codec: C++ takes it from `TypeTag<T>`, while SV's `TAG` defaults to
+`$typename(T)` and should be set to `T::type_tag` (or the C++ tag spelling) on cross-language
+topics. It owns no broker state beyond the topic name; the binding and counters live
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
 bound to another tag fails. On the SV side failed construction leaves an invalid handle:
@@ -320,13 +327,13 @@ into the parameter and then into the frame; an lvalue is copied. Subscribers rec
 immediately after publishing; the frame holds its own `const T` payload and the broker owns the
 rest of the frame state. Destroying a publisher does not remove the topic binding or sequence.
 
-On the SV side `C` supplies the static `type_tag`, `encode(ref byte q[$], input T o)` and
-`decode(const ref byte b[], ref int pos, ref T o)`; the reflection macros generate them on a
-message class, and the built-in scalar codecs supply them for native types. With the default
-`C = T`, a reflected class therefore carries its own codec; `shuttle_publisher #(int, shuttle_i32)`
+On the SV side `C` supplies the static `encode(ref byte q[$], input T o)` and
+`decode(const ref byte b[], ref int pos, ref T o)` functions; the reflection macros generate
+them on a message class, and the built-in scalar codecs supply them for native types. With the
+default `C = T`, a reflected class carries its own codec; `shuttle_publisher #(int, shuttle_i32)`
 takes the codec from the second parameter instead. The framework packs through `C::encode`, so a
-handle class can be null without dereferencing `this`. `C::type_tag` is sent on every publish;
-the empty tag and `"*"` are rejected at the DPI boundary (wildcards belong to subscriptions only).
+handle class can be null without dereferencing `this`. `TAG` is sent on every publish; the empty
+tag and `"*"` are rejected at the DPI boundary (wildcards belong to subscriptions only).
 
 ### Publishing modes and ordering
 
@@ -706,16 +713,16 @@ inside `publish_now` suspends the publisher's process, violating the nonblocking
 ::: code-group
 
 ```cpp [C++]
-auto s1 = shuttle::subscribe<UartTx>("uart0.tx",
+auto s1 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) { /* blocking entry */ });
 
-auto s2 = shuttle::subscribe<UartTx>("uart0.*",
+auto s2 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.*",
     shuttle::nb([](const UartTx& tx, const shuttle::Meta& m) { /* nonblocking entry */ }));
 
 auto s3 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>& bytes, const shuttle::Meta& m) { /* raw */ });
 
-auto s4 = shuttle::subscribe<UartTx>("uart0.tx",
+auto s4 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
     [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
     [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
@@ -723,7 +730,7 @@ auto s5 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* may suspend */ },
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
-shuttle::Publisher<UartTx> pub("uart0.tx");
+shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
 auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default
 auto h1 = pub.publish_now(msg, shuttle::NowPolicy::skip);
 auto h2 = pub.publish_serial(msg);                 // immediate trigger
@@ -761,7 +768,7 @@ endclass
 shuttle_subscription s1 = shuttle_subscribe("uart0.tx", new TxSink(), UartTx::type_tag);
 if (s1 == null) $fatal(1, "shuttle_subscribe failed");
 
-shuttle_publisher #(UartTx) pub = new ("uart0.tx");  // C defaults to UartTx
+shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub = new ("uart0.tx");
 shuttle_publication h0 = pub.publish_now(tx);       // SHUTTLE_NOW_DEFER default
 shuttle_publication h1 = pub.publish_now(tx, SHUTTLE_NOW_SKIP);
 shuttle_publication h2 = pub.publish_serial(tx);    // immediate trigger

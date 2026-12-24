@@ -1,6 +1,6 @@
 # 编解码与二进制布局 {#codec}
 
-**C++ 头文件：** `<shuttle/codec.hpp>` · **SV 源码：** `sv/shuttle/codec.svh`、`sv/shuttle/reflect.svh`、`sv/shuttle/binding.svh`、`sv/shuttle/packer.svh`
+**C++ 头文件：** `<shuttle/codec.hpp>` · **SV 源码：** `sv/shuttle/codec.svh`、`sv/shuttle/reflect.svh`、`sv/shuttle/packer.svh`
 
 C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节订阅者读到的 payload、mailbox 里存的值，都按这套规则编码。一个类型经编解码器令牌编码，令牌与值类型分开：反射结构体或反射类按声明顺序列出字段，并给每个字段指定编解码器；手写的整对象编解码器可以包住这份字段列表，也可以完全替换它。同一概念在两种语言里的写法并列如下。
 
@@ -87,14 +87,6 @@ struct TypeTag {
 template <typename T>
 std::string type_tag_of();
 
-template <typename C, typename Tag>
-struct TaggedCodec : C {
-  static const char* tag();
-};
-
-template <typename T, typename C>
-std::string type_tag_of_codec();
-
 ```
 
 ```systemverilog [SystemVerilog 反射宏生成]
@@ -107,25 +99,25 @@ static function void decode(const ref byte b[], ref int pos, ref T o);
 
 C++ 的 `Codec<T>` 是整类型的定制点。特化要提供 `available = true`、`encode(Writer&, const T&)` 和 `decode(Reader&)`。`has_codec_v<T>` 是编译期检查，`encode` / `decode` 对它做 `static_assert`。内置特化覆盖 `bool`、整数、浮点、字符串、枚举、`std::vector`、`std::array` 和已注册结构体。
 
-值类型 `T` 和编解码器令牌 `C` 是公开消息入口与 mailbox 的两个独立模板参数：`Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>`、`mailbox<T, C>`，其中 `C` 默认取 `Codec<T>`。因此原生类型本身就有默认编解码器：`Publisher<std::int32_t>` 使用 `Codec<std::int32_t>`，标签是 `"i32"`，与 SV 的 `shuttle_i32::type_tag` 一致。显式给出 `C` 是为了换用另一套编解码实现，比如带独立线格式和标签的自定义令牌。C++ 不提供内置标量编解码器的具名别名；这些名字只存在于 SV 侧（`shuttle_i8`、`shuttle_u8`、…、`shuttle_string`），因为 SV 标量类型无法自带静态编解码方法。`type_ops<T, C>()` 的标签先看令牌：令牌定义了 `tag()` 就用它，否则取 `TypeTag<T>::get()`。类型标签是 broker 用来区分逻辑类型的名字，负责布局字节的编解码器与它分开。默认的 `TypeTag<T>` 在值类型的默认编解码器定义了 `tag()` 时取它，否则取 `typeid(T).name()`。只想要一个可移植标签、不打算另写编解码器时，特化 `TypeTag<T>` 即可。普通的线格式编解码器不应定义 `tag()`，这样 `type_ops<T, C>()` 仍沿用值类型的 `TypeTag<T>`；令牌本身要改逻辑类型名时，用 `TaggedCodec<C, Tag>` 给这个编解码器加上 `Tag::tag()`。
+公开消息入口和 mailbox 把值类型 `T` 与编解码器令牌 `C` 分成两个模板参数：`Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>`、`mailbox<T, C>`。`C` 默认是 `void`。纯 C++ 的 typed 帧直接共享 `T`，不需要字节编解码器。帧要编码时才传显式令牌，例如 `Codec<T>`（已覆盖算术类型、字符串、vector、array、枚举和反射类型）或自定义令牌：SV 订阅者和字节订阅者（`subscribe_bytes`、`mailbox_bytes`）都要求有令牌，缺少时报 `PublishError`。显式 `C` 只选择字节布局，不改变逻辑类型标签。
 
 C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`。内存分配失败照常抛 `std::bad_alloc`。`decode<T>(bytes)` 先默认构造 `T`，再从偏移 0 的游标解码，最后要求游标停在末尾；有多余字节就抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`。`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。
 
-C++ 的 `type_tag_of<T>()` 返回 `TypeTag<T>::get()`。默认的 `TypeTag<T>` 在 `Codec<T>` 定义了 `tag()` 时返回它，否则返回 `typeid(T).name()`。只有 `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 给出的标签可以移植：它是结构体名的字符串形式，SV 的 `type_tag` 必须和它一致才能跨语言投递。没有反射的类型仍可凭 `typeid` 拼写在纯 C++ topic 上工作，但这个拼写依赖编译器，不能用于跨语言边界；特化 `TypeTag<T>` 就能在不改编解码器的情况下给它一个可移植名字。显式传入编解码器令牌时，`type_tag_of_codec<T, C>()` 在令牌定义了 `tag()` 时返回 `C::tag()`，否则返回 `TypeTag<T>::get()`。内置标量编解码器和 `TaggedCodec<C, Tag>` 用 `tag()` 给出逻辑类型名；普通线格式编解码器不定义标签，值类型原有的身份保持不变。
+类型标签与编解码器无关，只由 `TypeTag<T>` 决定。C++ 的 `type_tag_of<T>()` 返回 `TypeTag<T>::get()`：内置标量的固定名字是 `"i8"`、`"u8"`、…、`"i64"`、`"u64"`、`"f32"`、`"f64"`、`"bool"` 和 `"string"`，其余类型默认取 `typeid(T).name()`。`SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 把 `TypeTag<T>` 特化成结构体名的字符串形式；这是可移植拼写，和选中哪个 codec 无关。没有反射的类型在纯 C++ topic 上仍可凭 `typeid` 拼写工作，但这个拼写依赖编译器，不能用于跨语言边界；需要可移植名字时，特化 `TypeTag<T>` 即可，不必另写 codec。SV 的 `type_tag` 或显式 `TAG` 参数必须与这个标签一致，才能跨语言投递。
 
-SV 侧的反射消息类遵循编解码类约定：提供 `type_tag`、静态 `encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过所选令牌 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式令牌时 `C` 就是类本身。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_u8` … `shuttle_string`）提供同样的 `type_tag`、`encode` 和 `decode`，用作原生类型的显式令牌，例如 `shuttle_publisher #(int, shuttle_i32)`。
+SV 侧的反射消息类遵循宏生成的编解码约定：可选的 `type_tag`、静态 `encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过所选令牌 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式令牌时 `C` 就是类本身。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_u8` … `shuttle_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式令牌，例如 `shuttle_publisher #(int, shuttle_i32)`。
 
-SV 的反射类不再生成 `unpack`。要把 payload 字节还原成值，统一写 `shuttle_packer #(T, C)::unpack`：`T` 是值类型，`C` 是编解码器令牌；反射类省略令牌时默认取 `T`。`int v = shuttle_packer #(int, shuttle_i32)::unpack(b);` 用显式编解码器解原生值，`UartTx tx = shuttle_packer #(UartTx)::unpack(b);` 用反射类自带的编解码器。
+SV 的反射类不再生成 `unpack`。要把 payload 字节还原成值，统一写 `shuttle_packer #(T, C)::unpack`：`T` 是值类型，`C` 是编解码器令牌；反射类省略令牌时默认取 `T`。`int v = shuttle_packer #(int, shuttle_i32)::unpack(b);` 用显式编解码器解原生值，`UartTx tx = shuttle_packer #(UartTx)::unpack(b);` 用反射类自带的编解码器。packer 看不到类型标签。
 
-SV 的通用编解码器 `shuttle_enum #(E)`、`shuttle_vec #(E, C)` 和 `shuttle_ref #(T)` 不带 `type_tag`：只看参数无法得到可移植的跨语言类型名。要把它当作整条消息的编解码器令牌，就用 `shuttle_binding #(T, C, TAG)` 包一层。这层包装原样调用 `C` 的 `encode` / `decode`，值类型是 `T`，并提供 `type_tag = TAG`：
+通用 SV 编解码器 `shuttle_enum #(E)`、`shuttle_vec #(E, C)` 和 `shuttle_ref #(T)` 也没有 `type_tag`。把它们作为 `C` 传入，再通过 publisher、mailbox、requester 的 `TAG` 模板参数（或订阅的 filter 参数）单独给出 topic 类型，例如：
 
 ```systemverilog
-typedef shuttle_binding #(e8_t, shuttle_enum #(e8_t), "e8_t") e8_binding;
-shuttle_publisher #(e8_t, e8_binding) pub = new("demo.enum");
-e8_t v = shuttle_packer #(e8_t, e8_binding)::unpack(bytes);
+typedef shuttle_enum #(e8_t) e8_codec;
+shuttle_publisher #(e8_t, e8_codec, "e8_t") pub = new("demo.enum");
+e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
 ```
 
-其他编解码器也可以用这层包装补一个可移植标签，线格式保持不变。`TAG` 不能为空；边界会在发布时拒绝空标签和 `"*"`。`shuttle_publisher`、`shuttle_requester`、`shuttle_mailbox`、`shuttle_subscribe*` 和 `shuttle_packer` 都接受这种包装后的令牌。
+SV 的 publisher、mailbox、requester 的 `TAG` 参数默认取 `$typename(T)`，订阅的 filter 参数本身就是标签字符串。`TAG` 不能为空；`"*"` 只属于订阅模式，发布时会被拒绝。`shuttle_publisher`、`shuttle_requester`、`shuttle_mailbox` 和 `shuttle_packer` 使用同一个编解码器令牌。
 
 ## 反射宏
 
@@ -151,7 +143,7 @@ e8_t v = shuttle_packer #(e8_t, e8_binding)::unpack(bytes);
 
 :::
 
-C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段项 / `SHUTTLE_REFLECT_END(Type)` 写在 `Type` 完整定义之后的全局作用域。它生成可复用的字段列表编解码器 `FieldsCodec<Type>`，其中包含 `available = true`、`tag = #Type`、`encode`、`decode_into` 和 `decode`；当 `FieldsCodec<Type>` 可用时，普通的 `Codec<Type>` 接口也随之可用，除非用户另外提供显式的 `Codec<Type>` 特化。字段项按声明顺序求值，并通过生成函数传入的 writer / reader 编解码。最多支持 64 个字段。
+C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段项 / `SHUTTLE_REFLECT_END(Type)` 写在 `Type` 完整定义之后的全局作用域。它生成可复用的字段列表编解码器 `FieldsCodec<Type>`，其中包含 `available = true`、`encode`、`decode_into` 和 `decode`，并把 `TypeTag<Type>` 特化成类型名的字符串形式；当 `FieldsCodec<Type>` 可用时，普通的 `Codec<Type>` 接口也随之可用，除非用户另外提供显式的 `Codec<Type>` 特化。字段项按声明顺序求值，并通过生成函数传入的 writer / reader 编解码。最多支持 64 个字段。
 
 - `SHUTTLE_FIELD(field)` 使用 `Codec<std::decay_t<decltype(field)>>`。
 - `SHUTTLE_FIELD_AS(field, CodecToken)` 改用 `CodecToken`；它可以是一个自定义字段编解码类，也可以是模板特化，例如 `shuttle::VectorCodec<std::uint16_t, MyCodec>`。
@@ -262,9 +254,9 @@ endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
 ```
 
-引用队列使用 `shuttle_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`pack`、`encode` 和 `decode` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
+引用队列使用 `shuttle_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`encode` 和 `decode` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_ref #(T)` 提供：
 
-- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C)`、`shuttle_mailbox #(T, C)::new(topic, ...)`、`shuttle_subscribe*(pattern, sink, T::type_tag)`、`shuttle_requester #(TReq, TResp, CReq, CResp)` / 应答发布者的 `reply`。第二个模板参数可以单独指定编解码器令牌，原生标量因此也能直接当载荷类型。跨语言对端必须用同一个标签拼写，或者在订阅侧按该拼写过滤；句柄写法没有单独覆盖标签的参数。
+- 标签就是普通反射宏给出的类名，这里是 `"FObj"`。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C, TAG)`、`shuttle_mailbox #(T, C, TAG)::new(topic, ...)`、`shuttle_subscribe*(pattern, sink, TAG)`、`shuttle_requester #(TReq, TResp, CReq, CResp, TREQ_TAG, TRESP_TAG)` / 应答发布者的 `reply`。`TAG` 默认取 `$typename(T)`；跨语言 topic 两边都传 `T::type_tag`，或者传同一个显式拼写。引用类自带 `encode` / `decode`，所以 `C` 默认取 `T`；需要换线格式时再显式给出 codec 令牌。
 - sink 拿到原始 `byte payload[]`，调用 `shuttle_packer #(T)::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，项里存的就是 `T` 值（或对象句柄），读取方不需要再解。
 - 需要处理多个标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用 `"*"` 订阅，把每个标签的原始字节排进队列。有类型的 mailbox 在构造上只收一个标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、邮箱或订阅入口。
 - 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起放在字段里。

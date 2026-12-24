@@ -30,26 +30,26 @@ void shuttle_demo_ref() {
   // subscription alive: the SV demos run on their own schedule, and a forwarding peer that
   // returned early would silently drop the request. On the systemc backend nobody publishes it,
   // so the wait simply times out (Simulated time, like the mailbox demo's recv(1ms)).
-  shuttle::Mailbox<Sample> finished = shuttle::mailbox<Sample>("ref.demo.done");
+  shuttle::Mailbox<Sample, shuttle::Codec<Sample>> finished = shuttle::mailbox<Sample, shuttle::Codec<Sample>>("ref.demo.done");
 
   // Forward: receive a reference frame, publish the same bytes back on the reply topic. No
   // resolution, no lookup, no bookkeeping — an id is opaque here. This subscription must exist
   // before the SV half learns that the demo is up.
-  shuttle::Publisher<Sample> echo("ref.demo.resp");
-  auto forward = shuttle::subscribe<Sample>(
+  shuttle::Publisher<Sample, shuttle::Codec<Sample>> echo("ref.demo.resp");
+  auto forward = shuttle::subscribe<Sample, shuttle::Codec<Sample>>(
       "ref.demo.req", [&](const Sample& r, const shuttle::Meta&) { echo.publish_now(r); });
 
   // Announce: republish the ready frame until the SV half reports completion through
   // "ref.demo.done". The SV half may start later than this demo, and it must not publish its
   // request before the echo subscription above exists.
-  shuttle::Publisher<Sample> ready("ref.demo.ready");
+  shuttle::Publisher<Sample, shuttle::Codec<Sample>> ready("ref.demo.ready");
 
   // Self-check on a private topic pair, so this demo passes on the systemc backend too, where no
   // SV half runs and the mirror type is all there is.
-  shuttle::Publisher<Sample> loop("ref.cpp.req");
+  shuttle::Publisher<Sample, shuttle::Codec<Sample>> loop("ref.cpp.req");
   Sample back{};
   auto mirror =
-      shuttle::subscribe<Sample>("ref.cpp.req", [&](const Sample& r, const shuttle::Meta& meta) {
+      shuttle::subscribe<Sample, shuttle::Codec<Sample>>("ref.cpp.req", [&](const Sample& r, const shuttle::Meta& meta) {
         if (meta.type_tag != "Sample")
           throw std::logic_error("shuttle_demo_ref: tag must be the struct name");
         back = r;

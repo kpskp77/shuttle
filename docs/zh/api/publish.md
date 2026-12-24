@@ -11,7 +11,7 @@
 |---|---|---|
 | 单帧完成句柄 | `Publication` | `shuttle_publication` |
 | 注册句柄 | `Subscription` | `shuttle_subscription` |
-| 带类型的发布者 | `Publisher<T, C>` | `shuttle_publisher #(T, C)` |
+| 带类型的发布者 | `Publisher<T, C>` | `shuttle_publisher #(T, C, TAG)` |
 | 帧元数据 | `Meta` | `shuttle_meta` |
 | 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe_bytes`（各含 blocking / nonblocking / 清理钩子重载） | `shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` |
 | 撤销与等待 | `revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | `shuttle_revoke_*`、`shuttle_wait_*`、`shuttle_quiesce_*` |
@@ -111,7 +111,7 @@ endclass
 
 :::
 
-`subscribe<T, C>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时收到帧内的 `const T&` 和 `const Meta&`。blocking 回调可以消耗仿真时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。nonblocking 回调不能消耗仿真时间，也不能进入阻塞点。它可以在发布方自己的调用栈帧上运行，仅限 `publish_now` 的同步段；也可以由后台投递任务调用。`nb(cb)` 保存同样的回调签名，注册为 nonblocking 入口；`nb(f)` / `NonBlocking<F>` 让重载决议选中该入口，因为 `NonBlocking<F>` 重载比无约束的 `F&&` 更特化。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内进入阻塞点时，发布方自己的进程就会挂起，这违反了契约。
+`subscribe<T, C>` 要求回调签名为 `cb(const T&, const Meta&)`；调用时收到帧内的 `const T&` 和 `const Meta&`。`C` 默认是 `void`，只决定从字节流还原 `T` 用哪个编解码器：topic 只由 C++ 带类型发布者写入时，订阅者不需要 codec；订阅者要接收 SV 或原始字节发布的帧时，显式传 `Codec<T>`。blocking 回调可以消耗仿真时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。nonblocking 回调不能消耗仿真时间，也不能进入阻塞点。它可以在发布方自己的调用栈帧上运行，仅限 `publish_now` 的同步段；也可以由后台投递任务调用。`nb(cb)` 保存同样的回调签名，注册为 nonblocking 入口；`nb(f)` / `NonBlocking<F>` 让重载决议选中该入口，因为 `NonBlocking<F>` 重载比无约束的 `F&&` 更特化。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内进入阻塞点时，发布方自己的进程就会挂起，这违反了契约。
 
 `subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，绝不会按 `T` 重新解释。`ByteCallback` 是原始字节回调的存储形态。字节订阅者看到的是帧的编码视图，带类型帧投递给它（或投递给 SV 订阅者）之前，发布类型必须有编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍可直接收到；匹配到的字节订阅者或 SV 订阅者则抛出 `PublishError`，错误文本为 `shuttle: type of topic ... is not encodable; cannot deliver to SV/byte subscribers`，该目标记入 `Failure` 并计入 `failed`，回调不执行。通配字节订阅因此要求匹配范围内每个带类型发布者的类型都带编解码器。
 
@@ -189,7 +189,7 @@ C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 
 ::: code-group
 
 ```cpp [C++]
-template <typename T, typename CodecToken = Codec<T>>
+template <typename T, typename CodecToken = void>
 class Publisher {
  public:
   explicit Publisher(std::string topic);
@@ -204,7 +204,7 @@ class Publisher {
 ```
 
 ```systemverilog [SystemVerilog]
-class shuttle_publisher #(type T = byte, type C = T);
+class shuttle_publisher #(type T = byte, type C = T, parameter string TAG = $typename(T));
   function new(string topic);
 
   function bit valid();
@@ -220,11 +220,11 @@ endclass
 
 :::
 
-`Publisher<T, C>` / `shuttle_publisher #(T, C)` 把具体 topic 绑定到值类型 `T` 与编解码器令牌 `C`，并发布该类型的帧。C++ 的 `C` 默认是 `Codec<T>`，SV 默认是 `T`，所以普通消息类和 C++ 原生标量（例如 `Publisher<std::int32_t>`）都只写一个模板参数。显式给出令牌时，线格式和类型标签由编解码器决定，与 `T` 无关；SV 发布原生标量需要这样写，例如 `shuttle_publisher #(int, shuttle_i32)`。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
+`Publisher<T, C>` / `shuttle_publisher #(T, C, TAG)` 把具体 topic 绑定到值类型 `T` 与编解码器令牌 `C`，并发布该类型的帧。C++ 的 `C` 默认是 `void`：C++ 内部带类型投递共享 `T`，不需要字节编解码器。帧要交给 SV 订阅者或字节订阅者时必须显式给 codec，例如 `Publisher<std::int32_t, Codec<std::int32_t>>`；自定义令牌决定另一种线格式。SV 的 `C` 默认是 `T`，反射类自带编解码器，原生标量则显式写 `shuttle_publisher #(int, shuttle_i32)`。类型标签不来自 codec：C++ 用 `TypeTag<T>`，SV 的 `TAG` 默认取 `$typename(T)`，跨语言 topic 应写 `T::type_tag`（或与 C++ 相同的拼写）。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
 
 `publish_*` 按值接收 `T msg`，再把一份 `const T` 副本存进帧。右值先移动到参数，再移动到帧里；左值被复制。订阅者收到帧内的 `const T&`，回调结束后仍需使用时，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定或序号。
 
-SV 侧由 `C` 提供静态的 `type_tag`、`encode(ref byte q[$], input T o)` 和 `decode(const ref byte b[], ref int pos, ref T o)`。反射宏会在消息类上生成这三项，原生类型则由内置标量编解码器提供。默认 `C = T` 时，反射类用自己的编解码器；写成 `shuttle_publisher #(int, shuttle_i32)` 时，编解码器来自第二个参数。框架通过 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布都发送 `C::type_tag`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
+SV 侧由 `C` 提供静态的 `encode(ref byte q[$], input T o)` 和 `decode(const ref byte b[], ref int pos, ref T o)`。反射宏会把这两个函数生成在消息类上，原生类型则由内置标量编解码器提供。默认 `C = T` 时，反射类用自己的编解码器；写成 `shuttle_publisher #(int, shuttle_i32)` 时，编解码器来自第二个参数。框架通过 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布发送的是 `TAG`；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
 
 ### 发布方式与顺序
 
@@ -457,16 +457,16 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 ::: code-group
 
 ```cpp [C++]
-auto s1 = shuttle::subscribe<UartTx>("uart0.tx",
+auto s1 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) { /* blocking entry */ });
 
-auto s2 = shuttle::subscribe<UartTx>("uart0.*",
+auto s2 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.*",
     shuttle::nb([](const UartTx& tx, const shuttle::Meta& m) { /* nonblocking entry */ }));
 
 auto s3 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>& bytes, const shuttle::Meta& m) { /* raw */ });
 
-auto s4 = shuttle::subscribe<UartTx>("uart0.tx",
+auto s4 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
     [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
     [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
@@ -474,7 +474,7 @@ auto s5 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* may suspend */ },
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
-shuttle::Publisher<UartTx> pub("uart0.tx");
+shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
 auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default
 auto h1 = pub.publish_now(msg, shuttle::NowPolicy::skip);
 auto h2 = pub.publish_serial(msg);                 // immediate trigger
@@ -512,7 +512,7 @@ endclass
 shuttle_subscription s1 = shuttle_subscribe("uart0.tx", new TxSink(), UartTx::type_tag);
 if (s1 == null) $fatal(1, "shuttle_subscribe failed");
 
-shuttle_publisher #(UartTx) pub = new ("uart0.tx");
+shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub = new ("uart0.tx");
 shuttle_publication h0 = pub.publish_now(tx);       // SHUTTLE_NOW_DEFER default
 shuttle_publication h1 = pub.publish_now(tx, SHUTTLE_NOW_SKIP);
 shuttle_publication h2 = pub.publish_serial(tx);    // immediate trigger

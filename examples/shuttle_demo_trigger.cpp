@@ -31,10 +31,10 @@ struct Alarm {
 SHUTTLE_REFLECT(Alarm, code)
 
 void shuttle_demo_trigger() {
-  shuttle::Publisher<Alarm> pub("soc.alarm");
+  shuttle::Publisher<Alarm, shuttle::Codec<Alarm>> pub("soc.alarm");
 
   int received = 0;
-  auto sub = shuttle::subscribe<Alarm>("soc.alarm", [&](const Alarm& a, const shuttle::Meta&) {
+  auto sub = shuttle::subscribe<Alarm, shuttle::Codec<Alarm>>("soc.alarm", [&](const Alarm& a, const shuttle::Meta&) {
     std::printf("[alarm] code=%u\n", a.code);
     ++received;
   });

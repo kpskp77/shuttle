@@ -53,7 +53,7 @@ class Mailbox {
   void close();
 };
 
-template <typename T, typename CodecToken = Codec<T>>
+template <typename T, typename CodecToken = void>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 inline Mailbox<std::vector<std::byte>> mailbox_bytes(
@@ -73,7 +73,7 @@ class shuttle_mailbox_item #(type T = shuttle_bytes_t);
   function new(input T d, input shuttle_meta m);
 endclass
 
-class shuttle_mailbox #(type T, type C = T);
+class shuttle_mailbox #(type T, type C = T, parameter string TAG = $typename(T));
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
 
@@ -113,12 +113,13 @@ The C++ factory is the only way to create a mailbox; the constructor is private.
 `static_assert`s that `T` is copy-constructible (use `mailbox_bytes` for byte-only payloads), takes
 the queue capacity and overflow policy as arguments, then registers a nonblocking typed subscriber
 with `subscribe<T, C>`-equivalent entry, so it joins the target set like any other subscription.
-`C` defaults to `Codec<T>` and names the codec token whose type tag and `decode` produce the queue
-value. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an empty
-filter tag (matching every type tag). Both validate the pattern through subscription registration;
-`TopicPatternError` propagates. In SV the constructor registers through `shuttle_subscribe_nb`:
-`shuttle_mailbox #(T, C)` uses `C::type_tag` and decodes with `shuttle_packer #(T, C)`, while
-`shuttle_mailbox_bytes` uses `"*"` for every tag.
+`C` defaults to `void`: pure-C++ delivery needs no codec. Pass a byte codec (for example
+`Codec<T>`) to decode frames arriving as bytes; it never changes the tag. The subscription's type
+tag is `type_tag_of<T>()`. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an
+empty filter tag (matching every type tag). Both validate the pattern through subscription
+registration; `TopicPatternError` propagates. In SV the constructor registers through
+`shuttle_subscribe_nb`: `shuttle_mailbox #(T, C, TAG)` filters on `TAG` (default `$typename(T)`)
+and decodes with `shuttle_packer #(T, C)`, while `shuttle_mailbox_bytes` uses `"*"` for every tag.
 Pattern or type failures leave the SV mailbox unusable; DPI logs the reason.
 
 `capacity == 0` is unbounded. With `capacity > 0`:
@@ -193,7 +194,7 @@ counters are separate from the subscription's delivery-level `dropped` counters.
 C++ `Mailbox<T>` returns `MailboxItem<T>`: the value and the frame's `Meta`. SV
 `shuttle_mailbox_item #(T)` carries `value` of type `T` and the frame's `shuttle_meta`; it mirrors
 `shuttle::MailboxItem<T>`. A typed mailbox decodes each frame with its codec inside its nonblocking delivery callback
-(`T::decode` through the C++ codec token, or `shuttle_packer #(T, C)::unpack(payload)` in SV), so
+(`decode` through the C++ codec token, or `shuttle_packer #(T, C)::unpack(payload)` in SV), so
 `try_recv` / `recv` hand back the decoded value (for a reflected class, the object handle)
 directly. `shuttle_mailbox_bytes` uses the default
 `shuttle_mailbox_item` (`T = shuttle_bytes_t`): its `value` is the raw encoded payload bytes.
@@ -244,7 +245,7 @@ mb.close();                            // idempotent; queued items remain readab
 ```
 
 ```systemverilog [SystemVerilog]
-shuttle_mailbox #(Resp) mb;  // C defaults to Resp; shuttle_mailbox #(int, shuttle_i32) names a codec
+shuttle_mailbox #(Resp) mb;  // C defaults to Resp; TAG defaults to $typename(Resp)
 shuttle_mailbox_item #(Resp) item;
 bit ok;
 

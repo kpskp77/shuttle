@@ -38,7 +38,7 @@ module shuttle_demo_namespace;
   task automatic run();
     automatic CfgRec                crec = new();
     automatic shuttle_subscription  csub = shuttle_subscribe("cfg.ns.uart", crec, UartCfg::type_tag);
-    automatic shuttle_publisher #(UartTx) ready_pub = new("cfg.ns.uart.ready");
+    automatic shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) ready_pub = new("cfg.ns.uart.ready");
     automatic UartTx               ready_m = new();
     // Republish the ready frame until the config arrives; bounded so a broken handshake fails
     // loudly.

@@ -265,7 +265,6 @@ inline constexpr bool has_codec_v = Codec<T>::available;
 template <>
 struct Codec<bool> {
   static constexpr bool available = true;
-  static const char* tag() { return "bool"; }
   static void encode(Writer& w, const bool& v) { w.u8(v ? 1 : 0); }
   static bool decode(Reader& r) { return r.u8() != 0; }
 };
@@ -274,16 +273,6 @@ struct Codec<bool> {
 template <typename T>
 struct Codec<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>>> {
   static constexpr bool available = true;
-  static const char* tag() {
-    if constexpr (sizeof(T) == 1)
-      return std::is_signed_v<T> ? "i8" : "u8";
-    else if constexpr (sizeof(T) == 2)
-      return std::is_signed_v<T> ? "i16" : "u16";
-    else if constexpr (sizeof(T) == 4)
-      return std::is_signed_v<T> ? "i32" : "u32";
-    else
-      return std::is_signed_v<T> ? "i64" : "u64";
-  }
   using U = std::make_unsigned_t<T>;
   static void encode(Writer& w, const T& v) {
     const U u = static_cast<U>(v);
@@ -316,7 +305,6 @@ struct Codec<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, boo
 template <typename T>
 struct Codec<T, std::enable_if_t<std::is_floating_point_v<T>>> {
   static constexpr bool available = true;
-  static const char* tag() { return sizeof(T) == 4 ? "f32" : "f64"; }
   static void encode(Writer& w, const T& v) {
     if constexpr (sizeof(T) == 4) {
       std::uint32_t u;
@@ -347,7 +335,6 @@ struct Codec<T, std::enable_if_t<std::is_floating_point_v<T>>> {
 template <>
 struct Codec<std::string> {
   static constexpr bool available = true;
-  static const char* tag() { return "string"; }
   static void encode(Writer& w, const std::string& v) {
     if (v.size() > UINT32_MAX) throw PublishError("shuttle: string exceeds uint32 length limit");
     w.reserve(w.size() + 4 + v.size());  // length prefix + payload in one growth step
@@ -449,23 +436,12 @@ struct Codec<std::array<T, N>> : ArrayCodec<T, N, Codec<T>> {};
 template <typename T>
 struct Codec<T, std::enable_if_t<FieldsCodec<T>::available>> {
   static constexpr bool available = true;
-  static const char* tag() { return FieldsCodec<T>::tag(); }
   static void encode(Writer& w, const T& v) { FieldsCodec<T>::encode(w, v); }
   static T decode(Reader& r) { return FieldsCodec<T>::decode(r); }
 };
 
 // ── Top-level encode/decode entry points ────────────────────────────────
 namespace detail {
-template <typename T, typename = void>
-struct has_codec_tag : std::false_type {};
-template <typename T>
-struct has_codec_tag<T, std::void_t<decltype(Codec<T>::tag())>> : std::true_type {};
-
-template <typename C, typename = void>
-struct has_codec_token_tag : std::false_type {};
-template <typename C>
-struct has_codec_token_tag<C, std::void_t<decltype(C::tag())>> : std::true_type {};
-
 // A codec token is usable as a cross-language codec when it advertises
 // available, can encode T, and decodes back to T.
 template <typename T, typename C, typename = void>
@@ -503,7 +479,7 @@ std::vector<std::byte> encode(const T& v) {
   Writer w;
   // Reflected structs have a known upper bound of small fixed fields in the common case;
   // containers reserve their exact size themselves, so avoid a redundant first allocation.
-  if constexpr (detail::has_codec_tag<T>::value) w.reserve(64);
+  if constexpr (FieldsCodec<T>::available) w.reserve(64);
   Codec<T>::encode(w, v);
   return w.take();
 }
@@ -518,40 +494,44 @@ T decode(const std::vector<std::byte>& b) {
 }
 
 // ── Type tags ───────────────────────────────────────────────────────────
-// TypeTag<T> is the logical type identity, independent of the wire codec. Its
-// default is Codec<T>::tag() when the default codec exposes one (built-in scalar
-// tags and SHUTTLE_REFLECT's struct name), else the compiler's typeid name. A
-// user can specialize TypeTag<T> explicitly for types with no portable default
-// (for example an enum) without inventing a structural codec token.
-template <typename T, typename = void>
+// TypeTag<T> is the logical type identity, independent of the wire codec. Built-in
+// scalar types have canonical wire names; every other type defaults to the
+// compiler's typeid name. A reflected type gets its portable name from
+// SHUTTLE_REFLECT (a separate specialization next to Codec<T>), and a user can
+// specialize TypeTag<T> explicitly for any other cross-language type (for
+// example an enum) without providing a codec at all.
+template <typename T, typename Enable = void>
 struct TypeTag {
   static std::string get() { return typeid(T).name(); }
 };
 template <typename T>
-struct TypeTag<T, std::void_t<decltype(Codec<T>::tag())>> {
-  static std::string get() { return Codec<T>::tag(); }
+struct TypeTag<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>>> {
+  static std::string get() {
+    if constexpr (sizeof(T) == 1)
+      return std::is_signed_v<T> ? "i8" : "u8";
+    else if constexpr (sizeof(T) == 2)
+      return std::is_signed_v<T> ? "i16" : "u16";
+    else if constexpr (sizeof(T) == 4)
+      return std::is_signed_v<T> ? "i32" : "u32";
+    else
+      return std::is_signed_v<T> ? "i64" : "u64";
+  }
+};
+template <typename T>
+struct TypeTag<T, std::enable_if_t<std::is_floating_point_v<T>>> {
+  static std::string get() { return sizeof(T) == 4 ? "f32" : "f64"; }
+};
+template <>
+struct TypeTag<bool, void> {
+  static std::string get() { return "bool"; }
+};
+template <>
+struct TypeTag<std::string, void> {
+  static std::string get() { return "string"; }
 };
 template <typename T>
 std::string type_tag_of() {
   return TypeTag<T>::get();
-}
-
-// Explicit codec tag binding: keeps C's wire format and gives the token a
-// logical tag independently of T. A plain wire codec should omit tag(); C++17
-// has no string template parameter, so Tag names the tag through tag().
-template <typename C, typename Tag>
-struct TaggedCodec : C {
-  static const char* tag() { return Tag::tag(); }
-};
-
-// Codec token tag first (an explicit binding is allowed to rename the logical
-// type); otherwise the value type's TypeTag<T>, independent of the wire codec.
-template <typename T, typename C>
-std::string type_tag_of_codec() {
-  if constexpr (detail::has_codec_token_tag<C>::value)
-    return C::tag();
-  else
-    return TypeTag<T>::get();
 }
 
 }  // namespace shuttle
@@ -660,10 +640,13 @@ std::string type_tag_of_codec() {
 #define SHUTTLE_REFLECT_BEGIN(Type)                                                               \
   namespace shuttle {                                                                             \
   template <>                                                                                     \
+  struct TypeTag<Type> {                                                                          \
+    static std::string get() { return #Type; }                                                    \
+  };                                                                                              \
+  template <>                                                                                     \
   struct FieldsCodec<Type> {                                                                      \
     using Self = Type;                                                                            \
     static constexpr bool available = true;                                                       \
-    static const char* tag() { return #Type; }                                                    \
     template <bool Packing>                                                                       \
     static void _fields_(::shuttle::Writer* w, ::shuttle::Reader* r, const Self* in, Self* out) { \
       (void)w;                                                                                    \

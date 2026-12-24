@@ -36,8 +36,8 @@ package shuttle_tests_runner;
   // repeated sends cover the case where the peer registers after an early marker. A new
   // cross-language case needs exactly one xlang_barrier("<case>") call on each side.
   task automatic xlang_barrier(input string name);
-    automatic shuttle_publisher #(XHs) mine = new({"xlang.hs.sv.", name});
-    automatic shuttle_mailbox #(XHs) peer = new({"xlang.hs.cpp.", name});
+    automatic shuttle_publisher #(XHs, XHs, XHs::type_tag) mine = new({"xlang.hs.sv.", name});
+    automatic shuttle_mailbox #(XHs, XHs, XHs::type_tag) peer = new({"xlang.hs.cpp.", name});
     automatic XHs m = new();
     automatic bit seen = 0;
     for (int i = 0; i < 2000 && !seen; i++) begin

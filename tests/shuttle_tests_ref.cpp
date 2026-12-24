@@ -55,7 +55,7 @@ void xlang_barrier(const char* name) {
   shuttle::Subscription peer = shuttle::subscribe_bytes(
       "xlang.hs.sv." + std::string(name),
       [&ev](const std::vector<std::byte>&, const shuttle::Meta&) { ev.set(); });
-  shuttle::Publisher<XHs> mine("xlang.hs.cpp." + std::string(name));
+  shuttle::Publisher<XHs, shuttle::Codec<XHs>> mine("xlang.hs.cpp." + std::string(name));
   bool seen = false;
   for (int i = 0; i < 2000 && !seen; ++i) {
     mine.publish_serial(XHs{1}).wait();
@@ -79,9 +79,9 @@ void shuttle_tests_ref() {
     auto seen = std::make_shared<std::uint32_t>(0);
     weave::Event ev;
     shuttle::Subscription echo =
-        shuttle::subscribe<FObj>(kEchoReqTopic, [seen, &ev](const FObj& m, const shuttle::Meta&) {
+        shuttle::subscribe<FObj, shuttle::Codec<FObj>>(kEchoReqTopic, [seen, &ev](const FObj& m, const shuttle::Meta&) {
           *seen = m.id;
-          shuttle::Publisher<FObj> resp(kEchoRespTopic);
+          shuttle::Publisher<FObj, shuttle::Codec<FObj>> resp(kEchoRespTopic);
           resp.publish_serial(FObj{m.id});
           ev.set();
         });

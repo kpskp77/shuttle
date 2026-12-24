@@ -109,8 +109,8 @@ module shuttle_tests_ref;
   endtask
 
   task automatic case_ref_basic();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.basic");
-    automatic shuttle_mailbox #(FObj)  box = new ("ref.basic");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.basic");
+    automatic shuttle_mailbox #(FObj, FObj, FObj::type_tag)  box = new ("ref.basic");
     automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                     obj = null;
     automatic FObj                     got = null;
@@ -129,7 +129,7 @@ module shuttle_tests_ref;
   endtask
 
   task automatic case_ref_mutation();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.mutate");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.mutate");
     automatic FWatch                    watch = new ();
     automatic shuttle_subscription      sub = null;
     automatic FObj                      obj = null;
@@ -150,8 +150,8 @@ module shuttle_tests_ref;
   endtask
 
   task automatic case_ref_modes();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.modes");
-    automatic shuttle_mailbox #(FObj)  box = new ("ref.modes");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.modes");
+    automatic shuttle_mailbox #(FObj, FObj, FObj::type_tag)  box = new ("ref.modes");
     automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                     obj = null;
     automatic FObj                     got = null;
@@ -169,7 +169,7 @@ module shuttle_tests_ref;
   endtask
 
   task automatic case_ref_callbacks();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.callbacks");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.callbacks");
     automatic FWatch                    blocking_watch = new ();
     automatic FWatch                    nb_watch = new ();
     automatic shuttle_subscription      blocking_sub = null;
@@ -259,8 +259,8 @@ module shuttle_tests_ref;
 
   task automatic case_ref_multi();
     automatic FMulti                    multi = new ();
-    automatic shuttle_publisher #(FObj) fpub = new ("ref.multi.f");
-    automatic shuttle_publisher #(SObj) spub = new ("ref.multi.s");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) fpub = new ("ref.multi.f");
+    automatic shuttle_publisher #(SObj, SObj, SObj::type_tag) spub = new ("ref.multi.s");
     automatic FObj                      fobj = new (13, "thirteen");
     automatic SObj                      sobj = new (14);
     automatic shuttle_subscription       fsub = null;
@@ -285,8 +285,8 @@ module shuttle_tests_ref;
   endtask
 
   task automatic case_ref_lifetime();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.lifetime");
-    automatic shuttle_mailbox #(FObj)  box = new ("ref.lifetime");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.lifetime");
+    automatic shuttle_mailbox #(FObj, FObj, FObj::type_tag)  box = new ("ref.lifetime");
     automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                     obj = null;
     automatic FObj                     other = null;
@@ -347,7 +347,7 @@ module shuttle_tests_ref;
   endclass
 
   class FObjResponder implements shuttle_sink_nb;
-    local shuttle_publisher #(RspVal) pub_;
+    local shuttle_publisher #(RspVal, RspVal, RspVal::type_tag) pub_;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
@@ -367,7 +367,7 @@ module shuttle_tests_ref;
     automatic FObjResponder                       hdl = new ("ref.rq.resp");
     automatic shuttle_subscription                svc = shuttle_subscribe_nb("ref.rq.req", hdl,
                                                                               AskObj::type_tag);
-    automatic shuttle_requester #(AskObj, RspVal) rq = new ("ref.rq.req", "ref.rq.resp");
+    automatic shuttle_requester #(AskObj, RspVal, AskObj, RspVal, AskObj::type_tag, RspVal::type_tag) rq = new ("ref.rq.req", "ref.rq.resp");
     automatic FObj                                obj = new (41, "forty-one");
     automatic AskObj                              req = new ();
     automatic shuttle_call #(RspVal)              call;
@@ -389,8 +389,8 @@ module shuttle_tests_ref;
   // resolves it back to the handle.
   task automatic case_ref_xlang();
     // Cross-language: the default tag is the class token "FObj", the C++ mirror's spelling.
-    automatic shuttle_publisher #(FObj) pub = new ("ref.echo.req");
-    automatic shuttle_mailbox #(FObj)   box = new ("ref.echo.resp");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.echo.req");
+    automatic shuttle_mailbox #(FObj, FObj, FObj::type_tag)   box = new ("ref.echo.resp");
     automatic shuttle_mailbox_item #(FObj) item;
     automatic FObj                      obj = null;
     automatic FObj                       got = null;
@@ -414,7 +414,7 @@ module shuttle_tests_ref;
   endtask
 
   task automatic case_ref_blocking_time();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.blocking");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.blocking");
     automatic FSlow                      slow = new ();
     automatic shuttle_subscription       sub = null;
     automatic FObj                       obj = new (23, "twenty-three");
@@ -433,7 +433,7 @@ module shuttle_tests_ref;
 
   // ── Revocation of a running reference delivery: the hook sees the resolved handle ──────
   task automatic case_ref_revoke();
-    automatic shuttle_publisher #(FObj) pub = new ("ref.revoke");
+    automatic shuttle_publisher #(FObj, FObj, FObj::type_tag) pub = new ("ref.revoke");
     automatic FRevoke                    sink = new ();
     automatic shuttle_subscription       sub = null;
     automatic FObj                       obj = new (31, "thirty-one");

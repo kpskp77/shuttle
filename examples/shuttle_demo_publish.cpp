@@ -24,7 +24,7 @@ void shuttle_demo_publish() {
   // Blocking capability (delivered by `serial`/`ordered`/`unordered`): the callback runs
   // in a broker background simulation process and may consume simulation time.
   auto async_mon =
-      shuttle::subscribe<UartTx>("uart0.tx", [](const UartTx& tx, const shuttle::Meta& m) {
+      shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx", [](const UartTx& tx, const shuttle::Meta& m) {
         std::printf("[async] seq=%llu addr=0x%08x data=0x%08x\n",
                     static_cast<unsigned long long>(m.topic_seq), tx.addr, tx.data);
         weave::sleep(10_ns);  // blocking-capability callback: waiting is allowed
@@ -35,12 +35,12 @@ void shuttle_demo_publish() {
   // (nb() is a capability declaration that cannot be enforced at compile time;
   // see the notes in types.hpp).
   UartTx last{};
-  auto sync_mon = shuttle::subscribe<UartTx>(
+  auto sync_mon = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>(
       "uart0.tx", shuttle::nb([&](const UartTx& tx, const shuttle::Meta&) { last = tx; }));
 
   // The Publisher constructor performs the topic's type binding; a conflicting
   // binding throws TypeMismatchError.
-  shuttle::Publisher<UartTx> pub("uart0.tx");
+  shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
 
   // ── `publish_now`: synchronous callbacks; the publisher never suspends ──
   // Delivers to sync_mon; async_mon's registration entry is blocking and is
@@ -95,7 +95,7 @@ void shuttle_demo_publish() {
   // Multiple Publishers are legal and common when the types agree (identical type
   // tags): several driver components each instantiate a Publisher for the same
   // topic; every subscriber independently receives every frame from every Publisher.
-  shuttle::Publisher<UartTx> other_pub("uart0.tx");
+  shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> other_pub("uart0.tx");
   other_pub.publish_now(UartTx{0x15, 0x55}, shuttle::NowPolicy::skip);
   if (last.addr != 0x15)
     throw std::logic_error("shuttle_demo_publish: multi-publisher did not deliver");
@@ -104,14 +104,14 @@ void shuttle_demo_publish() {
   // Isolated on a fresh topic so the counts stay deterministic.
   {
     weave::time_point seen_time{};
-    auto blk = shuttle::subscribe<UartTx>("meta.probe", [](const UartTx&, const shuttle::Meta&) {});
-    auto nb_sub = shuttle::subscribe<UartTx>(
+    auto blk = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("meta.probe", [](const UartTx&, const shuttle::Meta&) {});
+    auto nb_sub = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>(
         "meta.probe",
         shuttle::nb([&](const UartTx&, const shuttle::Meta& m) { seen_time = m.stamp; }));
     if (!blk.valid() || !nb_sub.valid())
       throw std::logic_error("shuttle_demo_publish: meta probe subscription failed");
 
-    shuttle::Publisher<UartTx> mpub("meta.probe");
+    shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> mpub("meta.probe");
     const weave::time_point t0 = weave::now();
     mpub.publish_now(UartTx{0x30, 0x03}, shuttle::NowPolicy::skip);
     // publish_now never suspends, so stamp equals the instant the frame was recorded.

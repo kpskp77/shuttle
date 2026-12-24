@@ -243,8 +243,8 @@ module shuttle_tests_codec;
   task automatic case_native_codec();
     automatic NativeIntSink                      rec = new();
     automatic shuttle_subscription               sub = shuttle_subscribe_nb(
-        "sv.t.native.int", rec, shuttle_i32::type_tag);
-    automatic shuttle_publisher #(int, shuttle_i32) pub = new("sv.t.native.int");
+        "sv.t.native.int", rec, "i32");
+    automatic shuttle_publisher #(int, shuttle_i32, "i32") pub = new("sv.t.native.int");
     automatic byte q[$];
     automatic byte b[];
     automatic shuttle_publication h;
@@ -264,38 +264,55 @@ module shuttle_tests_codec;
     check(rec.count == 1 && rec.last == neg, "native_int.subscriber_got_value");
   endtask
 
-  // A tagless generic codec gets its logical type identity from shuttle_binding.
-  typedef shuttle_binding #(e8_t, shuttle_enum #(e8_t), "e8_t") e8_binding;
+  // A generic codec works as a whole-message codec with an independent explicit tag.
+  typedef shuttle_enum #(e8_t) e8_codec;
 
   class BindingSink implements shuttle_sink_nb;
     int count = 0;
     e8_t last;
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-      last = shuttle_packer #(e8_t, e8_binding)::unpack(payload);
+      last = shuttle_packer #(e8_t, e8_codec)::unpack(payload);
       count++;
     endfunction
   endclass
 
-  task automatic case_binding_codec();
+  task automatic case_enum_whole_codec();
     automatic BindingSink                        rec = new();
     automatic shuttle_subscription               sub = shuttle_subscribe_nb(
-        "sv.t.binding.e8", rec, e8_binding::type_tag);
-    automatic shuttle_publisher #(e8_t, e8_binding) pub = new("sv.t.binding.e8");
+        "sv.t.enum.e8", rec, "e8_t");
+    automatic shuttle_publisher #(e8_t, e8_codec, "e8_t") pub = new("sv.t.enum.e8");
     automatic byte q[$];
     automatic byte b[];
     automatic shuttle_publication h;
     automatic e8_t got;
     automatic e8_t v = E8_B;
 
-    check(sub != null && pub != null, "binding.valid");
-    e8_binding::encode(q, v);
-    check(q.size() == 1 && q[0] == 8'hfe, "binding.bytes");
+    check(sub != null && pub != null, "enum_whole.valid");
+    e8_codec::encode(q, v);
+    check(q.size() == 1 && q[0] == 8'hfe, "enum_whole.bytes");
     b = new[q.size()];
     foreach (q[i]) b[i] = q[i];
-    got = shuttle_packer #(e8_t, e8_binding)::unpack(b);
-    check(got == v, "binding.unpack");
+    got = shuttle_packer #(e8_t, e8_codec)::unpack(b);
+    check(got == v, "enum_whole.unpack");
     h = pub.publish_now(v, SHUTTLE_NOW_SKIP);
-    check(h != null && h.done() != 0 && h.subscriber_count() == 1, "binding.publish_delivered");
-    check(rec.count == 1 && rec.last == v, "binding.subscriber_got_value");
+    check(h != null && h.done() != 0 && h.subscriber_count() == 1,
+          "enum_whole.publish_delivered");
+    check(rec.count == 1 && rec.last == v, "enum_whole.subscriber_got_value");
+  endtask
+
+  // The default tag of a publisher is $typename(T); a same-language subscriber can use the same
+  // expression when no portable name is needed.
+  task automatic case_default_tag();
+    automatic NativeIntSink                      rec = new();
+    automatic shuttle_subscription               sub = shuttle_subscribe_nb(
+        "sv.t.default.tag", rec, $typename(int));
+    automatic shuttle_publisher #(int, shuttle_i32) pub = new("sv.t.default.tag");
+    automatic shuttle_publication h;
+
+    check(sub != null && pub != null, "default_tag.valid");
+    h = pub.publish_now(11, SHUTTLE_NOW_SKIP);
+    check(h != null && h.done() != 0 && h.subscriber_count() == 1,
+          "default_tag.publish_delivered");
+    check(rec.count == 1 && rec.last == 11, "default_tag.subscriber_got_value");
   endtask
 endmodule

@@ -54,13 +54,13 @@ struct TypeOps {
   std::shared_ptr<const void> (*decode)(const std::vector<std::byte>&);
 };
 
-template <typename T, typename CodecToken = Codec<T>>
+template <typename T, typename CodecToken = void>
 const TypeOps* type_ops() {
-  static const std::string tag = type_tag_of_codec<T, CodecToken>();
+  static const std::string tag = type_tag_of<T>();
   static const TypeOps ops{
       tag.c_str(),
       []() -> std::vector<std::byte> (*)(const void*) {
-        if constexpr (codec_available_v<T, CodecToken>) {
+        if constexpr (!std::is_void_v<CodecToken> && codec_available_v<T, CodecToken>) {
           return [](const void* p) {
             Writer w;
             CodecToken::encode(w, *static_cast<const T*>(p));
@@ -70,7 +70,7 @@ const TypeOps* type_ops() {
         return nullptr;
       }(),
       []() -> std::shared_ptr<const void> (*)(const std::vector<std::byte>&) {
-        if constexpr (codec_available_v<T, CodecToken>) {
+        if constexpr (!std::is_void_v<CodecToken> && codec_available_v<T, CodecToken>) {
           return [](const std::vector<std::byte>& b) -> std::shared_ptr<const void> {
             Reader r(b);
             T v = CodecToken::decode(r);

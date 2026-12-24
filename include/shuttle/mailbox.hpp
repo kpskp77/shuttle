@@ -263,10 +263,11 @@ struct MailboxAccess {
 }  // namespace detail
 
 // Typed mailbox: one copy of T per queued frame, so T must be copy
-// constructible (use mailbox_bytes for byte-only payloads). CodecToken
-// defaults to Codec<T>, the codec attached to T; pass a user codec token to
-// override.
-template <typename T, typename CodecToken = Codec<T>>
+// constructible (use mailbox_bytes for byte-only payloads). CodecToken is
+// optional and defaults to void: pure-C++ delivery needs no codec. Pass a byte
+// codec (for example Codec<T>) only to decode frames arriving as bytes; it
+// never changes the tag.
+template <typename T, typename CodecToken = void>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest) {
   static_assert(std::is_copy_constructible_v<T>,

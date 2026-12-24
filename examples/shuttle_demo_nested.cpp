@@ -20,11 +20,11 @@ void shuttle_demo_nested() {
   // assertions run silently — a wrong nested field throws, matching this demo's "assertion by
   // exception" style.
   UartBurst burst_last{};
-  auto burst_sub = shuttle::subscribe<UartBurst>(
+  auto burst_sub = shuttle::subscribe<UartBurst, shuttle::Codec<UartBurst>>(
       "uart0.burst", [&burst_last](const UartBurst& b, const shuttle::Meta&) { burst_last = b; });
-  auto armed = shuttle::mailbox<UartTx>("uart0.burst.ready");
+  auto armed = shuttle::mailbox<UartTx, shuttle::Codec<UartTx>>("uart0.burst.ready");
   (void)armed.recv(50_ms);
-  shuttle::Publisher<UartBurst> burst_pub("uart0.burst");
+  shuttle::Publisher<UartBurst, shuttle::Codec<UartBurst>> burst_pub("uart0.burst");
   burst_pub.publish_serial(UartBurst{2, UartTx{0x21, 0xAA}, UartTx{0x22, 0xBB}}).wait();
   if (burst_last.count != 2 || burst_last.first.addr != 0x21 || burst_last.first.data != 0xAA ||
       burst_last.last.addr != 0x22 || burst_last.last.data != 0xBB)

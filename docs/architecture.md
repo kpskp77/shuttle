@@ -351,7 +351,7 @@ overload, because a C++ responder is a plain callable and may block. A nonblocki
 `on_cleanup` is rejected by a deleted overload. SV has no
 responder interfaces or `serve` factory: a callback registers an ordinary `shuttle_sink` /
 `shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup` when it
-needs a hook) and answers inside it with `shuttle_publisher #(TResp, CResp)::reply`, which echoes
+needs a hook) and answers inside it with `shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply`, which echoes
 `corr_id`. The hook travels through the same `shuttle_subscribe_with_cleanup` call that creates
 the registration, and no adapter picks a shape or decides *when* a service has finished.
 
@@ -582,7 +582,7 @@ frames reach blocking entries there per the publisher's own policy.
 `serve` is C++ sugar that owns its subscription and publishes the handler's return value:
 `TResp fn(req, meta)` lets the return type decide the shape. SV keeps no responder interface or
 `serve` factory: register `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` on the request
-topic and call `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` inside the callback. The registration
+topic and call `shuttle_publisher #(TResp, CResp, TRESP_TAG)::reply(resp, meta)` inside the callback. The registration
 call picks the entry (`shuttle_subscribe`, `shuttle_subscribe_nb` or
 `shuttle_subscribe_with_cleanup`), so one registration still means one entry. The callback decodes
 the request payload itself, which leaves one object free to answer more than one response type
@@ -626,7 +626,7 @@ would queue the reply behind the callback that published it; the constructors th
 
 ### The SV requester is the same design, with the counter across the DPI
 
-`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp, CResp)` mirror `Requester` /
+`shuttle_requester #(TReq, TResp, CReq, CResp, TREQ_TAG, TRESP_TAG)` / `shuttle_call #(TResp, CResp)` mirror `Requester` /
 `Call` shape for
 shape: the call slot is registered before the frame goes out (an nb responder answers inside the
 publish call), `wait_for` bounds the whole wait with one deadline, and `wait_all` reads its
@@ -666,8 +666,9 @@ the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_
 SV over `shuttle_subscribe_nb` and weave's SV-only notification (`weave_notify`: `notify()` /
 `wait_notify()` / `wait_notify_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
-SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T, C)`
-registers with `C::type_tag`, decodes each frame with `shuttle_packer #(T, C)::unpack` inside its
+SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T, C, TAG)`
+registers with `TAG` (defaulting to `$typename(T)`), decodes each frame with
+`shuttle_packer #(T, C)::unpack` inside its
 nonblocking delivery callback, and hands back `shuttle_mailbox_item #(T)` (`T value` +
 `shuttle_meta`), the SV mirror
 of `MailboxItem<T>`; `shuttle_mailbox_bytes` registers with `"*"` and queues raw payload bytes as
@@ -832,7 +833,7 @@ is the ordinary reflection block with `shuttle_this(shuttle_ref #(T))` as its on
 `shuttle_this(k)` is the whole-object counterpart of `shuttle_base(T)`: it passes the class
 handle to the codec instead of a member, and `shuttle_ref #(T)` is a field codec like
 `shuttle_u32`: it encodes a 4-byte big-endian table id and resolves it back to the handle. The object stays in an SV-side per-`T` table, the class keeps
-the ordinary reflected message surface (`type_tag`, `pack`, `encode` / `decode`),
+the ordinary reflected message surface (`type_tag`, `encode` / `decode`),
 and the tag is the macro's default class token.
 
 Nothing downstream of the codec learns about references. The generated surface is the ordinary

@@ -80,7 +80,7 @@ SV 激励进程向 C++ 检查器发一组帧。publisher 每帧都等完成再�
 SV 侧沿用上一节的 `UartTx`：
 
 ```systemverilog
-task automatic send_burst(shuttle_publisher #(UartTx) pub);
+task automatic send_burst(shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub);
   UartTx tx = new();
   for (int unsigned i = 0; i < 4; i++) begin
     tx.addr = i;
@@ -91,7 +91,7 @@ task automatic send_burst(shuttle_publisher #(UartTx) pub);
 endtask
 
 task automatic run_stimulus();
-  shuttle_publisher #(UartTx) pub = new("soc.tx");
+  shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub = new("soc.tx");
   send_burst(pub);
 endtask
 ```
@@ -153,9 +153,9 @@ void receive_burst() {
 SV 侧，消息结构相同：
 
 ```systemverilog
-shuttle_mailbox #(Sample) box =
+shuttle_mailbox #(Sample, Sample, Sample::type_tag) box =
     new("adc.rx", 8, SHUTTLE_OVERFLOW_DROP_NEWEST);
-shuttle_publisher #(Sample) pub = new("adc.rx");
+shuttle_publisher #(Sample, Sample, Sample::type_tag) pub = new("adc.rx");
 Sample sample = new();
 shuttle_mailbox_item #(Sample) item;
 
@@ -223,7 +223,7 @@ SV 应答方就是一个普通 sink：它持有应答 publisher，在回调里�
 
 ```systemverilog
 class RegBlock implements shuttle_sink;
-  local shuttle_publisher #(RegResp) pub_;
+  local shuttle_publisher #(RegResp, RegResp, RegResp::type_tag) pub_;
 
   function new(string resp_topic);
     pub_ = new(resp_topic);
@@ -287,7 +287,7 @@ SV 侧在 testbench 里触发命名边沿：
 
 ```systemverilog
 task automatic send_after_reset();
-  shuttle_publisher #(UartTx) pub = new("uart0.tx");
+  shuttle_publisher #(UartTx, UartTx, UartTx::type_tag) pub = new("uart0.tx");
   weave_edge reset_done = new("soc.reset_done");
   UartTx tx = new();
   tx.addr = 32'h20;
@@ -370,7 +370,7 @@ task automatic reset_job();
       shuttle_subscribe_with_cleanup("dev.job", watch, Job::type_tag);
   if (sub == null) $fatal(1, "shuttle_subscribe failed");
 
-  shuttle_publisher #(Job) pub = new("dev.job");
+  shuttle_publisher #(Job, Job, Job::type_tag) pub = new("dev.job");
   Job job = new();
   job.id = 7;
   shuttle_publication h = pub.publish_serial(job);

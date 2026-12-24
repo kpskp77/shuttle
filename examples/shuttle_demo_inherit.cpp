@@ -18,11 +18,11 @@ void shuttle_demo_inherit() {
   // systemc nobody answers) keeps the SV target registered before the publish. The encoded
   // length is the sum over the chain (4 + 4 + 1 bytes).
   UartTagged tag_last{};
-  auto tag_sub = shuttle::subscribe<UartTagged>(
+  auto tag_sub = shuttle::subscribe<UartTagged, shuttle::Codec<UartTagged>>(
       "uart0.tag", [&tag_last](const UartTagged& t, const shuttle::Meta&) { tag_last = t; });
-  auto armed = shuttle::mailbox<UartTx>("uart0.tag.ready");
+  auto armed = shuttle::mailbox<UartTx, shuttle::Codec<UartTx>>("uart0.tag.ready");
   (void)armed.recv(50_ms);
-  shuttle::Publisher<UartTagged> tag_pub("uart0.tag");
+  shuttle::Publisher<UartTagged, shuttle::Codec<UartTagged>> tag_pub("uart0.tag");
   UartTagged tagged{};
   tagged.addr = 0x30;
   tagged.data = 0xCAFE;

@@ -1401,7 +1401,7 @@ void shuttle_tests_publish() {
   // callback and the hook; revoking while active runs the hook synchronously and cancels the
   // blocking unit
   run_case(__func__, "case45", [] {
-    shuttle::Publisher<PubMsg> pub("pub.rev.bytes.active");
+    shuttle::Publisher<PubMsg, shuttle::Codec<PubMsg>> pub("pub.rev.bytes.active");
     weave::Event gate;
     bool entered = false;
     int cancelled = 0;
@@ -1450,7 +1450,7 @@ void shuttle_tests_publish() {
   // case46: a throwing byte cleanup hook settles the target failed and records the Failure,
   // while the blocking unit is still cancelled
   run_case(__func__, "case46", [] {
-    shuttle::Publisher<PubMsg> pub("pub.rev.bytes.hookfail");
+    shuttle::Publisher<PubMsg, shuttle::Codec<PubMsg>> pub("pub.rev.bytes.hookfail");
     weave::Event gate;
     bool entered = false;
     int cancelled = 0;

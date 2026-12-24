@@ -123,13 +123,7 @@ struct Little16Wire {
     return static_cast<std::uint16_t>((v >> 8) | (v << 8));
   }
 };
-struct Le16Tag {
-  static const char* tag() { return "le16"; }
-};
-using Little16 = shuttle::TaggedCodec<Little16Wire, Le16Tag>;
-struct TaggedStd {
-  static const char* tag() { return "tagged-std"; }
-};
+using Little16 = Little16Wire;
 
 // Unified form: default field codec, custom scalar field codec, and generic container codecs.
 struct UnifiedFields {
@@ -508,10 +502,10 @@ void shuttle_tests_codec() {
   run_case(__func__, "case16", [] {
     expect(shuttle::detail::codec_available_v<std::int32_t, shuttle::Codec<std::int32_t>>,
            "native int uses Codec<T> by default");
-    expect(shuttle::type_tag_of<std::int32_t>() == "i32", "Codec<int> carries the i32 tag");
+    expect(shuttle::type_tag_of<std::int32_t>() == "i32", "TypeTag<int> carries the i32 tag");
     const auto* ops = shuttle::detail::type_ops<std::uint16_t, Little16>();
-    expect(ops->tag == std::string("le16") && ops->encode != nullptr && ops->decode != nullptr,
-           "a custom whole-object token supplies its own tag and codec");
+    expect(ops->tag == std::string("u16") && ops->encode != nullptr && ops->decode != nullptr,
+           "a custom codec keeps the value type's tag while supplying its own layout");
     std::uint16_t in = 0x1234;
     const std::vector<std::byte> encoded = ops->encode(&in);
     expect_bytes(encoded, hex({0x34, 0x12}), "the explicit codec token selects the wire layout");
@@ -521,28 +515,21 @@ void shuttle_tests_codec() {
            "the explicit codec token decodes the value back");
   });
 
-  // case17: the logical type tag is independent of the wire codec — a codec without tag()
-  // falls back to TypeTag<T>, and TaggedCodec adds a tag without changing the layout.
+  // case17: the logical type tag is independent of the wire codec — a custom layout keeps
+  // TypeTag<T>, and a reflected type carries its portable name independently of its codec.
   run_case(__func__, "case17", [] {
     const auto* wire = shuttle::detail::type_ops<std::uint16_t, Little16Wire>();
     expect(wire->tag == std::string("u16"),
-           "a wire codec without tag() keeps the value type's default tag");
-    const auto* bound = shuttle::detail::type_ops<std::uint16_t, Little16>();
-    expect(bound->tag == std::string("le16"), "TaggedCodec supplies an explicit logical tag");
+           "a custom layout codec keeps the value type's default tag");
     std::uint16_t in = 0x1234;
-    const std::vector<std::byte> encoded = bound->encode(&in);
-    expect_bytes(encoded, hex({0x34, 0x12}),
-                 "TaggedCodec preserves the wrapped codec's wire layout");
-    const auto decoded = bound->decode(encoded);
+    const std::vector<std::byte> encoded = wire->encode(&in);
+    expect_bytes(encoded, hex({0x34, 0x12}), "the custom layout controls the wire bytes");
+    const auto decoded = wire->decode(encoded);
     expect(decoded != nullptr && static_cast<std::uint16_t>(
                                      *static_cast<const std::uint16_t*>(decoded.get())) == 0x1234,
-           "TaggedCodec decodes through the wrapped codec");
-    expect(shuttle::type_tag_of_codec<
-               std::uint16_t, shuttle::TaggedCodec<shuttle::Codec<std::uint16_t>, TaggedStd>>() ==
-               "tagged-std",
-           "an explicit binding overrides the default type tag");
-    expect(shuttle::type_tag_of_codec<std::uint16_t, Little16Wire>() == "u16",
-           "without a token tag the default TypeTag<T> wins over the wire codec");
+           "the custom layout decodes the value back");
+    expect(shuttle::type_tag_of<UartTx>() == "UartTx",
+           "the reflected type name is independent of the codec implementation");
   });
 
   report(__func__);

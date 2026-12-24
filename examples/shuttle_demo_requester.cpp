@@ -58,7 +58,7 @@ public:
         base_(base),
         // serve() registers on the blocking entry (a responder usually consumes
         // simulation time) and echoes the request's corr_id into the resp.
-        responder_(shuttle::serve<RegReq, RegResp>(
+        responder_(shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>(
             req_topic_, resp_topic_, [this](const RegReq& req, const shuttle::Meta&) {
               RegResp resp;
               const bool hit = (req.addr >= base_ && req.addr < base_ + 0x100);
@@ -89,7 +89,7 @@ public:
   TestDriver(std::string req_topic, std::string resp_topic)
       : client_(std::move(req_topic), std::move(resp_topic)) {}
 
-  [[nodiscard]] shuttle::Requester<RegReq, RegResp>& client() { return client_; }
+  [[nodiscard]] shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>& client() { return client_; }
 
   // wait_all() uses the "every target replies once" convention, i.e. it waits
   // for publication().subscriber_count() resps. That is the responder count
@@ -106,7 +106,7 @@ public:
   }
 
 private:
-  shuttle::Requester<RegReq, RegResp> client_;
+  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> client_;
 };
 
 void shuttle_demo_requester() {
@@ -157,7 +157,7 @@ void shuttle_demo_requester() {
   // resps will ever arrive — wait_all() would burn its whole timeout waiting
   // for the observer. wait_for(<responders>) is the right tool here.
   std::size_t observed = 0;
-  auto observer = shuttle::subscribe<RegReq>(
+  auto observer = shuttle::subscribe<RegReq, shuttle::Codec<RegReq>>(
       "reg.req", [&](const RegReq&, const shuttle::Meta&) { ++observed; });
   auto observed_call = driver.client().send_serial(RegReq{0x0007});
   auto observed_resps = observed_call.wait_for(2, 1_ms);
@@ -169,7 +169,7 @@ void shuttle_demo_requester() {
     throw std::logic_error("shuttle_demo_requester: the observer must not eat replies");
 
   // ── Nobody answers: the timeout returns an empty result, no hang ───────
-  shuttle::Requester<RegReq, RegResp> lonely("reg.orphan.req", "reg.orphan.resp");
+  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> lonely("reg.orphan.req", "reg.orphan.resp");
   auto orphan = lonely.send_serial(RegReq{0x42});
   auto nothing = orphan.wait_all(1_ms);
   std::printf("[driver] no responder: %zu resp(s), subscribers=%zu\n", nothing.size(),
@@ -178,11 +178,11 @@ void shuttle_demo_requester() {
     throw std::logic_error("shuttle_demo_requester: an orphan request cannot receive replies");
 
   // ── A responder whose handler throws is reported, not swallowed ────────
-  auto broken = shuttle::serve<RegReq, RegResp>(
+  auto broken = shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>(
       "reg.broken.req", "reg.broken.resp", [](const RegReq&, const shuttle::Meta&) -> RegResp {
         throw std::runtime_error("device is not responding");
       });
-  shuttle::Requester<RegReq, RegResp> broken_client("reg.broken.req", "reg.broken.resp");
+  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> broken_client("reg.broken.req", "reg.broken.resp");
   auto broken_call = broken_client.send_serial(RegReq{0x1});
   broken_call.publication().wait();
   auto broken_resps = broken_call.wait_all(1_ms);
@@ -206,14 +206,14 @@ void shuttle_demo_requester() {
   // already queued when it returns (single recv() reads it); send_ordered gives
   // each responder its own chain and send_unordered its own unchained task, so a
   // request that fans out gets its replies interleaved.
-  auto nb_resp = shuttle::serve<RegReq, RegResp>(
+  auto nb_resp = shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>(
       "reg.nb.req", "reg.nb.resp", shuttle::nb([](const RegReq& req, const shuttle::Meta&) {
         RegResp r;
         r.status = 0;
         r.value = req.addr + 0x9000;
         return r;
       }));
-  shuttle::Requester<RegReq, RegResp> nb_client("reg.nb.req", "reg.nb.resp");
+  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> nb_client("reg.nb.req", "reg.nb.resp");
   auto now_call = nb_client.send_now(RegReq{0x40});
   auto now_first = now_call.recv();  // nonblocking responder answered on this stack
   if (!now_first || now_first->value != 0x9040)
@@ -255,12 +255,12 @@ void shuttle_demo_requester() {
   // ── Call::revoke() and Call::cancel() ─────────────────────────────────
   // A responder that never answers (it blocks forever): revoke() stops the
   // frame and the call in one verb — the target settles revoked, no reply.
-  auto stuck = shuttle::serve<RegReq, RegResp>("reg.stuck.req", "reg.stuck.resp",
+  auto stuck = shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>("reg.stuck.req", "reg.stuck.resp",
                                                [](const RegReq&, const shuttle::Meta&) -> RegResp {
                                                  weave::sleep(10_ms);  // way past the revoke below
                                                  return RegResp{};
                                                });
-  shuttle::Requester<RegReq, RegResp> stuck_client("reg.stuck.req", "reg.stuck.resp");
+  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> stuck_client("reg.stuck.req", "reg.stuck.resp");
   auto stuck_call = stuck_client.send_serial(RegReq{0x5});
   weave::sleep(1_ms);  // let the responder enter its sleep
   if (!stuck_call.revoke())
@@ -280,7 +280,7 @@ void shuttle_demo_requester() {
   // handler is cancelled at its next blocking point — the request/response twin
   // of the three-argument subscribe overload.
   int handler_entered = 0, cleaned = 0;
-  auto clean_svc = shuttle::serve<RegReq, RegResp>(
+  auto clean_svc = shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>(
       "reg.clean.req", "reg.clean.resp",
       [&](const RegReq&, const shuttle::Meta&) -> RegResp {
         ++handler_entered;
@@ -288,7 +288,7 @@ void shuttle_demo_requester() {
         return RegResp{};
       },
       [&](const RegReq&, const shuttle::Meta&) { ++cleaned; });
-  shuttle::Requester<RegReq, RegResp> clean_client("reg.clean.req", "reg.clean.resp");
+  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> clean_client("reg.clean.req", "reg.clean.resp");
   auto clean_call = clean_client.send_serial(RegReq{0x6});
   while (handler_entered == 0) weave::sleep(1_us);
   if (!clean_call.revoke())
