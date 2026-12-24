@@ -231,7 +231,8 @@ does not erase them.
 ::: code-group
 
 ```cpp [C++]
-auto mb = shuttle::mailbox<Resp>("dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
+auto mb = shuttle::mailbox<Resp, shuttle::Codec<Resp>>(
+    "dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 
 auto item = mb.recv();                 // blocks; throws MailboxClosed if closed+drained

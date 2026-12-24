@@ -202,16 +202,20 @@ C++ 用异常报告这些错误；SV 让请求方或调用保持无效状态（`
 
 ```cpp [C++]
 // Responder: blocking entry (may suspend), optional cleanup hook
-auto svc = shuttle::serve<Req, Resp>("dev.req", "dev.resp",
+auto svc = shuttle::serve<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>>(
+    "dev.req", "dev.resp",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op * 2}; });
-auto svc_nb = shuttle::serve<Req, Resp>("dev.rq2", "dev.rs2",
+auto svc_nb = shuttle::serve<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>>(
+    "dev.rq2", "dev.rs2",
     shuttle::nb([](const Req& r, const shuttle::Meta&) { return Resp{r.op}; }));
-auto svc_clean = shuttle::serve<Req, Resp>("dev.rq3", "dev.rs3",
+auto svc_clean = shuttle::serve<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>>(
+    "dev.rq3", "dev.rs3",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op}; },
     [](const Req&, const shuttle::Meta&) { /* cleanup: no blocking */ });
 
 // Requester
-shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");  // CReq/CResp 默认是 void
+shuttle::Requester<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>> client(
+    "dev.req", "dev.resp");  // CReq/CResp 负责跨到 SV 或字节流时的编解码
 auto call = client.send_serial(Req{21});       // or send_now / send_ordered / send_unordered
 auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
 auto one = call.recv(1_ms);                    // optional

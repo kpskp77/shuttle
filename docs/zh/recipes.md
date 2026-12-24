@@ -2,6 +2,8 @@
 
 这里按场景给出完整做法。示例保留初始化、清理和失败路径，可以直接放进组件或 testbench。完整签名见 [API 参考](api/index.md)，每个概念一页，C++ 与 SV 写法并列；投递规则见[概念](concepts.md)。
 
+这里的 C++ 示例都在消息句柄上写明 `shuttle::Codec<T>`，同一段代码因此也能和 SV 或字节订阅者互通。`C` 在纯 C++ 投递里可以省掉，默认是 `void`。SV 句柄默认把消息类本身当作编解码器。
+
 ## 跨语言边界
 
 C++ test driver 向 SV monitor 发一笔事务。两边字段顺序相同，类型标签也相同。
@@ -20,7 +22,7 @@ struct UartTx {
 SHUTTLE_REFLECT(UartTx, addr, data)
 
 void drive_uart() {
-  shuttle::Publisher<UartTx> pub("uart0.tx");
+  shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
   auto h = pub.publish_serial(UartTx{0x10, 0xA5});
   h.result();  // 等所有匹配的订阅者结束，包括 SV monitor
 }
@@ -101,7 +103,7 @@ C++ 侧：
 ```cpp
 std::size_t received = 0;
 std::size_t errors = 0;
-auto scoreboard = shuttle::subscribe<UartTx>(
+auto scoreboard = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>(
     "soc.tx", [&](const UartTx& tx, const shuttle::Meta&) {
       ++received;
       if (tx.data != tx.addr + 1)
@@ -131,8 +133,9 @@ struct Sample {
 SHUTTLE_REFLECT(Sample, ch, data)
 
 void receive_burst() {
-  auto box = shuttle::mailbox<Sample>("adc.rx", 8, shuttle::OverflowPolicy::drop_newest);
-  shuttle::Publisher<Sample> pub("adc.rx");
+  auto box = shuttle::mailbox<Sample, shuttle::Codec<Sample>>(
+      "adc.rx", 8, shuttle::OverflowPolicy::drop_newest);
+  shuttle::Publisher<Sample, shuttle::Codec<Sample>> pub("adc.rx");
 
   for (std::uint32_t i = 0; i < 20; ++i)
     pub.publish_now(Sample{0, i}, shuttle::NowPolicy::skip);
@@ -192,15 +195,17 @@ SHUTTLE_REFLECT(RegReq, addr)
 SHUTTLE_REFLECT(RegResp, status, value)
 
 void read_register() {
-  auto responder = shuttle::serve<RegReq, RegResp>(
-      "reg.req", "reg.resp", [](const RegReq& req, const shuttle::Meta&) {
+  auto responder =
+      shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>(
+          "reg.req", "reg.resp", [](const RegReq& req, const shuttle::Meta&) {
         RegResp resp{};
         resp.status = (req.addr < 0x100) ? 0 : 1;
         resp.value = (resp.status == 0) ? 0x1000 + req.addr : 0;
         return resp;
       });
 
-  shuttle::Requester<RegReq, RegResp> client("reg.req", "reg.resp");
+  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> client(
+      "reg.req", "reg.resp");
   auto call = client.send_serial(RegReq{0x04});
   auto replies = call.wait_all(1_ms);
 
@@ -267,7 +272,7 @@ C++ 侧等 SV 触发的命名边沿：
 
 ```cpp
 weave::sv::Edge reset_done("soc.reset_done");
-shuttle::Publisher<UartTx> pub("uart0.tx");
+shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
 
 auto h = pub.publish_serial(UartTx{0x20, 0x55}, shuttle::after(reset_done));
 // 快照现在就固定，reset_done 触发后回调才启动。
@@ -320,7 +325,7 @@ void reset_device() {
   bool entered = false;
   int released = 0;
 
-  auto sub = shuttle::subscribe<Job>(
+  auto sub = shuttle::subscribe<Job, shuttle::Codec<Job>>(
       "dev.job",
       [&](const Job&, const shuttle::Meta&) {
         entered = true;
@@ -334,7 +339,7 @@ void reset_device() {
         ++released;  // 释放已占资源，不许阻塞
       });
 
-  shuttle::Publisher<Job> pub("dev.job");
+  shuttle::Publisher<Job, shuttle::Codec<Job>> pub("dev.job");
   auto h = pub.publish_serial(Job{7});
   while (!entered)
     weave::sleep(1_us);  // 让回调走到 busy.wait()
@@ -392,7 +397,7 @@ endtask
 先用带超时的等待，并保留发布句柄。帧迟迟不结束时，比较已完成的目标数和发布时快照的目标数。
 
 ```cpp
-shuttle::Publisher<UartTx> pub("uart0.tx");
+shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
 auto h = pub.publish_serial(UartTx{0x30, 0x01});
 
 if (!h.wait(5_ms)) {

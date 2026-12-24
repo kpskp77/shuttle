@@ -165,7 +165,8 @@ C++ 用异常报告错误；SV 没有异常，所以注册错误经订阅路径�
 ::: code-group
 
 ```cpp [C++]
-auto mb = shuttle::mailbox<Resp>("dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
+auto mb = shuttle::mailbox<Resp, shuttle::Codec<Resp>>(
+    "dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 
 auto item = mb.recv();                 // blocks; throws MailboxClosed if closed+drained

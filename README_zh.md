@@ -56,15 +56,18 @@ target("my_test")
 struct UartTx { std::uint32_t addr, data; };
 SHUTTLE_REFLECT(UartTx, addr, data)
 
-shuttle::Publisher<UartTx> pub("uart0.tx");
-auto mon = shuttle::subscribe<UartTx>("uart0.tx",
+shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
+auto mon = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta&) { /* blocking 入口：可以等待 */ });
 
 auto h = pub.publish_serial(UartTx{0x11, 0x5A});   // 每 topic FIFO，后台执行
 h.result();                                        // 等待完成；失败时重抛第一个失败
 ```
 
-SystemVerilog 侧用同样的 topic 和类型标签发布、订阅，两种语言就在同一个 broker 上碰面。[安装与构建](docs/zh/getting-started.md)讲 SV 编译顺序、仿真器加载路径和两个后端。
+SystemVerilog 侧用同样的 topic 和类型标签发布、订阅，两种语言就在同一个 broker 上碰面。
+C++ 句柄写出 `shuttle::Codec<UartTx>`，帧才能跨到 SV，也才收得下 SV 发来的帧；SV 句柄
+默认把消息类本身当作编解码器。只在 C++ 内部投递时可以省掉 `C`，它默认是 `void`。
+[安装与构建](docs/zh/getting-started.md)讲 SV 编译顺序、仿真器加载路径和两个后端。
 
 ## 文档
 
