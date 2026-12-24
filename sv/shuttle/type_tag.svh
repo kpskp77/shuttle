@@ -15,22 +15,21 @@ class shuttle_type_tag_registry_;
   static local string tags_[string];
 
   static function automatic void init_();
-    if (initialized_) return;
     initialized_ = 1;
     // Canonical names match C++ TypeTag / codec width names.
-    tags_["byte"]            = "i8";
-    tags_["byte unsigned"]   = "u8";
-    tags_["shortint"]        = "i16";
-    tags_["shortint unsigned"] = "u16";
-    tags_["int"]             = "i32";
-    tags_["integer"]         = "i32";
-    tags_["int unsigned"]    = "u32";
-    tags_["longint"]         = "i64";
-    tags_["longint unsigned"] = "u64";
-    tags_["shortreal"]       = "f32";
-    tags_["real"]            = "f64";
-    tags_["bit"]             = "bool";
-    tags_["string"]          = "string";
+    tags_[$typename(byte)]              = "i8";
+    tags_[$typename(byte unsigned)]     = "u8";
+    tags_[$typename(shortint)]          = "i16";
+    tags_[$typename(shortint unsigned)] = "u16";
+    tags_[$typename(int)]               = "i32";
+    tags_[$typename(integer)]           = "i32";
+    tags_[$typename(int unsigned)]      = "u32";
+    tags_[$typename(longint)]           = "i64";
+    tags_[$typename(longint unsigned)]  = "u64";
+    tags_[$typename(shortreal)]         = "f32";
+    tags_[$typename(real)]              = "f64";
+    tags_[$typename(bit)]               = "bool";
+    tags_[$typename(string)]            = "string";
   endfunction
 
   static function automatic int register_(string type_token, string tag);

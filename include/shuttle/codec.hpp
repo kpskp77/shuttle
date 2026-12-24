@@ -522,11 +522,11 @@ struct TypeTag<T, std::enable_if_t<std::is_floating_point_v<T>>> {
   static std::string get() { return sizeof(T) == 4 ? "f32" : "f64"; }
 };
 template <>
-struct TypeTag<bool, void> {
+struct TypeTag<bool> {
   static std::string get() { return "bool"; }
 };
 template <>
-struct TypeTag<std::string, void> {
+struct TypeTag<std::string> {
   static std::string get() { return "string"; }
 };
 template <typename T>
