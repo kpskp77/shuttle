@@ -272,7 +272,7 @@ object per delivery.
 ::: code-group
 
 ```cpp [C++]
-template <typename T, typename CodecToken = void>
+template <typename T, typename C = void>
 class Publisher {
  public:
   explicit Publisher(std::string topic);

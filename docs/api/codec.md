@@ -34,7 +34,7 @@ Built-in codecs and hand-written codecs use the same interface:
 ::: code-group
 
 ```cpp [C++ field codec]
-struct CodecToken {
+struct MyCodec {
   static constexpr bool available = true;
   static void encode(Writer& w, const T& v);
   static T decode(Reader& r);
@@ -205,7 +205,7 @@ empty, and `"*"` is rejected on a publication. The same codec token is used by
 ```cpp [C++]
 #define SHUTTLE_REFLECT_BEGIN(Type)
 #define SHUTTLE_FIELD(field)
-#define SHUTTLE_FIELD_AS(field, CodecToken)
+#define SHUTTLE_FIELD_AS(field, MyCodec)
 #define SHUTTLE_BASE(BaseType)
 #define SHUTTLE_REFLECT_END(Type)
 
@@ -232,7 +232,7 @@ Field entries are evaluated in declaration order and encode with the writer/read
 the generated functions. Up to 64 fields are supported.
 
 - `SHUTTLE_FIELD(field)` uses `Codec<std::decay_t<decltype(field)>>` for that field.
-- `SHUTTLE_FIELD_AS(field, CodecToken)` uses `CodecToken` instead; it can be a custom field codec
+- `SHUTTLE_FIELD_AS(field, MyCodec)` uses `MyCodec` instead; it can be a custom field codec
   class or a template specialization such as `shuttle::VectorCodec<std::uint16_t, MyCodec>`.
 - `SHUTTLE_BASE(BaseType)` encodes and decodes the direct base subobject through
   `Codec<BaseType>`; the base must itself have a codec.

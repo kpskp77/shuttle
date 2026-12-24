@@ -80,13 +80,13 @@
 
 namespace shuttle {
 
-template <typename T, typename CodecToken = void>
+template <typename T, typename C = void>
 class Publisher {
 public:
   // Binds the topic to type T at construction (throws TypeMismatchError if a
   // conflicting binding already exists).
   explicit Publisher(std::string topic) : topic_(std::move(topic)) {
-    detail::topic_declare(topic_, detail::type_ops<T, CodecToken>());
+    detail::topic_declare(topic_, detail::type_ops<T, C>());
   }
 
   // publish_now: synchronously invokes subscribers with a nonblocking entry on
@@ -109,14 +109,14 @@ public:
   // forced a full payload copy on every publish.
   Publication publish_now(T msg, NowPolicy policy = NowPolicy::defer) const {
     return detail::pub_now(topic_, std::make_shared<const T>(std::move(msg)),
-                           detail::type_ops<T, CodecToken>(), policy);
+                           detail::type_ops<T, C>(), policy);
   }
 
   // publish_serial: background single-chain, in-order callbacks (topic-level
   // FIFO). If trig is non-empty, starts only once the trigger condition holds.
   Publication publish_serial(T msg, Trigger trig = {}) const {
     return detail::pub_serial(topic_, std::make_shared<const T>(std::move(msg)),
-                              detail::type_ops<T, CodecToken>(), std::move(trig));
+                              detail::type_ops<T, C>(), std::move(trig));
   }
 
   // publish_ordered: background, one task per subscriber, FIFO per (topic,
@@ -124,7 +124,7 @@ public:
   // non-empty, starts only once the trigger condition holds.
   Publication publish_ordered(T msg, Trigger trig = {}) const {
     return detail::pub_ordered(topic_, std::make_shared<const T>(std::move(msg)),
-                               detail::type_ops<T, CodecToken>(), std::move(trig));
+                               detail::type_ops<T, C>(), std::move(trig));
   }
 
   // publish_unordered: background, one task per target, no chain and no order
@@ -132,7 +132,7 @@ public:
   // non-empty, each unit starts once the trigger condition holds.
   Publication publish_unordered(T msg, Trigger trig = {}) const {
     return detail::pub_unordered(topic_, std::make_shared<const T>(std::move(msg)),
-                                 detail::type_ops<T, CodecToken>(), std::move(trig));
+                                 detail::type_ops<T, C>(), std::move(trig));
   }
 
   [[nodiscard]] const std::string& topic() const noexcept { return topic_; }

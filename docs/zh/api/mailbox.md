@@ -48,7 +48,7 @@ class Mailbox {
   void close();
 };
 
-template <typename T, typename CodecToken = void>
+template <typename T, typename C = void>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 inline Mailbox<std::vector<std::byte>> mailbox_bytes(

@@ -4,7 +4,7 @@
 // The unpack counterpart of shuttle_publisher: a value codec is a class with
 // static encode / decode functions, independent of the value type. This is
 // the same two-parameter shape as shuttle_publisher #(T, C) and the C++
-// Publisher<T, CodecToken>, so a native type (int / string / bit) can be
+// Publisher<T, C>, so a native type (int / string / bit) can be
 // decoded without a reflected message class around it:
 //
 //   shuttle_publisher #(int, shuttle_i32) pub = new("req", ...);

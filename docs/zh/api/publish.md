@@ -189,7 +189,7 @@ C++ 的 `Meta` 是可拷贝的小值类型，两个字符串视图指向 broker 
 ::: code-group
 
 ```cpp [C++]
-template <typename T, typename CodecToken = void>
+template <typename T, typename C = void>
 class Publisher {
  public:
   explicit Publisher(std::string topic);

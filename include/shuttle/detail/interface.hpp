@@ -54,26 +54,26 @@ struct TypeOps {
   std::shared_ptr<const void> (*decode)(const std::vector<std::byte>&);
 };
 
-template <typename T, typename CodecToken = void>
+template <typename T, typename C = void>
 const TypeOps* type_ops() {
   static const std::string tag = type_tag_of<T>();
   static const TypeOps ops{
       tag.c_str(),
       []() -> std::vector<std::byte> (*)(const void*) {
-        if constexpr (!std::is_void_v<CodecToken> && codec_available_v<T, CodecToken>) {
+        if constexpr (!std::is_void_v<C> && codec_available_v<T, C>) {
           return [](const void* p) {
             Writer w;
-            CodecToken::encode(w, *static_cast<const T*>(p));
+            C::encode(w, *static_cast<const T*>(p));
             return w.take();
           };
         }
         return nullptr;
       }(),
       []() -> std::shared_ptr<const void> (*)(const std::vector<std::byte>&) {
-        if constexpr (!std::is_void_v<CodecToken> && codec_available_v<T, CodecToken>) {
+        if constexpr (!std::is_void_v<C> && codec_available_v<T, C>) {
           return [](const std::vector<std::byte>& b) -> std::shared_ptr<const void> {
             Reader r(b);
-            T v = CodecToken::decode(r);
+            T v = C::decode(r);
             if (!r.eof()) throw DecodeError("shuttle: trailing extra bytes after decode");
             return std::make_shared<const T>(std::move(v));
           };

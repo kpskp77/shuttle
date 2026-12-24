@@ -26,7 +26,7 @@ C++ 任意 1/2/4/8 字节整数都按宽度映射到对应的编解码器。跨�
 ::: code-group
 
 ```cpp [C++ 字段编解码器]
-struct CodecToken {
+struct MyCodec {
   static constexpr bool available = true;
   static void encode(Writer& w, const T& v);
   static T decode(Reader& r);
@@ -130,7 +130,7 @@ SV 的 publisher、mailbox、requester 句柄都用 `shuttle_type_tag #(T)::get(
 ```cpp [C++]
 #define SHUTTLE_REFLECT_BEGIN(Type)
 #define SHUTTLE_FIELD(field)
-#define SHUTTLE_FIELD_AS(field, CodecToken)
+#define SHUTTLE_FIELD_AS(field, MyCodec)
 #define SHUTTLE_BASE(BaseType)
 #define SHUTTLE_REFLECT_END(Type)
 
@@ -150,7 +150,7 @@ SV 的 publisher、mailbox、requester 句柄都用 `shuttle_type_tag #(T)::get(
 C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段项 / `SHUTTLE_REFLECT_END(Type)` 写在 `Type` 完整定义之后的全局作用域。它生成可复用的字段列表编解码器 `FieldsCodec<Type>`，其中包含 `available = true`、`encode`、`decode_into` 和 `decode`，并把 `TypeTag<Type>` 特化成类型名的字符串形式；当 `FieldsCodec<Type>` 可用时，普通的 `Codec<Type>` 接口也随之可用，除非用户另外提供显式的 `Codec<Type>` 特化。字段项按声明顺序求值，并通过生成函数传入的 writer / reader 编解码。最多支持 64 个字段。
 
 - `SHUTTLE_FIELD(field)` 使用 `Codec<std::decay_t<decltype(field)>>`。
-- `SHUTTLE_FIELD_AS(field, CodecToken)` 改用 `CodecToken`；它可以是一个自定义字段编解码类，也可以是模板特化，例如 `shuttle::VectorCodec<std::uint16_t, MyCodec>`。
+- `SHUTTLE_FIELD_AS(field, MyCodec)` 改用 `MyCodec`；它可以是一个自定义字段编解码类，也可以是模板特化，例如 `shuttle::VectorCodec<std::uint16_t, MyCodec>`。
 - `SHUTTLE_BASE(BaseType)` 经 `Codec<BaseType>` 编解码直接基类子对象；基类本身必须有编解码器。
 
 `SHUTTLE_REFLECT(Type, fields...)` 等价于 `BEGIN` + 每个字段一个 `SHUTTLE_FIELD` + `END`。`SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)` 等价于 `BEGIN` + `SHUTTLE_BASE(BaseType)` + 每个字段一个 `SHUTTLE_FIELD` + `END`；它要求单一的公开基类，并至少列出一个自有字段。

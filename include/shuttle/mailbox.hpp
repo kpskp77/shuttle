@@ -263,11 +263,11 @@ struct MailboxAccess {
 }  // namespace detail
 
 // Typed mailbox: one copy of T per queued frame, so T must be copy
-// constructible (use mailbox_bytes for byte-only payloads). CodecToken is
-// optional and defaults to void: pure-C++ delivery needs no codec. Pass a byte
-// codec (for example Codec<T>) only to decode frames arriving as bytes; it
-// never changes the tag.
-template <typename T, typename CodecToken = void>
+// constructible (use mailbox_bytes for byte-only payloads). The codec
+// parameter C is optional and defaults to void: pure-C++ delivery needs no
+// codec. Pass a byte codec (for example Codec<T>) only to decode frames
+// arriving as bytes; it never changes the tag.
+template <typename T, typename C = void>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest) {
   static_assert(std::is_copy_constructible_v<T>,
@@ -275,7 +275,7 @@ Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                 "non-copyable payloads");
   auto state = std::make_shared<detail::MailboxState<T>>(capacity, overflow, pattern);
   auto sub = detail::sub_typed(
-      std::move(pattern), detail::type_ops<T, CodecToken>(),
+      std::move(pattern), detail::type_ops<T, C>(),
       [state](const void* payload, const Meta& meta) {
         detail::mailbox_push(*state, T{*static_cast<const T*>(payload)}, meta);
       },
