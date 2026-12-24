@@ -63,8 +63,8 @@ target("my_test")
 struct UartTx { std::uint32_t addr, data; };
 SHUTTLE_REFLECT(UartTx, addr, data)
 
-shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
-auto mon = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
+shuttle::Publisher<UartTx> pub("uart0.tx");
+auto mon = shuttle::subscribe<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta&) { /* blocking entry: may wait */ });
 
 auto h = pub.publish_serial(UartTx{0x11, 0x5A});   // per-topic FIFO, background
@@ -72,9 +72,11 @@ h.result();                                        // wait, rethrow the first fa
 ```
 
 The SystemVerilog half publishes and subscribes on the same topic and type tag; both languages
-meet on one broker. The C++ handles name `shuttle::Codec<UartTx>` so frames can cross to SV or
-arrive from SV; SV handles default their codec to the message class. Pure-C++ delivery can omit
-`C`, which defaults to `void`. The [getting-started guide](docs/getting-started.md) covers the SV
+meet on one broker. C++ handles default `C` to `Codec<T>`, so built-in, reflected and custom codecs
+cross to SV or byte subscribers without repeating the token; a type without a codec still works
+inside C++. SV handles default their codec to the message class. Pass another token as the second
+template argument to select a different wire layout, or `void` to disable codecs explicitly. The
+[getting-started guide](docs/getting-started.md) covers the SV
 compile order, the simulator load path and both backends.
 
 ## Documentation

@@ -53,7 +53,7 @@ class Mailbox {
   void close();
 };
 
-template <typename T, typename C = void>
+template <typename T, typename C = Codec<T>>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 inline Mailbox<std::vector<std::byte>> mailbox_bytes(
@@ -113,8 +113,10 @@ The C++ factory is the only way to create a mailbox; the constructor is private.
 `static_assert`s that `T` is copy-constructible (use `mailbox_bytes` for byte-only payloads), takes
 the queue capacity and overflow policy as arguments, then registers a nonblocking typed subscriber
 with `subscribe<T, C>`-equivalent entry, so it joins the target set like any other subscription.
-`C` defaults to `void`: pure-C++ delivery needs no codec. Pass a byte codec (for example
-`Codec<T>`) to decode frames arriving as bytes; it never changes the tag. The subscription's type
+`C` defaults to `Codec<T>`: a type with an available codec decodes frames arriving as bytes
+automatically, while a type without one still receives C++ typed frames. Pass another token as
+`C` to select a different wire layout, or `void` to disable the codec explicitly; it never
+changes the tag. The subscription's type
 tag is `type_tag_of<T>()`. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an
 empty filter tag (matching every type tag). Both validate the pattern through subscription
 registration; `TopicPatternError` propagates. In SV the constructor registers through
@@ -224,14 +226,14 @@ does not erase them.
 | `recv(timeout)` / `recv(ok, item, timeout_fs)` | deadline expires first | `std::nullopt` | `ok == 0`, `item = null` |
 | `try_recv()` / `try_recv(item)` | queue empty | `std::nullopt` | returns `0`, `item = null` |
 | delivery into bounded mailbox with `reject` | queue full | `MailboxOverflowError` inside delivery → `Failure` / `failed` | — |
-| delivery of unencodable typed frame to `mailbox_bytes` | no codec | `PublishError` recorded as `Failure` / `failed` | `PublishError` recorded as `Failure` / `failed` |
+| delivery of unencodable typed frame to `mailbox_bytes` | no available codec | `PublishError` recorded as `Failure` / `failed` | `PublishError` recorded as `Failure` / `failed` |
 
 ## Example
 
 ::: code-group
 
 ```cpp [C++]
-auto mb = shuttle::mailbox<Resp, shuttle::Codec<Resp>>(
+auto mb = shuttle::mailbox<Resp>(
     "dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 

@@ -264,10 +264,11 @@ struct MailboxAccess {
 
 // Typed mailbox: one copy of T per queued frame, so T must be copy
 // constructible (use mailbox_bytes for byte-only payloads). The codec
-// parameter C is optional and defaults to void: pure-C++ delivery needs no
-// codec. Pass a byte codec (for example Codec<T>) only to decode frames
-// arriving as bytes; it never changes the tag.
-template <typename T, typename C = void>
+// parameter C is optional and defaults to Codec<T>: a type with a codec decodes
+// frames arriving as bytes, while a type without one still receives typed C++
+// frames. Pass `void` to disable the codec explicitly, or another token to
+// select a different wire layout; it never changes the tag.
+template <typename T, typename C = Codec<T>>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest) {
   static_assert(std::is_copy_constructible_v<T>,

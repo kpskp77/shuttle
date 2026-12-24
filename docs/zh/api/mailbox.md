@@ -48,7 +48,7 @@ class Mailbox {
   void close();
 };
 
-template <typename T, typename C = void>
+template <typename T, typename C = Codec<T>>
 Mailbox<T> mailbox(std::string pattern, std::size_t capacity = 0,
                    OverflowPolicy overflow = OverflowPolicy::drop_oldest);
 inline Mailbox<std::vector<std::byte>> mailbox_bytes(
@@ -104,7 +104,7 @@ endclass
 
 ### 构造与容量
 
-C++ 的 mailbox 只能由工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造；只传字节时改用 `mailbox_bytes`。`C` 默认是 `void`，纯 C++ 投递不需要编解码器；只有帧以字节形式到达时才传编解码器（例如 `Codec<T>`），它不改变类型标签。订阅的标签来自 `type_tag_of<T>()`。工厂直接接收队列容量和溢出策略，然后注册一个 nonblocking 带类型订阅者，入口与 `subscribe<T, C>` 等价。它因此进入目标集合，也像其他订阅一样受通配模式约束。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两种工厂都通过订阅注册校验模式，`TopicPatternError` 向外传播。SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C)` 用 `shuttle_type_tag #(T)::get()` 作为过滤标签，并用 `shuttle_packer #(T, C)` 解码；`shuttle_mailbox_bytes` 用 `"*"` 收下所有 tag。模式或类型失败会让 SV mailbox 不可用，DPI 会记录原因。
+C++ 的 mailbox 只能由工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造；只传字节时改用 `mailbox_bytes`。`C` 默认是 `Codec<T>`：带可用编解码器的类型会自动解码以字节到达的帧；没有可用编解码器的类型仍能接收 C++ 带类型帧。要换线格式，把另一个令牌传给 `C`；写 `void` 则显式关闭编解码器。它不改变类型标签。订阅的标签来自 `type_tag_of<T>()`。工厂直接接收队列容量和溢出策略，然后注册一个 nonblocking 带类型订阅者，入口与 `subscribe<T, C>` 等价。它因此进入目标集合，也像其他订阅一样受通配模式约束。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两种工厂都通过订阅注册校验模式，`TopicPatternError` 向外传播。SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C)` 用 `shuttle_type_tag #(T)::get()` 作为过滤标签，并用 `shuttle_packer #(T, C)` 解码；`shuttle_mailbox_bytes` 用 `"*"` 收下所有 tag。模式或类型失败会让 SV mailbox 不可用，DPI 会记录原因。
 
 `capacity == 0` 表示无界。`capacity > 0` 时按策略处理：
 
@@ -158,14 +158,14 @@ C++ 用异常报告错误；SV 没有异常，所以注册错误经订阅路径�
 | `recv(timeout)` / `recv(ok, item, timeout_fs)` | 截止时间先到 | `std::nullopt` | `ok == 0`，`item = null` |
 | `try_recv()` / `try_recv(item)` | 队列为空 | `std::nullopt` | 返回 `0`，`item = null` |
 | 有界 mailbox 使用 `reject` 时队列满 | 投递 | 投递回调内抛 `MailboxOverflowError`，转成 `Failure` / `failed` | — |
-| 把不可编码的带类型帧投给 `mailbox_bytes` | 没有编解码器 | `PublishError` 记录为 `Failure` / `failed` | `PublishError` 记录为 `Failure` / `failed` |
+| 把不可编码的带类型帧投给 `mailbox_bytes` | 没有可用编解码器 | `PublishError` 记录为 `Failure` / `failed` | `PublishError` 记录为 `Failure` / `failed` |
 
 ## 示例
 
 ::: code-group
 
 ```cpp [C++]
-auto mb = shuttle::mailbox<Resp, shuttle::Codec<Resp>>(
+auto mb = shuttle::mailbox<Resp>(
     "dev.resp", 16, shuttle::OverflowPolicy::drop_oldest);
 if (!mb.valid()) { /* factory would have thrown; defensive */ }
 

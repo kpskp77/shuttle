@@ -5,9 +5,10 @@
 
 `Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` is the
 requester’s half of request/response; `Call<TResp>` / `shuttle_call #(TResp,
-CResp)` is one outstanding request. C++ codec parameters default to `void`: pure-C++ request/reply
-needs no codec; pass a byte codec (for example `Codec<TReq>`) only when bytes cross an SV or byte
-boundary. SV codec parameters default to `TReq` / `TResp`; both type tags come from
+CResp)` is one outstanding request. C++ codec parameters default to `Codec<TReq>` / `Codec<TResp>`:
+a type with an available codec crosses an SV or byte boundary automatically, while a type without
+one still works inside C++; pass `void` to disable the codecs explicitly or another token to select
+a different wire layout. SV codec parameters default to `TReq` / `TResp`; both type tags come from
 `shuttle_type_tag #(TReq)::get()` / `shuttle_type_tag #(TResp)::get()`, and the codec never sets
 them. The responder’s half is `serve` in C++ and an ordinary subscription
 sink calling `shuttle_publisher::reply` in SystemVerilog. Both are sugar over the ordinary publish/subscribe
@@ -31,8 +32,8 @@ publishes the handler’s answer through `publish_now` with `NowPolicy::skip`, e
 ::: code-group
 
 ```cpp [C++]
-template <typename TReq, typename TResp, typename CReq = void,
-          typename CResp = void>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>>
 class Requester {
  public:
   Requester(std::string req_topic, std::string resp_topic);
@@ -223,19 +224,19 @@ frame’s `shuttle_publication` or `null` until the publish succeeded; it expose
 ::: code-group
 
 ```cpp [C++]
-template <typename TReq, typename TResp, typename CReq = void,
-          typename CResp = void, typename F>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic, F&& handler);
-template <typename TReq, typename TResp, typename CReq = void,
-          typename CResp = void, typename F>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    NonBlocking<F> handler);
-template <typename TReq, typename TResp, typename CReq = void,
-          typename CResp = void, typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F, typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    F&& handler, R&& on_cleanup);
-template <typename TReq, typename TResp, typename CReq = void,
-          typename CResp = void, typename F, typename R>
+template <typename TReq, typename TResp, typename CReq = Codec<TReq>,
+          typename CResp = Codec<TResp>, typename F, typename R>
 Subscription serve(std::string req_pattern, std::string resp_topic,
                    NonBlocking<F> handler, R&& on_cleanup) = delete;
 ```
@@ -250,7 +251,9 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 
 In C++, `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` requires
 `handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. `CReq` and
-`CResp` default to `void`; pass a byte codec when frames cross an SV or byte boundary. The
+`CResp` default to `Codec<TReq>` and `Codec<TResp>`: a type with an available codec crosses an SV
+or byte boundary automatically, while a type without one still works inside C++; pass `void` to
+disable the codecs explicitly or another token to select a different wire layout. The
 nonblocking
 overload takes `nb(handler)` and invokes it synchronously on the publisher’s stack; that handler
 must not block. The four-argument `serve` overload requires both
@@ -344,20 +347,16 @@ C++ reports these errors with exceptions; SV leaves a requester or call invalid 
 
 ```cpp [C++]
 // Responder: blocking entry (may suspend), optional cleanup hook
-auto svc = shuttle::serve<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>>(
-    "dev.req", "dev.resp",
+auto svc = shuttle::serve<Req, Resp>("dev.req", "dev.resp",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op * 2}; });
-auto svc_nb = shuttle::serve<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>>(
-    "dev.rq2", "dev.rs2",
+auto svc_nb = shuttle::serve<Req, Resp>("dev.rq2", "dev.rs2",
     shuttle::nb([](const Req& r, const shuttle::Meta&) { return Resp{r.op}; }));
-auto svc_clean = shuttle::serve<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>>(
-    "dev.rq3", "dev.rs3",
+auto svc_clean = shuttle::serve<Req, Resp>("dev.rq3", "dev.rs3",
     [](const Req& r, const shuttle::Meta&) { return Resp{r.op}; },
     [](const Req&, const shuttle::Meta&) { /* cleanup: no blocking */ });
 
 // Requester
-shuttle::Requester<Req, Resp, shuttle::Codec<Req>, shuttle::Codec<Resp>> client(
-    "dev.req", "dev.resp");  // codecs for frames that cross to SV or bytes
+shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
 auto call = client.send_serial(Req{21});       // or send_now / send_ordered / send_unordered
 auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
 auto one = call.recv(1_ms);                    // optional

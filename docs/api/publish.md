@@ -133,9 +133,10 @@ endclass
 :::
 
 `subscribe<T, C>` requires `cb(const T&, const Meta&)`; the callable receives the frame's `const T&`
-and `const Meta&`. `C` defaults to `void` and controls only materialization from a byte stream: a
-C++ typed subscriber whose topic is published only by C++ typed publishers needs no codec, while
-a subscriber that must decode frames arriving from SV or raw bytes passes `Codec<T>`. A blocking
+and `const Meta&`. `C` defaults to `Codec<T>` and controls only materialization from a byte stream:
+a type with an available codec decodes frames arriving from SV or raw bytes automatically, while
+a type without one still receives C++ typed frames. Pass another token as `C` to select a
+different wire layout, or `void` to disable decoding explicitly. A blocking
 callback may consume simulation time; it runs in a background
 delivery task and can be cancelled at its in-weave blocking points when the frame is revoked. A
 nonblocking callback must not consume simulation time or reach a blocking point. It can run on the
@@ -272,7 +273,7 @@ object per delivery.
 ::: code-group
 
 ```cpp [C++]
-template <typename T, typename C = void>
+template <typename T, typename C = Codec<T>>
 class Publisher {
  public:
   explicit Publisher(std::string topic);
@@ -304,11 +305,12 @@ endclass
 :::
 
 `Publisher<T, C>` / `shuttle_publisher #(T, C)` binds a concrete topic to value type `T` and
-codec token `C`, then publishes frames of that type. In C++ `C` defaults to `void`: a typed frame
-delivered within C++ carries the shared `T` and needs no byte codec. Pass an explicit codec such
-as `Codec<T>` when the frame must be encoded for an SV subscriber or a byte subscriber, for
-example `Publisher<std::int32_t, Codec<std::int32_t>>`; a custom token selects another wire
-layout. In SV `C` defaults to `T`, so a reflected message class carries its own codec and a native
+codec token `C`, then publishes frames of that type. In C++ `C` defaults to `Codec<T>`, so a type
+with a built-in, reflected or custom codec reaches SV or byte subscribers without naming it,
+while a type without one still delivers typed frames within C++. Pass another token as `C` to
+select a different wire layout, for example `Publisher<std::int32_t, Little32>`, or `void` to
+disable the codec explicitly. In SV `C` defaults to `T`, so a reflected message class carries its
+own codec and a native
 scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_i32)`. The type tag is
 separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
 `shuttle_type_tag #(T)::get()`, whose registry gives built-in scalars canonical names and
@@ -715,16 +717,16 @@ inside `publish_now` suspends the publisher's process, violating the nonblocking
 ::: code-group
 
 ```cpp [C++]
-auto s1 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
+auto s1 = shuttle::subscribe<UartTx>("uart0.tx",
     [](const UartTx& tx, const shuttle::Meta& m) { /* blocking entry */ });
 
-auto s2 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.*",
+auto s2 = shuttle::subscribe<UartTx>("uart0.*",
     shuttle::nb([](const UartTx& tx, const shuttle::Meta& m) { /* nonblocking entry */ }));
 
 auto s3 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>& bytes, const shuttle::Meta& m) { /* raw */ });
 
-auto s4 = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>("uart0.tx",
+auto s4 = shuttle::subscribe<UartTx>("uart0.tx",
     [](const UartTx&, const shuttle::Meta&) { /* may suspend */ },
     [](const UartTx&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
@@ -732,7 +734,7 @@ auto s5 = shuttle::subscribe_bytes("uart0.>",
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* may suspend */ },
     [](const std::vector<std::byte>&, const shuttle::Meta&) { /* cleanup: must not block */ });
 
-shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
+shuttle::Publisher<UartTx> pub("uart0.tx");
 auto h0 = pub.publish_now(msg);                    // NowPolicy::defer default
 auto h1 = pub.publish_now(msg, shuttle::NowPolicy::skip);
 auto h2 = pub.publish_serial(msg);                 // immediate trigger

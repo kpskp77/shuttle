@@ -54,7 +54,7 @@ struct TypeOps {
   std::shared_ptr<const void> (*decode)(const std::vector<std::byte>&);
 };
 
-template <typename T, typename C = void>
+template <typename T, typename C = Codec<T>>
 const TypeOps* type_ops() {
   static const std::string tag = type_tag_of<T>();
   static const TypeOps ops{

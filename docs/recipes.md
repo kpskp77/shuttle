@@ -5,9 +5,11 @@ you can copy it into a component or testbench. Signatures are in the
 [API reference](api/index.md) (one page per concept, C++ and SV side by side); delivery rules are
 in [Concepts](concepts.md).
 
-The C++ examples name `shuttle::Codec<T>` on messaging handles so the same code can cross to SV or
-byte subscribers; pure-C++ delivery may omit it and leave `C` as `void`. SV handles default their
-codec to the message class.
+C++ messaging handles default `C` to `Codec<T>`, so the same code crosses to SV or byte
+subscribers whenever `T` has a built-in, reflected or custom codec; a type without a codec still
+works inside C++. Pass another token as the second template argument to select a different wire
+layout, or `void` to disable codecs explicitly. SV handles default their codec to the message
+class.
 
 ## Cross the language boundary
 
@@ -28,7 +30,7 @@ struct UartTx {
 SHUTTLE_REFLECT(UartTx, addr, data)
 
 void drive_uart() {
-  shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
+  shuttle::Publisher<UartTx> pub("uart0.tx");
   auto h = pub.publish_serial(UartTx{0x10, 0xA5});
   h.result();  // waits for every matching subscriber, including the SV monitor
 }
@@ -113,7 +115,7 @@ C++ side:
 ```cpp
 std::size_t received = 0;
 std::size_t errors = 0;
-auto scoreboard = shuttle::subscribe<UartTx, shuttle::Codec<UartTx>>(
+auto scoreboard = shuttle::subscribe<UartTx>(
     "soc.tx", [&](const UartTx& tx, const shuttle::Meta&) {
       ++received;
       if (tx.data != tx.addr + 1)
@@ -147,9 +149,9 @@ struct Sample {
 SHUTTLE_REFLECT(Sample, ch, data)
 
 void receive_burst() {
-  auto box = shuttle::mailbox<Sample, shuttle::Codec<Sample>>(
+  auto box = shuttle::mailbox<Sample>(
       "adc.rx", 8, shuttle::OverflowPolicy::drop_newest);
-  shuttle::Publisher<Sample, shuttle::Codec<Sample>> pub("adc.rx");
+  shuttle::Publisher<Sample> pub("adc.rx");
 
   for (std::uint32_t i = 0; i < 20; ++i)
     pub.publish_now(Sample{0, i}, shuttle::NowPolicy::skip);
@@ -214,17 +216,15 @@ SHUTTLE_REFLECT(RegReq, addr)
 SHUTTLE_REFLECT(RegResp, status, value)
 
 void read_register() {
-  auto responder =
-      shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>(
-          "reg.req", "reg.resp", [](const RegReq& req, const shuttle::Meta&) {
+  auto responder = shuttle::serve<RegReq, RegResp>(
+      "reg.req", "reg.resp", [](const RegReq& req, const shuttle::Meta&) {
         RegResp resp{};
         resp.status = (req.addr < 0x100) ? 0 : 1;
         resp.value = (resp.status == 0) ? 0x1000 + req.addr : 0;
         return resp;
       });
 
-  shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> client(
-      "reg.req", "reg.resp");
+  shuttle::Requester<RegReq, RegResp> client("reg.req", "reg.resp");
   auto call = client.send_serial(RegReq{0x04});
   auto replies = call.wait_all(1_ms);
 
@@ -296,7 +296,7 @@ C++ side, waiting for an SV-driven edge:
 
 ```cpp
 weave::sv::Edge reset_done("soc.reset_done");
-shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
+shuttle::Publisher<UartTx> pub("uart0.tx");
 
 auto h = pub.publish_serial(UartTx{0x20, 0x55}, shuttle::after(reset_done));
 // The frame is snapshotted now; callbacks start after reset_done fires.
@@ -354,7 +354,7 @@ void reset_device() {
   bool entered = false;
   int released = 0;
 
-  auto sub = shuttle::subscribe<Job, shuttle::Codec<Job>>(
+  auto sub = shuttle::subscribe<Job>(
       "dev.job",
       [&](const Job&, const shuttle::Meta&) {
         entered = true;
@@ -368,7 +368,7 @@ void reset_device() {
         ++released;  // release acquired resources; must not block
       });
 
-  shuttle::Publisher<Job, shuttle::Codec<Job>> pub("dev.job");
+  shuttle::Publisher<Job> pub("dev.job");
   auto h = pub.publish_serial(Job{7});
   while (!entered)
     weave::sleep(1_us);  // let the callback reach busy.wait()
@@ -432,7 +432,7 @@ Start with bounded waits and keep the handle. If a frame does not finish, inspec
 finished versus how many were snapshotted.
 
 ```cpp
-shuttle::Publisher<UartTx, shuttle::Codec<UartTx>> pub("uart0.tx");
+shuttle::Publisher<UartTx> pub("uart0.tx");
 auto h = pub.publish_serial(UartTx{0x30, 0x01});
 
 if (!h.wait(5_ms)) {

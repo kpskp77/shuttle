@@ -124,13 +124,12 @@ floating point, strings, enums, `std::vector`, `std::array` and registered struc
 
 The value type `T` and the codec token `C` are separate template parameters on the public
 messaging and mailbox entries (`Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq,
-CResp>`, `serve<TReq, TResp, CReq, CResp>`, `mailbox<T, C>`), with `C` defaulting to `void`. A
-pure-C++ typed frame carries a shared `T` and needs no byte codec at all. Pass an explicit codec
-such as `Codec<T>` (built in for arithmetic, string, vector, array, enum and reflected types) or
-a custom token when the frame must be encoded: an SV subscriber or a byte subscriber
-(`subscribe_bytes`, `mailbox_bytes`) requires one, and without it that delivery fails with
-`PublishError`. The explicit `C` parameter selects the byte layout when one is needed; it never
-changes the logical type tag.
+CResp>`, `serve<TReq, TResp, CReq, CResp>`, `mailbox<T, C>`), with `C` defaulting to `Codec<T>` and
+`CReq` / `CResp` to `Codec<TReq>` / `Codec<TResp>`. A built-in, reflected or custom codec is used
+automatically, so a type with an available codec reaches SV and byte subscribers without naming
+`C`; a type without one still delivers to typed C++ subscribers, while delivery to an SV or byte
+subscriber fails with `PublishError`. Pass another token as `C` to select a different wire layout,
+or `void` to disable the codec explicitly. The codec never changes the logical type tag.
 
 C++ `encode<T>(v)` writes a fresh `std::vector<std::byte>`. A string longer than `UINT32_MAX`
 bytes or a vector with more than `UINT32_MAX` elements throws `PublishError` with the
