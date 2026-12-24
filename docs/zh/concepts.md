@@ -16,7 +16,7 @@ shuttle 不新增等待种类，也不新增调度规则。只有 weave 内阻�
 
 shuttle 用到的部分：
 
-- publication、批量等待、mailbox、call 和非任务 trigger 的等待属于同步类。没有任务上下文也能用，但此时是无主等待，不能被取消。在任务上下文里，取消以 `CancelledError` 到达；SV 回调看到 `SHUTTLE_WAIT_CANCELLED`。
+- publication、批量等待、mailbox、call 和非任务 trigger 的等待属于同步类。没有任务上下文也能用，但此时是无主等待，不能被取消。在任务上下文里，取消以 `CancelledError` 到达。SV 回调任务在下一个 weave 内阻塞点被中断；DPI 等待桥接层把这次取消内部记为 `SHUTTLE_WAIT_CANCELLED`，再把它重挂到回调任务上。
 - `after(const Task&)` 是 shuttle 唯一暴露的任务生命周期类等待。经 `Trigger::wait` 等待它需要任务上下文，没有任务上下文时直接致命。
 - blocking 订阅入口在后台投递任务里运行，所以它的等待有任务上下文。nonblocking 回调不等待，也不得在 `publish_now` 的同步段里到达阻塞点。
 - 只能靠调用者自己完成的等待，会在等待调用处、进入第一次阻塞点之前被判为致命错误。例子包括：等待的发布于排在当前任务所在的链后面，在投递回调里调用 `wait_all` / `quiesce_all`，以及 `wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。

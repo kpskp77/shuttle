@@ -392,12 +392,8 @@ trigger waits for `trig` before its delivery unit starts; the publish call itsel
 SV returns `null` and logs an error when the DPI call returns no
 positive pub id; that error line carries the reason. Failures of background delivery (callback
 exception, decode failure, trigger failure) are not exceptions of the C++ publish call either; they
-are recorded on the returned `Publication` as `Failure` records and counted in `failed`.
-
-### Failures and cancellation
-
-Cancellation of an SV wait (`SHUTTLE_WAIT_CANCELLED`) is a revocation observation, not a `Failure`.
-Subscriber failure never prevents other subscribers from being attempted.
+are recorded on the returned `Publication` as `Failure` records and counted in `failed`. Records are
+per target: one subscriber failure does not prevent the other targets from being attempted.
 
 ### Self-publish
 
@@ -533,6 +529,13 @@ underneath. A callback that never enters another blocking point still settles `r
 Revocation outranks completion; a target already finished before acceptance stays `delivered`.
 `revoke_requested()` latches true once revocation was ever accepted, including after completion.
 Any answer a revoked SV callback produces is withheld by `shuttle_publisher::reply`.
+
+Revocation is not a delivery failure: a revoked target records no `Failure` and settles `revoked`.
+A callback task parked in an in-weave wait is cancelled there: C++ unwinds the wait with
+`weave::CancelledError`, while the SV bridge records the internal `SHUTTLE_WAIT_CANCELLED` status and
+re-arms cancellation on the calling task. The public SV wait task logs only a `trace` line and
+returns, and the callback is interrupted at its next in-weave blocking point. Callers read the
+result through `revoked()` / `revoke_requested()` and the counters, not through a wait status code.
 
 The cleanup hook runs in the revoking process, synchronously, before `Task::cancel`. It must not
 block, must be idempotent, and receives the frame's payload and `Meta`. If the hook throws, that is
