@@ -345,7 +345,9 @@ SV 的 `wait_done(timeout_fs)` 挂起，直到完成或截止；`0` 表示一直
 
 撤销本身不是投递失败：按 `revoked` 结算的目标不产生 `Failure`；清理钩子抛异常是例外，见[清理钩子](#清理钩子)。回调任务停在 weave 内等待上时会在该处被取消：C++ 以 `weave::CancelledError` 退出等待；SV 桥接层收到取消后，把内部状态记为 `SHUTTLE_WAIT_CANCELLED`，再把取消重挂到调用任务上。公开的 SV 等待任务只写一条 `trace` 就返回，回调在下一个 weave 内阻塞点被中断。调用方从 `revoked()` / `revoke_requested()` 和计数器读取结果，不读取等待状态码。
 
-### 批量撤销、等待与静默
+### 批量撤销、快照等待与静止等待
+
+本节的三个 `*_topic` 入口（`revoke_topic`、`wait_topic`、`quiesce_topic`）接受与订阅相同的 NATS 风格 topic pattern：`*` 匹配一段，`>` 匹配结尾的余下各段；`*_all` 形式不带 pattern。通配语法和匹配规则见[Topic 和 type tag](../concepts.md#topic-和-type-tag)。pattern 畸形时，三个入口都在触碰任何帧之前拒绝：C++ 抛 `TopicPatternError`；SV 把原因写入错误通道：`revoke_topic` 返回 0，`wait_topic` / `quiesce_topic` 写一条 error 日志后直接返回，不进入阻塞。
 
 ::: code-group
 
@@ -377,11 +379,11 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
 
 :::
 
-**撤销**：`revoke_topic` 和 `revoke_all` 先取调用时的活动帧快照，再返回本次调用新推入撤销状态的帧数。模式会先经过订阅模式校验；C++ 在触碰任何帧之前抛 `TopicPatternError`，SV 返回 0 并在错误通道写一条 error。批量撤销只影响调用时在途的帧：之后的发布、topic 序号和 topic 生命周期都不受影响。这两个函数都不等待被取消的投递展开；对同一批帧再调一次返回 0。
+**撤销**：`revoke_topic` 和 `revoke_all` 先取调用时的活动帧快照，再返回本次调用新推入撤销状态的帧数。批量撤销只影响调用时在途的帧：之后的发布、topic 序号和 topic 生命周期都不受影响。这两个函数都不等待被取消的投递展开；对同一批帧再调一次返回 0。
 
-**等待**：`wait_topic` 和 `wait_all` 只等待调用时的活动帧快照；取快照之后才发布的帧不在其中。C++ 的 `wait_topic` 返回快照大小，没有匹配时为 0；带时限的形式在快照完成时返回 `true`，截止先到则返回 `false`。SV 的 `shuttle_wait_topic` / `shuttle_wait_all` 挂起在同一份快照上，`0` 表示一直等，超时或失败记一条 error。被撤销的帧仍会完成，也会满足等待。失败不会汇总：需要错误时，从保留的句柄读取 `failures()` / `first_error()`。在投递回调里调用 `wait_all` 一定致命，因为快照总包含正在投递的帧；`wait_topic` 只在模式覆盖当前具体 topic 时致命。在回调里等待无关 topic 合法。
+**快照等待**：`wait_topic` 和 `wait_all` 各自在调用时取一份快照：前者取匹配 pattern 的在途帧，后者取全部在途帧；它们只等待这份快照里的帧，取快照之后才发布的帧不在其中。C++ 的 `wait_topic` 返回快照大小，没有匹配时为 0；带时限的形式在快照完成时返回 `true`，截止先到则返回 `false`。SV 的 `shuttle_wait_topic` 和 `shuttle_wait_all` 同样挂起在各自调用时取下的快照上；`0` 表示一直等，超时或失败写一条 error 日志。已撤销的帧仍会完成，也会满足等待。失败不会汇总：需要错误时，从保留的句柄读取 `failures()` / `first_error()`。在投递回调里调用 `wait_all` 一定致命，因为快照总包含正在投递的帧；`wait_topic` 只在模式覆盖当前具体 topic 时致命。在回调里等待无关 topic 合法。
 
-**静默**：`quiesce_topic` 和 `quiesce_all` 不是快照等待。每轮重新取快照并等待它；调用方停在阻塞点期间新发布的帧会被下一轮看到。某一轮看到匹配集合为空就返回，从检查到返回之间没有阻塞点。C++ 的无时限形式返回 `void`，在持续发布的系统里可能永远等待；SV 的带时限形式在截止后返回并写一条 error。带时限形式在截止时仍有匹配帧活动就返回 `false`；如果最后一帧恰好在截止时完成，空集复查会让调用返回静默。静默不取消，也不撤销任何帧。自等待规则与批量等待相同：在投递回调里调用 `quiesce_all`，或者 `quiesce_topic` 覆盖当前帧，都会在第一个阻塞点之前判定致命；无关模式合法。
+**静止等待**：`quiesce_topic` 和 `quiesce_all` 不是快照等待。一轮先取一份匹配活动帧的新快照；快照为空就返回。否则这一轮等这份快照里的帧全部完成，随后立刻开始下一轮。第一轮在调用时开始；调用方停在阻塞点期间新发布的帧不在当前快照里，下一轮能看到它们。如果从调用到第一轮等待结束都没有新的匹配帧发布，第一轮等的就是调用时的在途快照，下一轮复查看到空集，等待条件与一次快照等待相同；`*_all` 形式下，任何新帧都算匹配帧。它和快照等待的差异只出现在停住期间有新帧发布时：下一轮会看到它们并继续等下去。返回形式不因此改变：C++ 无时限 `wait_topic` 返回快照大小，`quiesce_topic` 返回 `void`。从空集检查到返回之间没有阻塞点。无时限形式在持续发布的系统里可能永远等待；SV 的带时限形式在截止后返回并写一条 error。带时限形式在截止时仍有匹配帧活动就返回 `false`；如果最后一帧恰好在截止时完成，空集复查会让调用正常返回。静止等待不取消，也不撤销任何帧。自等待规则与批量等待相同：在投递回调里调用 `quiesce_all`，或者 `quiesce_topic` 覆盖当前帧，都会在第一个阻塞点之前判定致命；无关模式合法。
 
 ### 内省（C++） {#introspection}
 
@@ -431,12 +433,12 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | 具体 topic 上的带类型订阅 | topic 已经绑定到其他类型标签 | `TypeMismatchError` | 返回 `null`，由 C++ 侧记 error |
 | 回调注册 | 签名不匹配 | 编译期 `static_assert` | — |
 | `wait`、`result` | C++ 句柄无效 | `std::logic_error` | — |
-| `wait`、`result`、批量等待、静默 | 等待任务停在阻塞点期间被取消 | `weave::CancelledError` | 取消等待不是错误 |
+| `wait`、`result`、批量等待、静止等待 | 等待任务停在阻塞点期间被取消 | `weave::CancelledError` | 取消等待不是错误 |
 | `wait(d)`、`wait_topic(..., d)`、`wait_all(d)` | 截止时间先到 | `false` | `wait_done` 与批量等待记 error |
 | 带时限 `quiesce_*` | 截止时仍有匹配帧活跃 | `false` | 记 error |
 | `result()` | 存在第一条订阅者失败记录 | 重抛原异常 | — |
-| `wait`、`result`、批量等待、静默 | 调用只能由调用者自己完成 | 第一个阻塞点之前 `weave::fatal` | 第一个阻塞点之前 `weave::fatal` |
-| `revoke_topic`、`wait_topic`、`quiesce_topic` | 模式畸形 | 触碰帧之前抛 `TopicPatternError` | 撤销返回 0 并记 error；等待记 error |
+| `wait`、`result`、批量等待、静止等待 | 调用只能由调用者自己完成 | 第一个阻塞点之前 `weave::fatal` | 第一个阻塞点之前 `weave::fatal` |
+| `revoke_topic`、`wait_topic`、`quiesce_topic` | 模式畸形 | 触碰帧之前抛 `TopicPatternError` | 撤销返回 0 并将原因写入错误通道；等待记 error |
 | `revoke()` | 帧处于终态或已经在撤销 | 返回 `false` | 返回 `0` |
 | 投递时的回调 | 回调抛异常、帧无法解码或物化、字节订阅者遇到不可编码类型 | 记录 `Failure` 并计入 `failed`；同步段内 nonblocking 目标的异常在段末由 `publish_now` 重抛 | 失败记录在 publication 上；SV 不抛异常 |
 | 撤销时的清理钩子 | 钩子抛异常 | 记录 `Failure`，目标按 `failed` 结算 | — |
@@ -450,7 +452,7 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | `reply` 遇到已撤销请求 | 请求帧已撤销 | — | 扣下应答，写 debug 行并返回 `null` |
 | `wait_done` | 超时或失败 | — | 记 `error`；正常或取消完成记 `trace` |
 
-`error` 级日志标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_ordered` / `publish_unordered` 失败、`wait_done` 超时/失败、批量等待或静默超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。自等待会在第一个阻塞点之前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内遇到阻塞点，发布方自己的进程会挂起，违反 nonblocking 入口的契约。
+`error` 级日志标记调用方可能漏掉的失败：注册失败、`publish_serial` / `publish_ordered` / `publish_unordered` 失败、`wait_done` 超时/失败、批量等待或静止等待超时/失败、mailbox 解码或引用释放错误、对内置触发器调用 `fire()`。`debug`/`trace` 日志覆盖生命周期和热路径事件；用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。自等待会在第一个阻塞点之前诊断，并通过 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内遇到阻塞点，发布方自己的进程会挂起，违反 nonblocking 入口的契约。
 
 ## 示例
 

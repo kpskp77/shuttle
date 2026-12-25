@@ -559,7 +559,15 @@ re-arms cancellation on the calling task. The public SV wait task logs only a `t
 returns, and the callback is interrupted at its next in-weave blocking point. Callers read the
 result through `revoked()` / `revoke_requested()` and the counters, not through a wait status code.
 
-### Batch revocation, waits and quiescence
+### Batch revocation, snapshot waits and quiescence waits
+
+Every `*_topic` form in this section (`revoke_topic`, `wait_topic`, `quiesce_topic`) accepts the
+same NATS-style topic patterns as a subscription: `*` matches one segment and `>` matches a
+trailing tail; the `*_all` forms take no pattern. Pattern syntax and matching are covered under
+[Topic and type tag](../concepts.md#topic-and-type-tag). A malformed pattern is rejected before
+any frame is touched: C++ throws `TopicPatternError`; SV writes the reason to the error channel,
+with `revoke_topic` returning 0 and the wait and quiesce tasks logging an error line and returning
+without parking.
 
 ::: code-group
 
@@ -592,33 +600,39 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
 :::
 
 **Revocation**: `revoke_topic` and `revoke_all` snapshot the active frame set at the call and
-return how many frames this call newly moved into revoking. A pattern goes through the
-subscription-pattern validator; C++ throws `TopicPatternError` before any frame is touched, while
-SV returns 0 and logs an error line on the error channel. Only frames in flight at the call are
+return how many frames this call newly moved into revoking. Only frames in flight at the call are
 affected: future publishes, topic sequence numbers and topic lifetimes are untouched. Neither function waits for cancelled deliveries to unwind. A second call over the same
 frames returns 0.
 
-**Waits**: `wait_topic` and `wait_all` take a snapshot of the active frames at the call and
-wait only for that snapshot; frames published after the snapshot is taken are not in it.
-`wait_topic` returns the snapshot size (0 when nothing matches) on the C++ side; the timed forms
-return `true` when the snapshot completes and `false` when the deadline expires first. SV
-`shuttle_wait_topic` / `shuttle_wait_all` suspend over the same snapshot; `0` waits forever, and
-timeout or failure logs an error. A revoked frame still completes and satisfies the wait. Failures
-are not aggregated: read `failures()` / `first_error()` from a handle you kept. `wait_all` from a
-delivery callback is fatal because the snapshot always includes the frame being delivered;
-`wait_topic` is fatal only when its pattern covers the current frame's concrete topic. Waiting for
-an unrelated topic from a callback is legal.
+**Snapshot waits**: `wait_topic` and `wait_all` each take one snapshot at the call — the active frames
+matching the pattern for `wait_topic`, every active frame for `wait_all` — and wait only for that
+snapshot; frames published after it is taken are not in it. `wait_topic` returns the snapshot
+size (0 when nothing matches) on the C++ side; the timed forms return `true` when the snapshot
+completes and `false` when the deadline expires first. The SV `shuttle_wait_topic` and
+`shuttle_wait_all` tasks likewise suspend on the snapshot their own call took; `0` waits forever,
+and timeout or failure logs an error. A revoked frame still completes and satisfies the wait.
+Failures are not aggregated: read `failures()` / `first_error()` from a handle you kept.
+`wait_all` from a delivery callback is fatal because the snapshot always includes the frame being
+delivered; `wait_topic` is fatal only when its pattern covers the current frame's concrete topic.
+Waiting for an unrelated topic from a callback is legal.
 
-**Quiescence**: `quiesce_topic` and `quiesce_all` are not snapshot waits. Each pass takes a fresh
-snapshot and waits for it; a new frame published while the caller was parked is picked up by the
-next pass. They return when a pass sees an empty matching set; there is no blocking point between
-that check and the return. The untimed C++ forms return `void` and can wait forever in a system
-that keeps publishing; SV timed forms return after the deadline with an error line. The timed forms
-return `false` if the deadline expires while a matching frame is still active; if that last frame
-completes at the deadline, an empty re-check makes the call quiet. Quiescence cancels and revokes
-nothing. Self-wait rules match the batch waits: `quiesce_all` from a delivery callback, or
-`quiesce_topic` covering the current frame, is fatal before the first blocking point; an unrelated
-pattern is legal.
+**Quiescence waits**: `quiesce_topic` and `quiesce_all` are not snapshot waits. A pass starts by taking
+a fresh snapshot of the matching active frames; an empty snapshot returns the call. Otherwise
+the pass waits until every frame in that snapshot completes, and the next pass starts immediately
+when that wait returns. The first pass starts at the call, so a frame published while the caller
+was parked is not in the current snapshot and is picked up by the next pass. If no new matching
+frame is published between the call and the end of the first pass's wait, the first pass covers
+exactly the call-time snapshot and the next pass finds no matching frame active, so the call waits
+for the same set as a snapshot wait; for the `*_all` forms, every new frame is a matching frame.
+The difference from a snapshot wait appears only when a frame is published while the caller is
+parked: the next pass sees it and keeps waiting. The return forms do not change: the untimed C++ `wait_topic` returns
+the snapshot size while `quiesce_topic` returns `void`. There is no blocking point between an
+empty check and the return. The untimed C++ forms can wait forever in a system that keeps publishing; SV timed forms return after the deadline with an
+error line. The timed forms return `false` if the deadline expires while a matching frame is
+still active; if that last frame completes at the deadline, an empty re-check makes the call
+quiet. Quiescence waits cancel and revoke nothing. Self-wait rules match the batch waits:
+`quiesce_all` from a delivery callback, or `quiesce_topic` covering the current frame, is fatal
+before the first blocking point; an unrelated pattern is legal.
 
 ### Introspection (C++) {#introspection}
 
@@ -689,7 +703,7 @@ SV wrapper adds no duplicate lifecycle line.
 | `quiesce_*` timed | deadline expires with a matching frame active | `false` | logs an error |
 | `result()` | first recorded subscriber failure | original exception rethrown | — |
 | `wait`, `result`, batch wait, quiesce | call can only be completed by its own caller | `weave::fatal` before the first blocking point | `weave::fatal` before the first blocking point |
-| `revoke_topic`, `wait_topic`, `quiesce_topic` | malformed pattern | `TopicPatternError` before touching frames | revoke returns 0, logs an error; waits log an error |
+| `revoke_topic`, `wait_topic`, `quiesce_topic` | malformed pattern | `TopicPatternError` before touching frames | revoke returns 0 with the reason on the error channel; waits log an error |
 | `revoke()` | frame terminal or already revoking | returns `false` | returns `0` |
 | callback at delivery | callback throws; frame cannot be decoded/materialized; byte subscriber on unencodable type | recorded `Failure`, counted `failed`; `publish_now` rethrows a synchronous nonblocking target's first exception after the section | failure recorded on the publication; SV has no throw |
 | cleanup hook at revocation | hook throws | recorded `Failure`, target settles `failed` | — |
