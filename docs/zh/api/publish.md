@@ -339,7 +339,7 @@ SV 的 `wait_done(timeout_fs)` 挂起，直到完成或截止；`0` 表示一直
 
 ### 撤销
 
-`revoke()` 不阻塞，且幂等。只有本次调用新接受撤销时才返回 `true` / `1`；帧已经进入终态或已经在撤销时返回 `false` / `0`，SV 的无效句柄也返回 `0`。撤销一旦被接受，就作用于所有活动目标。尚未开始的目标被丢弃；运行中的目标先收到清理钩子（如果注册了钩子），再到下一个 weave 内阻塞点被取消。目标处于 weave 外阻塞时，例如 SV 的普通 `#delay` 或外部调用，取消保持待触发状态，等回调到达下一个 weave 内阻塞点才生效；如果回调不再进入阻塞点而直接返回，目标按 `revoked` 结算。`weave::shield` 区段永远不会被取消：回调在等待代理时会在代理处被打断，区段本身继续运行直到结束。回调之后不再进入阻塞点，也仍按 `revoked` 结算。撤销优先于完成；撤销被接受前已经完成的目标保持 `delivered`。`revoke_requested()` 在撤销第一次被接受时锁存为 true，完成后仍然保持。被撤销的 SV 回调产生的答案会被 `shuttle_publisher::reply` 扣下。
+`revoke()` 不阻塞，且幂等。帧仍在进行中时，第一次调用把它转入撤销状态并返回 `true` / `1`；此后只要帧已经进入终态或已经在撤销，无论通过哪个句柄调用，都返回 `false` / `0`。SV 的无效句柄直接返回 `0`，不等待。撤销一旦被接受，就作用于所有活动目标。尚未开始的目标被丢弃；运行中的目标先收到清理钩子（如果注册了钩子），再到下一个 weave 内阻塞点被取消。目标处于 weave 外阻塞时，例如 SV 的普通 `#delay` 或外部调用，取消保持待触发状态，等回调到达下一个 weave 内阻塞点才生效；如果回调不再进入阻塞点而直接返回，目标按 `revoked` 结算。`weave::shield` 区段永远不会被取消：回调在等待代理时会在代理处被打断，区段本身继续运行直到结束。回调之后不再进入阻塞点，也仍按 `revoked` 结算。撤销优先于完成；撤销被接受前已经完成的目标保持 `delivered`。`revoke_requested()` 在撤销第一次被接受时锁存为 true，完成后仍然保持。被撤销的 SV 回调产生的答案会被 `shuttle_publisher::reply` 扣下。
 
 撤销不是投递失败：被撤销的目标不产生 `Failure`，按 `revoked` 结算。回调任务停在 weave 内等待上时会在该处被取消：C++ 以 `weave::CancelledError` 退出等待；SV 桥接层收到取消后，把内部状态记为 `SHUTTLE_WAIT_CANCELLED`，再把取消重挂到调用任务上。公开的 SV 等待任务只写一条 `trace` 就返回，回调在下一个 weave 内阻塞点被中断。调用方从 `revoked()` / `revoke_requested()` 和计数器读取结果，不读取等待状态码。
 
@@ -486,7 +486,7 @@ if (!h0.wait(1_ms)) { /* deadline */ }
 if (!h0.failures().empty()) {
   for (const auto& f : h0.failures()) { /* f.subscriber, f.error */ }
 }
-if (h0.revoke()) { /* this call newly accepted revocation */ }
+if (h0.revoke()) { /* this call moved the frame into revoking */ }
 
 // Snapshot waits and quiescence
 std::size_t n = shuttle::wait_topic("uart0.*"); // frames active at the call

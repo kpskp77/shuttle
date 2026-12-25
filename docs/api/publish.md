@@ -532,9 +532,10 @@ frame queued behind the waiting frame's chain, and the waiting delivery task's o
 
 ### Revocation
 
-`revoke()` is nonblocking and idempotent. It returns `true` / `1` only when this call newly accepted
-revocation; it returns `false` / `0` if the frame is already terminal or already revoking, and on
-an invalid SV handle never waits. Accepted revocation takes effect against every active target.
+`revoke()` is nonblocking and idempotent. The first call on an active frame moves it into the
+revoking state and returns `true` / `1`; once the frame is already terminal or revoking, every
+later call returns `false` / `0`, whichever handle it goes through. An invalid SV handle returns
+`0` without waiting. Accepted revocation takes effect against every active target.
 Not-started targets are dropped; running targets get their cleanup hook, if one is registered, and
 are cancelled at their next in-weave blocking point. In out-of-weave blocking (plain SV `#delay`, a
 foreign call) the cancel stays armed and lands at the callback's next in-weave blocking point, or
@@ -745,7 +746,7 @@ if (!h0.wait(1_ms)) { /* deadline */ }
 if (!h0.failures().empty()) {
   for (const auto& f : h0.failures()) { /* f.subscriber, f.error */ }
 }
-if (h0.revoke()) { /* this call newly accepted revocation */ }
+if (h0.revoke()) { /* this call moved the frame into revoking */ }
 
 // Snapshot waits and quiescence
 std::size_t n = shuttle::wait_topic("uart0.*"); // frames active at the call

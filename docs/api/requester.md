@@ -197,9 +197,9 @@ requester table; replies arriving later count `stale_responses()`. It does not r
 frame.
 
 `revoke()` is the composition `publication().revoke()` + `cancel()`: it tries to revoke the request
-frame (returning the frame’s `revoke()` answer: true / 1 only if this call newly accepted
-revocation; false / 0 if already terminal or revoking, or if there is no publication), then cancels
-the call regardless. It is nonblocking and idempotent. Calling `cancel()` first and `revoke()` later
+frame (returning the frame’s `revoke()` answer: true / 1 on the first call that moves an active
+frame into revoking; false / 0 if already terminal or revoking, or if there is no publication), then
+cancels the call regardless. It is nonblocking and idempotent. Calling `cancel()` first and `revoke()` later
 still attempts frame revocation in C++ (it does not short-circuit on the call’s cancelled flag); SV
 returns 0 immediately when the call is already cancelled, without touching the frame. A revoked
 request is settled by the broker and its later replies, if any, are discarded or counted stale.
