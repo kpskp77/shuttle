@@ -591,14 +591,14 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
 
 :::
 
-**Revocation.** `revoke_topic` and `revoke_all` snapshot the active frame set at the call and
+**Revocation**: `revoke_topic` and `revoke_all` snapshot the active frame set at the call and
 return how many frames this call newly moved into revoking. A pattern goes through the
 subscription-pattern validator; C++ throws `TopicPatternError` before any frame is touched, while
 SV returns 0 and logs an error line on the error channel. Only frames in flight at the call are
 affected: future publishes, topic sequence numbers and topic lifetimes are untouched. Neither function waits for cancelled deliveries to unwind. A second call over the same
 frames returns 0.
 
-**Batch waits.** `wait_topic` and `wait_all` take a snapshot of the active frames at the call and
+**Waits**: `wait_topic` and `wait_all` take a snapshot of the active frames at the call and
 wait only for that snapshot; frames published after the snapshot is taken are not in it.
 `wait_topic` returns the snapshot size (0 when nothing matches) on the C++ side; the timed forms
 return `true` when the snapshot completes and `false` when the deadline expires first. SV
@@ -609,7 +609,7 @@ delivery callback is fatal because the snapshot always includes the frame being 
 `wait_topic` is fatal only when its pattern covers the current frame's concrete topic. Waiting for
 an unrelated topic from a callback is legal.
 
-**Quiescence.** `quiesce_topic` and `quiesce_all` are not snapshot waits. Each pass takes a fresh
+**Quiescence**: `quiesce_topic` and `quiesce_all` are not snapshot waits. Each pass takes a fresh
 snapshot and waits for it; a new frame published while the caller was parked is picked up by the
 next pass. They return when a pass sees an empty matching set; there is no blocking point between
 that check and the return. The untimed C++ forms return `void` and can wait forever in a system
