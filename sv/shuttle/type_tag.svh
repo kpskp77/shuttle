@@ -4,12 +4,14 @@
 // ── Type tag registry: one canonical tag per value type ────────────────
 // The C++ side resolves a type tag from T through TypeTag<T>; SV has no static
 // specialization mechanism, so the same role is a registry keyed by
-// $typename(T). A type gets one canonical tag: reflected classes register
-// themselves in `shuttle_reflect_begin`, native types are in the builtin table
-// below, and an enum or hand-written type is registered with
+// $typename(T). A registered type gets one canonical tag: reflected classes
+// register themselves in `shuttle_reflect_begin`, native types are in the
+// builtin table below, and an enum or hand-written type is registered with
 // `shuttle_register_type(T, "Tag"). Repeating the same registration is harmless;
 // a different tag for the same type is fatal, so every handle and helper that
-// asks for the tag of T gets the same string.
+// asks for the tag of T gets the same string. An unregistered type resolves to
+// `$typename(T)`: enough for SV-internal delivery, while a portable tag to
+// match the C++ side needs reflection or `shuttle_register_type`.
 class shuttle_type_tag_registry_;
   static local bit    initialized_ = 0;
   static local string tags_[string];
@@ -48,8 +50,7 @@ class shuttle_type_tag_registry_;
   static function automatic string lookup_(string type_token);
     if (!initialized_) init_();
     if (!tags_.exists(type_token))
-      $fatal(1, "shuttle: no type tag registered for %s; use reflection or `shuttle_register_type(T, \"Tag\")",
-             type_token);
+      return "";
     return tags_[type_token];
   endfunction
 endclass
@@ -58,7 +59,10 @@ endclass
 // type_tag_of<T>() / TypeTag<T>::get() on the C++ side.
 class shuttle_type_tag #(type T = int);
   static function automatic string get();
-    return shuttle_type_tag_registry_::lookup_($typename(T));
+    string tag = shuttle_type_tag_registry_::lookup_($typename(T));
+    if (tag.len() == 0)
+      return $typename(T);
+    return tag;
   endfunction
 endclass
 

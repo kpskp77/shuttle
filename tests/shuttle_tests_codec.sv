@@ -21,7 +21,7 @@ module shuttle_tests_codec;
     E64_B = 64'hfffffffffffffffe
   } e64_t;
 
-  // e8_t is used as a whole message payload, so its type tag must be registered.
+  // e8_t uses an explicit portable tag shared with the C++ side.
   `shuttle_register_type(e8_t, "e8_t")
 
   class EnumMsg;
@@ -269,6 +269,7 @@ module shuttle_tests_codec;
 
   // A generic codec works as a whole-message codec with an independent explicit tag.
   typedef shuttle_enum #(e8_t) e8_codec;
+  typedef shuttle_enum #(e16_t) e16_codec;
 
   class BindingSink implements shuttle_sink_nb;
     int count = 0;
@@ -301,6 +302,37 @@ module shuttle_tests_codec;
     check(h != null && h.done() != 0 && h.subscriber_count() == 1,
           "enum_whole.publish_delivered");
     check(rec.count == 1 && rec.last == v, "enum_whole.subscriber_got_value");
+  endtask
+
+  // An unregistered type falls back to $typename(T), so SV-internal delivery works without a
+  // portable tag registration.
+  class UnregisteredEnumSink implements shuttle_sink_nb;
+    int count = 0;
+    e16_t last;
+    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+      last = shuttle_packer #(e16_t, e16_codec)::unpack(payload);
+      count++;
+    endfunction
+  endclass
+
+  task automatic case_unregistered_type_tag();
+    automatic UnregisteredEnumSink               rec = new();
+    automatic string                             tag;
+    automatic shuttle_subscription               sub;
+    automatic shuttle_publisher #(e16_t, e16_codec) pub = new("sv.t.unregistered.e16");
+    automatic shuttle_publication h;
+    automatic e16_t v = E16_B;
+
+    tag = shuttle_type_tag #(e16_t)::get();
+    sub = shuttle_subscribe_nb("sv.t.unregistered.e16", rec, tag);
+    check(shuttle_type_tag_registry_::lookup_($typename(e16_t)) == "",
+          "unregistered_tag.lookup_empty");
+    check(tag == $typename(e16_t), "unregistered_tag.fallback");
+    check(sub != null && pub != null, "unregistered_tag.valid");
+    h = pub.publish_now(v, SHUTTLE_NOW_SKIP);
+    check(h != null && h.done() != 0 && h.subscriber_count() == 1,
+          "unregistered_tag.publish_delivered");
+    check(rec.count == 1 && rec.last == v, "unregistered_tag.subscriber_got_value");
   endtask
 
   // The default tag of a publisher comes from the registry: int resolves to the canonical "i32"
@@ -337,5 +369,7 @@ module shuttle_tests_codec;
     check(shuttle_type_tag #(EnumMsg)::get() == EnumMsg::type_tag,
           "type_tag.reflected_matches_class");
     check(shuttle_type_tag #(e8_t)::get() == "e8_t", "type_tag.registered_enum");
+    check(shuttle_type_tag #(e16_t)::get() == $typename(e16_t),
+          "type_tag.unregistered_fallback");
   endtask
 endmodule

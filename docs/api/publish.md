@@ -313,8 +313,8 @@ own codec and a native
 scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_i32)`. The type tag is
 separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
 `shuttle_type_tag #(T)::get()`, whose registry gives built-in scalars canonical names and
-receives reflected class tags automatically (see [Codec](codec.md)). The resolved tag is never
-empty. It owns no broker state beyond the topic name; the binding and counters live
+receives reflected class tags automatically, falling back to `$typename(T)` for an unregistered
+type (see [Codec](codec.md)). The resolved tag is never empty. It owns no broker state beyond the topic name; the binding and counters live
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
 bound to another tag fails. On the SV side failed construction leaves an invalid handle:

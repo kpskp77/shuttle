@@ -105,13 +105,13 @@ C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `
 
 类型标签与编解码器无关，只取决于值类型本身。C++ 的 `type_tag_of<T>()` 返回 `TypeTag<T>::get()`：`"i8"`、`"u8"`、…、`"i64"`、`"u64"`、`"f32"`、`"f64"`、`"bool"` 和 `"string"` 是内置标量的固定名字，其余类型默认取 `typeid(T).name()`。`SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` 把 `TypeTag<T>` 特化成结构体名的字符串形式；这个拼写可移植，和选中哪个 codec 无关。没有反射的类型在纯 C++ topic 上仍可凭 `typeid` 拼写工作，但这个拼写依赖编译器，不能用于跨语言边界；需要可移植名字时，特化 `TypeTag<T>` 即可，不必另写 codec。
 
-SV 侧用 `shuttle_type_tag #(T)::get()` 做同样的查询，注册表以 `$typename(T)` 为键。内置标量已经按 C++ 的固定名字登记：`byte` 对应 `"i8"`，`byte unsigned` 对应 `"u8"`，一直到 `bit` 对应 `"bool"`、`string` 对应 `"string"`；`integer` 也归到 `"i32"`。反射消息类在 `shuttle_reflect_begin` 里用自己的 `type_tag`（结构体名的字符串）自动登记。枚举和不走反射的手写类型在 module 或 package 作用域写一行 `` `shuttle_register_type(T, "Tag") `` 登记，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；登记成另一个标签，或者查询未登记的类型，都会直接终止运行。publisher、mailbox、requester 句柄都从 `T` 解析标签，不接收独立的标签参数，所以不会出现互相冲突的写法；SV 订阅的过滤参数仍然是标签字符串，因为 sink 不按值类型参数化，`"*"` 表示所有类型。
+SV 侧用 `shuttle_type_tag #(T)::get()` 做同样的查询，注册表以 `$typename(T)` 为键。内置标量已经按 C++ 的固定名字登记：`byte` 对应 `"i8"`，`byte unsigned` 对应 `"u8"`，一直到 `bit` 对应 `"bool"`、`string` 对应 `"string"`；`integer` 也归到 `"i32"`。反射消息类在 `shuttle_reflect_begin` 里用自己的 `type_tag`（结构体名的字符串）自动登记。枚举和不走反射的手写类型可以在 module 或 package 作用域写一行 `` `shuttle_register_type(T, "Tag") `` 登记可移植标签，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；登记成另一个标签会直接终止运行。查询未登记的类型时，注册表返回 `""`，`get()` 再回退到 `$typename(T)`，足够 SV 内部投递使用；同一个类型还要和 C++ 侧对齐时，再登记一个可移植标签。publisher、mailbox、requester 句柄都从 `T` 解析标签，不接收独立的标签参数，所以不会出现互相冲突的写法；SV 订阅的过滤参数仍然是标签字符串，因为 sink 不按值类型参数化，`"*"` 表示所有类型。
 
 SV 侧的反射消息类遵循宏生成的编解码约定：可选的 `type_tag`、静态 `encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_u8` … `shuttle_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_i32)`。
 
 SV 的反射类不再生成 `unpack`。要把 payload 字节还原成值，统一写 `shuttle_packer #(T, C)::unpack`：`T` 是值类型，`C` 是编解码器类型；反射类省略 `C` 时默认取 `T`。`int v = shuttle_packer #(int, shuttle_i32)::unpack(b);` 用显式编解码器解原生值，`UartTx tx = shuttle_packer #(UartTx)::unpack(b);` 用反射类自带的编解码器。packer 看不到类型标签。
 
-通用 SV 编解码器 `shuttle_enum #(E)`、`shuttle_vec #(E, C)` 和 `shuttle_ref #(T)` 也没有 `type_tag`。把它们作为 `C` 传入；载荷类型不是内置标量，也不是反射类时，要单独登记它的类型标签。枚举的写法是：
+通用 SV 编解码器 `shuttle_enum #(E)`、`shuttle_vec #(E, C)` 和 `shuttle_ref #(T)` 也没有 `type_tag`。把它们作为 `C` 传入；载荷类型是内置标量或反射类时取注册表里的标签，其他类型按 `$typename(T)` 解析。枚举或手写类型还要跨 C++ 边界时，再单独登记可移植标签。枚举的写法是：
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;

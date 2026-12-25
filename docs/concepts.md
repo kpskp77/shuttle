@@ -82,8 +82,9 @@ byte subscription requires every matched typed publisher's type to have a
 codec. Cross-language delivery requires both sides to agree on the tag string. On the SV side
 that string comes from a registry: built-in scalars have canonical names, reflected classes
 register their `type_tag` automatically, and other types register with
-`` `shuttle_register_type ``. Handles derive the tag from `T`, and a conflicting registration is
-fatal, so one type cannot acquire two spellings.
+`` `shuttle_register_type ``. Handles derive the tag from `T`; a conflicting registration is fatal,
+so one type cannot acquire two spellings, and an unregistered type falls back to `$typename(T)`.
+Cross-language delivery needs a portable tag, supplied by reflection or `` `shuttle_register_type ``.
 
 Binding conflicts are errors (`TypeMismatchError`): using a tag other than
 the bound tag to declare a topic, construct its publisher, publish to it, or

@@ -156,9 +156,11 @@ On the SV side `shuttle_type_tag #(T)::get()` performs the same lookup over a re
 names (`byte` → `"i8"`, `byte unsigned` → `"u8"`, …, `bit` → `"bool"`, `string` → `"string"`;
 `integer` also maps to `"i32"`). A reflected message class registers its `type_tag` (the
 stringified class name) automatically in `shuttle_reflect_begin`. An enum or a hand-written type
-outside reflection registers with `` `shuttle_register_type(T, "Tag") `` at module or package
-scope, where `T` is a simple identifier. Registering the same type twice with the same tag is
-allowed; a conflicting tag and a lookup of an unregistered type are both fatal. Publisher,
+outside reflection can register a portable tag with `` `shuttle_register_type(T, "Tag") `` at
+module or package scope, where `T` is a simple identifier. Registering the same type twice with the
+same tag is allowed; a conflicting tag is fatal. A lookup of an unregistered type returns `""` from the
+registry, and `get()` falls back to `$typename(T)`, which is enough for SV-internal delivery;
+register a portable tag when the same type must match the C++ side. Publisher,
 mailbox and requester handles resolve the tag from `T`, so they cannot be given a conflicting
 spelling; SV subscriptions still pass the filter tag as an explicit string because a sink is not
 parameterized by the value type, and `"*"` selects every type.
@@ -180,8 +182,9 @@ decodes a native value with an explicit codec; `UartTx tx = shuttle_packer #(Uar
 uses the reflected class codec. The packer never sees the type tag.
 
 A generic SV codec such as `shuttle_enum #(E)`, `shuttle_vec #(E, C)` or `shuttle_ref #(T)` also
-has no `type_tag`. Pass it as `C` and register the payload type's tag separately unless it is a
-built-in scalar or a reflected class. For an enum:
+has no `type_tag`. Pass it as `C`; the payload type resolves to its registry tag if it is a built-in
+scalar or a reflected class, and otherwise to `$typename(T)`. Register a portable tag separately
+when the enum or hand-written type also crosses the C++ boundary. For an enum:
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;

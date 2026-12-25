@@ -448,8 +448,10 @@ type. Handles that are parameterized by `T` (`shuttle_publisher`, `shuttle_mailb
 `shuttle_type_tag #(T)::get()`, keyed by `$typename(T)`. The registry gives built-in scalars the
 canonical C++ names, reflection registers a class's `type_tag`, and an enum or hand-written type
 registers with `` `shuttle_register_type ``. A type can hold only one tag: a conflicting
-registration and a lookup of an unregistered type are fatal, so every handle for `T` agrees
-without each call site repeating a spelling. The resolved tag is never `""`. An empty tag would
+registration is fatal, so every handle for `T` agrees without each call site repeating a spelling.
+A lookup of an unregistered type resolves to `$typename(T)`, so SV-internal delivery works
+without registering every type; register a portable tag when the type crosses the C++ boundary.
+The resolved tag is never `""`. An empty tag would
 make "the tag was forgotten" and "every type is wanted" the same expression, and nothing
 downstream could tell them apart: external payloads are never reinterpreted, so the mistake would
 surface as a mis-decoded payload inside the SV callback, far from the call site that made it.

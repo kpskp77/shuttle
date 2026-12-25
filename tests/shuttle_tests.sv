@@ -65,6 +65,7 @@ module shuttle_tests;
     m_codec.case_enum_whole_codec();
     m_codec.case_default_tag();
     m_codec.case_type_tag_factory();
+    m_codec.case_unregistered_type_tag();
     m_publish.case_now_sync();
     m_publish.case_now_blocking();
     m_publish.case_publish_serial();
