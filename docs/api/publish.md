@@ -542,27 +542,22 @@ or run inside a `weave::shield` span. Only a cleanup hook that throws settles it
 instead. A target settled before acceptance keeps its state, for example `delivered`. Where the
 callback is blocked changes only whether weave interrupts its code, not the settlement.
 
-Running targets get their cleanup hook, if one is registered, and their delivery unit is cancelled.
-An in-weave blocking point is where the cancel lands; out-of-weave blocking (plain SV `#delay`, a
-foreign call) is not interruptible, so the cancel stays armed until the callback's next in-weave
-blocking point or its return. A `weave::shield` span is never cancelled: a callback awaiting its
-proxy is interrupted at the await while the span finishes underneath. `revoke_requested()` latches
-true once revocation was ever accepted, including after completion. Any answer a revoked SV
-callback produces is withheld by `shuttle_publisher::reply`.
+For a running target, the cleanup hook (if one is registered) runs first, then its delivery unit is
+cancelled; see [Cleanup hook](#cleanup-hook) for the hook's arguments and constraints. An in-weave
+blocking point is where the cancel lands; out-of-weave blocking (plain SV `#delay`, a foreign call)
+is not interruptible, so the cancel stays armed until the callback's next in-weave blocking point or
+its return. A `weave::shield` span is never cancelled: a callback awaiting its proxy is interrupted
+at the await while the span finishes underneath. `revoke_requested()` latches true once revocation
+was ever accepted, including after completion. Any answer a revoked SV callback produces is
+withheld by `shuttle_publisher::reply`.
 
 Revocation itself is not a delivery failure: a target that settles `revoked` records no `Failure`;
-a throwing cleanup hook is the exception described below. A callback task parked in an in-weave wait
-is cancelled there: C++ unwinds the wait with
+a throwing cleanup hook is the exception, described under [Cleanup hook](#cleanup-hook). A callback
+task parked in an in-weave wait is cancelled there: C++ unwinds the wait with
 `weave::CancelledError`, while the SV bridge records the internal `SHUTTLE_WAIT_CANCELLED` status and
 re-arms cancellation on the calling task. The public SV wait task logs only a `trace` line and
 returns, and the callback is interrupted at its next in-weave blocking point. Callers read the
 result through `revoked()` / `revoke_requested()` and the counters, not through a wait status code.
-
-The cleanup hook runs in the revoking process, synchronously, before `Task::cancel`. It must not
-block, must be idempotent, and receives the frame's payload and `Meta`. If the hook throws, that is
-recorded as the target's `Failure` and the target settles `failed`. Because the hook runs before
-cancellation, the callback may still hold resources when it executes; keep hook-owned state
-separate from state the callback still uses.
 
 ### Batch operations
 
