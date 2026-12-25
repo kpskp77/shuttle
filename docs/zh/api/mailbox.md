@@ -150,9 +150,9 @@ C++ 用异常报告错误；SV 没有异常，所以注册错误经订阅路径�
 
 | 操作 | 条件 | C++ | SystemVerilog |
 |---|---|---|---|
-| `mailbox<T>` / `mailbox_bytes` / mailbox 构造 | 模式畸形 | `TopicPatternError` | 句柄不可用，DPI 记录原因 |
-| `mailbox<T>` / 带类型 mailbox | topic 已绑定另一个类型标签 | `TypeMismatchError` | 句柄不可用，DPI 记录原因 |
-| `mailbox<T>` | `T` 不可拷贝构造 | 编译期 `static_assert` | — |
+| `mailbox<T, C>` / `mailbox_bytes` / mailbox 构造 | 模式畸形 | `TopicPatternError` | 句柄不可用，DPI 记录原因 |
+| `mailbox<T, C>` / 带类型 mailbox | topic 已绑定另一个类型标签 | `TypeMismatchError` | 句柄不可用，DPI 记录原因 |
+| `mailbox<T, C>` | `T` 不可拷贝构造 | 编译期 `static_assert` | — |
 | `recv()` / `recv(timeout)` / `try_recv()` | 句柄无效 | `std::logic_error` | 对 null 句柄调用 `recv` 是空对象解引用 |
 | `recv()` | 已关闭且队列排空 | `MailboxClosed` | `ok == 0`，`item = null` |
 | `recv(timeout)` / `recv(ok, item, timeout_fs)` | 截止时间先到 | `std::nullopt` | `ok == 0`，`item = null` |

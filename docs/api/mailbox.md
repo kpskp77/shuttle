@@ -217,9 +217,9 @@ does not erase them.
 
 | Operation | Condition | C++ | SystemVerilog |
 |---|---|---|---|
-| `mailbox<T>` / `mailbox_bytes` / mailbox constructors | malformed pattern | `TopicPatternError` | unusable handle; DPI logs the reason |
+| `mailbox<T, C>` / `mailbox_bytes` / mailbox constructors | malformed pattern | `TopicPatternError` | unusable handle; DPI logs the reason |
 | `mailbox<T, C>` / typed mailbox | topic already bound to another tag | `TypeMismatchError` | unusable handle; DPI logs the reason |
-| `mailbox<T>` | `T` not copy-constructible | compile-time `static_assert` | — |
+| `mailbox<T, C>` | `T` not copy-constructible | compile-time `static_assert` | — |
 | `recv()` / `recv(timeout)` / `try_recv()` | invalid handle | `std::logic_error` | `recv` on a `null` handle is a null object dereference |
 | `recv()` | closed and queue drained | `MailboxClosed` | `ok == 0`, `item = null` |
 | `recv(timeout)` / `recv(ok, item, timeout_fs)` | deadline expires first | `std::nullopt` | `ok == 0`, `item = null` |

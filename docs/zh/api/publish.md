@@ -36,13 +36,13 @@ class Subscription {
   [[nodiscard]] std::uint64_t revoked() const;
 };
 
-template <typename T, typename F>
+template <typename T, typename C = Codec<T>, typename F>
 Subscription subscribe(std::string pattern, F&& cb);
-template <typename T, typename F>
+template <typename T, typename C = Codec<T>, typename F>
 Subscription subscribe(std::string pattern, NonBlocking<F> cb);
-template <typename T, typename F, typename R>
+template <typename T, typename C = Codec<T>, typename F, typename R>
 Subscription subscribe(std::string pattern, F&& cb, R&& on_cleanup);
-template <typename T, typename F, typename R>
+template <typename T, typename C = Codec<T>, typename F, typename R>
 Subscription subscribe(std::string pattern, NonBlocking<F> cb, R&& on_cleanup) = delete;
 template <typename F>
 Subscription subscribe_bytes(std::string pattern, F&& cb);
