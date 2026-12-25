@@ -38,8 +38,8 @@ void dispatch_nb(int, std::string_view, std::string_view, std::uint64_t, std::in
   throw std::logic_error("shuttle: the systemc backend has no SV subscriber channel");
 }
 
-void revoke(int, std::string_view, std::string_view, std::uint64_t, std::int64_t, std::uint32_t,
-            const std::vector<std::byte>&) {
+int revoke(int, std::string_view, std::string_view, std::uint64_t, std::int64_t, std::uint32_t,
+           const std::vector<std::byte>&) {
   throw std::logic_error("shuttle: the systemc backend has no SV subscriber channel");
 }
 

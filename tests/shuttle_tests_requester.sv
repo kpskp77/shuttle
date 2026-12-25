@@ -206,12 +206,13 @@ module shuttle_tests_requester;
       resp.data = req.op;
       void'(pub_.reply(resp, meta));
     endtask
-    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
       XRqReq req;
       req = shuttle_packer #(XRqReq)::unpack(payload);
       hook_count++;
       hook_op  = req.op;
       hook_seq = meta.topic_seq;
+      return 0;
     endfunction
   endclass
 
@@ -234,8 +235,9 @@ module shuttle_tests_requester;
       resp.data = req.op + 3000;
       void'(pub_.reply(resp, meta));  // withheld: the request was revoked during the delay
     endtask
-    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
       hook_count++;
+      return 0;
     endfunction
   endclass
 

@@ -287,6 +287,10 @@ idempotent. The revoked callback may still be running when the hook executes —
 lands at an in-weave blocking point — so the hook must tolerate the callback continuing to use the
 frame.
 
+In SV the cleanup hook returns `int`: `0` means success and any nonzero value is a cleanup failure.
+A failing cleanup hook is recorded as that target's `Failure` and the target settles `failed`;
+revocation does not depend on whether the hook succeeded.
+
 Bulk revocation (`revoke_topic` / `revoke_all`) follows the same rule: it moves only in-flight frames
 into revoking and returns how many this call moved.
 

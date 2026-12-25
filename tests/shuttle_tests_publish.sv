@@ -206,11 +206,12 @@ module shuttle_tests_publish;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
 
-    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       hook_count++;
       hook_last = m;
       hook_seq  = meta.topic_seq;
+      return 0;
     endfunction
   endclass
 
@@ -336,6 +337,41 @@ module shuttle_tests_publish;
     check(later.revoked() == 0, "rev_active.later_frame_delivered");
   endtask
 
+  // ── a cleanup hook returning nonzero is a cleanup failure: the target settles failed,
+  //    records a Failure, and is not counted revoked ─────────────────────────────────────
+  class FailingCleanupRec implements shuttle_cleanup_sink;
+    int entered    = 0;
+    int hook_count = 0;
+    virtual task invoke(input byte payload[], input shuttle_meta meta);
+      entered++;
+      #(10ns);
+    endtask
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+      hook_count++;
+      return 7;
+    endfunction
+  endclass
+
+  task automatic case_revoke_cleanup_failure();
+    automatic FailingCleanupRec        rec = new();
+    automatic shuttle_subscription     sub = shuttle_subscribe_with_cleanup(
+        "sv.t.rev.hookfail", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.hookfail");
+    automatic XMsg                     m   = new();
+    automatic shuttle_publication      h;
+    m.addr = 32'h5;
+    h = pub.publish_serial(m);
+    for (int i = 0; i < 10_000 && rec.entered == 0; i++) #(1ns);
+    check(rec.entered == 1, "rev_hookfail.callback_entered");
+    check(h.done() == 0, "rev_hookfail.still_running");
+    check(h.revoke() != 0, "rev_hookfail.accepted");
+    check(rec.hook_count == 1, "rev_hookfail.hook_ran");
+    for (int i = 0; i < 10_000 && h.finished() < h.subscriber_count(); i++) #(1ns);
+    check(h.revoked() == 0, "rev_hookfail.not_counted_revoked");
+    check(h.first_error() != "", "rev_hookfail.failure_recorded");
+    check(h.finished() == h.subscriber_count(), "rev_hookfail.finished");
+  endtask
+
   // ── revoke_topic matches the concrete topic of every in-flight frame ─────────────────────
   task automatic case_revoke_topic();
     automatic Rec                 ra = new();
@@ -438,8 +474,9 @@ module shuttle_tests_publish;
       swept = shuttle_revoke_topic(topic);  // the frame this callback is part of
       #(1ns);  // no cooperation needed: the target is settled revoked all the same
     endtask
-    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
       hook_count++;
+      return 0;
     endfunction
   endclass
 

@@ -179,7 +179,7 @@ SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个�
 
 ### 清理钩子
 
-C++ 的 `serve(..., handler, on_cleanup)` 与 SV 的 `shuttle_subscribe_with_cleanup` 给 blocking 注册附加清理钩子。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_cleanup_sink::cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。撤销命中时，钩子在撤销进程里运行，时机早于处理任务在下一个 weave 内阻塞点处被取消的时刻。钩子不得阻塞，必须幂等，并释放处理函数获取的资源。没有 nonblocking 清理变体。钩子抛异常时，C++ 把异常记为该目标的 `Failure`；SV 没有异常。
+C++ 的 `serve(..., handler, on_cleanup)` 与 SV 的 `shuttle_subscribe_with_cleanup` 给 blocking 注册附加清理钩子。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_cleanup_sink::cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。撤销命中时，钩子在撤销进程里运行，时机早于处理任务在下一个 weave 内阻塞点处被取消的时刻。钩子不得阻塞，必须幂等，并释放处理函数获取的资源。没有 nonblocking 清理变体。钩子抛出异常（C++），或者 SV 钩子返回非 0，都记为该目标的 `Failure`，目标按 `failed` 结算。
 
 ## 失败
 
@@ -198,7 +198,7 @@ C++ 用异常报告这些错误；SV 让请求方或调用保持无效状态（`
 | `serve` | topic 为空或相同 | `std::invalid_argument` | 手写应答方自己保证名称不同 |
 | `serve` | 模式或 topic 畸形；类型冲突 | `TopicPatternError` / `TypeMismatchError` | 订阅 / 发布者路径记日志 |
 | `serve` / 应答回调 | 处理函数抛异常 | 请求目标 `failed`，记录在请求方调用的 publication 上；不向请求方抛 | SV 没有异常，失败经发布者 / 订阅路径记录 |
-| `serve` 清理钩子重载 / `shuttle_subscribe_with_cleanup` | 撤销时钩子抛异常 | 目标 `failed`；记录为 `Failure` | — |
+| `serve` 清理钩子重载 / `shuttle_subscribe_with_cleanup` | 撤销时钩子失败（C++ 抛异常；SV 返回非 0） | 目标 `failed`；记录为 `Failure` | 目标 `failed`；记录为 `Failure` |
 
 ## 示例
 

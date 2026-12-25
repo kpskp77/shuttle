@@ -317,8 +317,8 @@ blocking registration. C++ receives `on_cleanup(const TReq&, const Meta&)`; SV
 `shuttle_cleanup_sink::cleanup(payload, meta)` receives the raw request payload and metadata and
 decodes it itself when it needs the typed request. The hook runs in the revoking process before the
 handler task is cancelled at its next in-weave blocking point, must not block, must be idempotent,
-and releases what the handler acquired. There is no nonblocking cleanup variant. A hook exception is
-recorded as that target’s `Failure` (C++); SV has no exceptions.
+and releases what the handler acquired. There is no nonblocking cleanup variant. A hook exception (C++) or a nonzero SV return is
+recorded as that target’s `Failure`, and the target settles `failed`.
 
 ## Failures
 
@@ -338,7 +338,7 @@ C++ reports these errors with exceptions; SV leaves a requester or call invalid 
 | `serve` | empty or identical topics | `std::invalid_argument` | hand-written responder chooses distinct names |
 | `serve` | malformed pattern/topic; type conflict | `TopicPatternError` / `TypeMismatchError` | subscription/publisher path logs |
 | `serve` / responder callback | handler throws | request target `failed`, recorded on the requester’s call publication; no throw to requester | SV has no exceptions; failures recorded through publisher/subscription paths |
-| `serve` cleanup overload / `shuttle_subscribe_with_cleanup` | hook throws on revocation | target `failed`; recorded as `Failure` | — |
+| `serve` cleanup overload / `shuttle_subscribe_with_cleanup` | hook fails on revocation (C++ throws; SV returns nonzero) | target `failed`; recorded as `Failure` | target `failed`; recorded as `Failure` |
 
 ## Example
 

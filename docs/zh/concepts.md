@@ -141,6 +141,8 @@ broker 不在帧与帧之间保存载荷。订阅者只收到目标快照已经�
 
 清理钩子属于订阅注册：注册订阅者时一并提供（C++ 用 `subscribe<T, C>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`），它适用于该订阅者收到的每一帧。一帧以某订阅者为目标并被撤销，而当时该目标仍活跃时，钩子运行一次；它在执行撤销的进程里同步运行，发生在发出取消之前。钩子不能阻塞，必须幂等。钩子执行时，被撤销的回调可能还在运行，因为取消要等到下一个 weave 内阻塞点才落地；因此钩子必须允许回调继续使用这一帧。
 
+SV 的清理钩子返回 `int`：0 表示成功，非 0 都是清理失败。清理钩子失败时，该目标记一条 `Failure` 并按 `failed` 结算；撤销本身不会因此取消。
+
 批量撤销 `revoke_topic` / `revoke_all` 遵循同一规则：只把调用时仍在途的帧转入撤销，并返回本次新转入的数量。
 
 ### Mailbox

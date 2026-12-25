@@ -27,8 +27,8 @@ void shuttle_sv_dispatch_(int sv_sid, const char* topic_name, const char* type_t
                           long long topic_seq, long long stamp, unsigned int corr_id);
 void shuttle_sv_dispatch_nb_(int sv_sid, const char* topic_name, const char* type_tag,
                              long long topic_seq, long long stamp, unsigned int corr_id);
-void shuttle_sv_revoke_(int sv_sid, const char* topic_name, const char* type_tag,
-                        long long topic_seq, long long stamp, unsigned int corr_id);
+int shuttle_sv_revoke_(int sv_sid, const char* topic_name, const char* type_tag,
+                       long long topic_seq, long long stamp, unsigned int corr_id);
 // Blocks the calling SV process (the frame's delivery task) until an SV-side trigger condition
 // holds or is fired; status 1 = the trigger id was released, i.e. the SV trigger object is gone.
 void shuttle_sv_trigger_wait_(int trig_id, int* status);
@@ -88,17 +88,17 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
                           static_cast<long long>(stamp), corr_id);
 }
 
-void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
-            std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
-            const std::vector<std::byte>& payload) {
+int revoke(int handle, std::string_view topic_name, std::string_view type_tag,
+           std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
+           const std::vector<std::byte>& payload) {
   SvScopeGuard scope;
   // Same frame channel as dispatch: the SV export pulls the payload inside its
   // own body, so no byte array crosses the DPI argument list.
   FrameContext ctx(payload);
   const std::string topic{topic_name};
   const std::string tag{type_tag};
-  shuttle_sv_revoke_(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
-                     static_cast<long long>(stamp), corr_id);
+  return shuttle_sv_revoke_(handle, topic.c_str(), tag.c_str(), static_cast<long long>(topic_seq),
+                            static_cast<long long>(stamp), corr_id);
 }
 
 void wait_sv_trigger(int trig_id) {

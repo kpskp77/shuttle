@@ -30,7 +30,9 @@ endclass
 // up counted as is decided by the broker: a revoked frame's target is revoked
 // whether or not the callback got the cancellation (see shuttle_c_wait_pub_).
 interface class shuttle_cleanup_sink extends shuttle_sink;
-  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+  // Returns 0 on success; any nonzero value is a cleanup failure and is
+  // recorded as the target's Failure (future error codes may be assigned).
+  pure virtual function int cleanup(input byte payload[], input shuttle_meta meta);
 endclass
 
 // ── Subscription registry: sub_id → callback object ─────────────────────
@@ -87,16 +89,19 @@ class shuttle_registry_;
   endtask
 
   // Cleanup dispatch: called by the exported function shuttle_sv_revoke_ from the
-  // revoking process. A retired id has no cleanup to run (the subscriber left,
-  // its callback cannot be running any more); an id that was never registered
-  // with a cleanup hook is a broker/registry mismatch and is an error.
-  static function automatic void dispatch_cleanup_(int id, byte payload[], shuttle_meta meta);
+  // revoking process. Returns 0 on success and nonzero on failure. A retired id
+  // has no cleanup to run (the subscriber left, its callback cannot be running
+  // any more); an id that was never registered with a cleanup hook is a
+  // broker/registry mismatch and is an error.
+  static function automatic int dispatch_cleanup_(int id, byte payload[], shuttle_meta meta);
     if (!sinks_cleanup_.exists(id)) begin
-      if (!retired_.exists(id))
+      if (!retired_.exists(id)) begin
         trace_sub_().error($sformatf("subscriber %0d has no cleanup entry", id));
-      return;
+        return 1;
+      end
+      return 0;
     end
-    sinks_cleanup_[id].cleanup(payload, meta);
+    return sinks_cleanup_[id].cleanup(payload, meta);
   endfunction
 
   // Nonblocking dispatch (`publish_now`): called by the exported function shuttle_sv_dispatch_nb_

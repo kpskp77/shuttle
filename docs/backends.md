@@ -158,7 +158,7 @@ Exports — provided by `sv/shuttle/shuttle_pkg.sv`, called back by the C++ brok
 | --- | --- | --- | --- |
 | `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry_` to the subscriber's `shuttle_sink::invoke`. |
 | `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, calls `shuttle_sink_nb::invoke_nb`. |
-| `shuttle_sv_revoke_` | function | same arguments | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. |
+| `shuttle_sv_revoke_` | function | same arguments → `int` | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. Returns 0 on success and nonzero on cleanup failure. |
 | `shuttle_sv_trigger_wait_` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
@@ -302,7 +302,10 @@ integers:
   the cleanup of a revoked frame runs. `shuttle_sv_revoke_` routes by id to
   `dispatch_cleanup_`, which is silent for an id whose subscriber already left
   (nothing can be running) and an `error` for an id that was never registered
-  that way (a broker/registry mismatch).
+  that way (a broker/registry mismatch). `dispatch_cleanup_` returns 0 for a
+  successful hook (or a retired id) and a nonzero status for a hook that fails or
+  is missing; the broker treats a nonzero status as a cleanup failure and records
+  a `Failure` on the target.
 - Revocation cannot be pushed into an SV process the way it is into a C++
   coroutine: the C++ broker is inside the export call, so it has no continuation
   to resume. It still reaches SV, through the waits the framework owns:

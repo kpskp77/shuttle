@@ -105,7 +105,8 @@ interface class shuttle_sink_nb;
 endclass
 
 interface class shuttle_cleanup_sink extends shuttle_sink;
-  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+  // 返回 0 表示成功，非 0 都是清理失败。
+  pure virtual function int cleanup(input byte payload[], input shuttle_meta meta);
 endclass
 ```
 
@@ -123,9 +124,9 @@ SV 没有闭包。要让两种行为各自有入口，就建两个对象；同�
 
 ### 清理钩子
 
-`subscribe<T, C>(pattern, cb, on_cleanup)`、`subscribe_bytes(pattern, cb, on_cleanup)` 和 `shuttle_subscribe_with_cleanup` 注册 blocking 入口，并附带清理钩子。同时传入 `nb(cb)` 和 `on_cleanup` 时，会匹配到 `= delete` 的重载，调用被拒绝。钩子属于这次注册本身；**当一帧以该订阅者为目标，且该目标仍活跃时被撤销，钩子运行一次**。钩子在执行撤销的进程里同步运行；之后回调任务才会在下一个 weave 内阻塞点被取消。钩子收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调看到的一致，带类型帧先编码，原始帧原样传入；SV 钩子收到原始 payload 字节和元数据，只在本次调用期间有效。钩子不能阻塞，必须幂等，并释放回调获取的资源。钩子只支持 blocking 入口，没有 nonblocking 变体。
+`subscribe<T, C>(pattern, cb, on_cleanup)`、`subscribe_bytes(pattern, cb, on_cleanup)` 和 `shuttle_subscribe_with_cleanup` 注册 blocking 入口，并附带清理钩子。同时传入 `nb(cb)` 和 `on_cleanup` 时，会匹配到 `= delete` 的重载，调用被拒绝。钩子属于这次注册本身；**当一帧以该订阅者为目标，且该目标仍活跃时被撤销，钩子运行一次**。钩子在执行撤销的进程里同步运行；之后回调任务才会在下一个 weave 内阻塞点被取消。钩子收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调看到的一致，带类型帧先编码，原始帧原样传入；SV 钩子收到原始 payload 字节和元数据，只在本次调用期间有效。钩子不能阻塞，必须幂等，并释放回调获取的资源。钩子只支持 blocking 入口，没有 nonblocking 变体。SV 钩子返回 `int`：0 表示成功，非 0 都是清理失败，为以后分配错误码预留空间。
 
-钩子先于取消运行，所以执行时回调可能还在运行，也可能还持有自己的资源。取消只有在回调走到 weave 内阻塞点时才打断它；`weave::shield` 区段和 weave 外阻塞区段都不会因取消而中断，而是运行到结束。钩子管理的状态要和回调仍在使用的状态分开。钩子抛出异常时，该异常记为该目标的 `Failure`，目标按 `failed` 结算。撤销不取决于目标有没有钩子：没有钩子的目标同样会被撤销，只是没有清理要运行；钩子只决定清理在哪里运行。nonblocking 目标没有 weave 内阻塞点，正在运行的回调不会被取消打断：启动前已被撤销的目标不会运行，活动期间被撤销的目标仍然结算为 `revoked`。
+钩子先于取消运行，所以执行时回调可能还在运行，也可能还持有自己的资源。取消只有在回调走到 weave 内阻塞点时才打断它；`weave::shield` 区段和 weave 外阻塞区段都不会因取消而中断，而是运行到结束。钩子管理的状态要和回调仍在使用的状态分开。钩子抛出异常（C++），或者 SV 钩子返回非 0，都记为该目标的 `Failure`，目标按 `failed` 结算。撤销不取决于目标有没有钩子：没有钩子的目标同样会被撤销，只是没有清理要运行；钩子只决定清理在哪里运行。nonblocking 目标没有 weave 内阻塞点，正在运行的回调不会被取消打断：启动前已被撤销的目标不会运行，活动期间被撤销的目标仍然结算为 `revoked`。
 
 ### 回调生命周期与捕获对象
 
@@ -337,11 +338,11 @@ SV 的 `wait_done(timeout_fs)` 挂起，直到完成或截止；`0` 表示一直
 
 ### 撤销
 
-`revoke()` 不阻塞，而且幂等。帧仍在进行中时，第一次调用把它转入撤销状态并返回 `true` / `1`。此后不论通过哪个句柄调用，只要帧已经进入终态或已经在撤销，都返回 `false` / `0`。SV 的无效句柄直接返回 `0`，不等待。撤销一旦被接受，所有尚未进入终态的目标都按 `revoked` 结算。尚未开始的目标立即丢弃；活动中的目标无论回调随后做什么，包括正常返回、结束 weave 外阻塞，或在 `weave::shield` 区段内运行，都不改变这个结果。只有清理钩子抛出异常时，目标才改按 `failed` 结算。撤销被接受前已经结算的目标保持原状态，例如 `delivered`。阻塞位置只决定 weave 能否打断回调代码，不改变结算结果。
+`revoke()` 不阻塞，而且幂等。帧仍在进行中时，第一次调用把它转入撤销状态并返回 `true` / `1`。此后不论通过哪个句柄调用，只要帧已经进入终态或已经在撤销，都返回 `false` / `0`。SV 的无效句柄直接返回 `0`，不等待。撤销一旦被接受，所有尚未进入终态的目标都按 `revoked` 结算。尚未开始的目标立即丢弃；活动中的目标无论回调随后做什么，包括正常返回、结束 weave 外阻塞，或在 `weave::shield` 区段内运行，都不改变这个结果。只有清理钩子失败（C++ 抛异常或 SV 返回非 0）时，目标才改按 `failed` 结算。撤销被接受前已经结算的目标保持原状态，例如 `delivered`。阻塞位置只决定 weave 能否打断回调代码，不改变结算结果。
 
 运行中的目标先运行清理钩子（如果注册了钩子），再取消它的投递单元；钩子的参数和约束见[清理钩子](#清理钩子)。取消在 weave 内阻塞点生效。weave 外阻塞，例如 SV 的普通 `#delay` 或外部调用，无法打断；取消保持待触发状态，等回调到达下一个 weave 内阻塞点或直接返回。`weave::shield` 区段永远不会被取消：正在等待 shield 代理的回调会在等待点被打断，区段本身继续运行直到结束。`revoke_requested()` 在撤销第一次被接受时锁存为 true，完成后仍保持。SV 回调被撤销后，它产生的应答不会发布：`shuttle_publisher::reply` 直接返回 `null`。
 
-撤销本身不是投递失败：按 `revoked` 结算的目标不产生 `Failure`；清理钩子抛出异常是例外，见[清理钩子](#清理钩子)。回调任务停在 weave 内等待上时，会在该处被取消。C++ 以 `weave::CancelledError` 退出等待；SV 桥接层收到取消后，把内部状态记为 `SHUTTLE_WAIT_CANCELLED`，再把取消重挂到调用任务上。公开的 SV 等待任务只写一条 `trace` 日志就返回，回调在下一个 weave 内阻塞点被中断。调用方从 `revoked()` / `revoke_requested()` 和计数器读取结果，不读取等待状态码。
+撤销本身不是投递失败：按 `revoked` 结算的目标不产生 `Failure`；清理钩子失败是例外，见[清理钩子](#清理钩子)。回调任务停在 weave 内等待上时，会在该处被取消。C++ 以 `weave::CancelledError` 退出等待；SV 桥接层收到取消后，把内部状态记为 `SHUTTLE_WAIT_CANCELLED`，再把取消重挂到调用任务上。公开的 SV 等待任务只写一条 `trace` 日志就返回，回调在下一个 weave 内阻塞点被中断。调用方从 `revoked()` / `revoke_requested()` 和计数器读取结果，不读取等待状态码。
 
 ## 批量撤销、快照等待与静止等待 {#batch-revocation-and-waits}
 
@@ -439,7 +440,7 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | `revoke_topic`、`wait_topic`、`quiesce_topic` | 模式畸形 | 触碰帧之前抛 `TopicPatternError` | 撤销返回 0 并将原因写入错误通道；等待记 error |
 | `revoke()` | 帧处于终态或已经在撤销 | 返回 `false` | 返回 `0` |
 | 投递时的回调 | 回调抛异常、帧无法解码或物化、字节订阅者遇到不可编码类型 | 记录 `Failure` 并计入 `failed`；同步段内 nonblocking 目标的异常在段末由 `publish_now` 重抛 | 失败记录在 publication 上；SV 不抛异常 |
-| 撤销时的清理钩子 | 钩子抛异常 | 记录 `Failure`，目标按 `failed` 结算 | — |
+| 撤销时的清理钩子 | C++ 钩子抛异常；SV 钩子返回非 0 | 记录 `Failure`，目标按 `failed` 结算 | 记录 `Failure`，目标按 `failed` 结算 |
 | `unsubscribe()` | 目标正在运行或已经进入投递 | 该目标按 `retired` 结算，不产生 `Failure` | 该目标按 `retired` 结算，不产生 `Failure` |
 | `Publisher<T, C>(topic)` | topic 名称为空、畸形或含通配符 | `TopicPatternError` | `valid() == false`，记 error，原因见 `last_error()` |
 | `Publisher<T, C>(topic)` | topic 已经绑定到其他类型标签 | `TypeMismatchError` | `valid() == false`，记 error，原因见 `last_error()` |

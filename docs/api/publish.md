@@ -126,7 +126,8 @@ interface class shuttle_sink_nb;
 endclass
 
 interface class shuttle_cleanup_sink extends shuttle_sink;
-  pure virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+  // Returns 0 on success; any nonzero value is a cleanup failure.
+  pure virtual function int cleanup(input byte payload[], input shuttle_meta meta);
 endclass
 ```
 
@@ -193,13 +194,14 @@ byte hook receives `(const std::vector<std::byte>&, const Meta&)` with the same 
 its callback got (typed frames are encoded, raw frames pass through as-is), and SV hooks receive
 the raw payload bytes and metadata (valid only for the call's duration). It must not block, must be
 idempotent, and must release whatever the callback acquired. It is only for blocking entries;
-there is no nonblocking variant.
+there is no nonblocking variant. In SV the hook returns `int`: `0` means success and any nonzero
+value is a cleanup failure (reserved for future error codes).
 
 The hook runs before cancellation, so the callback may still be running or holding its
 resources: cancellation lets a callback run to the next in-weave blocking point, while a
 `weave::shield` span or an out-of-weave blocking region runs to completion rather than unwinding.
-Keep hook-owned state separate from state the callback still uses. A hook exception is recorded as that
-target's `Failure` and the target settles `failed`. Revocation does not depend on whether the target
+Keep hook-owned state separate from state the callback still uses. A hook exception (C++) or a
+nonzero SV return is recorded as that target's `Failure` and the target settles `failed`. Revocation does not depend on whether the target
 has a cleanup hook: a target without one is revoked the same way, only with no cleanup to run; the
 hook only says where cleanup runs. A nonblocking target has no in-weave blocking point,
 so a running callback is not interrupted: one revoked before it starts never runs, and one revoked
@@ -538,8 +540,8 @@ later call returns `false` / `0`, whichever handle it goes through. An invalid S
 `0` without waiting. Accepted revocation settles every target that has not already reached a
 terminal state as `revoked`: a not-started target is dropped immediately, and an active target
 stays `revoked` whatever its callback then does — return normally, finish out-of-weave blocking,
-or run inside a `weave::shield` span. Only a cleanup hook that throws settles its target `failed`
-instead. A target settled before acceptance keeps its state, for example `delivered`. Where the
+or run inside a `weave::shield` span. Only a cleanup hook that fails (a C++ exception or a nonzero SV
+return) settles its target `failed` instead. A target settled before acceptance keeps its state, for example `delivered`. Where the
 callback is blocked changes only whether weave interrupts its code, not the settlement.
 
 For a running target, the cleanup hook (if one is registered) runs first, then its delivery unit is
@@ -552,7 +554,7 @@ was ever accepted, including after completion. Any answer a revoked SV callback 
 withheld by `shuttle_publisher::reply`.
 
 Revocation itself is not a delivery failure: a target that settles `revoked` records no `Failure`;
-a throwing cleanup hook is the exception, described under [Cleanup hook](#cleanup-hook). A callback
+a failing cleanup hook is the exception, described under [Cleanup hook](#cleanup-hook). A callback
 task parked in an in-weave wait is cancelled there: C++ unwinds the wait with
 `weave::CancelledError`, while the SV bridge records the internal `SHUTTLE_WAIT_CANCELLED` status and
 re-arms cancellation on the calling task. The public SV wait task logs only a `trace` line and
@@ -709,7 +711,7 @@ SV wrapper adds no duplicate lifecycle line.
 | `revoke_topic`, `wait_topic`, `quiesce_topic` | malformed pattern | `TopicPatternError` before touching frames | revoke returns 0 with the reason on the error channel; waits log an error |
 | `revoke()` | frame terminal or already revoking | returns `false` | returns `0` |
 | callback at delivery | callback throws; frame cannot be decoded/materialized; byte subscriber on unencodable type | recorded `Failure`, counted `failed`; `publish_now` rethrows a synchronous nonblocking target's first exception after the section | failure recorded on the publication; SV has no throw |
-| cleanup hook at revocation | hook throws | recorded `Failure`, target settles `failed` | — |
+| cleanup hook at revocation | C++ hook throws; SV hook returns nonzero | recorded `Failure`, target settles `failed` | recorded `Failure`, target settles `failed` |
 | `unsubscribe()` | called on a running or in-flight frame | that target settles `retired`, no `Failure` | that target settles `retired`, no `Failure` |
 | `Publisher<T, C>(topic)` | empty, malformed or wildcard topic name | `TopicPatternError` | `valid() == false`, error logged, reason in `last_error()` |
 | `Publisher<T, C>(topic)` | topic already bound to another type tag | `TypeMismatchError` | `valid() == false`, error logged, reason in `last_error()` |

@@ -37,11 +37,12 @@ module shuttle_demo_revoke;
       #(10ns);  // stand-in for a device handler that cannot be interrupted mid-operation
     endtask
 
-    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
       UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       hook_count++;
       hook_last = m;
       hook_seq  = meta.topic_seq;
+      return 0;
     endfunction
   endclass
 

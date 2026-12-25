@@ -221,10 +221,11 @@ module shuttle_tests_ref;
       n++;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
-    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
       hook_last = shuttle_packer #(FObj)::unpack(payload);
       hook_n++;
       hook_seq = meta.topic_seq;
+      return 0;
     endfunction
   endclass
 

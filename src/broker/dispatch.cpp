@@ -13,6 +13,7 @@
 #include <shuttle/detail/wait.hpp>
 #include <shuttle/exception.hpp>
 #include <shuttle/trigger.hpp>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,8 +30,11 @@
 namespace shuttle::detail {
 
 // Delivery outcome → terminal target state, in one place: `revoked` is a
-// terminal state of its own and must not be flattened into `delivered`.
-TargetEnd end_of(Delivery result) {
+// terminal state of its own and must not be flattened into `delivered`. A
+// failing cleanup hook wins over the callback's own return: a half-released
+// subscriber is a failure, not a clean revocation.
+TargetEnd end_of(const std::shared_ptr<PubState>& pub, std::size_t idx, Delivery result) {
+  if (idx < pub->slots.size() && pub->slots[idx].cleanup_failed) return TargetEnd::failed;
   switch (result) {
     case Delivery::delivered:
       return TargetEnd::delivered;
@@ -189,14 +193,17 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
       if (env && sub->on_cleanup) {
         sub->on_cleanup(*env);
       } else if (sub->kind == SubKind::external && sub->has_cleanup && env) {
-        backend::revoke(sub->handle, env->meta.topic_name, env->meta.type_tag, env->meta.topic_seq,
-                        env->meta.stamp.time_since_epoch().count(), env->meta.corr_id,
-                        envelope_bytes(*env));
+        const int status = backend::revoke(
+            sub->handle, env->meta.topic_name, env->meta.type_tag, env->meta.topic_seq,
+            env->meta.stamp.time_since_epoch().count(), env->meta.corr_id, envelope_bytes(*env));
+        if (status != 0)
+          throw std::runtime_error("shuttle: SV cleanup hook failed with status " +
+                                   std::to_string(status));
       }
     } catch (const std::exception&) {
       pub->slots[idx].cleanup_failed = true;
       record_failure(pub, failure_of(describe(sub), std::current_exception()));
-      trace_dispatch()->debug("pub {}: cleanup hook of {} threw; the target settles as failed",
+      trace_dispatch()->debug("pub {}: cleanup hook of {} failed; the target settles as failed",
                               pub->id, describe(sub));
     } catch (...) {
       pub->slots[idx].cleanup_failed = true;
@@ -599,7 +606,7 @@ std::shared_ptr<PubState> Broker::start_now(std::shared_ptr<const Envelope> env,
       try {
         const Delivery result = deliver(sub, *env, t, pub, idx);
         leave_target(pub, idx);
-        settle_target(pub, idx, end_of(result));
+        settle_target(pub, idx, end_of(pub, idx, result));
       } catch (const weave::CancelledError&) {
         leave_target(pub, idx);
         record_failure(pub, failure_of(describe(sub), cancelled_exc()));
@@ -740,7 +747,7 @@ std::shared_ptr<PubState> Broker::start_serial(std::shared_ptr<const Envelope> e
               continue;
             }
             leave_target(pub, idx);
-            settle_target(pub, idx, end_of(result));
+            settle_target(pub, idx, end_of(pub, idx, result));
           }
         } catch (const weave::CancelledError&) {
           // Nothing but revocation holds a delivery unit's handle, so a plain
@@ -841,7 +848,7 @@ std::shared_ptr<PubState> Broker::start_ordered(std::shared_ptr<const Envelope> 
             trace_dispatch()->trace("pub {}: ordered unit starts for sub #{}", pub->id, sub->id);
             const Delivery result = deliver(sub, *env, t, pub, idx);
             leave_target(pub, idx);
-            settle_target(pub, idx, end_of(result));
+            settle_target(pub, idx, end_of(pub, idx, result));
           } catch (const weave::CancelledError&) {
             leave_target(pub, idx);
             if (!pub->revoke_requested) {
@@ -913,7 +920,7 @@ std::shared_ptr<PubState> Broker::start_unordered(std::shared_ptr<const Envelope
             trace_dispatch()->trace("pub {}: unordered unit starts for sub #{}", pub->id, sub->id);
             const Delivery result = deliver(sub, *env, t, pub, idx);
             leave_target(pub, idx);
-            settle_target(pub, idx, end_of(result));
+            settle_target(pub, idx, end_of(pub, idx, result));
           } catch (const weave::CancelledError&) {
             leave_target(pub, idx);
             if (!pub->revoke_requested) {

@@ -394,8 +394,9 @@ class JobWatch implements shuttle_cleanup_sink;
     #(10ns);  // out-of-weave work: the callback may finish this delay, target still counts revoked
   endtask
 
-  virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+  virtual function int cleanup(input byte payload[], input shuttle_meta meta);
     cleaned++;
+    return 0;
   endfunction
 endclass
 
@@ -421,6 +422,8 @@ endtask
 ```
 
 `cleanup()` runs synchronously inside the revoking call, before cancellation, and must not block.
+In SV it returns `int`: returning 0 means success, and returning nonzero records a `Failure` and
+settles the target `failed`.
 A callback stopped in out-of-weave blocking can still finish its delay, but its target settles
 `revoked`; an answer it computes afterwards is withheld. `Publication::revoke()` handles one frame,
 `revoke_topic` and `revoke_all` handle the in-flight set at the call and never touch future

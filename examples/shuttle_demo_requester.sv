@@ -85,8 +85,9 @@ module shuttle_demo_requester;
       resp = new();
       void'(pub_.reply(resp, meta));
     endtask
-    virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
       cleaned++;
+      return 0;
     endfunction
   endclass
 

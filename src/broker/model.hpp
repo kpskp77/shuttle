@@ -124,9 +124,10 @@ struct TargetSlot {
   // revoking call and is read by `deliver` when the callback returns. Set by
   // Broker::revoke_pub for every slot that was active at that moment.
   bool revoke_seen = false;
-  // The cleanup hook threw: the target still settles, but as failed (and the
-  // exception is one Failure of the frame), because a half-released callback
-  // is a failure, not a clean revocation.
+  // The cleanup hook failed (a C++ hook threw or an SV hook returned nonzero):
+  // the target still settles, but as failed (and the failure is recorded as
+  // one Failure of the frame), because a half-released callback is a failure,
+  // not a clean revocation.
   bool cleanup_failed = false;
 };
 

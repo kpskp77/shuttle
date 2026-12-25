@@ -57,10 +57,11 @@ void dispatch_nb(int handle, std::string_view topic_name, std::string_view type_
 // staged frame and run the registration's cleanup hook (`revoke` on the SV
 // sink). Non-blocking, and must tolerate "nothing is staged" (the export may
 // have returned already) — the broker calls it synchronously from the revoking
-// process, before it cancels the delivery task.
-void revoke(int handle, std::string_view topic_name, std::string_view type_tag,
-            std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
-            const std::vector<std::byte>& payload);
+// process, before it cancels the delivery task. Returns 0 on success; any
+// nonzero value is a cleanup failure (reserved for future error codes).
+int revoke(int handle, std::string_view topic_name, std::string_view type_tag,
+           std::uint64_t topic_seq, std::int64_t stamp, std::uint32_t corr_id,
+           const std::vector<std::byte>& payload);
 
 // Unsubscribe feedback channel: when the backend finds during dispatch that
 // the target has already unsubscribed (an in-flight delivery was dropped), it

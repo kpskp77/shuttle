@@ -164,8 +164,9 @@ public:
   // Revoke this frame: targets not started are dropped, running callbacks get
   // their cleanup hook and are cancelled. Returns false when the frame is
   // already done or already revoked (nothing changed). Never throws for a
-  // revoked frame; a cleanup hook that throws is recorded as a Failure and the
-  // target settles as failed. Cancellation is cooperative, but the outcome is
+  // revoked frame; a cleanup hook that throws (C++) or returns nonzero (SV) is
+  // recorded as a Failure and the target settles as failed. Cancellation is
+  // cooperative, but the outcome is
   // not: out-of-weave blocking stays uninterruptible until a later in-weave
   // blocking point (or return), and a `weave::shield`ed span itself is never
   // interrupted — a callback awaiting the proxy is interrupted at the await.

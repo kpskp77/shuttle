@@ -87,6 +87,7 @@ module shuttle_tests;
     m_publish.case_revoke_trigger_pending();
     m_publish.case_revoke_done();
     m_publish.case_revoke_active();
+    m_publish.case_revoke_cleanup_failure();
     m_publish.case_revoke_topic();
     m_publish.case_revoke_all();
     m_publish.case_wait_topic();

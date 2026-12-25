@@ -362,8 +362,9 @@ class JobWatch implements shuttle_cleanup_sink;
     #(10ns);  // weave 外工作：回调可以跑完这段延时，目标仍记 revoked
   endtask
 
-  virtual function void cleanup(input byte payload[], input shuttle_meta meta);
+  virtual function int cleanup(input byte payload[], input shuttle_meta meta);
     cleaned++;
+    return 0;
   endfunction
 endclass
 
@@ -388,7 +389,7 @@ task automatic reset_job();
 endtask
 ```
 
-`cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。回调停在 weave 外阻塞时，那段延时仍可能跑完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不碰之后发布的帧。
+`cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。SV 的钩子返回 `int`：返回 0 表示成功，返回非 0 表示清理失败，此时记一条 `Failure`，目标按 `failed` 结算。回调停在 weave 外阻塞时，那段延时仍可能跑完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不碰之后发布的帧。
 
 ## 排查挂死和计数器不一致
 

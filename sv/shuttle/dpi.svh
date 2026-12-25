@@ -91,7 +91,7 @@ import "DPI-C" context function void shuttle_c_frame_payload_(output byte payloa
 // entries into a module — the protocol is unchanged.
 export "DPI-C" task shuttle_sv_dispatch_;
 export "DPI-C" function shuttle_sv_dispatch_nb_;
-export "DPI-C" function shuttle_sv_revoke_;
+export "DPI-C" function shuttle_sv_revoke_;  // returns 0 on success, nonzero on cleanup failure
 // The SV-side end of a SHUTTLE_TRIG_SV trigger: C++ enters this inside the frame's own delivery
 // task and blocks until the trigger's condition holds or fire() releases it. Status 1 = the trigger
 // id is gone (released after the frame was created).
