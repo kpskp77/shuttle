@@ -535,16 +535,20 @@ frame queued behind the waiting frame's chain, and the waiting delivery task's o
 `revoke()` is nonblocking and idempotent. The first call on an active frame moves it into the
 revoking state and returns `true` / `1`; once the frame is already terminal or revoking, every
 later call returns `false` / `0`, whichever handle it goes through. An invalid SV handle returns
-`0` without waiting. Accepted revocation takes effect against every active target.
-Not-started targets are dropped; running targets get their cleanup hook, if one is registered, and
-are cancelled at their next in-weave blocking point. In out-of-weave blocking (plain SV `#delay`, a
-foreign call) the cancel stays armed and lands at the callback's next in-weave blocking point, or
-the target settles `revoked` if the callback returns without another one. A `weave::shield` span is
-never cancelled: a callback awaiting its proxy is interrupted at the await while the span finishes
-underneath. A callback that never enters another blocking point still settles `revoked`.
-Revocation outranks completion; a target already finished before acceptance stays `delivered`.
-`revoke_requested()` latches true once revocation was ever accepted, including after completion.
-Any answer a revoked SV callback produces is withheld by `shuttle_publisher::reply`.
+`0` without waiting. Accepted revocation settles every target that has not already reached a
+terminal state as `revoked`: a not-started target is dropped immediately, and an active target
+stays `revoked` whatever its callback then does — return normally, finish out-of-weave blocking,
+or run inside a `weave::shield` span. Only a cleanup hook that throws settles its target `failed`
+instead. A target settled before acceptance keeps its state, for example `delivered`. Where the
+callback is blocked changes only whether weave interrupts its code, not the settlement.
+
+Running targets get their cleanup hook, if one is registered, and their delivery unit is cancelled.
+An in-weave blocking point is where the cancel lands; out-of-weave blocking (plain SV `#delay`, a
+foreign call) is not interruptible, so the cancel stays armed until the callback's next in-weave
+blocking point or its return. A `weave::shield` span is never cancelled: a callback awaiting its
+proxy is interrupted at the await while the span finishes underneath. `revoke_requested()` latches
+true once revocation was ever accepted, including after completion. Any answer a revoked SV
+callback produces is withheld by `shuttle_publisher::reply`.
 
 Revocation is not a delivery failure: a revoked target records no `Failure` and settles `revoked`.
 A callback task parked in an in-weave wait is cancelled there: C++ unwinds the wait with
