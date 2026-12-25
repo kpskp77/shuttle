@@ -14,7 +14,8 @@ and interface-edge watch wrappers.
 | Delayed-start handle | `Trigger` | `shuttle_trigger` |
 | Immediate trigger | `Trigger{}` or no trigger argument | `shuttle_trigger::none()` or no trigger |
 | Simulation-time trigger | `after(weave::duration)` | `after_delay(longint fs)` |
-| Publication-completion trigger | `after(const weave::Task&)` | `after_pub(shuttle_publication h)` |
+| Task-completion trigger | `after(const weave::Task&)` | — |
+| Publication-completion trigger | — | `after_pub(shuttle_publication h)` |
 | Edge trigger | `after(weave::Event&)`, `after(weave::Pulse&)`, `after(weave::sv::Edge&)` | `after_edge(weave_edge e)` |
 | SV-side condition | — | `new()` with `fire()`, or subclass overriding `wait_ready()` |
 | Combine / gate | `after_all`, `after_any`, `Gate` | subclass or trigger reuse; no separate `Gate` class |
@@ -77,13 +78,12 @@ keeps it alive.
 `after(weave::Pulse&)` has edge semantics: only frames already waiting at the instant `fire()` lands
 are released. A fire before the dispatch wait starts is lost, and the frame waits for the next fire.
 
-`after(weave::sv::Edge&)` waits on a weave edge through `Edge::wait()`, so cancellation and the wait
-graph stay visible to weave. It is the safe cross-language edge trigger; the edge name is resolved
-by weave, so both languages share one edge object.
+`after(weave::sv::Edge&)` is the cross-language edge trigger: the edge name is resolved by weave, so
+C++ and SystemVerilog share one edge object, and either side can fire it to release the other side's
+waiting frames. Same edge semantics as `after(weave::Pulse&)`.
 
-`after(weave::duration)` waits a simulation duration using weave time; the underlying wait is a
-leaf wait (`weave::sleep`) and can be cancelled when the frame is revoked. The wait begins when the
-frame's delivery process starts, not at the publish call.
+`after(weave::duration)` waits a simulation duration using weave time; the underlying wait is
+`weave::sleep`. The wait begins when the frame's delivery process starts, not at the publish call.
 
 `after(const weave::Task&)` waits for the task to reach any terminal state (`done`, failed or
 cancelled); the task's exception is swallowed. It conveys only "the task is over".

@@ -9,7 +9,8 @@
 | 延迟启动句柄 | `Trigger` | `shuttle_trigger` |
 | 立即触发 | `Trigger{}` 或不传触发器 | `shuttle_trigger::none()` 或不传触发器 |
 | 仿真时间触发 | `after(weave::duration)` | `after_delay(longint fs)` |
-| 发布完成触发 | `after(const weave::Task&)` | `after_pub(shuttle_publication h)` |
+| 任务完成触发 | `after(const weave::Task&)` | — |
+| 发布完成触发 | — | `after_pub(shuttle_publication h)` |
 | 边沿触发 | `after(weave::Event&)`、`after(weave::Pulse&)`、`after(weave::sv::Edge&)` | `after_edge(weave_edge e)` |
 | SV 侧条件 | — | 无参 `new()` 加 `fire()`，或子类覆写 `wait_ready()` |
 | 组合与门控 | `after_all`、`after_any`、`Gate` | 子类或触发器复用；没有单独的 `Gate` 类 |
@@ -23,7 +24,7 @@
 
 一个触发器可以供多个帧共享；每个分发任务各自等待同一个条件。C++ 的 `Trigger` 是包住 `std::function<void()>` 的值句柄，复制句柄会共享捕获的条件状态（`after(Event&)` / `after(Pulse&)` 共享捕获的句柄；`after_any` 的竞争状态也共享，胜出后对后续调用仍然满足）。SystemVerilog 的一个 `shuttle_trigger` 对象也可以供多个帧共享，`fire()` 会放行所有这些帧。
 
-撤销用触发器发布的帧，终结的是帧，不是条件：延时继续睡，边继续等，直到条件自己结束，或者 `fire()` 赢下竞争后退休。
+撤销用触发器发布的帧，终结的是帧，不是条件：延时继续睡，边沿继续等，直到条件自己结束，或者 `fire()` 赢下竞争后退休。
 
 ## C++ 触发器 {#cpp-triggers}
 
@@ -52,13 +53,13 @@ Trigger after_any(std::initializer_list<Trigger> trigs);
 
 ### 条件形式
 
-`after(weave::Event&)` 采用粘性等待：条件已经置位就立即放行；之后每次置位都会放行所有正在等待的帧。Event 通过共享句柄传递，触发器持有它，保证它不会提前销毁。
+`after(weave::Event&)` 采用粘性等待：条件已经置位就立即放行；尚未置位时，帧阻塞到下一次 `set()`，该次 `set()` 唤醒所有正在等待的帧。Event 通过共享句柄传递，触发器持有它，保证它不会提前销毁。
 
 `after(weave::Pulse&)` 采用边沿语义：只放行 `fire()` 那一刻已经在等待的帧。分发等待还没开始时发生的 fire 会丢失，帧继续等下一次 fire。
 
-`after(weave::sv::Edge&)` 经 `Edge::wait()` 等待 weave 边，取消和等待图对 weave 可见。跨语言边触发器应当用这一种；边名称由 weave 解析，两种语言共享同一个边对象。
+`after(weave::sv::Edge&)` 是跨语言边沿触发：名字由 weave 解析，C++ 与 SystemVerilog 共享同一个 `Edge` 对象，任一侧触发它都会放行另一侧正在等待的帧。边沿语义与 `after(weave::Pulse&)` 相同。
 
-`after(weave::duration)` 用 weave 时间等待一段仿真时长；底层是 `weave::sleep` 叶子等待，帧被撤销时可以取消。等待从帧的投递进程启动时才开始，不在发布调用时开始。
+`after(weave::duration)` 用 weave 时间等待一段仿真时长，底层是 `weave::sleep`。等待从帧的投递进程启动时才开始，不在发布调用时开始。
 
 `after(const weave::Task&)` 等待目标任务进入任一终态（完成、失败或取消）；目标任务的异常在这里吞掉，只表达“任务结束了”。
 
@@ -137,7 +138,7 @@ endclass
 
 `after_pub(h)` 在发布 `h` 完成时启动帧，成功和失败都算完成；`h` 必须有效，构造时捕获它的 `id()`。
 
-`after_edge(e)` 在名为 `weave_edge` 的边触发时启动。只有边名称跨边界，C++ 在 weave 的边表里解析它。这是边沿语义，不是锁存：等待建立之前的 fire 会丢失，要等下一次 fire。单次触发时 C++ 把 `arg_ = 0` 夹到 1；需要计数条件时用 watch 包装类的 `after(n)`。边为 null 或无效时记一条 error。
+`after_edge(e)` 在 `weave_edge` 触发时启动。只有名字跨边界，C++ 在 weave 的名字表里解析它。这是边沿语义，不是锁存：等待建立之前的 fire 会丢失，要等下一次 fire。单次触发时 C++ 把 `arg_ = 0` 夹到 1；需要计数条件时用 watch 包装类的 `after(n)`。`weave_edge` 为 null 或无效时记一条 error。
 
 ### SV 侧条件
 
@@ -226,7 +227,7 @@ s.fire();                                 // release now; sticky and idempotent
 | `after_all(...)` | 某个子触发器以非取消错误失败 | 该异常从等待处向外传播 |
 | `after(Task)` | 目标任务失败或被取消 | 吞掉；触发器仍然就绪 |
 | `after(Pulse)` / `after_edge` | 等待开始前已经 fire | fire 丢失；继续等下一次 fire |
-| `after_edge` | 边为 null 或无效 | 记 error；帧不会等待某条边 |
+| `after_edge` | `weave_edge` 为 null 或无效 | 记 error；帧不会等待它 |
 | `Gate::fire()` | 门是立即门，或者已经释放过 | 返回 `false`；状态不变 |
 | `Gate(Trigger)` | 条件之后失败 | 帧的触发器等待失败，该目标记为 `failed` |
 | 对内置 SV 触发器调用 `fire()` | — | 记 error，触发器保持不变 |
