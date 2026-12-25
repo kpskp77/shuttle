@@ -559,7 +559,7 @@ re-arms cancellation on the calling task. The public SV wait task logs only a `t
 returns, and the callback is interrupted at its next in-weave blocking point. Callers read the
 result through `revoked()` / `revoke_requested()` and the counters, not through a wait status code.
 
-### Batch operations
+### Batch revocation, waits and quiescence
 
 ::: code-group
 
