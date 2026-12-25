@@ -646,7 +646,7 @@ namespace shuttle::broker {
 
 struct TopicInfo {
   std::string name;
-  std::string type_tag;          // empty if no type binding has been formed yet
+  std::string type_tag;          // bound type tag (every known topic has one)
 
   std::uint64_t published = 0;
   std::uint64_t delivered = 0;

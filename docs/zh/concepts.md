@@ -2,24 +2,24 @@
 
 ## 执行模型
 
-shuttle 的所有规则都来自一个前提：**仿真进程是协程，不是线程。** 任一时刻只有一个进程在运行，它一直执行到主动让出，中途不会切到别的进程。shuttle 的规则只覆盖 weave 管理的执行：这类任务在显式的 weave 内阻塞点挂起，框架能观察到、也能打断的挂起也只有这种。任意 SV 代码还可以经由 weave 外阻塞让出仿真时间，例如普通的 `#delay`、`@` 或阻塞的外部调用；这期间仿真时间照走，但 weave 看不到阻塞点，也无法打断任务。日常写代码时，可以直接用这些推论：
+shuttle 的所有规则都来自一个前提：**仿真进程是协程，不是线程。** 任一时刻只有一个进程在运行，它一直执行到主动让出，中途不会切到别的进程。shuttle 只讨论 weave 管理的执行过程：weave 任务在显式的 weave 内阻塞点挂起；框架能观察和打断的挂起也只有这一类。任意 SV 代码还可以经由 weave 外阻塞让出仿真时间，例如普通的 `#delay`、`@` 或阻塞的外部调用；这期间仿真时间照走，但 weave 看不到阻塞点，也无法打断任务。日常写代码时，可以直接用这些推论：
 
-- 回调让出之前，别的进程不会插进来运行；能打断回调的位置只有 weave 内阻塞点。broker 内部没有锁，订阅者代码也不需要锁。
-- blocking 说的是本进程要等仿真时间，不是说线程停住了。回调里等待，只会冻住它自己。
+- 回调让出之前，别的进程不会插进来运行；能打断回调的只有 weave 内阻塞点。broker 内部没有锁，订阅者代码也不需要锁。
+- blocking 说的是本进程要等仿真时间，不是说线程停住了。回调里等待，只会停住它自己。
 - `publish_now` 的同步段运行在发布者自己的栈上。发布者不会重入，在这里也不能到达阻塞点。
 
 任务、时间、事件这些并发编排全部交给 weave。shuttle 不另行实现仿真时间，也没有调度器；仿真时间一律读 `weave::now()`。
 
 ### 等待与挂起
 
-shuttle 不新增等待种类，也不新增调度规则。只有 weave 内阻塞点能被时间、取消或撤销打断；weave 外阻塞只会让出仿真时间，不算阻塞点。分类和相关术语——叶子等待、组合等待、任务上下文、无主等待——来自 [weave 的等待模型](https://kpskp77.github.io/weave/zh/concepts#等待类型与挂起位置的界定)，shuttle 不重复解释。
+shuttle 不新增等待种类，也不新增调度规则。时间、取消或撤销只能打断 weave 内阻塞点；weave 外阻塞只会让出仿真时间，不算阻塞点。分类和相关术语——叶子等待、组合等待、任务上下文、无主等待——来自 [weave 的等待模型](https://kpskp77.github.io/weave/zh/concepts#等待类型与挂起位置的界定)，shuttle 不重复解释。
 
 shuttle 用到的部分：
 
-- publication、批量等待、mailbox、call 和非任务 trigger 的等待属于同步类。没有任务上下文也能用，但此时是无主等待，不能被取消。在任务上下文里，取消以 `CancelledError` 到达。SV 回调任务在下一个 weave 内阻塞点被中断；DPI 等待桥接层把这次取消内部记为 `SHUTTLE_WAIT_CANCELLED`，再把它重挂到回调任务上。
+- publication、批量等待、mailbox、call 和非任务 trigger 的等待属于同步类。没有任务上下文也能用，但此时是无主等待，不能被取消。在任务上下文里，取消以 `CancelledError` 到达。SV 回调任务在下一个 weave 内阻塞点被中断；DPI 等待桥接层在内部把这次取消记为 `SHUTTLE_WAIT_CANCELLED`，再把它重挂到回调任务上。
 - `after(const Task&)` 是 shuttle 唯一暴露的任务生命周期类等待。经 `Trigger::wait` 等待它需要任务上下文，没有任务上下文时直接致命。
 - blocking 订阅入口在后台投递任务里运行，所以它的等待有任务上下文。nonblocking 回调不等待，也不得在 `publish_now` 的同步段里到达阻塞点。
-- 只能靠调用者自己完成的等待，会在等待调用处、进入第一次阻塞点之前被判为致命错误。例子包括：等待的发布于排在当前任务所在的链后面，在投递回调里调用 `wait_all` / `quiesce_all`，以及 `wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。
+- 只能靠调用者自己完成的等待，会在等待调用处、进入第一次阻塞点之前被判为致命错误。例如：等待的帧排在当前任务自己的链后面；在投递回调里调用 `wait_all` / `quiesce_all`；`wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。
 
 调用一旦到达阻塞点，另一个进程就可能运行并检查调用方写过的全部共享状态。进入阻塞点之前，
 先把这些状态保持一致。
@@ -32,17 +32,17 @@ shuttle 用到的部分：
 
 **topic** 是用点分隔的名字，比如 `uart0.tx`。发布方只能写具体名字；订阅方可以写 NATS 风格的通配 pattern，其中 `*` 匹配一段，`>` 匹配结尾的一段或多段，比如 `uart0.*`、`uart0.*.rx`、`uart0.>`。发布名或声明名里不能出现通配符。
 
-每个 topic 只绑定一个 **type tag**，也就是只对应一种数据类型；topic 第一次带着某个 tag 出现时完成绑定。C++ 构造 `Publisher<T, C>(topic)`，或在具体 topic 上注册带类型订阅，都在调用当时完成绑定；SV 构造 `shuttle_publisher #(T, C)`，或在具体 topic 上注册带类型订阅，也在构造或注册当时完成绑定。通配 pattern 上的带类型订阅只携带 tag，不绑定 topic；SV 原始字节订阅没有 tag。尚未绑定的 topic 收到第一次发布时，按这一帧的 tag 完成绑定，例如一次原始字节发布。发布者固定具体 topic 和 type tag；订阅者固定自己的 type tag，名字可以是具体 topic 或通配 pattern。原始字节订阅（C++ `subscribe_bytes`、SV `"*"`）没有类型过滤，所有 tag 都匹配。字节订阅者收到的是帧的编码字节，不是 C++ 对象；带类型发布要投递给它，`T` 必须带编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍可正常收到，但通配字节订阅要求匹配范围内每个带类型发布者的类型都带编解码器。跨语言投递要求两边使用相同的 tag 字符串。SV 的 tag 从注册表来：内置标量用固定名字，反射类自动登记自己的 `type_tag`，其他类型用 `` `shuttle_register_type `` 登记。句柄从 `T` 解析标签，重复登记成不同标签会直接终止运行，因此一个类型不会出现两种拼写；未登记的类型按 `$typename(T)` 解析。要跨语言投递，标签必须可移植，由反射或 `` `shuttle_register_type `` 提供。
+每个 topic 只绑定一个 **type tag**，也就是只有一种数据类型；topic 第一次带着某个 tag 出现时完成绑定。C++ 构造 `Publisher<T, C>(topic)`，或在具体 topic 上注册带类型订阅，都在调用当时完成绑定；SV 构造 `shuttle_publisher #(T, C)`，或在具体 topic 上注册带类型订阅，也在构造或注册当时完成绑定。通配 pattern 上的带类型订阅只携带 tag，不绑定 topic；SV 原始字节订阅没有 tag。尚未绑定的 topic 收到第一次发布时，按这一帧的 tag 完成绑定，例如一次原始字节发布。发布者固定具体 topic 和 type tag；订阅者固定自己的 type tag，名字可以是具体 topic 或通配 pattern。原始字节订阅（C++ `subscribe_bytes`、SV `"*"`）没有类型过滤，所有 tag 都匹配。字节订阅者收到的是帧的编码字节，不是 C++ 对象；带类型发布要投递给它，`T` 必须带编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍可正常收到，但通配字节订阅要求匹配范围内每个带类型发布者的类型都带编解码器。跨语言投递要求两边使用相同的 tag 字符串。SV 的 tag 来自注册表：内置标量用固定名字，反射类自动登记自己的 `type_tag`，其他类型用 `` `shuttle_register_type `` 登记。句柄从 `T` 解析标签，重复登记成不同标签会直接终止运行，因此一个类型不会出现两种拼写；未登记的类型按 `$typename(T)` 解析。可移植标签由反射或 `` `shuttle_register_type `` 提供。
 
-绑定冲突是错误，抛 `TypeMismatchError`：声明、构造某 topic 的发布者、向某 topic 发布，或在具体 topic 上注册订阅时使用的 tag 与已绑定 tag 不一致；首次绑定使用的 tag 与已有具体类型订阅声明的 tag 不一致（通配订阅不参与这项检查）。SV 发布者因此在构造时失败会留下无效句柄：`valid()` 返回假，`last_error()` 给出原因。通配类型订阅的 tag 与帧不一致不算错误；它只是不成为这一帧的目标，收不到投递，也不计入计数器。原始字节订阅匹配所有 tag，也从不声明类型绑定。
+以下情况属于绑定冲突，抛出 `TypeMismatchError`：声明 topic、构造该 topic 的发布者、向它发布，或在具体 topic 上注册订阅时用了与已绑定标签不同的 tag；或者首次绑定使用的标签与已有的具体类型订阅相冲突（通配订阅不参与这项检查）。SV 发布者构造失败时会留下无效句柄：`valid()` 返回假，`last_error()` 给出原因。通配类型订阅的 tag 与帧不一致不算错误；它只是不成为这一帧的目标，收不到投递，也不计入计数器。原始字节订阅匹配所有 tag，也从不声明类型绑定。
 
-broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中已有它注册的帧；一次发布一旦固定目标集合，之后才注册的订阅者不会被加进去。
+broker 不在帧与帧之间保存载荷。订阅者只收到目标快照已经包含它的帧；发布一旦固定目标集合，之后注册的订阅者不会补进这一帧。
 
 ### 帧
 
 **帧**是一次发布产生的消息及其元数据。发布时创建一帧，同时固定 payload 和目标订阅者集合；`(topic_name, topic_seq)` 在两种语言之间唯一标识这一帧。
 
-发布调用同时固定**目标集合**：只有 pattern 命中具体 topic 名、且类型过滤命中帧的 `type_tag` 的订阅者才在集合里。原始字节订阅没有类型过滤，所有 tag 都算命中。类型不相交的订阅者不是目标，收不到这一帧，帧级和订阅者级的计数器也都不计入它。
+发布调用同时固定**目标集合**：订阅者的 pattern 必须命中具体 topic 名，类型过滤也必须命中帧的 `type_tag`，才算在集合里。原始字节订阅没有类型过滤，所有 tag 都算命中。类型不相交的订阅者不是目标，收不到这一帧，帧级和订阅者级的计数器也都不计入它。
 
 每次投递都带一份 `Meta`（C++）或 `shuttle_meta`（SV），两边字段一致：
 
@@ -66,11 +66,11 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 入口决定回调能在哪里运行：
 
 - `publish_serial`、`publish_ordered` 和 `publish_unordered` 按注册时的入口调用。
-- `publish_now` 只同步调用 nonblocking 入口，运行在发布者栈上；blocking 目标会先被分流，再按 `NowPolicy` 处理。
+- `publish_now` 只同步调用 nonblocking 入口，运行在发布者栈上；blocking 目标会先被排除在外，再按 `NowPolicy` 处理。
 
 一次注册对应一个订阅者、一个入口。同一个对象需要两种行为，就注册两次：两个句柄、两套计数器，退订也分别进行。
 
-一次注册持续到订阅者退订为止：C++ 调用 `Subscription::unsubscribe()`，SV 调用 `shuttle_subscription::unsubscribe()`。退订立即生效：之后的发布不再以这个订阅者为目标；已经进入快照、但回调还没开始的帧，对它记为 `retired`。退订不会等待已经在运行的回调。
+一次注册持续到订阅者退订为止：C++ 调用 `Subscription::unsubscribe()`，SV 调用 `shuttle_subscription::unsubscribe()`。退订立即生效：在此之后，这个订阅者不再是任何发布的目标；已经进入快照、但回调还没开始的帧，对它记为 `retired`。退订不会等待已经在运行的回调。
 
 `nb(fn)` 的约定是“这个回调绝不会阻塞”，由使用者自己保证，broker 不做运行时检查。nonblocking 回调如果在 `publish_now` 里到达阻塞点，停下的就是发布者所在的进程。
 
@@ -85,11 +85,11 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 | `publish_ordered(msg, trig)` | 后台执行，每个目标订阅者一个任务 | 每 (topic, 订阅者) FIFO；订阅者之间并行 | 立即返回 |
 | `publish_unordered(msg, trig)` | 后台执行，每个目标订阅者一个任务，不挂链 | 不保证 | 立即返回 |
 
-**投递单元**是后台执行一次发布投递的 weave 任务。`serial` 每帧建一个，排进该 topic 的串行链。`ordered` 和 `unordered` 都为每个目标订阅者各建一个；`ordered` 排进该 `(topic, 订阅者)` 串行链，`unordered` 不排链。`publish_now` 的同步段不创建投递单元；经 `NowPolicy::defer` 交出的目标会排进该 topic 的串行链，由投递单元执行。调度和撤销都以投递单元为单位。投递单元和任何仿真进程一样，也能在 weave 外阻塞点让出仿真时间，但 weave 看不到这种阻塞点，也无法打断它。只有停在 weave 内阻塞点上，撤销才能取消投递单元的任务；停在 weave 外阻塞点时，撤销打断不了回调，回调会一直运行到返回。目标仍会在回调返回后结算为 `revoked`；撤销调用本身不等待该回调。
+**投递单元**是一个后台 weave 任务，负责投递一次发布的各个目标。`serial` 每帧建一个，排进该 topic 的串行链。`ordered` 和 `unordered` 都为每个目标订阅者各建一个；`ordered` 排进该 `(topic, 订阅者)` 串行链，`unordered` 不排链。`publish_now` 的同步段不创建投递单元；经 `NowPolicy::defer` 交出的目标会排进该 topic 的串行链，由投递单元执行。调度和撤销都以投递单元为单位。投递单元和任何仿真进程一样，也能在 weave 外阻塞点让出仿真时间，但 weave 看不到这种阻塞点，也无法打断它。只有停在 weave 内阻塞点上，撤销才能取消投递单元的任务；停在 weave 外阻塞点时，撤销打断不了回调，回调会一直运行到返回。目标仍会在回调返回后结算为 `revoked`；撤销调用本身不等待该回调。
 
 一帧 `serial` 内，各目标的回调按注册顺序依次运行。`ordered` 和 `unordered` 为每个目标订阅者各建一个投递单元，所以同一帧发往不同订阅者的回调没有顺序保证；`ordered` 只保证同一订阅者的各个 `ordered` 帧沿其 `(topic, 订阅者)` 链排序。
 
-四种方式都在调用时拍一份**快照**：报文拷贝和目标订阅者集合在那一刻固定下来，之后再订阅或退订，都不会改变这一帧发给谁。退订仍然立刻生效：快照里的订阅者如果在回调执行前退订，这一帧对它记为 `retired` 终态，而不是 `delivered`。
+四种方式都在调用时取一份**快照**：消息副本和目标订阅者集合在那一刻固定下来，之后再订阅或退订，都不会改变这一帧发给谁。退订仍然立刻生效：快照里的订阅者如果在回调执行前退订，这一帧对这个订阅者记为 `retired` 终态，而不是 `delivered`。
 
 不同发布方式之间不保证顺序。同一 topic 上，一个 `ordered` 帧和一个 `serial` 帧可能互相超车；`unordered` 单元既可能重叠，也可能被这两类帧越过。
 
@@ -128,7 +128,7 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 计数器的名字对应上面这些结果。
 
 - **帧级计数器**（`Publication`）：`subscriber_count()` 是快照时按名字 ∩ 类型确定的目标数，不含被 `skipped()` 排除的目标；`finished()` 统计已经结算为 `delivered`、`retired`、`failed` 或 `revoked` 的目标；`skipped()` 统计 `NowPolicy::skip` 排除的目标；`deferred()` 统计 `NowPolicy::defer` 交给后台链的目标；`retired()` 和 `revoked()` 是对应结局的分量；`done()` 表示 `finished() == subscriber_count()`。
-- **订阅者级计数器**（`Subscription`）：`received()` 统计该订阅者结算为 `delivered` 的帧；`dropped()` 统计结算为 `retired`、`skipped`、`failed` 或 `revoked` 的帧；`revoked()` 是 `dropped()` 里的 `revoked` 分量。`received() + dropped()` 覆盖名字 ∩ 类型目标集合包含该订阅者的每一帧。三个计数器退订后仍可读取。
+- **订阅者级计数器**（`Subscription`）：`received()` 统计该订阅者结算为 `delivered` 的帧；`dropped()` 统计结算为 `retired`、`skipped`、`failed` 或 `revoked` 的帧；`revoked()` 是 `dropped()` 里的 `revoked` 分量。凡是名字 ∩ 类型目标集合包含该订阅者的帧，都计入 `received() + dropped()`。三个计数器退订后仍可读取。
 - **主题级计数器**（`TopicInfo`）：`published` 是发布帧数；`delivered`、`retired`、`skipped`、`failed`、`revoked` 按结局统计目标；`dropped` 等于 `retired + skipped + failed + revoked`；`deferred` 统计交给后台链的投递数。
 
 ### 撤销一帧的语义
@@ -137,9 +137,9 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 
 撤销不阻塞、可重复调用，只处理调用时仍在途的帧，不影响之后发布的帧。它尽力而为，不回滚：撤销生效时，回调可能已经改过应用状态。
 
-关键在撤销被接受的时刻。当时目标还在排队或正在运行，最终都记 `revoked`，不管回调随后正常返回还是观察到取消。只有在撤销被接受前已经结束的目标才记 `delivered`。取消只在一个 weave 内阻塞点打断回调；处于 weave 外阻塞或 shield 保护的段落可能继续跑完，但目标仍记 `revoked`。
+关键在撤销被接受的时刻。当时目标还在排队或正在运行，最终都记 `revoked`，不管回调随后正常返回还是观察到取消。只有在撤销被接受前已经结束的目标才记 `delivered`。取消只在一个 weave 内阻塞点打断回调；weave 外阻塞和 `weave::shield` 区段都可能继续运行到结束，但目标仍记 `revoked`。
 
-清理钩子是订阅注册的一部分：注册订阅者时一起提供（C++ 用 `subscribe<T, C>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`），作用于这个订阅者收到的每一帧。某个目标处于活动状态时，如果有帧针对它被撤销，撤销方会在发出取消之前调用钩子一次。钩子不能阻塞，必须幂等。钩子执行时，被撤销的回调可能还没有停下，因为取消只在一个 weave 内阻塞点落地；钩子必须容忍回调继续使用帧。
+清理钩子属于订阅注册：注册订阅者时一并提供（C++ 用 `subscribe<T, C>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup`），它适用于该订阅者收到的每一帧。一帧以某订阅者为目标并被撤销，而当时该目标仍活跃时，钩子运行一次；它在执行撤销的进程里同步运行，发生在发出取消之前。钩子不能阻塞，必须幂等。钩子执行时，被撤销的回调可能还在运行，因为取消要等到下一个 weave 内阻塞点才落地；因此钩子必须允许回调继续使用这一帧。
 
 批量撤销 `revoke_topic` / `revoke_all` 遵循同一规则：只把调用时仍在途的帧转入撤销，并返回本次新转入的数量。
 
@@ -151,6 +151,6 @@ broker 不在帧与帧之间保存载荷。订阅者只收到在目标快照中�
 
 ### Requester 与应答
 
-请求/应答是一层语法糖，底下还是同一组原语：一个请求 topic、一个应答 topic，`corr_id` 放在帧头。`Requester` 分配 `corr_id`，订阅应答 topic，再按 id 把应答分派到各个 `Call` 的队列。应答方一侧，C++ 的 `serve` 订阅请求 topic，调用 handler，并把返回值连回显的 id 一起发出去；SV 注册普通 sink，在回调里用 `shuttle_publisher::reply` 应答，由它回显 id。请求 topic 和应答 topic 必须不同：应答方在请求回调里发应答，如果两边共用一个 topic，串行链必然死锁。
+请求/应答是一层语法糖，底下还是同一组原语：一个请求 topic、一个应答 topic，`corr_id` 放在帧头。`Requester` 分配 `corr_id`，订阅应答 topic，再按 id 把应答分派到各个 `Call` 的队列。应答方一侧，C++ 的 `serve` 订阅请求 topic，调用 handler，并把返回值和回显的 id 一起发出去；SV 注册普通 sink，在回调里用 `shuttle_publisher::reply` 应答，由它回显 id。请求和应答必须使用不同的 topic，因为应答方在请求回调里发应答；如果两边同名，串行链必然死锁。
 
 一个请求可以有多个目标订阅者。约定每个目标回应一次；如果允许某些目标沉默，调用方就要限定自己等待的回包数量。
