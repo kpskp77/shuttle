@@ -12,7 +12,7 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 | `<shuttle/meta.hpp>` | `Meta`：`topic_name`、`type_tag`、`topic_seq`、`corr_id`、`stamp` | [帧元数据](publish.md#frame-metadata) |
 | `<shuttle/trigger.hpp>` | `Trigger`、`after(...)`、`after_all`、`after_any` | [C++ 触发器](triggers.md#cpp-triggers) |
 | `<shuttle/gate.hpp>` | `Gate`：一个触发器加一个手动释放口 | [C++ Gate](triggers.md#cpp-gate) |
-| `<shuttle/publication.hpp>` | `Publication`、`Publication::Failure`、`revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | [发布句柄](publish.md#publication) |
+| `<shuttle/publication.hpp>` | `Publication`、`Publication::Failure`、`revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | [发布句柄](publish.md#publication)、[批量撤销、快照等待与静止等待](publish.md#batch-revocation-and-waits) |
 | `<shuttle/subscription.hpp>` | `Subscription`、`subscribe`、`subscribe_bytes`（各含 blocking / nonblocking / 清理钩子重载） | [订阅](publish.md#subscription) |
 | `<shuttle/publisher.hpp>` | `Publisher<T, C>`：`publish_now`、`publish_serial`、`publish_ordered`、`publish_unordered` | [发布](publish.md#publisher) |
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`、`Mailbox<T>`、`MailboxItem<T>`、`mailbox`、`mailbox_bytes` | [Mailbox](mailbox.md) |

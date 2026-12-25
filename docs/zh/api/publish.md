@@ -345,7 +345,7 @@ SV 的 `wait_done(timeout_fs)` 挂起，直到完成或截止；`0` 表示一直
 
 撤销本身不是投递失败：按 `revoked` 结算的目标不产生 `Failure`；清理钩子抛异常是例外，见[清理钩子](#清理钩子)。回调任务停在 weave 内等待上时会在该处被取消：C++ 以 `weave::CancelledError` 退出等待；SV 桥接层收到取消后，把内部状态记为 `SHUTTLE_WAIT_CANCELLED`，再把取消重挂到调用任务上。公开的 SV 等待任务只写一条 `trace` 就返回，回调在下一个 weave 内阻塞点被中断。调用方从 `revoked()` / `revoke_requested()` 和计数器读取结果，不读取等待状态码。
 
-### 批量撤销、快照等待与静止等待
+## 批量撤销、快照等待与静止等待 {#batch-revocation-and-waits}
 
 本节的三个 `*_topic` 入口（`revoke_topic`、`wait_topic`、`quiesce_topic`）接受与订阅相同的 NATS 风格 topic pattern：`*` 匹配一段，`>` 匹配结尾的余下各段；`*_all` 形式不带 pattern。通配语法和匹配规则见[Topic 和 type tag](../concepts.md#topic-和-type-tag)。pattern 畸形时，三个入口都在触碰任何帧之前拒绝：C++ 抛 `TopicPatternError`；SV 把原因写入错误通道：`revoke_topic` 返回 0，`wait_topic` / `quiesce_topic` 写一条 error 日志后直接返回，不进入阻塞。
 
@@ -385,7 +385,7 @@ task automatic shuttle_quiesce_all(longint timeout_fs = 0);
 
 **静止等待**：`quiesce_topic` 和 `quiesce_all` 不是快照等待。一轮先取一份匹配活动帧的新快照；快照为空就返回。否则这一轮等这份快照里的帧全部完成，随后立刻开始下一轮。第一轮在调用时开始；调用方停在阻塞点期间新发布的帧不在当前快照里，下一轮能看到它们。如果从调用到第一轮等待结束都没有新的匹配帧发布，第一轮等的就是调用时的在途快照，下一轮复查看到空集，等待条件与一次快照等待相同；`*_all` 形式下，任何新帧都算匹配帧。它和快照等待的差异只出现在停住期间有新帧发布时：下一轮会看到它们并继续等下去。返回形式不因此改变：C++ 无时限 `wait_topic` 返回快照大小，`quiesce_topic` 返回 `void`。从空集检查到返回之间没有阻塞点。无时限形式在持续发布的系统里可能永远等待；SV 的带时限形式在截止后返回并写一条 error。带时限形式在截止时仍有匹配帧活动就返回 `false`；如果最后一帧恰好在截止时完成，空集复查会让调用正常返回。静止等待不取消，也不撤销任何帧。自等待规则与批量等待相同：在投递回调里调用 `quiesce_all`，或者 `quiesce_topic` 覆盖当前帧，都会在第一个阻塞点之前判定致命；无关模式合法。
 
-### 内省（C++） {#introspection}
+## 内省（C++） {#introspection}
 
 **头文件：** `<shuttle/broker.hpp>`
 
@@ -416,7 +416,7 @@ std::optional<TopicInfo> topic_info(std::string_view name);
 
 `topics()` 列出至少发布过一帧的 topic；只由发布者声明、或只被订阅过但从未发布过的 topic 不在其中。条目按 topic 名称排序。每个条目是调用时该 topic 计数器的快照；之后的发布不会更新已有副本。
 
-`topic_info(name)` 返回单个 topic 的同种快照；topic 从未发布过时返回 `std::nullopt`。`name` 是具体 topic；`type_tag` 在类型绑定形成前为空，例如只有通配符订阅者而没有发布时。
+`topic_info(name)` 返回单个已知 topic 的同种快照；没有这个名字的 topic 条目时返回 `std::nullopt`。topic 条目由一次类型绑定建立，例如构造发布者或在具体 topic 上注册带类型订阅；条目不必发布过帧，未发布时各计数器为 0。`name` 是具体 topic；`type_tag` 是该 topic 绑定的类型标签，每个已知 topic 都有绑定。通配符订阅和字节订阅不建立 topic 条目。
 
 `published` 统计该 topic 上发布的帧数；`delivered`、`failed`、`retired`、`skipped` 和 `revoked` 统计目标结局，所以多目标帧会按目标各加一次。计数器满足 `dropped = retired + skipped + failed + revoked`。`deferred` 是累计交给后台串行链的目标投递数，由 `publish_now` 在 `defer` 下产生；它是路由计数，不是终态，同一次投递稍后还会计入某个终态。
 

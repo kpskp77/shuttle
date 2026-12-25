@@ -559,7 +559,7 @@ re-arms cancellation on the calling task. The public SV wait task logs only a `t
 returns, and the callback is interrupted at its next in-weave blocking point. Callers read the
 result through `revoked()` / `revoke_requested()` and the counters, not through a wait status code.
 
-### Batch revocation, snapshot waits and quiescence waits
+## Batch revocation, snapshot waits and quiescence waits {#batch-revocation-and-waits}
 
 Every `*_topic` form in this section (`revoke_topic`, `wait_topic`, `quiesce_topic`) accepts the
 same NATS-style topic patterns as a subscription: `*` matches one segment and `>` matches a
@@ -634,7 +634,7 @@ quiet. Quiescence waits cancel and revoke nothing. Self-wait rules match the bat
 `quiesce_all` from a delivery callback, or `quiesce_topic` covering the current frame, is fatal
 before the first blocking point; an unrelated pattern is legal.
 
-### Introspection (C++) {#introspection}
+## Introspection (C++) {#introspection}
 
 **Header:** `<shuttle/broker.hpp>`
 
@@ -668,9 +668,12 @@ std::optional<TopicInfo> topic_info(std::string_view name);
 publisher or subscribed to with no publication is not included. Entries are sorted by topic name.
 Each entry is a snapshot of the topic's counters at the call; later publishes do not update a copy.
 
-`topic_info(name)` returns the same snapshot for one topic or `std::nullopt` if the topic has never
-published. `name` is the concrete topic; `type_tag` is empty until a type binding is formed
-(for example by a pure wildcard subscriber without a publish).
+`topic_info(name)` returns the same snapshot for one known topic, or `std::nullopt` if no topic
+with that name exists. A topic entry is created by a type binding, such as constructing a
+publisher or registering a concrete typed subscription; it need not have published, and an
+entry with no publications reports zero counters. `name` is the concrete topic; `type_tag` is
+the type tag the topic is bound to, and every known topic has a binding. Wildcard subscriptions
+and byte subscriptions do not create a topic entry.
 
 `published` counts frames published on this topic; `delivered`, `failed`, `retired`, `skipped` and
 `revoked` count target outcomes, so a frame with several targets adds once per target.
