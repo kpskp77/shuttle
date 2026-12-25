@@ -20,9 +20,10 @@
 //   · the manual release is one more operand in the race, not a cancellation of the condition.
 //     Cancelling the condition would make "released" and "the frame itself was cancelled" throw the
 //     same CancelledError at the same blocking point, and a frame released by fire() must still be
-//     delivered — so both halves run as branches of `after_any`: whichever settles first releases
-//     the frame and retires the other. Nothing is swallowed, and a revoked frame still surfaces as
-//     a cancellation of its own delivery unit;
+//     delivered — so both halves run as branches of `after_any`: the latch's success or the
+//     condition's success releases the frame and retires the other. A failed condition does not
+//     release the gate or fail the frame; the latch can still fire, and only cancellation of the
+//     frame's own delivery unit surfaces through after_any;
 //   · the condition keeps its own lifetime: revoking every frame published with the gate does not
 //     retire a condition that never settles (a duration keeps sleeping, an edge keeps waiting) — it
 //     is retired by the condition itself or by fire();

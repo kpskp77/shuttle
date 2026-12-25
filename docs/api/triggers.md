@@ -89,11 +89,12 @@ a single trigger is returned unchanged. With two or more sub-triggers, each `wai
 racer task per sub-trigger concurrently. The first leg failure or cancellation cancels the
 remaining racers and propagates out of `Trigger::wait()`.
 
-`after_any(trigs)` releases when the first sub-trigger settles, whether it succeeds, fails or is
-cancelled; a failed or cancelled leg's exception is swallowed. An empty set returns an immediate
-trigger; a single trigger is returned unchanged. With two or more sub-triggers, each `wait()` starts
-one racer task per sub-trigger and cancels the losing waits when the first settles. Reusing the
-trigger runs the race again.
+`after_any(trigs)` releases when the first sub-trigger succeeds; a failed or cancelled leg does not
+release the wait. The first failure is retained while another leg can still succeed. When every leg
+has failed, the wait releases as a failure and rethrows the first exception. An empty set returns an
+immediate trigger; a single trigger is returned unchanged. With two or more sub-triggers, each
+`wait()` starts one racer task per sub-trigger and cancels the losing waits when the first succeeds.
+Reusing the trigger runs the race again.
 
 With two or more operands, the composite creates its racer tasks inside `Trigger::wait()`, not at
 construction. That wait therefore requires a task context (the broker's dispatch task supplies it),
@@ -139,8 +140,9 @@ the first time and `false` afterwards (idempotent). The release state is sticky:
 after `fire()` start immediately, and `fired()` stays `true`.
 
 One `fire()` releases every frame waiting on that gate and every later frame published with it. A
-gate never stores broker state; it is only the latch and the condition racing together. Copying a
-gate shares its latch and release state, so either copy can `fire()` and both observe `fired()`.
+gate never stores broker state; it is only the latch and the condition racing together. A condition
+that fails does not release the gate or fail the frame; the latch can still fire. Copying a gate
+shares its latch and release state, so either copy can `fire()` and both observe `fired()`.
 `immediate()` reports the construction shape, not whether the condition is currently satisfied: a
 gate built over a future delay reports `false` even after it has fired. `Gate` never blocks; the
 release trigger's wait happens in the frame's delivery process like any other trigger.
@@ -301,11 +303,12 @@ s.fire();                                 // release now; sticky and idempotent
 |---|---|---|
 | `Trigger::wait()` | owning dispatch task cancelled while parked | `weave::CancelledError` |
 | `after_all(...)` | a sub-trigger fails or is cancelled | remaining racers are cancelled; that exception propagates from the wait |
-| `after_any(...)` | a sub-trigger fails or is cancelled | exception is swallowed; the leg settles the race |
+| `after_any(...)` | a sub-trigger fails or is cancelled, another leg can still succeed | exception is retained; the wait stays pending |
+| `after_any(...)` | every sub-trigger fails | the wait releases as a failure and rethrows the first exception |
 | `after(Pulse)` / `after_edge` | fired before waiting starts | fire is lost; wait stays pending until the next fire |
 | `after_edge` | null or invalid edge | logs an error; the frame does not wait on an edge |
 | `Gate::fire()` | gate immediate, or already fired | returns `false`; no state change |
-| `Gate(Trigger)` | condition later fails | the frame's trigger wait fails and settles the target failed |
+| `Gate(Trigger)` | condition later fails | it does not release the gate; the latch can still fire or the frame can be revoked |
 | `fire()` on a built-in SV trigger | — | logs an error and leaves the trigger unchanged |
 | A frame using a dropped SV trigger object | — | waits on a stale id and reports a trigger failure |
 | `fire()` / `wait_ready()` on an SV-side trigger | — | normal delivery, never a revocation |

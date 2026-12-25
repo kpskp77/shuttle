@@ -92,8 +92,9 @@ Trigger after(weave::duration d);
 // racer task per sub-trigger, created when the wait is entered (so a task context is
 // required then, as for dispatch; construction needs none). after_all releases when
 // every leg has succeeded; a leg failure cancels the others and propagates. after_any
-// releases when the first leg settles (success, failure, or cancellation) and cancels
-// the rest. Trigger copies and repeated waits start fresh races.
+// releases when the first leg succeeds and cancels the rest; a failed or cancelled leg
+// does not release the wait, and when every leg has failed the wait rethrows the first
+// failure. Trigger copies and repeated waits start fresh races.
 Trigger after_all(std::vector<Trigger> trigs);
 Trigger after_any(std::vector<Trigger> trigs);
 inline Trigger after_all(std::initializer_list<Trigger> trigs) {

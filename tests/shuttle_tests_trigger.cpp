@@ -12,10 +12,12 @@
 
 #include <cstdint>
 #include <shuttle/shuttle.hpp>
+#include <stdexcept>
 #include <string>
 #include <weave/sv.hpp>
 #include <weave/weave.hpp>
 
+#include "../src/detail/trigger.hpp"
 #include "shuttle_tests_runner.hpp"
 
 using namespace weave::literals;
@@ -457,6 +459,47 @@ void shuttle_tests_trigger() {
     expect_eq(static_cast<long long>(b), 1, "subscriber B released");
     sa.unsubscribe();
     sb.unsubscribe();
+  });
+
+  // case18: after_any — only a successful leg releases the wait. A failed leg's error is held
+  // back while another leg can still succeed; every leg failing releases the wait as a failure
+  // and propagates the first error.
+  run_case(__func__, "case18", [] {
+    shuttle::Publisher<TrigMsg> pub("trig.any.fail");
+    std::size_t frames = 0;
+    auto s = shuttle::subscribe<TrigMsg>("trig.any.fail",
+                                         [&](const TrigMsg&, const shuttle::Meta&) { ++frames; });
+    auto failing = [](const char* why) {
+      return shuttle::detail::TriggerAccess::from_fn([why]() { throw std::runtime_error(why); });
+    };
+
+    weave::Event ev;
+    auto mixed = shuttle::after_any({failing("first leg failed"), shuttle::after(ev)});
+    auto h = pub.publish_serial(TrigMsg{1}, mixed);
+    expect(!h.wait(2_us), "a failed leg does not release after_any");
+    expect_eq(static_cast<long long>(frames), 0, "no delivery while only a failure has settled");
+    ev.set();
+    expect(h.wait(100_us), "a later successful leg releases the wait");
+    expect_eq(static_cast<long long>(frames), 1, "the frame delivers after the success");
+    expect(h.failures().empty(), "the failed leg does not become a delivery failure");
+
+    auto doomed = shuttle::after_any({failing("first leg failed"), failing("second leg failed")});
+    auto h2 = pub.publish_serial(TrigMsg{2}, doomed);
+    expect(h2.wait(100_us), "all legs failed settles the wait");
+    expect(h2.done(), "a trigger failure completes the frame");
+    expect_eq(static_cast<long long>(frames), 1, "no delivery when every leg fails");
+    bool threw = false;
+    std::string what;
+    try {
+      h2.result();
+    } catch (const std::exception& e) {
+      threw = true;
+      what = e.what();
+    }
+    expect(threw, "the all-failed wait propagates a failure through result()");
+    expect(what.find("first leg failed") != std::string::npos,
+           "the first leg failure is the one reported");
+    s.unsubscribe();
   });
 
   report(__func__);

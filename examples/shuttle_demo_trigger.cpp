@@ -7,7 +7,7 @@
 //   after(weave::Pulse&)    — start when the pulse fires (edge-only, lost if it fires first)
 //   after(weave::sv::Edge&) — start when the named cross-language edge fires
 //   after(weave::duration)  — start after a simulation delay
-//   after_all / after_any   — combine multiple triggers (all must hold / first settles)
+//   after_all / after_any   — combine multiple triggers (all must hold / first succeeds)
 //   shuttle::Gate           — "the trigger, or my fire()": a manual release raced with a trigger
 //                             (a latch, so a fire() that lands early is not lost)
 // Waiting for completion (wait/result) is orthogonal to triggers: the handle
@@ -77,8 +77,8 @@ void shuttle_demo_trigger() {
   weave::sleep(10_us);  // let the delivery process register its wait
   edge.fire();
 
-  // ── after_any: the first sub-trigger to settle releases the frame. The racer tasks start
-  //    when the delivery waits, not at this call. ──
+  // ── after_any: the first sub-trigger to succeed releases the frame; failed legs do not
+  //    release it. The racer tasks start when the delivery waits, not at this call. ──
   weave::Event first, second;
   auto ha = pub.publish_serial(Alarm{7},
                                shuttle::after_any({shuttle::after(first), shuttle::after(second)}));

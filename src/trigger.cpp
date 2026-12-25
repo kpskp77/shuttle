@@ -3,9 +3,11 @@
 // A composite trigger with two or more operands is a recipe: its wait lambda
 // creates the race state and the racer tasks when the frame enters its delivery
 // task, never at construction. after_all arms all legs concurrently (the first
-// failure cancels the rest); after_any races all legs and the first settled one
-// cancels the rest. That wait requires a task context (provided by dispatch),
-// not construction.
+// failure cancels the rest); after_any races all legs and the first successful
+// one cancels the rest. A failed leg only settles as a failure when every leg
+// has failed (the first exception propagates); otherwise it leaves the wait
+// pending. That wait requires a task context (provided by dispatch), not
+// construction.
 
 #include "detail/trigger.hpp"
 
@@ -110,10 +112,13 @@ Trigger after_any(std::vector<Trigger> trigs) {
   if (trigs.size() == 1) return trigs.front();
   return Trigger([trigs = std::move(trigs)]() {
     struct State {
-      weave::Event fired;  // set as soon as the first sub-trigger settles
+      weave::Event fired;  // set when one leg succeeds or every leg has failed
       std::vector<weave::Task> racers;
-      bool settled = false;  // the race has a winner; losers must not re-enter
-      bool aborted = false;  // the waiter itself was cancelled
+      std::size_t remaining = 0;  // legs that have not failed yet
+      bool settled = false;       // the race has a winner; losers must not re-enter
+      bool aborted = false;       // the waiter itself was cancelled
+      bool all_failed = false;    // every leg failed: propagate the first error
+      std::exception_ptr first_error;
 
       void cancel_except(std::size_t self, const char* why) {
         for (std::size_t j = 0; j < racers.size(); ++j) {
@@ -124,6 +129,7 @@ Trigger after_any(std::vector<Trigger> trigs) {
       }
     };
     auto st = std::make_shared<State>();
+    st->remaining = trigs.size();
     st->racers.resize(trigs.size());
     detail::trace_trigger()->debug("after_any: racing {} sub-trigger(s)", trigs.size());
     for (std::size_t i = 0; i < trigs.size(); ++i) {
@@ -132,13 +138,24 @@ Trigger after_any(std::vector<Trigger> trigs) {
         try {
           leg.wait();
         } catch (...) {
-          // Racing semantics: cancellation/failure also counts as "this sub-trigger
-          // has settled" and does not affect the other sub-triggers.
+          if (st->settled || st->aborted) return;  // lost the race, or the waiter was cancelled
+          if (!st->first_error) st->first_error = std::current_exception();
+          if (--st->remaining == 0) {
+            st->settled = true;
+            st->all_failed = true;
+            detail::trace_trigger()->debug(
+                "after_any: every sub-trigger failed, releasing the race as failure");
+            st->fired.set();
+          } else {
+            detail::trace_trigger()->debug(
+                "after_any: one sub-trigger failed, other leg(s) still pending");
+          }
+          return;
         }
         if (st->settled || st->aborted) return;  // lost the race, or the waiter was cancelled
         st->settled = true;
-        detail::trace_trigger()->trace("after_any: one sub-trigger settled, releasing the race");
-        st->cancel_except(i, "after_any: another sub-trigger settled first");
+        detail::trace_trigger()->trace("after_any: one sub-trigger succeeded, releasing the race");
+        st->cancel_except(i, "after_any: another sub-trigger succeeded first");
         st->fired.set();
       });
     }
@@ -149,6 +166,7 @@ Trigger after_any(std::vector<Trigger> trigs) {
       st->cancel_except(st->racers.size(), "after_any: waiter cancelled");
       throw;
     }
+    if (st->all_failed) std::rethrow_exception(st->first_error);
   });
 }
 
