@@ -123,7 +123,7 @@ module shuttle_tests_trigger;
     check(h.first_error() == "", "edge_trigger.no_failure");
 
     // no blocking point between the publish and the fire, so the delivery process has not registered
-    // its wait yet: the edge is lost (unlike after_pub / a sticky event)
+    // its wait yet: the edge is lost (unlike a sticky event)
     h2 = pub.publish_serial(m2, shuttle_trigger::after_edge(ev));
     ev.fire();
     #(10ns);
@@ -134,31 +134,6 @@ module shuttle_tests_trigger;
     check(early.last.addr == 32'hA2, "edge_trigger.second_payload");
     later.unsubscribe();
     sub.unsubscribe();
-  endtask
-
-  // ── after_pub: a frame starts only once another publication has completed ─────────────────
-  task automatic case_after_pub();
-    automatic Rec                 rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe("sv.t.apub", rec, "XMsg");
-    automatic shuttle_publisher #(XMsg) pub = new("sv.t.apub");
-    automatic XMsg                m   = new();
-    automatic shuttle_publication      first, second;
-    m.addr  = 1;
-    first  = pub.publish_serial(m, shuttle_trigger::after_delay(100_000_000));  // due at 100ns
-    m.addr  = 2;
-    second = pub.publish_serial(m, shuttle_trigger::after_pub(first));
-    check(rec.blk_count == 0, "after_pub.not_before_first");
-    check(second.done() == 0, "after_pub.pending_before_first");
-    #(50ns);
-    check(rec.blk_count == 0, "after_pub.still_pending_midway");
-    #(100ns);
-    for (int i = 0; i < 1000 && rec.blk_count < 2; i++) #(1ns);
-    check(rec.blk_count == 2, "after_pub.both_delivered");
-    check(rec.order.size() == 2 && rec.order[0] == 1 && rec.order[1] == 2,
-          "after_pub.first_then_second");
-    first.wait_done();
-    second.wait_done();
-    check(first.done() && second.done(), "after_pub.both_done");
   endtask
 
   // ── the edge watch macro: the edge expression as class code ──────────────────────────

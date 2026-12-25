@@ -2,7 +2,7 @@
 
 // Gate: the manual release of a deferred frame — "the trigger, or my fire()".
 //
-//   shuttle::Gate gate(shuttle::after(10_us));   // in a task context
+//   shuttle::Gate gate(shuttle::after(10_us));
 //   auto h = pub.publish_serial(msg, gate.trigger());
 //   ...                                          // nothing before the deadline
 //   gate.fire();                                 // release now; h completes as usual
@@ -26,9 +26,9 @@
 //   · the condition keeps its own lifetime: revoking every frame published with the gate does not
 //     retire a condition that never settles (a duration keeps sleeping, an edge keeps waiting) — it
 //     is retired by the condition itself or by fire();
-//   · construction schedules the race exactly like `after_any`; call it from a task context, never
-//     from a nonblocking callback. A gate built from an immediate trigger stays immediate: no
-//     latch, nothing to fire.
+//   · construction only builds the recipe; the race is created by `after_any` when a frame's
+//     delivery task waits, so no task context is needed here. A gate built from an immediate
+//     trigger stays immediate: no latch, nothing to fire.
 //
 // A Gate is a handle over shared state: copies (and the Trigger handed to publish) share one latch,
 // so fire() through any copy releases the frames of all of them.

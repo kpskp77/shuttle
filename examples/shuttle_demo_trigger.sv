@@ -7,8 +7,6 @@
 // the subscriber set and the payload at the call; a shuttle_trigger only decides when the callback
 // process of `serial`/`ordered`/`unordered` starts:
 //   · after_delay(fs)   — start after a simulation delay;
-//   · after_pub(h)      — start once another publication reaches a terminal state
-//                          (success, failure and revocation all count as done);
 //   · after_edge(e)     — start when a weave edge (an RTL clock edge / reset / handshake) fires. Only the edge
 //                          *name* crosses into C++, and an edge is not a latch: a fire() with no
 //                          armed waiter is lost (exactly like `-> ev`).
@@ -65,25 +63,6 @@ module shuttle_demo_trigger;
     if (rec.count != 1 || rec.last.data != 10)
       $error("trigger: after_delay delivered the wrong frame");
 
-    // ── after_pub: start only once the first publication has completed ────────────────────────
-    begin
-      automatic shuttle_publication first, second;
-      m.addr = 2; m.data = 20;
-      first  = pub.publish_serial(m, shuttle_trigger::after_delay(weave_ns(100)));  // due at 100ns
-      m.addr = 3; m.data = 30;
-      second = pub.publish_serial(m, shuttle_trigger::after_pub(first));          // follows `first`
-      if (rec.count != 1 || second.done() != 0)
-        $error("trigger: after_pub must not start before its predecessor completes");
-      #(50ns);  // halfway: `first` is still pending
-      if (rec.count != 1)
-        $error("trigger: after_pub fired before the first frame completed");
-      first.wait_done();
-      second.wait_done();
-      if (rec.count != 3 || rec.last.data != 30)
-        $error("trigger: after_pub must deliver only after the first frame finished");
-      $display("[trigger] after_pub: second frame followed the first to completion");
-    end
-
     // ── after_edge: snapshot at publish, callback starts on the edge fire ─────────────────────
     begin
       automatic weave_edge ev = new("soc.alarm.sv.edge");
@@ -91,11 +70,11 @@ module shuttle_demo_trigger;
       m.addr = 4; m.data = 40;
       hh = pub.publish_serial(m, shuttle_trigger::after_edge(ev));  // snapshot locked in now
       #(10ns);
-      if (rec.count != 3 || hh.done() != 0)
+      if (rec.count != 1 || hh.done() != 0)
         $error("trigger: after_edge must hold the frame before the edge fires");
       ev.fire();
       hh.wait_done();
-      if (rec.count != 4 || rec.last.data != 40)
+      if (rec.count != 2 || rec.last.data != 40)
         $error("trigger: after_edge delivered the wrong frame");
       $display("[trigger] after_edge: callback started when the edge fired");
     end
@@ -108,17 +87,17 @@ module shuttle_demo_trigger;
       m.addr = 5; m.data = 50;
       hh = pub.publish_serial(m, cond);                  // snapshot locked in now
       #(10ns);
-      if (rec.count != 4 || hh.done() != 0)
+      if (rec.count != 2 || hh.done() != 0)
         $error("trigger: the watch trigger must hold the frame before the first posedge");
       bus_if.clk = 1;  // first posedge: one of the two
       #(1ns);
       bus_if.clk = 0;
       #(1ns);
-      if (rec.count != 4 || hh.done() != 0)
+      if (rec.count != 2 || hh.done() != 0)
         $error("trigger: the watch trigger must keep waiting until the count is reached");
       bus_if.clk = 1;  // second posedge: the condition holds
       hh.wait_done();
-      if (rec.count != 5 || rec.last.data != 50)
+      if (rec.count != 3 || rec.last.data != 50)
         $error("trigger: the watch trigger delivered the wrong frame");
       $display("[trigger] watch: two posedges, then the callback started");
     end

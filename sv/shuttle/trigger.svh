@@ -6,7 +6,7 @@
 // of the publish call; the trigger only decides when the background callback process starts.
 //
 // Two families share this class:
-//   - the built-in kinds (delay / pub / edge): the condition is evaluated on the C++ side and this
+//   - the built-in kinds (delay / edge): the condition is evaluated on the C++ side and this
 //     object is only the recipe that describes it (kind_ + arg_ + edge_name_);
 //   - an SV-side condition (SHUTTLE_TRIG_SV, the default for a constructed object — `new()` is the
 //     manual latch, a subclass overriding wait_ready() a design condition, the `*_watch_class`
@@ -15,9 +15,9 @@
 //     the design (an RTL clock edge, a handshake) costs nothing while no frame waits for it and costs one
 //     DPI crossing per frame. wait_ready() is the override point, fire() the manual release.
 //
-// Included after sv/shuttle/publication.svh, because after_pub takes a frame. sv/shuttle/edge.svh comes
-// after this file: its generated triggers extend this class. Consumers (sv/shuttle/publisher.svh,
-// sv/shuttle/requester.svh, sv/shuttle/codec.svh) come later in the package order.
+// sv/shuttle/edge.svh comes after this file: its generated triggers extend this class. Consumers
+// (sv/shuttle/publisher.svh, sv/shuttle/requester.svh, sv/shuttle/codec.svh) come later in the
+// package order.
 class shuttle_trigger;
   // NONE is the immediate trigger (`none()`); every constructed object starts as an SV-side
   // condition and the built-in factories overwrite this with their kind.
@@ -47,13 +47,6 @@ class shuttle_trigger;
     shuttle_trigger t = new();
     t.kind_ = SHUTTLE_TRIG_DELAY;
     t.arg_  = fs;
-    return t;
-  endfunction
-  // Another publication completes (success or failure both count as done)
-  static function shuttle_trigger after_pub(shuttle_publication h);
-    shuttle_trigger t = new();
-    t.kind_ = SHUTTLE_TRIG_PUB;
-    t.arg_  = h.id();
     return t;
   endfunction
   // A weave edge (an RTL clock edge/reset/any handshake) fires. Only the *name* crosses the boundary: C++

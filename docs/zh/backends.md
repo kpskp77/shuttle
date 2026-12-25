@@ -102,7 +102,7 @@ meta 字段作为独立 DPI 实参过界，不打包成字节，所以 C++ 日�
 | 订阅入口（`shuttle_c_subscribe_` 的 `caps`） | `SHUTTLE_CAP_BLOCKING = 1`、`SHUTTLE_CAP_NONBLOCKING = 2`——一次注册恰好是其一；其余值拒绝，`has_cleanup` 也只能与 blocking 入口搭配。 |
 | 类型标签（`type_tag`） | 两个方向都必填。`"*"` 是通配，只在订阅侧接受，落成内部的空 filter；`""` 处处拒绝，发布侧连 `"*"` 也拒绝。SV 订阅直接传标签字符串；SV 的 publisher、mailbox、requester 句柄通过 `shuttle_type_tag #(T)::get()` 从 `T` 解析。 |
 | `publish_now` 策略（`now_policy`） | `SHUTTLE_NOW_REJECT = 0`、`SHUTTLE_NOW_SKIP = 1`、`SHUTTLE_NOW_DEFER = 2`（默认：其余值回落到 defer）。 |
-| 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_PUB = 2`（`trig_arg` = 另一个 `pub_id`）、`SHUTTLE_TRIG_EDGE = 3`（`trig_name` = `weave_edge` 名，`trig_arg` = 等待几次触发，0 表示一次——只有 `after_edge` 用它）、`SHUTTLE_TRIG_SV = 4`（`trig_arg` = SV 侧触发对象的注册表 id，在它第一次发布时分配，`trig_name` 为空——条件本身就是 SV 里的对象，等待也在 SV 里跑，见《SV 侧触发条件》）。 |
+| 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_EDGE = 2`（`trig_name` = `weave_edge` 名，`trig_arg` = 等待几次触发，0 表示一次——只有 `after_edge` 用它）、`SHUTTLE_TRIG_SV = 3`（`trig_arg` = SV 侧触发对象的注册表 id，在它第一次发布时分配，`trig_name` 为空——条件本身就是 SV 里的对象，等待也在 SV 里跑，见《SV 侧触发条件》）。 |
 | 等待状态（`shuttle_c_wait_pub_` 的 `status`） | `SHUTTLE_WAIT_OK = 0`、`SHUTTLE_WAIT_TIMEOUT = 1`、`SHUTTLE_WAIT_FAILED = 2`（订阅者失败或内部错误）、`SHUTTLE_WAIT_CANCELLED = 3`（该帧被撤销、等待被取消，不是失败）。 |
 | 邮箱溢出 | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`、`SHUTTLE_OVERFLOW_DROP_NEWEST = 1`（SV 侧没有 `reject`）。 |
 | 发布生命期（`pub_state`） | 0 = running、1 = done、2 = done with failures；−1 = 未知 `pub_id`（`kUnknownPub`）。 |
@@ -160,7 +160,7 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 5. 等待结果映射成 `SHUTTLE_WAIT_*` 状态：返回 `false` 表示期限已到（`TIMEOUT`）；否则如果 `done_with_failures` 为真，就是 `FAILED`（订阅者失败文本取自 `shuttle_c_pub_error_`，内部错误取自 `shuttle_c_last_error_()`）。
 6. 这次事件等待也是撤销进入 SV 的入口。调用方处在任务上下文时（投递中运行的 SV 回调就是），`Event::wait()` 会挂上取消通道，取消投递单元就取消这次等待。该入口捕获 `CancelledError`，再把取消重挂到调用任务上。SV 回调接不住 C++ 异常，只有重挂取消，回调剩下的代码才会在下一个 weave 内阻塞点被打断。入口随后返回 `SHUTTLE_WAIT_CANCELLED`。
 
-完成钩子不能省，因为 `pub_complete` 先运行 `on_complete` 钩子，再 set done 事件。这样醒来的等待方永远看不到“已完成但 SV 进程还没收到信号”的中间状态。门面里的另一个 `pub_wait` 供 `SHUTTLE_TRIG_PUB` 触发器内部使用，不作为 DPI import 暴露；它在任务上下文里通过 `done_ev` / `wait_pub_timed` 应答。
+完成钩子不能省，因为 `pub_complete` 先运行 `on_complete` 钩子，再 set done 事件。这样醒来的等待方永远看不到“已完成但 SV 进程还没收到信号”的中间状态。
 
 ### SV 侧的等待与时间都走 weave，单位是飞秒
 

@@ -1,4 +1,4 @@
-// Trigger semantics self-checks: deferred triggers (duration / weave::Event / Task / all / any),
+// Trigger semantics self-checks: deferred triggers (duration / weave::Event / Pulse / all / any),
 // the manual release (Gate: "the trigger, or my fire()") and waiting semantics.
 //
 // Semantic essentials of a Trigger:
@@ -12,7 +12,6 @@
 
 #include <cstdint>
 #include <shuttle/shuttle.hpp>
-#include <stdexcept>
 #include <string>
 #include <weave/sv.hpp>
 #include <weave/weave.hpp>
@@ -72,32 +71,30 @@ void shuttle_tests_trigger() {
     expect_eq(static_cast<long long>(frames), 1, "delivered after the event is set");
   });
 
-  // case3: after(Task) — completion (not success) is enough; an exception inside the task does not
-  // affect delivery
+  // case3: after_all arms every leg when the wait enters its delivery task — independent of
+  // operand order; an early edge on a later leg is observed and duration legs run concurrently
   run_case(__func__, "case3", [] {
-    shuttle::Publisher<TrigMsg> pub("trig.task");
+    shuttle::Publisher<TrigMsg> pub("trig.all.arm");
     std::size_t frames = 0;
-    auto s = shuttle::subscribe<TrigMsg>("trig.task",
+    auto s = shuttle::subscribe<TrigMsg>("trig.all.arm",
                                          [&](const TrigMsg&, const shuttle::Meta&) { ++frames; });
 
-    auto slow = weave::create_task("slow", [] {
-      weave::sleep(300_us);
-      throw std::runtime_error("task failed but still completed");
-    });
-    auto h = pub.publish_serial(TrigMsg{1}, shuttle::after(slow));
-    expect(!h.wait(50_us), "no delivery while the task is incomplete");
-    expect_eq(static_cast<long long>(frames), 0, "zero delivery while the task is incomplete");
+    weave::Pulse early;
+    auto h = pub.publish_serial(TrigMsg{1},
+                                shuttle::after_all({shuttle::after(10_us), shuttle::after(early)}));
+    weave::sleep(2_us);  // delivery entered after_all: both legs are now armed
+    expect_eq(static_cast<long long>(frames), 0, "held before all conditions hold");
+    early.fire();  // lands while the duration leg is still pending: an edge is not a latch
+    expect(!h.wait(1_us), "the duration leg still holds the frame");
+    expect(h.wait(100_us), "the early edge on a later leg was not lost");
+    expect_eq(static_cast<long long>(frames), 1, "delivered once both legs settled");
 
-    h.wait();
-    expect_eq(static_cast<long long>(frames), 1,
-              "delivered once the task completes (success irrelevant)");
-    bool threw = false;
-    try {
-      slow.await();  // the task's own exception still belongs to its caller
-    } catch (const std::runtime_error&) {
-      threw = true;
-    }
-    expect(threw, "after(Task) does not alter the task's own exception semantics");
+    auto t0 = weave::now();
+    auto h2 = pub.publish_serial(
+        TrigMsg{2}, shuttle::after_all({shuttle::after(10_us), shuttle::after(10_us)}));
+    expect(h2.wait(15_us), "after_all duration legs run concurrently, not one after another");
+    expect(weave::now() - t0 < 20_us, "combined duration is the longest leg, not their sum");
+    expect_eq(static_cast<long long>(frames), 2, "second after_all frame delivered");
   });
 
   // case4: after_all — released only when all conditions hold
@@ -118,7 +115,7 @@ void shuttle_tests_trigger() {
     expect_eq(static_cast<long long>(frames), 1, "delivered once all conditions hold");
   });
 
-  // case5: after_any — released as soon as any condition holds
+  // case5: after_any — released as soon as any condition holds; each wait starts its own race
   run_case(__func__, "case5", [] {
     shuttle::Publisher<TrigMsg> pub("trig.any");
     std::size_t frames = 0;
@@ -130,6 +127,21 @@ void shuttle_tests_trigger() {
                                 shuttle::after_any({shuttle::after(ev), shuttle::after(200_us)}));
     h.wait();
     expect_eq(static_cast<long long>(frames), 1, "released once the time leg fires first");
+
+    weave::Pulse p1, p2;
+    auto trig = shuttle::after_any({shuttle::after(p1), shuttle::after(p2)});
+    auto h1 = pub.publish_serial(TrigMsg{2}, trig);
+    weave::sleep(1_us);  // delivery enters after_any: both legs armed
+    p1.fire();
+    h1.wait();
+    expect_eq(static_cast<long long>(frames), 2, "first wait released by p1");
+
+    auto h2 = pub.publish_serial(TrigMsg{3}, trig);
+    weave::sleep(1_us);  // new wait enters after_any: fresh race, both legs armed
+    expect(!h2.done(), "a reused after_any does not keep an earlier winner's state");
+    p2.fire();
+    h2.wait();
+    expect_eq(static_cast<long long>(frames), 3, "second wait released by p2, not the old winner");
   });
 
   // case6: under `publish_ordered` all subscribers share one trigger (the condition is awaited

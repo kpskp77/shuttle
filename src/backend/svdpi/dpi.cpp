@@ -110,12 +110,6 @@ shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* tr
       return Trigger();
     case TrigKind::delay:
       return after(weave::duration(trig_arg));
-    case TrigKind::completion:  // wait for another publication to complete; its subscriber failures
-                                // also count as "reached a terminal state"
-      return detail::TriggerAccess::from_fn([pub_id = static_cast<int>(trig_arg)]() {
-        int status = 0;
-        detail::pub_wait(pub_id, 0, &status);
-      });
     case TrigKind::edge: {  // wait for a weave edge. Only the *name* crosses the boundary: the
       // Edge constructor is a find-or-insert into weave's own name table, so the SV
       // side and this side end up holding the same id without shuttle owning a

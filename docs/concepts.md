@@ -35,13 +35,13 @@ Shuttle does not restate them.
 
 What Shuttle uses:
 
-- Publication, batch/quiesce, mailbox, call and non-task trigger waits are synchronization waits.
+- Publication, batch/quiesce, mailbox, call and leaf trigger waits are synchronization waits.
   They work outside a task context, but then they are ownerless and cannot be cancelled. In a task
   context cancellation reaches them as `CancelledError`. An SV callback task is interrupted at its
   next in-weave blocking point; the DPI wait bridge carries that cancellation internally as
   `SHUTTLE_WAIT_CANCELLED` and re-arms it on the callback's task.
-- `after(const Task&)` is the only task-lifecycle wait Shuttle exposes. `Trigger::wait` over it
-  requires a task context and is fatal without one.
+- `after_all` and `after_any` create their racer tasks when waited, so their wait requires a task
+  context; constructing the trigger does not.
 - A blocking subscriber entry runs in the background delivery task and therefore has a task
   context. A nonblocking callback never waits, and must not reach a blocking point inside
   `publish_now`'s synchronous section.

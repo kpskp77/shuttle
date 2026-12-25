@@ -6,7 +6,7 @@
 // handle them.
 //
 // The deferred trigger is a separate class in a separate file (sv/shuttle/trigger.svh, the twin of
-// include/shuttle/trigger.hpp), included after this one because after_pub takes this handle.
+// include/shuttle/trigger.hpp).
 class shuttle_publication;
   local int pub_id_;
   function new(int pub_id);

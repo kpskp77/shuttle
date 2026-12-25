@@ -1,15 +1,17 @@
 // Trigger factory implementations (declarations in trigger.hpp).
 //
-// after_any spawns one weave task per sub-trigger at the call site (call it
-// from a task context, never a nonblocking callback) to race them, and the
-// winner cancels the losing waits; after_all waits in order (equivalent to
-// "all satisfied").
+// A composite trigger with two or more operands is a recipe: its wait lambda
+// creates the race state and the racer tasks when the frame enters its delivery
+// task, never at construction. after_all arms all legs concurrently (the first
+// failure cancels the rest); after_any races all legs and the first settled one
+// cancels the rest. That wait requires a task context (provided by dispatch),
+// not construction.
 
 #include "detail/trigger.hpp"
 
 #include <cstddef>
+#include <exception>
 #include <memory>
-#include <optional>
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/trigger.hpp>
 #include <utility>
@@ -46,67 +48,108 @@ Trigger after(weave::duration d) {
   return Trigger([d]() { weave::sleep(d); });
 }
 
-Trigger after(const weave::Task& t) {
-  // Only conveys the fact of reaching a terminal state: FAILED/CANCELLED are
-  // not rethrown (see the header comment for semantics).
-  // Note: std::function's invocation path instantiates against a const target
-  // (a libstdc++ implementation constraint) while await() is non-const — so
-  // capture it via shared_ptr forwarding.
-  auto tp = std::make_shared<weave::Task>(t);
-  return Trigger([tp]() {
-    try {
-      tp->await();
-    } catch (...) {
-    }
-  });
-}
-
 Trigger after_all(std::vector<Trigger> trigs) {
+  if (trigs.empty()) return Trigger();  // empty set: immediately satisfied
+  if (trigs.size() == 1) return trigs.front();
   return Trigger([trigs = std::move(trigs)]() {
-    // wait in order; the first failure (non-cancellation) propagates out
-    for (const auto& tr : trigs) tr.wait();
+    struct State {
+      weave::Event fired;
+      std::vector<weave::Task> racers;
+      std::size_t remaining = 0;
+      bool settled = false;  // success or first failure has released the wait
+      bool aborted = false;  // the waiter itself was cancelled
+      std::exception_ptr error;
+
+      void cancel_except(std::size_t self, const char* why) {
+        for (std::size_t j = 0; j < racers.size(); ++j) {
+          if (j == self) continue;
+          weave::Task& racer = racers[j];
+          if (racer.valid() && !racer.done()) racer.cancel(why);
+        }
+      }
+    };
+    auto st = std::make_shared<State>();
+    st->remaining = trigs.size();
+    st->racers.resize(trigs.size());
+    detail::trace_trigger()->debug("after_all: racing {} sub-trigger(s)", trigs.size());
+    for (std::size_t i = 0; i < trigs.size(); ++i) {
+      Trigger leg = trigs[i];
+      st->racers[i] = weave::create_task("shuttle-trig-all", [st, i, leg]() {
+        try {
+          leg.wait();
+        } catch (...) {
+          if (st->settled || st->aborted) return;  // cancelled by us or by the waiter
+          st->settled = true;
+          st->error = std::current_exception();
+          detail::trace_trigger()->debug(
+              "after_all: one sub-trigger failed, cancelling the other(s)");
+          st->cancel_except(i, "after_all: another sub-trigger failed");
+          st->fired.set();
+          return;
+        }
+        if (st->settled || st->aborted) return;
+        if (--st->remaining == 0) {
+          st->settled = true;
+          st->fired.set();
+        }
+      });
+    }
+    try {
+      st->fired.wait();
+    } catch (...) {
+      st->aborted = true;
+      st->cancel_except(st->racers.size(), "after_all: waiter cancelled");
+      throw;
+    }
+    if (st->error) std::rethrow_exception(st->error);
   });
 }
 
 Trigger after_any(std::vector<Trigger> trigs) {
-  if (trigs.empty()) return Trigger();  // empty set: treated as immediately satisfied
+  if (trigs.empty()) return Trigger();  // empty set: immediately satisfied
   if (trigs.size() == 1) return trigs.front();
-  struct State {
-    weave::Event fired;  // set as soon as the first sub-trigger settles (level semantics are
-                         // naturally idempotent)
-    std::vector<weave::Task> racers;  // every racer is appended before any of them can run
-    bool settled = false;             // the race has a winner; losers must not re-enter
-  };
-  auto st = std::make_shared<State>();
-  st->racers.reserve(trigs.size());
-  detail::trace_trigger()->debug("after_any: racing {} sub-trigger(s)", trigs.size());
-  for (auto& tr : trigs) {
-    st->racers.push_back(weave::create_task("shuttle-trig-any", [st, tr]() mutable {
-      try {
-        tr.wait();
-      } catch (...) {
-        // Racing semantics: cancellation/failure also counts as "this sub-trigger
-        // has settled" and does not affect the other sub-triggers
+  return Trigger([trigs = std::move(trigs)]() {
+    struct State {
+      weave::Event fired;  // set as soon as the first sub-trigger settles
+      std::vector<weave::Task> racers;
+      bool settled = false;  // the race has a winner; losers must not re-enter
+      bool aborted = false;  // the waiter itself was cancelled
+
+      void cancel_except(std::size_t self, const char* why) {
+        for (std::size_t j = 0; j < racers.size(); ++j) {
+          if (j == self) continue;
+          weave::Task& racer = racers[j];
+          if (racer.valid() && !racer.done()) racer.cancel(why);
+        }
       }
-      // Lost the race: the winner cancelled this wait, or two sub-triggers settled from the same
-      // source. Either way the frame has already been released.
-      if (st->settled) return;
-      st->settled = true;
-      detail::trace_trigger()->trace("after_any: one sub-trigger settled, releasing the race");
-      st->fired.set();
-      // Retire the losing waits: a sub-trigger that never settles (an Event nobody sets, an edge
-      // that never fires) would otherwise keep a pending task and this State alive for the rest of
-      // the run. A racer cannot cancel itself, and a cancellation that arrives after this check is
-      // harmless — the task is already on its way out.
-      const std::optional<weave::Task> me = weave::current_task();
-      for (const weave::Task& racer : st->racers) {
-        if (!racer.valid() || racer.done()) continue;
-        if (me && racer.id() == me->id()) continue;
-        racer.cancel("after_any: another sub-trigger settled first");
-      }
-    }));
-  }
-  return detail::TriggerAccess::from_fn([st]() { st->fired.wait(); });
+    };
+    auto st = std::make_shared<State>();
+    st->racers.resize(trigs.size());
+    detail::trace_trigger()->debug("after_any: racing {} sub-trigger(s)", trigs.size());
+    for (std::size_t i = 0; i < trigs.size(); ++i) {
+      Trigger leg = trigs[i];
+      st->racers[i] = weave::create_task("shuttle-trig-any", [st, i, leg]() {
+        try {
+          leg.wait();
+        } catch (...) {
+          // Racing semantics: cancellation/failure also counts as "this sub-trigger
+          // has settled" and does not affect the other sub-triggers.
+        }
+        if (st->settled || st->aborted) return;  // lost the race, or the waiter was cancelled
+        st->settled = true;
+        detail::trace_trigger()->trace("after_any: one sub-trigger settled, releasing the race");
+        st->cancel_except(i, "after_any: another sub-trigger settled first");
+        st->fired.set();
+      });
+    }
+    try {
+      st->fired.wait();
+    } catch (...) {
+      st->aborted = true;
+      st->cancel_except(st->racers.size(), "after_any: waiter cancelled");
+      throw;
+    }
+  });
 }
 
 }  // namespace shuttle

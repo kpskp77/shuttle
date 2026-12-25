@@ -155,7 +155,7 @@ public:
   void remove_sub(const std::shared_ptr<Subscriber>& sub);
 };
 
-// Timeout race shared by Publication::wait(timeout) and the svdpi pub_wait.
+// Timeout race used by Publication::wait(timeout).
 // A synchronization composite wait over an Event leaf wait; legal in or outside
 // a task context (ownerless when there is no task).
 bool wait_pub_timed(const std::shared_ptr<PubState>& pub, weave::duration timeout);

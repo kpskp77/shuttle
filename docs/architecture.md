@@ -781,7 +781,7 @@ a revocation still settles the target at once and the frame is still never deliv
 re-checks the terminal state when the wait returns), but that delivery unit's SV process stays
 parked until the condition holds or `fire()` is called. This is the revocation boundary the SV surface
 already has with a bare `#delay`, and it is why the built-in kinds keep their in-weave waits
-(`weave::sleep`, `pub_wait`, `Edge::wait()`) instead of moving onto this path.
+(`weave::sleep`, `Edge::wait()`) instead of moving onto this path.
 
 ### A manual release races the condition, it does not cancel it
 
@@ -792,17 +792,22 @@ restates, the delivery unit still parks at an `Event::wait()` blocking point (so
 one hop and nothing is swallowed), and the whole thing is a header of twenty lines with no broker state,
 no backend change and no new DPI entry.
 
-The two alternatives fail for separate reasons. Baking `fire()` into `Trigger` would put every
-condition behind a construction-time racer chain, which changes what `after(d)` does (one shared
+The two alternatives fail for separate reasons. Baking `fire()` into `Trigger` would make every
+condition include a race branch for manual release, which changes what `after(d)` does (one shared
 sleep instead of a sleep per waiting unit), and it would have to turn `after(Pulse&)` /
 `after(sv::Edge&)` into latches — which breaks their "an edge that happens before the wait is
 lost" contract. Making `fire()` cancel the condition task is not just a cost
 question: a cancellation is the *revocation* signal inside a delivery unit, so `wait()` would have
 to swallow either the fire or the frame's own cancellation, and the two are the same
 `weave::CancelledError` with no public discriminator. weave's rule is that cancellation is never
-swallowed — a task that swallows it finishes DONE and breaks `TaskGroup` / `wait_for` judgement —
-and `Task::await()` awaits a child's done event with the *waiter's* cancellation leg only, so
-cancelling a wrapper leaves the racers of an `after_all` / `after_any` operand running.
+swallowed — a task that swallows it finishes DONE and breaks `TaskGroup` / `wait_for` judgement.
+
+Composite triggers instead create their racer tasks when the frame's delivery task waits. That
+puts the race in the task context dispatch already supplies and lets construction stay a plain
+recipe: `after_all` / `after_any` race on every wait, so a previous winner is not reused. The wait
+also owns the racer set after starting it: cancelling the waiter cancels every racer before the
+`CancelledError` propagates, and `after_all` cancels remaining racers on the first failure,
+while `after_any` cancels them on the first settled leg.
 
 The cost is stated rather than hidden: the condition lives as long as the `Gate`, not as long as
 the frames, so revoking every frame of a gate does not retire a condition that never settles. That

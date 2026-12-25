@@ -18,16 +18,15 @@
 //     `publish_unordered` joins no chain at all, so its trigger only gates each
 //     independent unit's own start;
 //   · Trigger::wait() is a blocking primitive called by the broker's dispatch
-//     task. Conditions built on Event/Pulse/Edge/duration are leaf or
-//     synchronization composite waits (legal ownerless, without cancellation);
-//     after(Task) is a task-lifecycle composite wait through Task::await and
-//     requires a task context.
+//     task. Conditions built on Event/Pulse/Edge/duration are leaf waits (legal
+//     ownerless, without cancellation); after_all/after_any are synchronization
+//     composite waits that create their racer tasks when the wait is entered, so
+//     they require a task context at wait time, not at construction time.
 
 #include <functional>
 #include <initializer_list>
 #include <vector>
 #include <weave/event.hpp>
-#include <weave/task.hpp>
 #include <weave/time.hpp>
 
 namespace weave::sv {
@@ -62,7 +61,6 @@ private:
   friend Trigger after(weave::Pulse& p);
   friend Trigger after(weave::sv::Edge& e);
   friend Trigger after(weave::duration d);
-  friend Trigger after(const weave::Task& t);
   friend Trigger after_all(std::vector<Trigger> trigs);
   friend Trigger after_any(std::vector<Trigger> trigs);
   friend struct detail::TriggerAccess;
@@ -89,19 +87,14 @@ Trigger after(weave::sv::Edge& e);
 // Wait for a simulation-time delay
 Trigger after(weave::duration d);
 
-// Wait for a weave task to reach a terminal state (DONE/FAILED/CANCELLED all
-// count as "done"; its exception is not rethrown: a trigger only conveys the
-// fact of completion — failure handling belongs to Publication::result())
-Trigger after(const weave::Task& t);
-
-// All of them / any one of them (an empty collection counts as immediately satisfied)
+// All of them / any one of them (an empty collection counts as immediately satisfied).
+// With two or more operands, each Trigger::wait() invocation starts its own race: one
+// racer task per sub-trigger, created when the wait is entered (so a task context is
+// required then, as for dispatch; construction needs none). after_all releases when
+// every leg has succeeded; a leg failure cancels the others and propagates. after_any
+// releases when the first leg settles (success, failure, or cancellation) and cancels
+// the rest. Trigger copies and repeated waits start fresh races.
 Trigger after_all(std::vector<Trigger> trigs);
-// Note: `after_any` with >= 2 elements spawns a racing task per sub-trigger
-// and schedules the race tasks right at **construction** (a single element is returned
-// as-is); call it from a task context, never from a nonblocking callback. When
-// one sub-trigger settles, the
-// remaining waits are cancelled, so a condition that never holds does not
-// keep waiting in the background for the rest of the run.
 Trigger after_any(std::vector<Trigger> trigs);
 inline Trigger after_all(std::initializer_list<Trigger> trigs) {
   return after_all(std::vector<Trigger>(trigs));

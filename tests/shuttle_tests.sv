@@ -103,7 +103,6 @@ module shuttle_tests;
     m_trigger.case_edge_watch();
     m_trigger.case_edge_watch_polarity();
     m_trigger.case_edge_watch_release();
-    m_trigger.case_after_pub();
     m_trigger.case_custom_trigger();
     m_trigger.case_custom_trigger_shared();
     m_trigger.case_custom_trigger_condition();

@@ -131,7 +131,7 @@ void wait_sv_trigger(int trig_id);
 // `sv` is the one kind whose condition lives in SV: the wait is entered in the frame's own delivery
 // process through the exported `shuttle_sv_trigger_wait_`, and `trig_arg` carries the SV-side
 // registry id instead of a delay/count/name.
-enum class TrigKind : int { none = 0, delay = 1, completion = 2, edge = 3, sv = 4 };
+enum class TrigKind : int { none = 0, delay = 1, edge = 2, sv = 3 };
 
 // State of a publication (pub_state); "no such id" is kUnknownPub, not a state.
 enum class PubLifecycle : int { running = 0, done = 1, done_with_failures = 2 };
@@ -260,13 +260,6 @@ enum class PubStatKind {
 // 3=deferred 4=retired 5=revoked; unknown pub_id returns -1
 long long pub_stat(int pub_id, int kind);
 std::string pub_error(int pub_id);
-// Blocking wait: a synchronization composite wait over a weave Event leaf wait,
-// legal in or outside a task context (ownerless when there is no task).
-// status output: 0=completed (not necessarily failure-free — check pub_state)
-// 1=timed out 2=a subscriber failed (see pub_error) or an internal error (see
-// last_error).
-void pub_wait(int pub_id, std::int64_t timeout_fs, int* status);
-
 // Publication completion state: 0=in progress 1=completed, no failures
 // 2=completed, with failures -1=unknown pub_id
 int pub_state(int pub_id);

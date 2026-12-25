@@ -7,8 +7,7 @@
 //   after(weave::Pulse&)    — start when the pulse fires (edge-only, lost if it fires first)
 //   after(weave::sv::Edge&) — start when the named cross-language edge fires
 //   after(weave::duration)  — start after a simulation delay
-//   after(weave::Task&)     — start once the given task reaches a terminal state
-//   (failure/cancellation included) after_all / after_any   — combine multiple triggers
+//   after_all / after_any   — combine multiple triggers (all must hold / first settles)
 //   shuttle::Gate           — "the trigger, or my fire()": a manual release raced with a trigger
 //                             (a latch, so a fire() that lands early is not lost)
 // Waiting for completion (wait/result) is orthogonal to triggers: the handle
@@ -34,10 +33,11 @@ void shuttle_demo_trigger() {
   shuttle::Publisher<Alarm, shuttle::Codec<Alarm>> pub("soc.alarm");
 
   int received = 0;
-  auto sub = shuttle::subscribe<Alarm, shuttle::Codec<Alarm>>("soc.alarm", [&](const Alarm& a, const shuttle::Meta&) {
-    std::printf("[alarm] code=%u\n", a.code);
-    ++received;
-  });
+  auto sub = shuttle::subscribe<Alarm, shuttle::Codec<Alarm>>(
+      "soc.alarm", [&](const Alarm& a, const shuttle::Meta&) {
+        std::printf("[alarm] code=%u\n", a.code);
+        ++received;
+      });
 
   // ── Simulation-delay trigger: the callback process starts only after 100ns ──
   auto h1 = pub.publish_serial(Alarm{1}, shuttle::after(100_ns));
@@ -49,11 +49,6 @@ void shuttle_demo_trigger() {
   if (h2.done())
     throw std::logic_error("shuttle_demo_trigger: must not complete before the event fires");
   ev.set();
-
-  // ── Task-following trigger: starts once the worker reaches a terminal state
-  // (success/failure/cancel all count as done) ────────
-  auto worker = weave::create_task("worker", [] { weave::sleep(50_ns); });
-  auto h3 = pub.publish_serial(Alarm{3}, shuttle::after(worker));
 
   // ── Combined trigger: starts only after both events are set ───────────
   weave::Event a, b;
@@ -82,8 +77,8 @@ void shuttle_demo_trigger() {
   weave::sleep(10_us);  // let the delivery process register its wait
   edge.fire();
 
-  // ── after_any: the first sub-trigger to settle releases the frame. The racing tasks are
-  //    spawned at the call site, so this must run in a task context (not an nb callback). ──
+  // ── after_any: the first sub-trigger to settle releases the frame. The racer tasks start
+  //    when the delivery waits, not at this call. ──
   weave::Event first, second;
   auto ha = pub.publish_serial(Alarm{7},
                                shuttle::after_any({shuttle::after(first), shuttle::after(second)}));
@@ -101,12 +96,11 @@ void shuttle_demo_trigger() {
   // Unified wrap-up: result() = wait + rethrow the first failure; failures() gives all details.
   h1.result();
   h2.result();
-  h3.result();
   h4.result();
   hp.result();
   he.result();
   ha.result();
   hg.result();
   hg2.result();
-  if (received != 10) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
+  if (received != 9) throw std::logic_error("shuttle_demo_trigger: callback count mismatch");
 }

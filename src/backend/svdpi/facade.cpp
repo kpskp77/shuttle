@@ -57,7 +57,7 @@ std::string g_last_error;
 // publications retain their state through the returned Publication handle;
 // registering those too would grow this map for the whole simulation with no
 // reader. The insertion happens before the handle is returned to SV, so
-// pub_wait/pub_on_complete never observe a gap.
+// queries and pub_on_complete never observe a gap.
 Publication track_pub(Publication pub) {
   if (auto state = PublicationAccess::state(pub)) Broker::get().pubs[state->id] = std::move(state);
   return pub;
@@ -224,24 +224,6 @@ bool pub_done(int pub_id) {
 std::string pub_error(int pub_id) {
   const auto pub = pub_of(pub_id);
   return pub ? pub->first_error : std::string("shuttle: unknown pub_id");
-}
-
-void pub_wait(int pub_id, std::int64_t timeout_fs, int* status) {
-  const std::shared_ptr<PubState> pub = pub_of(pub_id);
-  if (!pub) {
-    trace_svdpi()->debug("sv wait: unknown pub_id {}", pub_id);
-    set_last_error("shuttle: unknown pub_id " + std::to_string(pub_id));
-    *status = code_of(WaitStatus::failed);
-    return;
-  }
-  trace_svdpi()->trace("sv wait: pub {} (timeout {} fs)", pub_id, timeout_fs);
-  if (timeout_fs <= 0) {  // the protocol spells "no deadline" as 0
-    pub->done_ev.wait();
-  } else if (!wait_pub_timed(pub, weave::duration(timeout_fs))) {
-    *status = code_of(WaitStatus::timeout);
-    return;
-  }
-  *status = code_of(pub->failures.empty() ? WaitStatus::ok : WaitStatus::failed);
 }
 
 long long pub_stat(int pub_id, int kind) {
