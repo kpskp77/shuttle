@@ -29,11 +29,11 @@ endfunction
 
 // ── Typed publisher ────────────────────────────────────────────────────
 // T is the value type; C is the byte codec (defaults to T, whose reflected
-// methods encode/decode it, or pass a codec such as shuttle_i32 for a native
+// methods encode/decode it, or pass a codec such as shuttle_codec_i32 for a native
 // type). The broker type identity is resolved from T through the tag registry
 // (shuttle_type_tag #(T)::get()); it is independent of C and equals the C++ tag
 // for reflected classes and canonical builtin scalars, e.g.
-// shuttle_publisher #(int, shuttle_i32) carries "i32".
+// shuttle_publisher #(int, shuttle_codec_i32) carries "i32".
 class shuttle_publisher #(type T = byte, type C = T);
   local string topic_;
   local string tag_;

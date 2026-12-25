@@ -46,8 +46,8 @@ package uart_msgs;
     int unsigned addr;
     int unsigned data;
     `shuttle_reflect_begin(UartTx)
-      `shuttle_field(addr, shuttle_u32)
-      `shuttle_field(data, shuttle_u32)
+      `shuttle_field(addr, shuttle_codec_u32)
+      `shuttle_field(data, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 endpackage
@@ -84,7 +84,7 @@ endmodule
 Compile `weave_pkg.sv`, `simlog_pkg.sv`, `sv/shuttle/shuttle_pkg.sv`, then the message package and
 monitor module. Start the monitor before the C++ driver publishes; publishing first would leave the
 monitor outside the frame's subscriber snapshot. The fields must stay in the same order and use the
-same type tag (`UartTx`); `shuttle_u32` is the SV field codec for the 32-bit encoded value.
+same type tag (`UartTx`); `shuttle_codec_u32` is the SV field codec for the 32-bit encoded value.
 
 ## Drive a scoreboard from an SV testbench
 

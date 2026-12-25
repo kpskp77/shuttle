@@ -38,8 +38,8 @@ package uart_msgs;
     int unsigned addr;
     int unsigned data;
     `shuttle_reflect_begin(UartTx)
-      `shuttle_field(addr, shuttle_u32)
-      `shuttle_field(data, shuttle_u32)
+      `shuttle_field(addr, shuttle_codec_u32)
+      `shuttle_field(data, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 endpackage
@@ -73,7 +73,7 @@ module uart_monitor;
 endmodule
 ```
 
-依次编译 `weave_pkg.sv`、`simlog_pkg.sv`、`sv/shuttle/shuttle_pkg.sv`，再编译消息 package 和 monitor module。先启动 monitor，再让 C++ driver 发布；如果先发布，monitor 不在这一帧的订阅者快照里。字段顺序必须一致，类型标签都用 `UartTx`。`shuttle_u32` 是 32 位编码值的 SV 字段 codec。
+依次编译 `weave_pkg.sv`、`simlog_pkg.sv`、`sv/shuttle/shuttle_pkg.sv`，再编译消息 package 和 monitor module。先启动 monitor，再让 C++ driver 发布；如果先发布，monitor 不在这一帧的订阅者快照里。字段顺序必须一致，类型标签都用 `UartTx`。`shuttle_codec_u32` 是 32 位编码值的 SV 字段 codec。
 
 ## 从 SV testbench 驱动 C++ scoreboard
 

@@ -22,8 +22,8 @@ package shuttle_demo_msgs;
     int unsigned addr;
     int unsigned data;
     `shuttle_reflect_begin(UartTx)
-      `shuttle_field(addr, shuttle_u32)
-      `shuttle_field(data, shuttle_u32)
+      `shuttle_field(addr, shuttle_codec_u32)
+      `shuttle_field(data, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -36,7 +36,7 @@ package shuttle_demo_msgs;
     UartTx first = new();
     UartTx last  = new();
     `shuttle_reflect_begin(UartBurst)
-      `shuttle_field(count, shuttle_u8)
+      `shuttle_field(count, shuttle_codec_u8)
       `shuttle_field(first, UartTx)
       `shuttle_field(last, UartTx)
     `shuttle_reflect_end
@@ -49,7 +49,7 @@ package shuttle_demo_msgs;
   class UartHeader;
     int unsigned addr;
     `shuttle_reflect_begin(UartHeader)
-      `shuttle_field(addr, shuttle_u32)
+      `shuttle_field(addr, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -57,7 +57,7 @@ package shuttle_demo_msgs;
     int unsigned data;
     `shuttle_reflect_begin(UartFrame)
       `shuttle_base(UartHeader)
-      `shuttle_field(data, shuttle_u32)
+      `shuttle_field(data, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -65,7 +65,7 @@ package shuttle_demo_msgs;
     byte flags;
     `shuttle_reflect_begin(UartTagged)
       `shuttle_base(UartFrame)
-      `shuttle_field(flags, shuttle_u8)
+      `shuttle_field(flags, shuttle_codec_u8)
     `shuttle_reflect_end
   endclass
 

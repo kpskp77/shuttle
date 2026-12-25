@@ -8,7 +8,7 @@
 // the tag.
 //
 // A reference is one more codec: the ordinary reflection macros with
-// `shuttle_this(shuttle_ref #(Sample)) make the handle class an ordinary reflected message
+// `shuttle_this(shuttle_codec_ref #(Sample)) make the handle class an ordinary reflected message
 // type, so the standard publisher, mailbox, subscription and requester/serve carry a Sample
 // directly, unchanged.
 //
@@ -17,7 +17,7 @@
 //     has, with no id in sight;
 //   · the object survives the round trip through C++ and resolves back to the *same* handle, with
 //     its state (a queue the encoding could never carry) intact;
-//   · `shuttle_ref #(Sample)::free(obj)` is the lifetime verb, and an id nobody holds is a loud error,
+//   · `shuttle_codec_ref #(Sample)::free(obj)` is the lifetime verb, and an id nobody holds is a loud error,
 //     never a silent alias;
 //   · request/response carries a reference by declaring a Sample field directly: the ordinary
 //     `shuttle_requester` plus a sink answering with `shuttle_publisher::reply` sends an object
@@ -37,7 +37,7 @@ module shuttle_demo_ref;
       seq = seq_;
     endfunction
     `shuttle_reflect_begin(Sample)
-      `shuttle_this(shuttle_ref #(Sample))
+      `shuttle_this(shuttle_codec_ref #(Sample))
     `shuttle_reflect_end
   endclass
 
@@ -68,7 +68,7 @@ module shuttle_demo_ref;
     logic [31:0] mode;
     `shuttle_reflect_begin(SampleAsk)
       `shuttle_field(obj, Sample)
-      `shuttle_field(mode, shuttle_u32)
+      `shuttle_field(mode, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -76,8 +76,8 @@ module shuttle_demo_ref;
     logic [31:0] mode;
     int          seq;
     `shuttle_reflect_begin(SampleAnswer)
-      `shuttle_field(mode, shuttle_u32)
-      `shuttle_field(seq, shuttle_i32)
+      `shuttle_field(mode, shuttle_codec_u32)
+      `shuttle_field(seq, shuttle_codec_i32)
     `shuttle_reflect_end
   endclass
 
@@ -169,7 +169,7 @@ module shuttle_demo_ref;
 
     // Drop the binding: from here the object is unreachable by reference, which is the only
     // lifetime rule the user has to remember.
-    shuttle_ref #(Sample)::free(obj);
+    shuttle_codec_ref #(Sample)::free(obj);
   endtask
 
 endmodule

@@ -13,21 +13,21 @@ below.
 
 | C++ type | SV field codec | SV formal type | Binary layout |
 |---|---|---|---|
-| `std::uint8_t` / `std::uint16_t` / `std::uint32_t` / `std::uint64_t` | `shuttle_u8` / `shuttle_u16` / `shuttle_u32` / `shuttle_u64` | `byte` / `shortint unsigned` / `int unsigned` / `longint unsigned` | 1 / 2 / 4 / 8 bytes, big-endian unsigned |
-| `std::int8_t` / `std::int16_t` / `std::int32_t` / `std::int64_t` | `shuttle_i8` / `shuttle_i16` / `shuttle_i32` / `shuttle_i64` | `byte` / `shortint` / `int` / `longint` | 1 / 2 / 4 / 8 bytes, big-endian two's complement |
-| `bool` | `shuttle_bool` | `bit` | one byte, `0` or `1` |
-| `float` | `shuttle_f32` | `shortreal` | IEEE-754 32-bit bit pattern, big-endian |
-| `double` | `shuttle_f64` | `real` | IEEE-754 64-bit bit pattern, big-endian |
-| `std::string` | `shuttle_string` | `string` | big-endian `u32` byte count followed by the bytes |
-| `std::vector<T>` | `shuttle_vec #(E, C)` (element type and element codec), or a preset such as `shuttle_vec_u32` / `shuttle_vec_string` / `shuttle_vec_enum #(E)` | typed queue `T x[$]` of the matching element | big-endian `u32` element count followed by the encoded elements |
+| `std::uint8_t` / `std::uint16_t` / `std::uint32_t` / `std::uint64_t` | `shuttle_codec_u8` / `shuttle_codec_u16` / `shuttle_codec_u32` / `shuttle_codec_u64` | `byte` / `shortint unsigned` / `int unsigned` / `longint unsigned` | 1 / 2 / 4 / 8 bytes, big-endian unsigned |
+| `std::int8_t` / `std::int16_t` / `std::int32_t` / `std::int64_t` | `shuttle_codec_i8` / `shuttle_codec_i16` / `shuttle_codec_i32` / `shuttle_codec_i64` | `byte` / `shortint` / `int` / `longint` | 1 / 2 / 4 / 8 bytes, big-endian two's complement |
+| `bool` | `shuttle_codec_bool` | `bit` | one byte, `0` or `1` |
+| `float` | `shuttle_codec_f32` | `shortreal` | IEEE-754 32-bit bit pattern, big-endian |
+| `double` | `shuttle_codec_f64` | `real` | IEEE-754 64-bit bit pattern, big-endian |
+| `std::string` | `shuttle_codec_string` | `string` | big-endian `u32` byte count followed by the bytes |
+| `std::vector<T>` | `shuttle_codec_vec #(E, C)` (element type and element codec), or a preset such as `shuttle_codec_vec_u32` / `shuttle_codec_vec_string` / `shuttle_codec_vec_enum #(E)` | typed queue `T x[$]` of the matching element | big-endian `u32` element count followed by the encoded elements |
 | `std::array<T, N>` | no built-in SV codec; write a custom codec | — | `N` elements inline, no length prefix |
-| enum | `shuttle_enum #(E)` | the enum's base type | width of the underlying type |
+| enum | `shuttle_codec_enum #(E)` | the enum's base type | width of the underlying type |
 | reflected struct / class | reflected class | reflected class | fields in declaration order, inline, no length prefix |
 
 Any 1/2/4/8-byte C++ integral type maps to the codec of that width; the fixed-width types in the
 table are the portable spelling for cross-language messages. SV codec formals are carriers: a
 field may use any assignment-compatible type of the same width (for example `logic [31:0]` with
-`shuttle_u32`), and the codec decides the encoding.
+`shuttle_codec_u32`), and the codec decides the encoding.
 
 Built-in codecs and hand-written codecs use the same interface:
 
@@ -51,13 +51,13 @@ endclass
 :::
 
 A field may override the default codec with its own codec type; a generic container codec (C++
-`VectorCodec` / `ArrayCodec`, SV `shuttle_vec`) takes a custom element codec; and a reflected type
+`VectorCodec` / `ArrayCodec`, SV `shuttle_codec_vec`) takes a custom element codec; and a reflected type
 exposes its generated field-list codec (`FieldsCodec<T>` in C++, `encode` / `decode` in SV) so a
 hand-written whole-object codec can wrap it.
 
-SV also has the object-reference field codec `shuttle_ref #(T)`: it writes a 4-byte big-endian
+SV also has the object-reference field codec `shuttle_codec_ref #(T)`: it writes a 4-byte big-endian
 `u32` id into the frame and resolves the id on the SV side; a reference queue uses
-`shuttle_vec_ref #(T)`. They have no C++ counterpart; see [Object references](#object-references).
+`shuttle_codec_vec_ref #(T)`. They have no C++ counterpart; see [Object references](#object-references).
 
 ## Binary layout rules
 
@@ -77,7 +77,7 @@ SV also has the object-reference field codec `shuttle_ref #(T)`: it writes a 4-b
   most 64 fields in `SHUTTLE_REFLECT`; the SV macro has no arity cap, but a cross-language message
   is limited by the C++ side.
 - The SV base width of an enum must match the C++ `std::underlying_type_t<T>` width.
-  `shuttle_enum #(E)` supports 8-, 16-, 32- and 64-bit base types.
+  `shuttle_codec_enum #(E)` supports 8-, 16-, 32- and 64-bit base types.
 - SV reflection macros pack with `{>>{...}}` (declaration order), never `{<<{...}}`.
 
 ## Whole-type codecs
@@ -171,17 +171,17 @@ reflection macros: an optional `type_tag`, static `encode` and `decode`, plus th
 so a handle class can be null without dereferencing `this`; with no explicit `C`, the codec is the
 class itself. `encode` / `decode` use the same `_codec_` field list as the message
 class, so a hand-written whole-object codec can call them and add its own framing around the
-fields. Built-in scalar codecs (`shuttle_u8`, …, `shuttle_string`) provide only `encode` and
+fields. Built-in scalar codecs (`shuttle_codec_u8`, …, `shuttle_codec_string`) provide only `encode` and
 `decode`; they are used as explicit codecs for native types, for example `shuttle_publisher
-#(int, shuttle_i32)`.
+#(int, shuttle_codec_i32)`.
 
 SV has no generated `unpack` method on reflected classes. Use `shuttle_packer #(T, C)::unpack`
 to turn a payload byte array back into a value: `T` is the value type and `C` the codec type,
-defaulting to `T` for a reflected class. `int v = shuttle_packer #(int, shuttle_i32)::unpack(b);`
+defaulting to `T` for a reflected class. `int v = shuttle_packer #(int, shuttle_codec_i32)::unpack(b);`
 decodes a native value with an explicit codec; `UartTx tx = shuttle_packer #(UartTx)::unpack(b);`
 uses the reflected class codec. The packer never sees the type tag.
 
-A generic SV codec such as `shuttle_enum #(E)`, `shuttle_vec #(E, C)` or `shuttle_ref #(T)` also
+A generic SV codec such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` or `shuttle_codec_ref #(T)` also
 has no `type_tag`. Pass it as `C`; the payload type resolves to its registry tag if it is a built-in
 scalar or a reflected class, and otherwise to `$typename(T)`. Register a portable tag separately
 when the enum or hand-written type also crosses the C++ boundary. For an enum:
@@ -189,7 +189,7 @@ when the enum or hand-written type also crosses the C++ boundary. For an enum:
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
 `shuttle_register_type(e8_t, "e8_t")
-typedef shuttle_enum #(e8_t) e8_codec;
+typedef shuttle_codec_enum #(e8_t) e8_codec;
 shuttle_publisher #(e8_t, e8_codec) pub = new("demo.enum");
 e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
 ```
@@ -256,14 +256,14 @@ shown above. Its entries:
   `decode(const ref byte b[], ref int pos, output <type> v)` surface. Built-in scalar and vector
   codecs, their formal types and their C++ counterparts are in the shared
   [type mapping](#type-mapping).
-- **Vectors** take a typed queue (`int unsigned samples[$]` with `shuttle_vec_u32`); the field
+- **Vectors** take a typed queue (`int unsigned samples[$]` with `shuttle_codec_vec_u32`); the field
   declaration must match the element type exactly. The generic form is
-  `shuttle_vec #(ElementType, ElementCodec)`: write `shuttle_vec #(Inner, Inner)` for a custom
+  `shuttle_codec_vec #(ElementType, ElementCodec)`: write `shuttle_codec_vec #(Inner, Inner)` for a custom
   class whose `Inner` exposes the codec surface, or pass a custom element codec. The
-  `shuttle_vec_u8` … `shuttle_vec_string` aliases are typedef presets of this generic codec;
-  reference queues use `shuttle_vec_ref #(T)` (a preset of `shuttle_vec #(T, shuttle_ref #(T))`).
-- **Enums** use `shuttle_enum #(E)` directly as the codec type, and enum queues use
-  `shuttle_vec_enum #(E)` (a preset of `shuttle_vec #(E, shuttle_enum #(E))`); see
+  `shuttle_codec_vec_u8` … `shuttle_codec_vec_string` aliases are typedef presets of this generic codec;
+  reference queues use `shuttle_codec_vec_ref #(T)` (a preset of `shuttle_codec_vec #(T, shuttle_codec_ref #(T))`).
+- **Enums** use `shuttle_codec_enum #(E)` directly as the codec type, and enum queues use
+  `shuttle_codec_vec_enum #(E)` (a preset of `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`); see
   [Enums](#enums).
 - `` `shuttle_base(Base) `` encodes/decodes the direct base subobject as a unit through the base's
   generated `encode` / `decode`; chains compose. The base must itself use the reflection macros.
@@ -289,7 +289,7 @@ whole-object codec can delegate the field list to `FieldsCodec<T>::encode(w, obj
 `FieldsCodec<T>::decode_into(r, obj)`, then add its own framing around it. On the SV side any class
 with `static function void encode(ref byte q[$], input T v)` and
 `static function void decode(const ref byte b[], ref int pos, output T v)` can be a field codec
-(`shuttle_field(field, MyCodec)`) or the element codec of `shuttle_vec`; a whole-object
+(`shuttle_field(field, MyCodec)`) or the element codec of `shuttle_codec_vec`; a whole-object
 codec around a reflected class calls `T::encode(q, o)` and `T::decode(b, pos, o)`.
 
 ::: code-group
@@ -315,23 +315,23 @@ struct shuttle::Codec<Framed> {
 ```systemverilog [SystemVerilog]
 class Xor8;
   static function void encode(ref byte q[$], input byte v);
-    shuttle_u8::encode(q, byte'(v ^ 8'h5a));
+    shuttle_codec_u8::encode(q, byte'(v ^ 8'h5a));
   endfunction
   static function void decode(const ref byte b[], ref int pos, output byte v);
     byte tmp;
-    shuttle_u8::decode(b, pos, tmp);
+    shuttle_codec_u8::decode(b, pos, tmp);
     v = byte'(tmp ^ 8'h5a);
   endfunction
 endclass
 
 class FramedCodec;
   static function void encode(ref byte q[$], input Payload v);
-    shuttle_u8::encode(q, 8'ha5);
+    shuttle_codec_u8::encode(q, 8'ha5);
     Payload::encode(q, v);
   endfunction
   static function void decode(const ref byte b[], ref int pos, output Payload v);
     byte prefix;
-    shuttle_u8::decode(b, pos, prefix);
+    shuttle_codec_u8::decode(b, pos, prefix);
     if (prefix != 8'ha5) $fatal(1, "bad FramedCodec prefix");
     Payload::decode(b, pos, v);
   endfunction
@@ -357,16 +357,16 @@ length limit throws `PublishError`.
 
 A reference is a field codec, not a separate messaging path: a reference frame carries a 4-byte
 big-endian `u32` id, exactly like a reflected `logic [31:0]` field, and the id table is internal
-to the owning side. `shuttle_ref #(T)` is used like `shuttle_u8`; a handle class uses the ordinary
+to the owning side. `shuttle_codec_ref #(T)` is used like `shuttle_codec_u8`; a handle class uses the ordinary
 reflection block and hands the whole handle to its only codec entry with
-`` `shuttle_this(shuttle_ref #(T)) ``. `shuttle_this(k)` is the whole-object counterpart of
+`` `shuttle_this(shuttle_codec_ref #(T)) ``. `shuttle_this(k)` is the whole-object counterpart of
 `` `shuttle_base(T) ``: the codec receives the class handle instead of a member:
 
 ```systemverilog
 class FObj;
   int unsigned hist[$];      // state an encoding cannot carry
   `shuttle_reflect_begin(FObj)
-    `shuttle_this(shuttle_ref #(FObj))
+    `shuttle_this(shuttle_codec_ref #(FObj))
   `shuttle_reflect_end
 endclass
 
@@ -388,7 +388,7 @@ class AskObj;
   logic [31:0] mode;
   `shuttle_reflect_begin(AskObj)
     `shuttle_field(obj, FObj)
-    `shuttle_field(mode, shuttle_u32)
+    `shuttle_field(mode, shuttle_codec_u32)
   `shuttle_reflect_end
 endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchanged
@@ -396,8 +396,8 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchang
 
 The class has the ordinary `type_tag`, `encode` and `decode` surface; decode a payload with
 `shuttle_packer #(FObj)::unpack(payload)`.
-A queue of handles uses `shuttle_vec_ref #(T)`: each element is the ordinary 4-byte id, and a
-null element is written as id 0. `shuttle_ref #(T)` provides the two lifetime verbs,
+A queue of handles uses `shuttle_codec_vec_ref #(T)`: each element is the ordinary 4-byte id, and a
+null element is written as id 0. `shuttle_codec_ref #(T)` provides the two lifetime verbs,
 `static function void free(T obj)` and `static function void clear()`:
 
 - The tag is the ordinary reflection tag, the class name `"FObj"` here, registered when the
@@ -420,10 +420,10 @@ null element is written as id 0. `shuttle_ref #(T)` provides the two lifetime ve
 - A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
   no typedef is needed. Request/response uses the ordinary `shuttle_requester`, a plain sink and
   `shuttle_publisher::reply`, and may carry handles next to data this way.
-- `shuttle_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight frame
+- `shuttle_codec_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight frame
   still needs to decode that object. A frame whose id was freed resolves to `null` and logs
   an error when decoded (never a silent alias); encoding `null` logs an error and writes id `0`,
-  which decodes back to `null`. `shuttle_ref #(T)::clear()` drops every binding for `T`. There is
+  which decodes back to `null`. `shuttle_codec_ref #(T)::clear()` drops every binding for `T`. There is
   no `alloc`, id→object lookup, id-table access or lookup DPI entry. `free` is named so because
   VCS 2018.09 reserves `release`.
 
@@ -435,7 +435,7 @@ subscription code.
 
 ## Enums (SystemVerilog)
 
-`shuttle_enum #(E)` is the generic field codec for an enum type `E`. Pass the specialization
+`shuttle_codec_enum #(E)` is the generic field codec for an enum type `E`. Pass the specialization
 directly to `shuttle_field`:
 
 ```systemverilog
@@ -444,7 +444,7 @@ typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
 class Cmd;
   mode_t mode;
   `shuttle_reflect_begin(Cmd)
-    `shuttle_field(mode, shuttle_enum #(mode_t))
+    `shuttle_field(mode, shuttle_codec_enum #(mode_t))
   `shuttle_reflect_end
 endclass
 ```
@@ -459,15 +459,15 @@ back with `E'(bits)` and does not validate that the result is a declared enum me
 cross-language messages, the SV enum base width must match the C++ `std::underlying_type_t<T>`
 width.
 
-An enum queue uses `shuttle_vec_enum #(E)` (equivalently `shuttle_vec #(E, shuttle_enum #(E))`).
+An enum queue uses `shuttle_codec_vec_enum #(E)` (equivalently `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`).
 It writes a big-endian `u32` element count followed by each element encoded through
-`shuttle_enum #(E)`, matching C++ `std::vector<Enum>`:
+`shuttle_codec_enum #(E)`, matching C++ `std::vector<Enum>`:
 
 ```systemverilog
 class Batch;
   mode_t modes[$];
   `shuttle_reflect_begin(Batch)
-    `shuttle_field(modes, shuttle_vec_enum #(mode_t))
+    `shuttle_field(modes, shuttle_codec_vec_enum #(mode_t))
   `shuttle_reflect_end
 endclass
 ```
@@ -504,9 +504,9 @@ class ExtendedTx;
   logic [31:0] data;
   string       tag;
   `shuttle_reflect_begin(ExtendedTx)
-    `shuttle_field(addr, shuttle_u32)
-    `shuttle_field(data, shuttle_u32)
-    `shuttle_field(tag, shuttle_string)
+    `shuttle_field(addr, shuttle_codec_u32)
+    `shuttle_field(data, shuttle_codec_u32)
+    `shuttle_field(tag, shuttle_codec_string)
   `shuttle_reflect_end
 endclass
 ```

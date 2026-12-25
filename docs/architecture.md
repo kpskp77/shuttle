@@ -837,10 +837,10 @@ the generated entry points have already constructed the object the handle refers
 The concepts page states the motivation: a class carrying a queue, a nested handle or an
 interface cannot be a value payload, and widening the codec subset is not an option — a handle
 breaks value semantics, and `chandle` cannot enter `{>>{...}}` at all. The sanctioned indirection
-is the ordinary reflection block with `shuttle_this(shuttle_ref #(T))` as its only entry.
+is the ordinary reflection block with `shuttle_this(shuttle_codec_ref #(T))` as its only entry.
 `shuttle_this(k)` is the whole-object counterpart of `shuttle_base(T)`: it passes the class
-handle to the codec instead of a member, and `shuttle_ref #(T)` is a field codec like
-`shuttle_u32`: it encodes a 4-byte big-endian table id and resolves it back to the handle. The object stays in an SV-side per-`T` table, the class keeps
+handle to the codec instead of a member, and `shuttle_codec_ref #(T)` is a field codec like
+`shuttle_codec_u32`: it encodes a 4-byte big-endian table id and resolves it back to the handle. The object stays in an SV-side per-`T` table, the class keeps
 the ordinary reflected message surface (`type_tag`, `encode` / `decode`),
 and the tag is the macro's default class name.
 
@@ -858,7 +858,7 @@ an error and encodes id 0; decoding id 0 yields null.
 class FObj;
   int unsigned hist[$];
   `shuttle_reflect_begin(FObj)
-    `shuttle_this(shuttle_ref #(FObj))
+    `shuttle_this(shuttle_codec_ref #(FObj))
   `shuttle_reflect_end
 endclass
 
@@ -867,14 +867,14 @@ class AskObj;
   logic [31:0] mode;
   `shuttle_reflect_begin(AskObj)
     `shuttle_field(obj, FObj)
-    `shuttle_field(mode, shuttle_u32)
+    `shuttle_field(mode, shuttle_codec_u32)
   `shuttle_reflect_end
 endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchanged
 ```
 
 The two uses share one table and one encoding, so an object can enter as the whole payload, leave
-inside a value frame, and still resolve to the same handle on the far side. `shuttle_ref #(T)`
+inside a value frame, and still resolve to the same handle on the far side. `shuttle_codec_ref #(T)`
 also carries the lifetime verbs `free` and `clear`.
 
 Four constraints follow from the reference being a table index:
@@ -886,7 +886,7 @@ Four constraints follow from the reference being a table index:
   matches.
 - ids are allocated monotonically and never reused, so a stale reference resolves to null with a
   loud error line when the frame is decoded and never a silent alias onto a newer object.
-- the table holds a strong reference, so the owner calls `shuttle_ref #(T)::free(obj)` (or `clear()`)
+- the table holds a strong reference, so the owner calls `shuttle_codec_ref #(T)::free(obj)` (or `clear()`)
   only after every in-flight frame carrying that reference has been decoded. A typed mailbox
   decodes on delivery, so an already-queued item holds the handle decoded at delivery. Freeing
   before a later decode still turns an early free into a loud failure instead of a dangling read.

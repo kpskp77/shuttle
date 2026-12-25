@@ -64,8 +64,8 @@
 //     logic [31:0] addr;                 // field type is free; the codec name
 //     string       tag;                  // carries the width contract
 //     `shuttle_reflect_begin(Txn)
-//       `shuttle_field(addr, shuttle_u32)
-//       `shuttle_field(tag, shuttle_string)
+//       `shuttle_field(addr, shuttle_codec_u32)
+//       `shuttle_field(tag, shuttle_codec_string)
 //     `shuttle_reflect_end
 //   endclass
 // ============================================================================

@@ -524,12 +524,12 @@ module shuttle_tests_requester;
   // ── Native request/response with explicit codecs: both codec parameters are independent of
   //    the payload types on the requester and responder sides ───────────────────────────────
   class SvNativeIntResp implements shuttle_sink_nb;
-    local shuttle_publisher #(int, shuttle_i32) pub_;
+    local shuttle_publisher #(int, shuttle_codec_i32) pub_;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
     virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
-      int req = shuttle_packer #(int, shuttle_i32)::unpack(payload);
+      int req = shuttle_packer #(int, shuttle_codec_i32)::unpack(payload);
       int resp = req * 2;
       void'(pub_.reply(resp, meta));
     endfunction
@@ -539,9 +539,9 @@ module shuttle_tests_requester;
     automatic SvNativeIntResp resp = new ("sv.rq.native.resp");
     automatic shuttle_subscription svc = shuttle_subscribe_nb(
         "sv.rq.native.req", resp, "i32");
-    automatic shuttle_requester #(int, int, shuttle_i32, shuttle_i32) rq = new (
+    automatic shuttle_requester #(int, int, shuttle_codec_i32, shuttle_codec_i32) rq = new (
         "sv.rq.native.req", "sv.rq.native.resp");
-    automatic shuttle_call #(int, shuttle_i32) call;
+    automatic shuttle_call #(int, shuttle_codec_i32) call;
     automatic int reply;
     automatic bit ok;
 

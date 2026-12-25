@@ -7,8 +7,8 @@
 // Publisher<T, C>, so a native type (int / string / bit) can be
 // decoded without a reflected message class around it:
 //
-//   shuttle_publisher #(int, shuttle_i32) pub = new("req", ...);
-//   int v = shuttle_packer #(int, shuttle_i32)::unpack(bytes);
+//   shuttle_publisher #(int, shuttle_codec_i32) pub = new("req", ...);
+//   int v = shuttle_packer #(int, shuttle_codec_i32)::unpack(bytes);
 //
 // T is the value type, C the byte codec (defaults to T for a reflected message
 // class, which exposes static decode itself). The tag is a property of the

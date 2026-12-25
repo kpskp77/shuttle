@@ -324,7 +324,7 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 
 ### 对象引用以内部 id 过界
 
-动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。引用类照常用三件套反射宏，块里只放一个入口：`shuttle_this(shuttle_ref #(T))`。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个句柄，不经过成员名；`shuttle_ref #(T)` 与 `shuttle_u32` 同属字段编解码器，负责把 4 字节大端表 id 写进帧，再把它解析回句柄。对象留在 SV 侧按 `T` 特化的表里，类照常得到 `type_tag`、`encode` / `decode` 这套反射消息接口，标签取宏的默认类名。
+动机在[概念](concepts.md)里已经讲过：带队列、嵌套句柄或接口的类当不了值载荷，放宽 codec 子集也走不通。句柄会破坏值语义，`chandle` 根本进不了 `{>>{...}}`。引用类照常用三件套反射宏，块里只放一个入口：`shuttle_this(shuttle_codec_ref #(T))`。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个句柄，不经过成员名；`shuttle_codec_ref #(T)` 与 `shuttle_codec_u32` 同属字段编解码器，负责把 4 字节大端表 id 写进帧，再把它解析回句柄。对象留在 SV 侧按 `T` 特化的表里，类照常得到 `type_tag`、`encode` / `decode` 这套反射消息接口，标签取宏的默认类名。
 
 编解码之后的部分不需要知道引用这回事。类拿到的是普通消息类和字段编解码接口，所以 `FObj` 可以直接当 `shuttle_publisher #(FObj)`、`shuttle_requester #(FObj, Rsp)`、`shuttle_mailbox #(FObj)`、`shuttle_subscribe*` 的载荷类型，也可以写成 `shuttle_field(obj, FObj)`。框架里没有引用分支，也没有额外的引用包装类。sink 拿到原始 `byte payload[]`，调用 `shuttle_packer #(T, C)::unpack(payload)` 解码；有类型的 mailbox 在投递回调里解码，`shuttle_mailbox_bytes` 用 `"*"` 把原始字节排进队列。需要处理多个标签的接收方按 `meta.type_tag` 选分支。不存在 `shuttle_ref_publisher`、`shuttle_ref_subscription`、`shuttle_ref_mailbox` 或 `shuttle_ref_sink` 家族。句柄为 `null` 时记一条 error 并编码 id 0，解码 id 0 得到 `null`。
 
@@ -332,7 +332,7 @@ SV 侧把这条边沿做成类，理由只有一条：`@(posedge vif_.clk)` 是�
 class FObj;
   int unsigned hist[$];
   `shuttle_reflect_begin(FObj)
-    `shuttle_this(shuttle_ref #(FObj))
+    `shuttle_this(shuttle_codec_ref #(FObj))
   `shuttle_reflect_end
 endclass
 
@@ -341,19 +341,19 @@ class AskObj;
   logic [31:0] mode;
   `shuttle_reflect_begin(AskObj)
     `shuttle_field(obj, FObj)
-    `shuttle_field(mode, shuttle_u32)
+    `shuttle_field(mode, shuttle_codec_u32)
   `shuttle_reflect_end
 endclass
 shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
 ```
 
-两种用法共用一张表和一套编码，对象可以整帧进来、再经值帧的字段出去，到了对端仍是同一个句柄。`shuttle_ref #(T)` 还提供生命周期动词 `free` 和 `clear`。
+两种用法共用一张表和一套编码，对象可以整帧进来、再经值帧的字段出去，到了对端仍是同一个句柄。`shuttle_codec_ref #(T)` 还提供生命周期动词 `free` 和 `clear`。
 
 引用是表的索引，约束由此而来：
 
 - `T` 在每个提到它的对端都必须是同一个类类型（声明在 package 里，或放进两侧共同 include 的文件）。表和生成的标签都按 `T` 特化，也没有运行时注册步骤。标签就是普通反射宏给出的类名：C++ 镜像结构体换了名字时，要么让订阅方过滤那个拼写，要么把结构体命名成与标签一致。
 - id 单调分配，永不复用。过期引用在解码时解析为 `null` 并写一条 error，绝不会静默指到新对象上。
-- 表持有强引用。持有方要等所有携带该引用的在途帧都解码完，再调用 `shuttle_ref #(T)::free(obj)` 或 `shuttle_ref #(T)::clear()`。有类型的 mailbox 在投递时解码，已经入队的项保存投递当时解出的句柄。如果后面的解码还没发生就提前 `free`，解码方会记一条可见的错误，不会读到悬空对象。
+- 表持有强引用。持有方要等所有携带该引用的在途帧都解码完，再调用 `shuttle_codec_ref #(T)::free(obj)` 或 `shuttle_codec_ref #(T)::clear()`。有类型的 mailbox 在投递时解码，已经入队的项保存投递当时解出的句柄。如果后面的解码还没发生就提前 `free`，解码方会记一条可见的错误，不会读到悬空对象。
 - 同一个对象发布两次只占一个引用，高频发布方不会逐帧撑大表；表只随不同对象增长，`free` 是唯一的收缩途径。`clear()` 删除 `T` 的全部绑定。
 
 机制是纯 SV：没有 DPI 入口，也没有 broker 状态，因为只有持有方去解析，另一侧把引用当数据。它不是第二条消息通路：帧照旧走 broker，带 broker 的计数、顺序与完成语义，引用只决定载荷里那个数字是什么意思。整张对象图这样搬运，是用户自己把几样东西拼起来用，与 `Mailbox` / `Requester` 同一个思路。

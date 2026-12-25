@@ -2,7 +2,7 @@
 // shuttle_tests_ref.sv — objects crossing by reference through the broker
 //
 // A reference is one more codec: the handle class uses the ordinary reflection macros with
-// `shuttle_this(shuttle_ref #(T)) as its only entry, so the standard publisher, mailbox,
+// `shuttle_this(shuttle_codec_ref #(T)) as its only entry, so the standard publisher, mailbox,
 // subscription and requester/serve carry a handle as its payload unchanged. The table that maps
 // the 4-byte id to the object stays internal; the object class FObj carries a queue and a nested
 // handle, i.e. the things the encoding fundamentally cannot hold, so resolving to the same
@@ -30,15 +30,15 @@ module shuttle_tests_ref;
       s = s_;
     endfunction
     `shuttle_reflect_begin(FObj)
-      `shuttle_this(shuttle_ref #(FObj))
+      `shuttle_this(shuttle_codec_ref #(FObj))
     `shuttle_reflect_end
   endclass
 
-  // Queues of references are the ordinary vector codec over shuttle_ref #(T).
+  // Queues of references are the ordinary vector codec over shuttle_codec_ref #(T).
   class FObjVecMsg;
     FObj objs[$];
     `shuttle_reflect_begin(FObjVecMsg)
-      `shuttle_field(objs, shuttle_vec_ref #(FObj))
+      `shuttle_field(objs, shuttle_codec_vec_ref #(FObj))
     `shuttle_reflect_end
   endclass
 
@@ -105,7 +105,7 @@ module shuttle_tests_ref;
         check(got.objs[1] == b, "ref.vec_same_second_handle");
       end
     end
-    shuttle_ref #(FObj)::clear();
+    shuttle_codec_ref #(FObj)::clear();
   endtask
 
   task automatic case_ref_basic();
@@ -125,7 +125,7 @@ module shuttle_tests_ref;
     check(got == obj, "ref.same_handle");
     check(got != null && got.v == 7 && got.s == "seven", "ref.fields");
     check(box.try_recv(item) == 0 && item == null, "ref.basic_drained_item");
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
   endtask
 
   task automatic case_ref_mutation();
@@ -146,7 +146,7 @@ module shuttle_tests_ref;
     check(watch.last.hist.size() == 1 && watch.last.hist[0] == 42, "ref.shared_queue");
     check(watch.last.v == 2, "ref.shared_field");
     sub.unsubscribe();
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
   endtask
 
   task automatic case_ref_modes();
@@ -165,7 +165,7 @@ module shuttle_tests_ref;
     check(box.size() == 2, "ref.modes_frames");
     check(box.try_recv(item) && item.value == obj, "ref.modes_same_handle");
     check(box.try_recv(item) && item.value == obj, "ref.modes_same_handle_2");
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
   endtask
 
   task automatic case_ref_callbacks();
@@ -196,7 +196,7 @@ module shuttle_tests_ref;
     if (h != null) h.wait_done();
     check(blocking_watch.n == 1 && nb_watch.n == 3, "ref.callbacks_unsubscribed");
     nb_sub.unsubscribe();
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
   endtask
 
   // Reference receiver whose registration carries a cleanup hook: the hook runs in the revoking
@@ -237,7 +237,7 @@ module shuttle_tests_ref;
       v = v_;
     endfunction
     `shuttle_reflect_begin(SObj)
-      `shuttle_this(shuttle_ref #(SObj))
+      `shuttle_this(shuttle_codec_ref #(SObj))
     `shuttle_reflect_end
   endclass
 
@@ -280,8 +280,8 @@ module shuttle_tests_ref;
     check(multi.f_n + multi.s_n == 2, "ref.multi_no_extra_delivery");
     fsub.unsubscribe();
     ssub.unsubscribe();
-    shuttle_ref #(FObj)::free(fobj);
-    shuttle_ref #(SObj)::free(sobj);
+    shuttle_codec_ref #(FObj)::free(fobj);
+    shuttle_codec_ref #(SObj)::free(sobj);
   endtask
 
   task automatic case_ref_lifetime();
@@ -300,10 +300,10 @@ module shuttle_tests_ref;
     check(box.try_recv(item), "ref.lifetime_first_recv");
     got = item.value;
     check(got == obj, "ref.lifetime_first");
-    // shuttle_ref #(FObj)::free drops the reference binding; publishing the same object again
+    // shuttle_codec_ref #(FObj)::free drops the reference binding; publishing the same object again
     // binds a fresh one
     // (ids are never reused, so a stale frame can never alias another object).
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
     h = pub.publish_serial(obj);
     if (h != null) h.wait_done();
     h = pub.publish_serial(other);
@@ -315,14 +315,14 @@ module shuttle_tests_ref;
     check(box.try_recv(item), "ref.lifetime_other_recv");
     got = item.value;
     check(got == other, "ref.lifetime_other");
-    // shuttle_ref #(FObj)::clear() drops every binding for this type; the next publish rebinds.
-    shuttle_ref #(FObj)::clear();
+    // shuttle_codec_ref #(FObj)::clear() drops every binding for this type; the next publish rebinds.
+    shuttle_codec_ref #(FObj)::clear();
     h = pub.publish_serial(other);
     if (h != null) h.wait_done();
     check(box.try_recv(item), "ref.lifetime_after_clear_recv");
     got = item.value;
     check(got == other, "ref.lifetime_after_clear");
-    shuttle_ref #(FObj)::clear();
+    shuttle_codec_ref #(FObj)::clear();
   endtask
 
   // Reference inside a value message: request/response uses the *existing* shuttle_requester and
@@ -333,7 +333,7 @@ module shuttle_tests_ref;
     logic [31:0] mode;
     `shuttle_reflect_begin(AskObj)
       `shuttle_field(obj, FObj)
-      `shuttle_field(mode, shuttle_u32)
+      `shuttle_field(mode, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -341,8 +341,8 @@ module shuttle_tests_ref;
     logic [31:0] mode;
     int          v;
     `shuttle_reflect_begin(RspVal)
-      `shuttle_field(mode, shuttle_u32)
-      `shuttle_field(v, shuttle_i32)
+      `shuttle_field(mode, shuttle_codec_u32)
+      `shuttle_field(v, shuttle_codec_i32)
     `shuttle_reflect_end
   endclass
 
@@ -382,7 +382,7 @@ module shuttle_tests_ref;
     check(ok && rsp.mode == 32'd7, "ref.rq_reply");
     check(rsp.v == 41, "ref.rq_object_resolved");
     check(rq.stale_responses() == 0, "ref.rq_no_stale");
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
   endtask
 
   // Cross-language: the C++ peer sees a plain u32 and routes it back untouched; only the SV side
@@ -409,7 +409,7 @@ module shuttle_tests_ref;
     got = item.value;
     check(got == obj, "ref.xlang_same_handle");
     check(got != null && got.v == 11 && got.s == "eleven", "ref.xlang_fields");
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
     g_xlang_done++;
   endtask
 
@@ -428,7 +428,7 @@ module shuttle_tests_ref;
     // The callback ran after its own delay: the frame completed only once the task returned.
     check(slow.stamp - started >= weave_ns(100), "ref.blocking_consumed_time");
     sub.unsubscribe();
-    shuttle_ref #(FObj)::free(obj);
+    shuttle_codec_ref #(FObj)::free(obj);
   endtask
 
   // ── Revocation of a running reference delivery: the hook sees the resolved handle ──────
@@ -459,7 +459,7 @@ module shuttle_tests_ref;
     later.wait_done();
     check(sink.n == 2 && sink.last == obj2, "ref.rev_chain_continues");
     sub.unsubscribe();
-    shuttle_ref #(FObj)::clear();
+    shuttle_codec_ref #(FObj)::clear();
   endtask
 
   task automatic run_cases();

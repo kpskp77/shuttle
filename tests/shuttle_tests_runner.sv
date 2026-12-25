@@ -25,7 +25,7 @@ package shuttle_tests_runner;
   class XHs;
     byte v;
     `shuttle_reflect_begin(XHs)
-      `shuttle_field(v, shuttle_u8)
+      `shuttle_field(v, shuttle_codec_u8)
     `shuttle_reflect_end
   endclass
 

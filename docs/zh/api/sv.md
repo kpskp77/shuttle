@@ -21,4 +21,4 @@ topic 模式沿用 NATS 语法：`*` 匹配一段，`>` 匹配末尾的剩余部
 | Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
 | 类型标签 | `shuttle_type_tag #(T)::get()`、`` `shuttle_register_type(T, "Tag") `` | [编解码](codec.md) |
 | 请求与应答 | `shuttle_requester #(TReq, TResp, CReq, CResp)`、`shuttle_call #(TResp, CResp)`、`shuttle_publisher #(TResp, CResp)::reply` | [请求与应答](requester.md) |
-| 编解码 | `shuttle_packer #(T, C)::unpack`、`shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_u8` … `shuttle_vec_string`、`shuttle_vec #(E, C)`、`shuttle_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_ref #(T)) ``、`shuttle_vec_ref #(T)`、`shuttle_ref #(T)::free` / `clear` | [编解码](codec.md) |
+| 编解码 | `shuttle_packer #(T, C)::unpack`、`shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_codec_u8` … `shuttle_codec_vec_string`、`shuttle_codec_vec #(E, C)`、`shuttle_codec_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_codec_ref #(T)) ``、`shuttle_codec_vec_ref #(T)`、`shuttle_codec_ref #(T)::free` / `clear` | [编解码](codec.md) |

@@ -7,7 +7,7 @@
 // ── Reflection: generate the codec inside a message class ───────────────
 //
 // A value message uses the three-piece form (begin/field/end); a class used as an
-// object reference uses the same form, with `shuttle_this(shuttle_ref #(T))
+// object reference uses the same form, with `shuttle_this(shuttle_codec_ref #(T))
 // as its only entry. The macro-generated encode / decode functions are the
 // reusable field-list codec: a hand-written whole-object codec can call
 // T::encode / T::decode inside its own encode / decode.
@@ -16,8 +16,8 @@
 //     logic [31:0] addr;
 //     string       tag;
 //     `shuttle_reflect_begin(Txn)
-//       `shuttle_field(addr, shuttle_u32)
-//       `shuttle_field(tag, shuttle_string)
+//       `shuttle_field(addr, shuttle_codec_u32)
+//       `shuttle_field(tag, shuttle_codec_string)
 //     `shuttle_reflect_end
 //   endclass
 //
@@ -26,7 +26,7 @@
 // the codec contract) plus the codec-surface entry points used when this class
 // is a nested field of another message (encode / decode). Each FIELD is one (field,
 // codec) pair; the codec type must name a class exposing the uniform codec
-// (sv/shuttle/codec.svh builtins, another reflected message, or shuttle_ref #(T)).
+// (sv/shuttle/codec.svh builtins, another reflected message, or shuttle_codec_ref #(T)).
 // `shuttle_this(k)` passes the whole object to `k` instead of a member; it is the
 // whole-object counterpart of `shuttle_base(T)`.
 //
@@ -68,7 +68,7 @@ end else begin \
 end
 
 // `shuttle_this(k) — encode/decode the whole object through k, in place of naming a member.
-// `k` is any field codec (including `shuttle_ref #(T)`); runtime state lives in `o`, so no
+// `k` is any field codec (including `shuttle_codec_ref #(T)`); runtime state lives in `o`, so no
 // `this` keyword is involved and the dual-mode branch stays open to the compiler's folding.
 `define shuttle_this(k) \
 if (packing) begin \
@@ -89,7 +89,7 @@ end
 //   class Derived extends Base;
 //     `shuttle_reflect_begin(Derived)
 //     `shuttle_base(Base)
-//     `shuttle_field(data, shuttle_u32)
+//     `shuttle_field(data, shuttle_codec_u32)
 //     `shuttle_reflect_end
 //   endclass
 `define shuttle_base(T) \

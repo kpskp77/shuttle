@@ -220,11 +220,11 @@ endclass
 
 :::
 
-`Publisher<T, C>` / `shuttle_publisher #(T, C)` 把具体 topic 绑定到值类型 `T` 与编解码器类型 `C`，并发布该类型的帧。C++ 的 `C` 默认是 `Codec<T>`：内置、反射或自定义的编解码器会直接生效，带可用编解码器的类型不用写第二个参数，帧就能发给 SV 或字节订阅者；没有可用编解码器的类型仍可在 C++ 内部完成带类型投递。要换一种编码方式，就把另一个编解码器写进 `C`，例如 `Publisher<std::int32_t, Little32>`。SV 的 `C` 默认是 `T`，反射类自带编解码器，原生标量则显式写 `shuttle_publisher #(int, shuttle_i32)`。类型标签不来自 codec：C++ 用 `TypeTag<T>`，SV 用 `shuttle_type_tag #(T)::get()` 从 `T` 解析，注册表给内置标量固定名字，反射类自动登记标签，未登记的类型按 `$typename(T)` 解析（见[编解码](codec.md)）。解析出的标签不会为空。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
+`Publisher<T, C>` / `shuttle_publisher #(T, C)` 把具体 topic 绑定到值类型 `T` 与编解码器类型 `C`，并发布该类型的帧。C++ 的 `C` 默认是 `Codec<T>`：内置、反射或自定义的编解码器会直接生效，带可用编解码器的类型不用写第二个参数，帧就能发给 SV 或字节订阅者；没有可用编解码器的类型仍可在 C++ 内部完成带类型投递。要换一种编码方式，就把另一个编解码器写进 `C`，例如 `Publisher<std::int32_t, Little32>`。SV 的 `C` 默认是 `T`，反射类自带编解码器，原生标量则显式写 `shuttle_publisher #(int, shuttle_codec_i32)`。类型标签不来自 codec：C++ 用 `TypeTag<T>`，SV 用 `shuttle_type_tag #(T)::get()` 从 `T` 解析，注册表给内置标量固定名字，反射类自动登记标签，未登记的类型按 `$typename(T)` 解析（见[编解码](codec.md)）。解析出的标签不会为空。它除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造通过 broker 的类型声明校验具体 topic 名称：名称非空、不含通配符、没有空段，然后把 topic 绑定到类型标签。topic 已经绑定到其他标签时构造失败。SV 侧构造失败留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic；对同一个 topic 再构造一个发布者也合法，因为它复用已有绑定，同一 topic 的所有发布者共享序号和串行链。
 
 `publish_*` 按值接收 `T msg`，再把一份 `const T` 副本存进帧。右值先移动到参数，再移动到帧里；左值被复制。订阅者收到帧内的 `const T&`，回调结束后仍需使用时，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定或序号。
 
-SV 侧由 `C` 提供静态的 `encode(ref byte q[$], input T o)` 和 `decode(const ref byte b[], ref int pos, ref T o)`。反射宏会把这两个函数生成在消息类上，原生类型则由内置标量编解码器提供。默认 `C = T` 时，反射类用自己的编解码器；写成 `shuttle_publisher #(int, shuttle_i32)` 时，编解码器来自第二个参数。框架通过 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布发送的是解析出的标签；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
+SV 侧由 `C` 提供静态的 `encode(ref byte q[$], input T o)` 和 `decode(const ref byte b[], ref int pos, ref T o)`。反射宏会把这两个函数生成在消息类上，原生类型则由内置标量编解码器提供。默认 `C = T` 时，反射类用自己的编解码器；写成 `shuttle_publisher #(int, shuttle_codec_i32)` 时，编解码器来自第二个参数。框架通过 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`。每次发布发送的是解析出的标签；空 tag 和 `"*"` 会在 DPI 边界被拒绝（通配符只属于订阅）。
 
 ### 发布方式与顺序
 

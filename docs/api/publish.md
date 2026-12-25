@@ -175,7 +175,7 @@ simulation time, and runs on the background chain; a nonblocking callback implem
 `publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
 both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
 handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` filter
-receives frames of every tag. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_i32)::unpack(payload)`)
+receives frames of every tag. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
 or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
 pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
 under the single-active-process invariant, never from an arbitrary SV process.
@@ -310,7 +310,7 @@ with a built-in, reflected or custom codec reaches SV or byte subscribers withou
 while a type without one still delivers typed frames within C++. Pass another codec type as `C` to
 select a different byte layout, for example `Publisher<std::int32_t, Little32>`. In SV `C` defaults to `T`, so a reflected message class carries its
 own codec and a native
-scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_i32)`. The type tag is
+scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_codec_i32)`. The type tag is
 separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
 `shuttle_type_tag #(T)::get()`, whose registry gives built-in scalars canonical names and
 receives reflected class tags automatically, falling back to `$typename(T)` for an unregistered
@@ -332,7 +332,7 @@ rest of the frame state. Destroying a publisher does not remove the topic bindin
 On the SV side `C` supplies the static `encode(ref byte q[$], input T o)` and
 `decode(const ref byte b[], ref int pos, ref T o)` functions; the reflection macros generate
 them on a message class, and the built-in scalar codecs supply them for native types. With the
-default `C = T`, a reflected class carries its own codec; `shuttle_publisher #(int, shuttle_i32)`
+default `C = T`, a reflected class carries its own codec; `shuttle_publisher #(int, shuttle_codec_i32)`
 takes the codec from the second parameter instead. The framework packs through `C::encode`, so a
 handle class can be null without dereferencing `this`. The resolved tag is sent on every
 publish; the empty tag and `"*"` are rejected at the DPI boundary (wildcards belong to

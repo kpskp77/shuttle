@@ -18,8 +18,8 @@ module shuttle_demo_namespace;
     int unsigned baud;
     byte         mode;
     `shuttle_reflect_begin(UartCfg)
-      `shuttle_field(baud, shuttle_u32)
-      `shuttle_field(mode, shuttle_u8)
+      `shuttle_field(baud, shuttle_codec_u32)
+      `shuttle_field(mode, shuttle_codec_u8)
     `shuttle_reflect_end
   endclass
 

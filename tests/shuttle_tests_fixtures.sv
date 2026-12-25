@@ -26,8 +26,8 @@ package shuttle_tests_fixtures;
     int unsigned addr;
     int unsigned data;
     `shuttle_reflect_begin(XMsg)
-      `shuttle_field(addr, shuttle_u32)
-      `shuttle_field(data, shuttle_u32)
+      `shuttle_field(addr, shuttle_codec_u32)
+      `shuttle_field(data, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -35,7 +35,7 @@ package shuttle_tests_fixtures;
   class YMsg;
     int unsigned addr;
     `shuttle_reflect_begin(YMsg)
-      `shuttle_field(addr, shuttle_u32)
+      `shuttle_field(addr, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -45,7 +45,7 @@ package shuttle_tests_fixtures;
   class XRawMsg;
     int unsigned v;
     `shuttle_reflect_begin(XRawMsg)
-      `shuttle_field(v, shuttle_u32)
+      `shuttle_field(v, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -57,7 +57,7 @@ package shuttle_tests_fixtures;
     int unsigned op;
     // The macro generates unpack; this class only ever decodes C++-side requests.
     `shuttle_reflect_begin(XRqReq)
-      `shuttle_field(op, shuttle_u32)
+      `shuttle_field(op, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -65,7 +65,7 @@ package shuttle_tests_fixtures;
     int unsigned data;
     // Only ever published from SV; the C++ requester decodes it.
     `shuttle_reflect_begin(XRqResp)
-      `shuttle_field(data, shuttle_u32)
+      `shuttle_field(data, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -79,8 +79,8 @@ package shuttle_tests_fixtures;
     int x;
     int y;
     `shuttle_reflect_begin(XPoint)
-      `shuttle_field(x, shuttle_i32)
-      `shuttle_field(y, shuttle_i32)
+      `shuttle_field(x, shuttle_codec_i32)
+      `shuttle_field(y, shuttle_codec_i32)
     `shuttle_reflect_end
   endclass
 
@@ -89,7 +89,7 @@ package shuttle_tests_fixtures;
     XPoint       origin = new();
     XPoint       dest   = new();
     `shuttle_reflect_begin(XTrack)
-      `shuttle_field(id, shuttle_u32)
+      `shuttle_field(id, shuttle_codec_u32)
       `shuttle_field(origin, XPoint)
       `shuttle_field(dest, XPoint)
     `shuttle_reflect_end
@@ -103,7 +103,7 @@ package shuttle_tests_fixtures;
   class XHead;
     int unsigned seq;
     `shuttle_reflect_begin(XHead)
-      `shuttle_field(seq, shuttle_u32)
+      `shuttle_field(seq, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
 
@@ -111,7 +111,7 @@ package shuttle_tests_fixtures;
     shortint level;
     `shuttle_reflect_begin(XMid)
       `shuttle_base(XHead)
-      `shuttle_field(level, shuttle_i16)
+      `shuttle_field(level, shuttle_codec_i16)
     `shuttle_reflect_end
   endclass
 
@@ -119,7 +119,7 @@ package shuttle_tests_fixtures;
     byte flag;
     `shuttle_reflect_begin(XChain)
       `shuttle_base(XMid)
-      `shuttle_field(flag, shuttle_u8)
+      `shuttle_field(flag, shuttle_codec_u8)
     `shuttle_reflect_end
   endclass
 
@@ -132,8 +132,8 @@ package shuttle_tests_fixtures;
     int unsigned code;
     shortint     delta;
     `shuttle_reflect_begin(XNsMsg)
-      `shuttle_field(code, shuttle_u32)
-      `shuttle_field(delta, shuttle_i16)
+      `shuttle_field(code, shuttle_codec_u32)
+      `shuttle_field(delta, shuttle_codec_i16)
     `shuttle_reflect_end
   endclass
 
