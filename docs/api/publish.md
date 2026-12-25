@@ -550,8 +550,9 @@ proxy is interrupted at the await while the span finishes underneath. `revoke_re
 true once revocation was ever accepted, including after completion. Any answer a revoked SV
 callback produces is withheld by `shuttle_publisher::reply`.
 
-Revocation is not a delivery failure: a revoked target records no `Failure` and settles `revoked`.
-A callback task parked in an in-weave wait is cancelled there: C++ unwinds the wait with
+Revocation itself is not a delivery failure: a target that settles `revoked` records no `Failure`;
+a throwing cleanup hook is the exception described below. A callback task parked in an in-weave wait
+is cancelled there: C++ unwinds the wait with
 `weave::CancelledError`, while the SV bridge records the internal `SHUTTLE_WAIT_CANCELLED` status and
 re-arms cancellation on the calling task. The public SV wait task logs only a `trace` line and
 returns, and the callback is interrupted at its next in-weave blocking point. Callers read the

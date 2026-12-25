@@ -343,7 +343,7 @@ SV 的 `wait_done(timeout_fs)` 挂起，直到完成或截止；`0` 表示一直
 
 运行中的目标先收到清理钩子（如果注册了钩子），然后取消它的投递单元。取消落在 weave 内阻塞点；weave 外阻塞（SV 的普通 `#delay` 或外部调用）不可打断，取消保持待触发状态，等回调到达下一个 weave 内阻塞点或直接返回。`weave::shield` 区段永远不会被取消：等待代理的回调在代理处被打断，区段本身继续运行直到结束。`revoke_requested()` 在撤销第一次被接受时锁存为 true，完成后仍然保持。被撤销的 SV 回调产生的答案会被 `shuttle_publisher::reply` 扣下。
 
-撤销不是投递失败：被撤销的目标不产生 `Failure`，按 `revoked` 结算。回调任务停在 weave 内等待上时会在该处被取消：C++ 以 `weave::CancelledError` 退出等待；SV 桥接层收到取消后，把内部状态记为 `SHUTTLE_WAIT_CANCELLED`，再把取消重挂到调用任务上。公开的 SV 等待任务只写一条 `trace` 就返回，回调在下一个 weave 内阻塞点被中断。调用方从 `revoked()` / `revoke_requested()` 和计数器读取结果，不读取等待状态码。
+撤销本身不是投递失败：按 `revoked` 结算的目标不产生 `Failure`；清理钩子抛异常是例外，见下文。回调任务停在 weave 内等待上时会在该处被取消：C++ 以 `weave::CancelledError` 退出等待；SV 桥接层收到取消后，把内部状态记为 `SHUTTLE_WAIT_CANCELLED`，再把取消重挂到调用任务上。公开的 SV 等待任务只写一条 `trace` 就返回，回调在下一个 weave 内阻塞点被中断。调用方从 `revoked()` / `revoke_requested()` 和计数器读取结果，不读取等待状态码。
 
 清理钩子在撤销进程里同步运行，位置在 `Task::cancel` 之前。它不能阻塞，必须幂等，收到的参数是帧的 payload 和 `Meta`。钩子抛异常时，异常记为该目标的 `Failure`，目标按 `failed` 结算。钩子在取消之前运行，所以它执行时回调可能仍持有资源；钩子管理的状态要和回调仍在使用的状态分开。
 
