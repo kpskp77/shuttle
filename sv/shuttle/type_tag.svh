@@ -60,9 +60,7 @@ endclass
 class shuttle_type_tag #(type T = int);
   static function automatic string get();
     string tag = shuttle_type_tag_registry_::lookup_($typename(T));
-    if (tag.len() == 0)
-      return $typename(T);
-    return tag;
+    return tag.len() ? tag : $typename(T);
   endfunction
 endclass
 
