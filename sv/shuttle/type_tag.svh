@@ -49,9 +49,7 @@ class shuttle_type_tag_registry_;
 
   static function automatic string lookup_(string type_token);
     if (!initialized_) init_();
-    if (!tags_.exists(type_token))
-      return "";
-    return tags_[type_token];
+    return tags_.exists(type_token) ? tags_[type_token] : "";
   endfunction
 endclass
 
