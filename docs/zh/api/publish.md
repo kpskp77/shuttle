@@ -335,7 +335,7 @@ C++ 的 `wait()` 和 `wait(timeout)` 都先看 `done()`。已经完成的帧立�
 
 SV 的 `wait_done(timeout_fs)` 挂起，直到完成或截止；`0` 表示一直等。它没有返回状态：超时或失败写一条 `error` 级日志，带上 `first_error()`（没有订阅者文本时走 DPI 错误通道）；正常完成或取消完成只写一条 `trace` 日志。内部收到的是 `SHUTTLE_WAIT_OK`（所有目标完成，可能带失败）、`SHUTTLE_WAIT_TIMEOUT`、`SHUTTLE_WAIT_FAILED`（订阅者失败或内部错误）或 `SHUTTLE_WAIT_CANCELLED`（等待停在阻塞点期间帧被撤销）。取消不是错误，也不是失败，broker 会把该目标结算为 revoked。需要分支时，在它返回后调用 `done()`，再检查 `first_error()` 或计数器。
 
-两种语言里的等待都是同步组合等待；进入阻塞点时，它是 weave 内阻塞点，等待任务被取消就会抛 `CancelledError`（C++ 为 `weave::CancelledError`）。没有任务上下文时，等待没有所有者，不会收到取消。等待一个完成条件依赖等待者自身的帧，会在第一个阻塞点之前被判定，并通过 `weave::fatal` 结束运行。这类情况包括：帧自身的 `publish_now` 同步段、排在等待帧所在串行链后面的帧，以及正在投递的任务自己的帧。
+两种语言里的等待都是同步组合等待；进入阻塞点时，它就是 weave 内阻塞点，等待任务被 weave 取消时抛出 `weave::CancelledError`。没有任务上下文时，等待没有所有者，不会收到取消。等待一个完成条件依赖等待者自身的帧，会在第一个阻塞点之前被判定，并通过 `weave::fatal` 结束运行。这类情况包括：帧自身的 `publish_now` 同步段、排在等待帧所在串行链后面的帧，以及正在投递的任务自己的帧。
 
 ### 撤销
 

@@ -524,8 +524,8 @@ not an error and not a failure; the broker settles the target as revoked. To bra
 after it returns and inspect `first_error()` or the counters.
 
 In both languages waiting is a synchronization composite wait; when it parks it is an in-weave
-blocking point and can throw `CancelledError` (C++ `weave::CancelledError`) if the owning task is
-cancelled. Outside a task context the wait is ownerless and simply cannot be cancelled. Waiting on a
+blocking point where cancellation of the owning task by weave throws `weave::CancelledError`.
+Outside a task context the wait is ownerless and simply cannot be cancelled. Waiting on a
 frame whose completion depends on the waiting task is diagnosed before the first blocking point and
 ends the run through `weave::fatal`. This covers the frame's synchronous `publish_now` section, a
 frame queued behind the waiting frame's chain, and the waiting delivery task's own frame.
