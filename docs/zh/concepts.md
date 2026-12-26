@@ -16,7 +16,7 @@ shuttle 不新增等待种类，也不新增调度规则。时间、取消或撤
 
 shuttle 用到的部分：
 
-- publication、批量等待、mailbox、call 和叶子触发器的等待属于同步类。没有任务上下文也能等，但此时是无主等待，取消送不到这里。进了任务上下文，取消就以 `CancelledError` 到达。SV 回调任务在下一个 weave 内阻塞点被中断；DPI 等待桥接层在内部把这次取消记为 `SHUTTLE_WAIT_CANCELLED`，再把它重挂到回调任务上。
+- publication、批量等待和叶子触发器的等待属于同步类。没有任务上下文也能等，但此时是无主等待，取消送不到这里。进了任务上下文，取消就以 `CancelledError` 到达。SV 回调任务在下一个 weave 内阻塞点被中断；DPI 等待桥接层在内部把这次取消记为 `SHUTTLE_WAIT_CANCELLED`，再把它重挂到回调任务上。
 - `after_all` 和 `after_any` 在等待时创建各自的竞争任务，所以等待它们需要任务上下文；构造触发器不需要。
 - blocking 订阅入口在后台投递任务里运行，所以它的等待有任务上下文。nonblocking 回调不等待，也不得在 `publish_now` 的同步段里到达阻塞点。
 - 只能靠调用者自己完成的等待，会在等待调用处、进入第一次阻塞点之前被判为致命错误。例如：等待的帧排在当前任务自己的链后面；在投递回调里调用 `wait_all` / `quiesce_all`；`wait_topic` / `quiesce_topic` 的匹配范围覆盖了正在投递的帧。回调里等待一个无关 topic 是合法的。
@@ -51,7 +51,7 @@ broker 不在帧与帧之间保存载荷。订阅者只收到目标快照已经�
 | `topic_name` | 实际发布的具体 topic。通配订阅收到的也是真名，不是 pattern |
 | `type_tag` | 消息类型 tag |
 | `topic_seq` | 每个 topic 一个从 1 开始的计数器，由 broker 分配。两种语言和所有 publisher 共用同一条序列；`(topic_name, topic_seq)` 就是帧的身份 |
-| `corr_id` | 请求/应答的关联 id，0 表示无关联；它放在帧头里，payload 不用加字段 |
+| `corr_id` | 帧头里的关联 id，0 表示无关联 |
 | `stamp` | 发布时的仿真时间 |
 
 ### 订阅者和入口
@@ -144,15 +144,3 @@ broker 不在帧与帧之间保存载荷。订阅者只收到目标快照已经�
 SV 的清理钩子返回 `int`：0 表示成功，非 0 都是清理失败。清理钩子失败时，该目标记一条 `Failure` 并按 `failed` 结算；撤销本身不会因此取消。
 
 批量撤销 `revoke_topic` / `revoke_all` 遵循同一规则：只把调用时仍在途的帧转入撤销，并返回本次新转入的数量。
-
-### Mailbox
-
-**Mailbox** 是有队列的订阅：用来“等下一帧”，而不是“每来一帧都执行回调”。它注册的是 nonblocking 入口，内部回调只把帧拷进队列，所以 `publish_now` 可以同步把帧填进 mailbox。Mailbox 仍然是普通订阅者：计入 `subscriber_count()`，也支持通配 pattern。
-
-有界 mailbox 要选择溢出策略：丢弃最旧帧、丢弃最新帧或拒绝新帧。它不接受阻塞式策略，因为投递回调绝不能阻塞。队列溢出和订阅层丢帧分开计数。
-
-### Requester 与应答
-
-请求/应答是一层语法糖，底下还是同一组原语：一个请求 topic、一个应答 topic，`corr_id` 放在帧头。`Requester` 分配 `corr_id`，订阅应答 topic，再按 id 把应答分派到各个 `Call` 的队列。应答方一侧，C++ 的 `serve` 订阅请求 topic，调用 handler，并把返回值和回显的 id 一起发出去；SV 注册普通 sink，在回调里用 `shuttle_publisher::reply` 应答，由它回显 id。请求和应答必须使用不同的 topic，因为应答方在请求回调里发应答；如果两边同名，串行链必然死锁。
-
-一个请求可以有多个目标订阅者。约定每个目标回应一次；如果允许某些目标沉默，调用方就要限定自己等待的回包数量。

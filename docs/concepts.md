@@ -35,7 +35,7 @@ Shuttle does not restate them.
 
 What Shuttle uses:
 
-- Publication, batch/quiesce, mailbox, call and leaf trigger waits are synchronization waits.
+- Publication, batch/quiesce and leaf trigger waits are synchronization waits.
   They work outside a task context, but then they are ownerless and cannot be cancelled. In a task
   context cancellation reaches them as `CancelledError`. An SV callback task is interrupted at its
   next in-weave blocking point; the DPI wait bridge carries that cancellation internally as
@@ -121,7 +121,7 @@ fields on both sides:
 | `topic_name` | the concrete topic published to (never a wildcard, even for pattern subscribers) |
 | `type_tag` | the message type tag |
 | `topic_seq` | per-topic counter from 1, assigned by the broker, shared by both languages and all publishers — `(topic_name, topic_seq)` is the frame's identity |
-| `corr_id` | correlation id for request/response; 0 = uncorrelated, and it rides in the header rather than the payload |
+| `corr_id` | correlation id carried in the frame header; 0 = uncorrelated |
 | `stamp` | simulation time at publication |
 
 ### Subscriber and entry
@@ -293,32 +293,3 @@ revocation does not depend on whether the hook succeeded.
 
 Bulk revocation (`revoke_topic` / `revoke_all`) follows the same rule: it moves only in-flight frames
 into revoking and returns how many this call moved.
-
-### Mailbox
-
-A **mailbox** is a subscription with a queue: "wait for the next frame"
-instead of "let a callback handle each frame". It registers the nonblocking
-entry (the internal callback only copies into the queue), so `publish_now`
-fills a mailbox synchronously. A mailbox is an ordinary subscriber: it counts
-in `subscriber_count()` and honours wildcard patterns.
-
-Bounded mailboxes choose an overflow policy — drop the oldest frame, drop the
-newest frame, or reject new frames — and reject blocking policies because a
-delivery callback must never block. Queue overflow is tracked separately from
-subscription drops.
-
-### Requester and response
-
-Request/response is sugar over the same primitives: one request topic, one
-response topic, and the correlation id in the frame header. `Requester`
-allocates `corr_id`, subscribes to the response topic, and demultiplexes
-replies into per-`Call` queues. On the responder side, C++ `serve` subscribes
-to the request topic, calls your handler, and publishes the return value with
-the id echoed; SV registers an ordinary sink and answers inside the callback
-with `shuttle_publisher::reply`, which echoes the id. Request and response
-topics must differ (the responder publishes from inside its request callback
-— the same topic would deadlock the serial chain).
-
-A request may target several subscribers. The reply convention is one answer
-per target; a caller that tolerates silence must bound how many replies it
-waits for.
