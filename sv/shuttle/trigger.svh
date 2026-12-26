@@ -124,6 +124,17 @@ class shuttle_trigger;
     return fired_;
   endfunction
 
+  // Clear the sticky release flag so later publishes wait for wait_ready() or a new fire() again.
+  // True when it cleared a fired custom SV trigger; false when already clear or for a built-in
+  // kind (which has no release latch). Frames already released or already waiting are unaffected;
+  // a fire() followed by clear() before a frame reaches its wait drops that release.
+  function bit clear();
+    if (kind_ != SHUTTLE_TRIG_SV) return 0;
+    if (!fired_) return 0;
+    fired_ = 0;
+    return 1;
+  endfunction
+
   // Drop the registry entry: a frame created afterwards cannot wait on this object any more and
   // reports an error, while a wait already in flight keeps the object and is unaffected. Optional —
   // a run may keep every trigger alive to its end; this is what keeps a long run's registry bounded.

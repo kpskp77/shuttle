@@ -36,7 +36,8 @@ independently. In C++, a `Trigger` is a value handle over `std::function<void()>
 copies the handle and shares its captured condition state (`after(Event&)` / `after(Pulse&)` share
 the captured handle). A composite `after_all` / `after_any` is a recipe: every wait creates a
 fresh race, so a later wait does not inherit an earlier winner. In SystemVerilog, one
-`shuttle_trigger` object can be shared by several frames and `fire()` releases all of them.
+`shuttle_trigger` object can be shared by several frames and `fire()` releases all of them;
+`clear()` re-arms a fired custom trigger for later frames.
 
 Revoking frames published with a trigger settles the frames, not the condition: a delay keeps
 sleeping and an edge keeps waiting until the condition retires by itself or `fire()` wins the race.
@@ -164,6 +165,7 @@ class shuttle_trigger;
   virtual task wait_ready();     // override point for a custom SV trigger
   function void fire();
   function bit fired();
+  function bit clear();
   function void drop();
 endclass
 ```
@@ -193,7 +195,12 @@ object. It is idempotent and delivers the frame normally; it is not `revoke()`, 
 frame without delivery. Calling it on a built-in trigger logs an error and does nothing. `fired()`
 reports whether `fire()` has latched; a late wait returns immediately once true. Because the manual
 release runs side by side with an overriding wait, `fire()` abandons that wait promptly, even a
-native `@`.
+native `@`. `clear()` clears that sticky flag and re-arms the trigger: it returns `1` once and `0`
+afterwards (idempotent), and returns `0` for built-in triggers (which have no release latch).
+Frames already released by the earlier `fire()` are unaffected; frames published afterwards wait for
+`wait_ready()` or a new `fire()` again. Do not clear immediately after `fire()` while a frame
+published with the trigger has not yet reached its wait: the release is a latched state, not a
+pulse, so clearing it discards that release.
 
 `drop()` removes the object's registration. A frame created afterwards reports a trigger failure; a
 wait already in flight is unaffected. Dropping is optional and bounds the registry in long runs.
@@ -280,6 +287,7 @@ pub.publish_serial(tx, d);
 pub.publish_ordered(tx, s);
 pub.publish_unordered(tx, w);
 s.fire();                                 // release now; sticky and idempotent
+s.clear();                                // re-arm: later frames wait again
 ```
 
 :::
@@ -298,5 +306,7 @@ s.fire();                                 // release now; sticky and idempotent
 | `Gate::clear()` | gate immediate, or not fired | returns `false`; no state change |
 | `Gate(Trigger)` | condition later fails | it does not release the gate; the latch can still fire or the frame can be revoked |
 | `fire()` on a built-in SV trigger | — | logs an error and leaves the trigger unchanged |
+| `clear()` on a custom SV trigger | already cleared | returns `0`; no state change |
+| `clear()` on a built-in SV trigger | — | returns `0`; no state change |
 | A frame using a dropped SV trigger object | — | reports a trigger failure |
 | `fire()` / `wait_ready()` on a custom SV trigger | — | normal delivery, never a revocation |

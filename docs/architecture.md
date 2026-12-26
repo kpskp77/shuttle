@@ -769,8 +769,10 @@ timer service starts from the first process that arms a deadline.
 
 `fire()` is kept strictly separate from `Publication::revoke()`. `fire()` means *the condition
 holds*: the frame is delivered, later publishes with the same object skip the wait (sticky), and
-nothing about revocation changes. Revocation means *do not deliver, settle it*: it settles the
-target immediately and leaves the shared trigger armed for its siblings. One verb cannot stand for
+nothing about revocation changes. `clear()` clears that same sticky flag so later publishes wait
+again; frames already released or waiting are unaffected, matching `Gate::clear()`. Revocation
+means *do not deliver, settle it*: it settles the target immediately and leaves the shared
+trigger armed for its siblings. One verb cannot stand for
 both — merging them would either deliver revoked frames or silently cancel every sibling of a
 cancelled frame.
 

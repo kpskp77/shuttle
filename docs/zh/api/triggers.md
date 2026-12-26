@@ -20,7 +20,7 @@
 
 `serial` 或 `ordered` 的触发器在等待期间不占链，条件满足后帧才加入。等待期间，帧不在串行链上，也不阻塞同一 topic 的后续帧。链上帧的顺序是加入顺序，不是发布时间顺序。`unordered` 不加入任何链，触发器只控制它自己那批目标单元何时启动。
 
-一个触发器可以供多个帧共享；每个分发任务各自等待同一个条件。C++ 的 `Trigger` 是包住 `std::function<void()>` 的值句柄，复制句柄会共享捕获的条件状态（`after(Event&)` / `after(Pulse&)` 共享捕获的句柄）。组合触发器 `after_all` / `after_any` 只保存配方：每次等待都新建一场竞争，后一次等待不会继承先前的胜出结果。SystemVerilog 的一个 `shuttle_trigger` 对象也可以供多个帧共享，`fire()` 会放行所有这些帧。
+一个触发器可以供多个帧共享；每个分发任务各自等待同一个条件。C++ 的 `Trigger` 是包住 `std::function<void()>` 的值句柄，复制句柄会共享捕获的条件状态（`after(Event&)` / `after(Pulse&)` 共享捕获的句柄）。组合触发器 `after_all` / `after_any` 只保存配方：每次等待都新建一场竞争，后一次等待不会继承先前的胜出结果。SystemVerilog 的一个 `shuttle_trigger` 对象也可以供多个帧共享，`fire()` 会放行所有这些帧；`clear()` 会把已释放的自定义 SV 触发器重新上膛，之后的帧重新等待。
 
 撤销用触发器发布的帧，终结的是帧，不是条件：延时继续睡，边沿继续等，直到条件自己结束，或者 `fire()` 赢下竞争后退休。
 
@@ -111,6 +111,7 @@ class shuttle_trigger;
   virtual task wait_ready();     // override point for a custom SV trigger
   function void fire();
   function bit fired();
+  function bit clear();
   function void drop();
 endclass
 ```
@@ -125,7 +126,7 @@ endclass
 
 无参 `new()` 创建的触发器，何时就绪由 SV 代码自己决定，不依赖 C++/weave 的内置类型。基类通过 `fire()` 手动释放；子类可以覆写 `wait_ready()`，用它完成设计需要的等待，例如 `repeat (3) @(posedge vif.clk);` 或 `@(vif.valid);`。`wait_ready()` 就是完整的扩展点：它按需运行在这一帧自己的投递进程里，不会预先启动后台检查器，也不会为每条边加 DPI。手动释放和覆写的等待并行运行，先完成的一方丢掉另一方。
 
-`fire()` 置位粘性的释放标志，唤醒当前和以后等待这个对象的所有帧。它幂等，走正常投递；它不是 `revoke()`，后者不投递，直接把帧结算掉。对内置触发器调用 `fire()` 会记一条 error，然后什么都不做。`fired()` 报告 `fire()` 是否已经锁存；一旦为真，晚到的等待会立即返回。手动释放和覆写的等待并行运行，所以 `fire()` 能及时放弃覆写中的等待，哪怕是原生 `@`。
+`fire()` 置位粘性的释放标志，唤醒当前和以后等待这个对象的所有帧。它幂等，走正常投递；它不是 `revoke()`，后者不投递，直接把帧结算掉。对内置触发器调用 `fire()` 会记一条 error，然后什么都不做。`fired()` 报告 `fire()` 是否已经锁存；一旦为真，晚到的等待会立即返回。手动释放和覆写的等待并行运行，所以 `fire()` 能及时放弃覆写中的等待，哪怕是原生 `@`。`clear()` 清除同一个粘滞标志，触发器由此重新上膛：第一次清除已释放的触发器时返回 `1`，重复清除返回 `0`，对没有释放锁存器的内置触发器也返回 `0`。先前 `fire()` 放行过的帧不受影响；之后发布的帧重新等待 `wait_ready()` 或下一次 `fire()`。注意：`fire()` 后立刻 `clear()`，而此前发布的帧还没进入等待时，这次释放会丢失。释放是锁存状态，不是脉冲。
 
 `drop()` 移除对象的注册项。之后创建的帧会报告触发器失败；已经在途的等待不受影响。丢弃是可选项，用来限制长运行期间的注册表大小。
 
@@ -195,6 +196,7 @@ pub.publish_serial(tx, d);
 pub.publish_ordered(tx, s);
 pub.publish_unordered(tx, w);
 s.fire();                                 // release now; sticky and idempotent
+s.clear();                                // re-arm: later frames wait again
 ```
 
 :::
@@ -213,5 +215,7 @@ s.fire();                                 // release now; sticky and idempotent
 | `Gate::clear()` | 门是立即门，或者尚未释放过 | 返回 `false`；状态不变 |
 | `Gate(Trigger)` | 条件之后失败 | 不放行门；锁存器仍可 fire，或者帧被撤销 |
 | 对内置 SV 触发器调用 `fire()` | — | 记 error，触发器保持不变 |
+| 对自定义 SV 触发器调用 `clear()` | 已经清除过 | 返回 `0`；状态不变 |
+| 对内置 SV 触发器调用 `clear()` | — | 返回 `0`；状态不变 |
 | 帧使用的 SV 触发器对象已被 `drop()` | — | 报告触发器失败 |
 | 对自定义 SV 触发器调用 `fire()` 或运行 `wait_ready()` | — | 正常投递，绝不撤销 |

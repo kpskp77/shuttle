@@ -438,4 +438,58 @@ module shuttle_tests_trigger;
     sub.unsubscribe();
   endtask
 
+  // ── custom SV trigger clear(): re-arms a fired trigger so later frames wait again, and a
+  //    cleared design condition still releases on its own wait_ready(). Built-in kinds have no
+  //    release latch and clear() returns 0. ────────────────────────────────────────────────────
+  task automatic case_custom_trigger_clear();
+    automatic Rec                      rec = new();
+    automatic shuttle_subscription     sub = shuttle_subscribe("sv.t.svclear", rec, "XMsg");
+    automatic shuttle_publisher #(XMsg) pub = new("sv.t.svclear");
+    automatic XMsg                     m   = new();
+    automatic shuttle_trigger          t   = new();
+    automatic shuttle_trigger          imm = shuttle_trigger::none();
+    automatic shuttle_trigger          del = shuttle_trigger::after_delay(100_000_000);
+    automatic shuttle_publication      h;
+    automatic TestPosClkWatch          w   = new(edge_if);
+    automatic shuttle_trigger          c;
+
+    check(!t.clear(), "sv_clear.not_fired_returns_0");
+    check(!imm.clear(), "sv_clear.none_returns_0");
+    check(!del.clear(), "sv_clear.builtin_returns_0");
+    m.addr = 32'h91;
+    h      = pub.publish_serial(m, t);
+    #(10ns);
+    check(!h.done() && rec.blk_count == 0, "sv_clear.waits_before_fire");
+    t.fire();
+    h.wait_done();
+    check(rec.blk_count == 1 && rec.last.addr == 32'h91, "sv_clear.delivered_on_fire");
+    check(t.fired(), "sv_clear.fired_after_fire");
+    check(t.clear(), "sv_clear.clear_returns_1_once");
+    check(!t.fired(), "sv_clear.not_fired_after_clear");
+    check(!t.clear(), "sv_clear.second_clear_returns_0");
+
+    m.addr = 32'h92;
+    h      = pub.publish_serial(m, t);
+    #(10ns);
+    check(!h.done() && rec.blk_count == 1, "sv_clear.waits_again_after_clear");
+    t.fire();
+    h.wait_done();
+    check(rec.blk_count == 2 && rec.last.addr == 32'h92, "sv_clear.delivered_on_second_fire");
+
+    // A cleared design-condition trigger still releases on its own wait_ready().
+    edge_if.clk = 0;
+    #(1ns);
+    c = w.after();
+    c.fire();
+    check(c.clear(), "sv_clear.condition_clears");
+    m.addr = 32'h93;
+    h      = pub.publish_serial(m, c);
+    #(10ns);
+    check(!h.done() && rec.blk_count == 2, "sv_clear.condition_waits_after_clear");
+    edge_if.clk = 1;
+    h.wait_done();
+    check(rec.blk_count == 3 && rec.last.addr == 32'h93, "sv_clear.condition_delivers_on_edge");
+    sub.unsubscribe();
+  endtask
+
 endmodule

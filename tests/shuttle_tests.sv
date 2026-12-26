@@ -106,6 +106,7 @@ module shuttle_tests;
     m_trigger.case_custom_trigger();
     m_trigger.case_custom_trigger_shared();
     m_trigger.case_custom_trigger_condition();
+    m_trigger.case_custom_trigger_clear();
     m_trigger.case_custom_trigger_ordered();
     m_mailbox.case_mailbox();
     m_mailbox.case_mailbox_native();
