@@ -244,11 +244,13 @@ publishing repeatedly; each call allocates a trigger.
 Polarity is the macro name, never a runtime parameter. Gating (`@(posedge vif.clk iff vif.ready)`)
 and multi-signal conditions are a custom `shuttle_trigger` subclass overriding `wait_ready()`.
 
-A native `@` wait is out-of-weave blocking: a revoked frame is settled immediately and never
-delivered (dispatch re-checks the target's terminal state when the wait returns), but that delivery's
-SV process stays parked until the edge or `fire()` arrives. This is the same boundary as a bare
-`#delay` in an SV callback. A C++ waiter using `after(weave::sv::Edge)` or an SV condition built on
-`weave_edge` has a cancellable `Edge::wait()` instead.
+Generated triggers wait with a native `@` inside `wait_ready()`, which is out-of-weave blocking:
+weave cannot see or cancel that suspension, so it lasts until the edge or `fire()` releases it. The
+built-in C++ edge path (`after(weave::sv::Edge&)` / `shuttle_trigger::after_edge(weave_edge)`) waits
+through `Edge::wait()` inside the frame's delivery task instead; that wait is an in-weave blocking
+point and has a cancellation leg in the task context the delivery task provides. An SV-side
+condition that calls `weave_edge::wait_edge()` has no cancellation leg; use the bounded
+`wait_edge_for()` when the wait needs a way out.
 
 VCS 2018.09 treats `edge` as a reserved word (Verilog-AMS); choose user signal names accordingly.
 Class methods cannot be overloaded in this simulator vintage, hence the separate `after_edge` /

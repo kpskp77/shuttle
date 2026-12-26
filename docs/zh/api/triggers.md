@@ -161,7 +161,7 @@ pub.publish_serial(tx, w.after(3));      // three posedges
 
 使用哪个边沿由宏名决定，不能作为运行时参数传入。带门控的等待（例如 `@(posedge vif.clk iff vif.ready)`）和多信号条件，需要自定义 `shuttle_trigger` 子类并覆写 `wait_ready()`。
 
-原生 `@` 等待属于 weave 外阻塞。撤销不会等它结束：帧立刻结算，也不会再投递；等待返回时，分发会重新检查目标是否已经进入终态。不过，这次投递的 SV 进程会一直停到边沿或 `fire()` 到来。这和 SV 回调里直接写 `#delay` 是同一个边界。使用 `after(weave::sv::Edge)` 的 C++ 等待方，以及基于 `weave_edge` 的 SV 条件，都走可取消的 `Edge::wait()`。
+生成的触发器在 `wait_ready()` 里用原生 `@` 等待，属于 weave 外阻塞：weave 看不到这次等待，也无法取消停在这里的投递任务，只能等边沿到来或 `fire()` 放行。内置的 C++ 边沿路径（`after(weave::sv::Edge&)` / `shuttle_trigger::after_edge(weave_edge)`）改在帧的投递任务里经 `Edge::wait()` 等待，这是 weave 内阻塞；投递任务提供的任务上下文让这次等待可以响应取消。自定义 SV 条件里的 `weave_edge::wait_edge()` 也没有取消通道；需要能自行结束的等待时，用有界的 `wait_edge_for()`。
 
 VCS 2018.09 把 `edge` 当作保留字（Verilog-AMS），给信号命名时要避开这个词。这个版本的仿真器不支持类方法重载，所以 `after_edge` 和工厂类的 `after(n)` 使用不同名字。
 
