@@ -4,23 +4,26 @@
 **SV package:** `shuttle_pkg` (`shuttle_requester`, `shuttle_call`, `shuttle_publisher`, `shuttle_subscribe_with_cleanup`)
 
 `Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` is the
-requester’s half of request/response; `Call<TResp>` / `shuttle_call #(TResp,
-CResp)` is one outstanding request. C++ codec parameters default to `Codec<TReq>` / `Codec<TResp>`:
+requester’s half of request/response; `Call<TResp>` / `shuttle_call #(TResp)` is one outstanding
+request. C++ codec parameters default to `Codec<TReq>` / `Codec<TResp>`:
 a type with an available codec crosses an SV or byte boundary automatically, while a type without
-one still works inside C++; pass another codec type to select a different byte layout. SV codec parameters default to `TReq` / `TResp`; both type tags come from
+one still works inside C++; pass another codec type to select a different byte layout. SV codec
+parameters default to `TReq` / `TResp`; both type tags come from
 `shuttle_type_tag #(TReq)::get()` / `shuttle_type_tag #(TResp)::get()`, and the codec never sets
-them. The responder’s half is `serve` in C++ and an ordinary subscription
-sink calling `shuttle_publisher::reply` in SystemVerilog. Both are sugar over the ordinary publish/subscribe
-primitives plus the frame’s `corr_id`: the requester allocates the id, subscribes a nonblocking
-response entry and routes replies by id; the responder subscribes the request pattern and
-publishes the handler’s answer through `publish_now` with `NowPolicy::skip`, echoing `corr_id`.
+them. The SV requester owns response decoding through `CResp`; `shuttle_call` only stores the
+already-decoded `TResp` values and has no codec parameter. The responder’s half is `serve` in C++
+and an ordinary subscription sink calling `shuttle_publisher::reply` in SystemVerilog. Both are
+sugar over the ordinary publish/subscribe primitives plus the frame’s `corr_id`: the requester
+allocates the id, subscribes a nonblocking response entry and routes replies by id; the responder
+subscribes the request pattern and publishes the handler’s answer through `publish_now` with
+`NowPolicy::skip`, echoing `corr_id`.
 
 ## At a glance
 
 | Concept | C++ | SystemVerilog |
 |---|---|---|
 | Request side | `Requester<TReq, TResp, CReq, CResp>` | `shuttle_requester #(TReq, TResp, CReq, CResp)` |
-| Outstanding request | `Call<TResp>` | `shuttle_call #(TResp, CResp)` |
+| Outstanding request | `Call<TResp>` | `shuttle_call #(TResp)` |
 | Responder registration | `serve` (blocking / nonblocking / cleanup) | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | Response publish | built into `serve` | `shuttle_publisher #(TResp, CResp)::reply` |
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
@@ -82,13 +85,13 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   function int inflight();
   function longint stale_responses();
 
-  function shuttle_call #(TResp, CResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
-  function shuttle_call #(TResp, CResp) send_serial(TReq req, shuttle_trigger trig = null);
-  function shuttle_call #(TResp, CResp) send_ordered(TReq req, shuttle_trigger trig = null);
-  function shuttle_call #(TResp, CResp) send_unordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
+  function shuttle_call #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
 endclass
 
-class shuttle_call #(type TResp, type CResp = TResp);
+class shuttle_call #(type TResp);
   function int unsigned corr_id();
   function shuttle_publication publication();
   function int queued();
@@ -151,10 +154,13 @@ its slot to expire; later replies are counted stale once the slot is pruned. Cal
 ### Reply routing
 
 The response subscription is a nonblocking entry with value type `TResp` and codec type `CResp`;
-it delivers on the responder’s stack or inline in `publish_now`. A reply frame is unpacked through
-the codec `CResp` to `TResp` and routed by `corr_id` to the matching call’s queue. Frames whose id has no live, non-cancelled call (timed-out or pruned
-calls, cancelled calls, or replies published after cancellation) are counted in
-`stale_responses()`, never silently dropped; the receive path does not throw for them. A response
+it delivers on the responder’s stack or inline in `publish_now`. In C++, the typed subscription
+decodes the frame to `TResp` and routes it by `corr_id` to the matching call’s queue. In SV,
+`shuttle_requester::accept_response_` first checks that `corr_id` has a live, non-cancelled call,
+then unpacks the frame through `CResp` and passes it to that call. Frames whose id has no live,
+non-cancelled call (timed-out or pruned calls, cancelled calls, or replies published after
+cancellation) are counted in `stale_responses()`, never silently dropped; SV does not decode
+them, and the receive path does not throw for them. A response
 with a wrong type never reaches this requester because it is not a target. `inflight()` reports the
 number of live call slots (expired slots are pruned on send); SV cancelled calls are pruned on the
 next `send_*`, so a cancelled call can still be counted until then.

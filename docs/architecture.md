@@ -634,9 +634,8 @@ would queue the reply behind the callback that published it; the constructors th
 
 ### The SV requester is the same design, with the counter across the DPI
 
-`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp, CResp)` mirror `Requester` /
-`Call` shape for
-shape: the call slot is registered before the frame goes out (an nb responder answers inside the
+`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp)` mirror `Requester` /
+`Call`: the call slot is registered before the frame goes out (an nb responder answers inside the
 publish call), `wait_for` bounds the whole wait with one deadline, and `wait_all` reads its
 expected count from the request frame's `subscriber_count()`. One piece cannot live in SV and
 becomes a DPI entry instead — `shuttle_c_take_corr_id_` (the [`detail::take_corr_id`] counter is
@@ -646,9 +645,12 @@ topic mint the same id).
 The differences are the language, not the design: SV has no exceptions, so a failed constructor
 leaves `valid()` false with `last_error()` set, `send_*` returns a null call instead of throwing,
 and `recv`/`wait_*` report `ok == 0` for both timeout and cancellation (`TimeoutError` /
-`CancelledError` do not exist there). The demux needs a handlable subscription callback but the
-queue belongs to a parameterized class, so `shuttle_reply_target_` is a non-parameterized base
-whose `accept_response_` the requester overrides. Requests go out through the publish DPI entries
+`CancelledError` do not exist there). The demux needs a handlable subscription callback, while the
+call queue is parameterized only on `TResp`. `shuttle_reply_target_` is therefore a
+non-parameterized base: `shuttle_response_sink_` forwards the raw payload and `corr_id`, and the
+requester’s `accept_response_` checks for a live, non-cancelled call before unpacking through
+`CResp` and passing the value to `shuttle_call::push_`. `shuttle_call` has no codec parameter;
+response decoding belongs to the requester. Requests go out through the publish DPI entries
 directly, not through `shuttle_publisher` — the public quartet has no `corr_id` parameter, on purpose, and
 that is exactly why `shuttle_publisher::reply` bypasses it too. Cancellation is explicit
 (`cancel()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune_()` can only

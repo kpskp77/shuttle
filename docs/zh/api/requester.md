@@ -3,14 +3,14 @@
 **C++ 头文件：** `<shuttle/requester.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_requester`、`shuttle_call`、`shuttle_publisher`、`shuttle_subscribe_with_cleanup`）
 
-`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp, CResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定类型标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由应答；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数返回的应答，同时回显 `corr_id`。
+`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定类型标签。SV 的 `CResp` 留在 `shuttle_requester` 上，应答由请求方解码，`shuttle_call` 只保存已经解码的 `TResp`，不再带编解码器参数。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由应答；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数返回的应答，同时回显 `corr_id`。
 
 ## 速览
 
 | 概念 | C++ | SystemVerilog |
 |---|---|---|
 | 请求方 | `Requester<TReq, TResp, CReq, CResp>` | `shuttle_requester #(TReq, TResp, CReq, CResp)` |
-| 未完成请求 | `Call<TResp>` | `shuttle_call #(TResp, CResp)` |
+| 未完成请求 | `Call<TResp>` | `shuttle_call #(TResp)` |
 | 应答方注册 | `serve`（blocking / nonblocking / 清理钩子） | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | 应答发布 | `serve` 内置 | `shuttle_publisher #(TResp, CResp)::reply` |
 | 发送 | `send_now`、`send_serial`、`send_ordered`、`send_unordered` | 同样四个方法 |
@@ -72,13 +72,13 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   function int inflight();
   function longint stale_responses();
 
-  function shuttle_call #(TResp, CResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
-  function shuttle_call #(TResp, CResp) send_serial(TReq req, shuttle_trigger trig = null);
-  function shuttle_call #(TResp, CResp) send_ordered(TReq req, shuttle_trigger trig = null);
-  function shuttle_call #(TResp, CResp) send_unordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
+  function shuttle_call #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
 endclass
 
-class shuttle_call #(type TResp, type CResp = TResp);
+class shuttle_call #(type TResp);
   function int unsigned corr_id();
   function shuttle_publication publication();
   function int queued();
@@ -109,7 +109,7 @@ endclass
 
 ### 应答路由
 
-应答订阅是类型为 `TResp` 的 nonblocking 入口，在应答方的栈上投递，或在 `publish_now` 中内联执行。应答帧解包成 `TResp` 后，按 `corr_id` 送进对应调用的队列。如果应答帧找不到活跃且尚未取消的调用（调用可能已超时、被移除或取消，应答也可能在取消之后才发布），就计入 `stale_responses()`，不会悄悄丢掉；接收路径也不会因此抛异常。类型不匹配的应答不是该请求方的目标，根本不会到达这里。`inflight()` 报告活跃调用槽数量，过期槽在发送时清理；SV 取消的调用要等下一次 `send_*` 才清理，所以在那之前仍可能被计数。
+应答订阅是类型为 `TResp` 的 nonblocking 入口，在应答方的栈上投递，或在 `publish_now` 中内联执行。C++ 的带类型订阅先解出 `TResp`，再按 `corr_id` 送进对应调用的队列。SV 由 `shuttle_requester::accept_response_` 先确认 `corr_id` 对应活跃且尚未取消的调用，再用 `CResp` 解包，然后交给该调用的 `push_`。如果应答帧找不到活跃且尚未取消的调用（调用可能已超时、被移除或取消，应答也可能在取消之后才发布），就计入 `stale_responses()`，不会悄悄丢掉；SV 不会解码这种帧，接收路径也不会因此抛异常。类型不匹配的应答不是该请求方的目标，根本不会到达这里。`inflight()` 报告活跃调用槽数量，过期槽在发送时清理；SV 取消的调用要等下一次 `send_*` 才清理，所以在那之前仍可能被计数。
 
 ### 接收
 
@@ -248,7 +248,7 @@ if (svc == null) $fatal(1, "shuttle_subscribe failed");
 shuttle_requester #(XRqReq, XRqResp) rq =
     new("sv.rq.req", "sv.rq.resp");
 if (!rq.valid()) $fatal(1, "%s", rq.last_error());
-shuttle_call #(XRqResp) call = rq.send_now(req);  // CResp 默认取 XRqResp
+shuttle_call #(XRqResp) call = rq.send_now(req);  // 应答由 requester 解码
 if (call != null) begin
   bit ok;
   XRqResp reply;

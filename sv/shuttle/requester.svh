@@ -57,7 +57,7 @@ class shuttle_response_sink_ implements shuttle_sink_nb;
 endclass
 
 // ── Call: one outstanding request and the replies belonging to it ──────
-class shuttle_call #(type TResp, type CResp = TResp);
+class shuttle_call #(type TResp);
   local int unsigned   corr_id_;
   local weave_notify   notify_;  // wakeup carrier: a reply arrived / the call was cancelled
   local TResp          items[$]; // replies not taken yet
@@ -96,8 +96,8 @@ class shuttle_call #(type TResp, type CResp = TResp);
   endfunction
 
   // Delivery path — already routed here by corr_id.
-  function void push_(input byte payload[]);
-    items.push_back(shuttle_packer #(TResp, CResp)::unpack(payload));
+  function void push_(input TResp reply);
+    items.push_back(reply);
     notify_.notify();
   endfunction
 
@@ -208,7 +208,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   local string                    treq_tag_;
   local string                    tresp_tag_;
   local shuttle_publisher #(TReq, CReq) pub_;
-  local shuttle_call #(TResp, CResp)     calls_[int unsigned];
+  local shuttle_call #(TResp)     calls_[int unsigned];
   local longint                   stale_;
   local string                    error_;
 
@@ -285,7 +285,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
 
   // ── Demux (delivery path) ─────────────────────────────────────────────
   virtual function void accept_response_(input byte payload[], input int unsigned corr_id);
-    shuttle_call #(TResp, CResp) call;
+    shuttle_call #(TResp) call;
     if (!calls_.exists(corr_id)) begin
       stale_++;
       trace_requester_().trace($sformatf("reply corr=%0d has no live call, discarding (stale %0d)",
@@ -299,7 +299,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
                                         corr_id, stale_));
       return;
     end
-    call.push_(payload);
+    call.push_(shuttle_packer #(TResp, CResp)::unpack(payload));
   endfunction
 
   // Cancelled calls leave the table on the next send, so it stays bounded by the
@@ -319,8 +319,8 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   // Shared front half of send_*: validate, prune, allocate the id, and register
   // the slot before the frame goes out — a nonblocking responder replies inside
   // the publish call and that reply has to find its call.
-  local function shuttle_call #(TResp, CResp) begin_call_(output int unsigned corr_id);
-    shuttle_call #(TResp, CResp) call;
+  local function shuttle_call #(TResp) begin_call_(output int unsigned corr_id);
+    shuttle_call #(TResp) call;
     corr_id = 0;
     if (!valid()) begin
       error_ = "shuttle: empty requester handle";
@@ -339,7 +339,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   // Shared back half: attach the request frame, or fail the call (null return,
   // reason in last_error()). The request may well have reached its targets
   // already — the failure is about the completion handle, not the delivery.
-  local function shuttle_call #(TResp, CResp) finish_(shuttle_call #(TResp, CResp) call, int pid);
+  local function shuttle_call #(TResp) finish_(shuttle_call #(TResp) call, int pid);
     shuttle_publication h;
     if (pid <= 0) begin
       error_ = shuttle_c_last_error_();
@@ -356,9 +356,9 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
 
   // Send through publish_now: nonblocking responders answer on this stack, so
   // the reply is already queued when this returns.
-  function shuttle_call #(TResp, CResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
+  function shuttle_call #(TResp) send_now(TReq req, int policy = SHUTTLE_NOW_DEFER);
     int unsigned          corr_id;
-    shuttle_call #(TResp, CResp) call;
+    shuttle_call #(TResp) call;
     byte                  payload[];
     call = begin_call_(corr_id);
     if (call == null) return null;
@@ -368,9 +368,9 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
 
   // Send through publish_serial: background chain, replies arrive later (recv /
   // wait_* parks at a blocking point on the call's own event, never on the request frame).
-  function shuttle_call #(TResp, CResp) send_serial(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
     int unsigned          corr_id;
-    shuttle_call #(TResp, CResp) call;
+    shuttle_call #(TResp) call;
     byte                  payload[];
     int                   kind;
     longint               arg;
@@ -384,9 +384,9 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   endfunction
 
   // Send through publish_ordered: one task per target, replies interleave.
-  function shuttle_call #(TResp, CResp) send_ordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
     int unsigned          corr_id;
-    shuttle_call #(TResp, CResp) call;
+    shuttle_call #(TResp) call;
     byte                  payload[];
     int                   kind;
     longint               arg;
@@ -402,9 +402,9 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
 
   // Send through publish_unordered: one task per target, no chain and no order
   // guarantee; replies may interleave with other requests for the same target.
-  function shuttle_call #(TResp, CResp) send_unordered(TReq req, shuttle_trigger trig = null);
+  function shuttle_call #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
     int unsigned          corr_id;
-    shuttle_call #(TResp, CResp) call;
+    shuttle_call #(TResp) call;
     byte                  payload[];
     int                   kind;
     longint               arg;

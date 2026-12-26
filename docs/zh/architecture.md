@@ -270,9 +270,9 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 ### SV 请求方沿用同一套设计，只是计数器跨过 DPI
 
-`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp, CResp)` 与 `Requester` / `Call` 逐项对应：调用槽先登记，再发帧（nonblocking 应答方在发布调用内就作答），`wait_for` 用一个截止时刻约束整段等待，`wait_all` 从请求帧的 `subscriber_count()` 取期望应答数。只有一项状态无法放在 SV 侧，因此成为 DPI 入口：`shuttle_c_take_corr_id_`。计数器是进程级 C++ 状态，另一套计数器会让同一应答 topic 上的 SV 调用与 C++ 调用拿到同一个 id。
+`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp)` 与 `Requester` / `Call` 逐项对应：调用槽先登记，再发帧（nonblocking 应答方在发布调用内就作答），`wait_for` 用一个截止时刻约束整段等待，`wait_all` 从请求帧的 `subscriber_count()` 取期望应答数。只有一项状态无法放在 SV 侧，因此成为 DPI 入口：`shuttle_c_take_corr_id_`。计数器是进程级 C++ 状态，另一套计数器会让同一应答 topic 上的 SV 调用与 C++ 调用拿到同一个 id。
 
-区别只来自语言：SV 没有异常，所以构造失败后 `valid()` 为假，并留下 `last_error()`；`send_*` 返回空调用而不抛异常；`recv` / `wait_*` 对超时和取消都返回 `ok == 0`（SV 侧没有 `TimeoutError` / `CancelledError`）。分发需要一个能持句柄的订阅回调，而队列属于参数化类，所以 `shuttle_reply_target_` 做成非参数化基类，请求方覆写 `accept_response_`。请求直接走发布的 DPI 入口，不经过 `shuttle_publisher`：四个公开方法故意没有 `corr_id` 参数，`shuttle_publisher::reply` 绕开它也是这个原因。取消是显式的（`cancel()`，或把帧和调用一起收掉的 `revoke()`）；SV 没有 `weak_ptr`，调用方丢掉的槽不可见，`prune_()` 只能清掉已取消的调用，它们的应答计入 `stale_responses()`。
+区别只来自语言：SV 没有异常，所以构造失败后 `valid()` 为假，并留下 `last_error()`；`send_*` 返回空调用而不抛异常；`recv` / `wait_*` 对超时和取消都返回 `ok == 0`（SV 侧没有 `TimeoutError` / `CancelledError`）。分发需要一个能持有句柄的订阅回调，而调用队列只按 `TResp` 参数化，所以 `shuttle_reply_target_` 做成非参数化基类：`shuttle_response_sink_` 把原始载荷和 `corr_id` 转交进来，请求方的 `accept_response_` 先确认调用活跃且尚未取消，再用 `CResp` 解包，把值交给 `shuttle_call::push_`。`shuttle_call` 不带编解码器参数，应答解码归请求方。请求直接走发布的 DPI 入口，不经过 `shuttle_publisher`：四个公开方法故意没有 `corr_id` 参数，`shuttle_publisher::reply` 绕开它也是这个原因。取消是显式的（`cancel()`，或把帧和调用一起收掉的 `revoke()`）；SV 没有 `weak_ptr`，调用方丢掉的槽不可见，`prune_()` 只能清掉已取消的调用，它们的应答计入 `stale_responses()`。
 
 ### Mailbox = 订阅者 + 队列，不是第二种投递机制
 

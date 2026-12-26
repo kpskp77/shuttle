@@ -543,7 +543,7 @@ module shuttle_tests_requester;
         "sv.rq.native.req", resp, "i32");
     automatic shuttle_requester #(int, int, shuttle_codec_i32, shuttle_codec_i32) rq = new (
         "sv.rq.native.req", "sv.rq.native.resp");
-    automatic shuttle_call #(int, shuttle_codec_i32) call;
+    automatic shuttle_call #(int) call;
     automatic int reply;
     automatic bit ok;
 
