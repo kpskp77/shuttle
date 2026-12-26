@@ -138,10 +138,6 @@ C++ 的 `pattern()` 返回订阅模式（无效句柄返回空串）；`subscrip
 
 C++ 的 `Mailbox<T>` 返回 `MailboxItem<T>`，其中同时保存值和帧的 `Meta`。SV 的 `shuttle_mailbox_item #(T)` 保存类型为 `T` 的 `value` 和帧的 `shuttle_meta`，对应 C++ 的 `shuttle::MailboxItem<T>`。带类型的 mailbox 在 nonblocking 投递回调里先用所选编解码器解码每一帧，再放进队列：C++ 调用编解码器的 `decode`，SV 调用 `shuttle_packer #(T, C)::unpack(payload)`。因此 `try_recv` / `recv` 直接返回解码后的值；对于反射类，这个值就是对象句柄。`shuttle_mailbox_bytes` 使用默认的 `shuttle_mailbox_item`（`T = shuttle_bytes_t`），其 `value` 是原始编码载荷字节。
 
-### 自等待
-
-如果接收 mailbox 的回调本身负责填充这个 mailbox，按构造这就是死锁。等待处的自等待诊断只针对帧等待，所以不要在自己这一帧的投递回调里等待一个要靠该帧填充的 mailbox。nonblocking 回调向 mailbox 发布是安全的，因为推入永远不会阻塞。
-
 ## 失败
 
 C++ 用异常报告错误。SV 没有异常，注册错误经订阅路径写入日志，`drop_*` 下的溢出计入 `overflowed()`。mailbox 关闭后队列为空时，`recv` 用 `ok == 0` 表示。用 `null` 的 SV mailbox 句柄调用 `recv` 会解引用空对象，所以构造后要先检查 `valid()`。`try_recv` / `recv` 会把 mailbox item 移出队列；`close()` 不会清空它们。

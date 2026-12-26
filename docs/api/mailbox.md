@@ -203,13 +203,6 @@ C++ `Mailbox<T>` returns `MailboxItem<T>`: the value and the frame's `Meta`. SV
 directly. `shuttle_mailbox_bytes` uses the default
 `shuttle_mailbox_item` (`T = shuttle_bytes_t`): its `value` is the raw encoded payload bytes.
 
-### Self-wait
-
-Receiving from the mailbox inside a callback that is itself needed to fill the mailbox is a
-deadlock by construction; the wait-site diagnosis applies only to frame waits, so avoid waiting on
-a mailbox fed by your own frame. Publishing into a mailbox from a nonblocking callback is fine
-(push never blocks).
-
 ## Failures
 
 C++ reports errors with exceptions; SV has no exceptions, so registration errors log through the
