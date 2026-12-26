@@ -274,12 +274,12 @@ module shuttle_tests_requester;
 
     // (1) responder parked at a C++ blocking point: revoke() releases it and the hook runs before that
     call = cl_rq.send_serial(req);
-    check(call != null && !call.cancelled(), "svrq.crev_call");
+    check(call != null && !call.closed(), "svrq.crev_call");
     for (int i = 0; i < 1_000 && cl.entered == 0; i++) #(1ns);
     check(cl.entered == 1, "svrq.crev_entered");
     check(cl.hook_count == 0, "svrq.crev_no_hook_before");
     check(call.revoke() != 0, "svrq.crev_accepted");
-    check(call.cancelled() == 1, "svrq.crev_call_cancelled");
+    check(call.closed() == 1, "svrq.crev_call_closed");
     check(cl.hook_count == 1, "svrq.crev_hook_ran");
     check(cl.hook_op == 11, "svrq.crev_hook_request");
     check(cl.hook_seq != 0, "svrq.crev_hook_meta");
@@ -398,21 +398,21 @@ module shuttle_tests_requester;
       check(weave_now() == t0 + weave_ns(1), "svrq.block_suspended");  // the responder slept 1ns
     end
 
-    // a cancelled call stops accepting replies: the answer that still arrives is counted as stale,
+    // a closed call stops accepting replies: the answer that still arrives is counted as stale,
     // and a pending recv returns ok == 0 instead of waiting for its deadline
     call = rq.send_serial(req);
-    check(call != null, "svrq.cancel_call");
+    check(call != null, "svrq.close_call");
     if (call != null) begin
-      call.cancel();
+      call.close();
       call.publication().wait_done();  // every target has been served by now
-      check(call.cancelled() != 0, "svrq.cancelled");
+      check(call.closed() != 0, "svrq.closed");
       check(rq.stale_responses() == 1, "svrq.stale_counted");
-      check(call.queued() == 0, "svrq.cancelled_queue_dropped");
+      check(call.queued() == 0, "svrq.closed_queue_dropped");
       call.recv(ok, resp, weave_us(1));
-      check(ok == 0, "svrq.cancelled_recv_not_ok");
+      check(ok == 0, "svrq.closed_recv_not_ok");
     end
 
-    // the next send prunes the cancelled slot: the table stays bounded by the calls still in flight
+    // the next send prunes the closed slot: the table stays bounded by the calls still in flight
     call = rq.send_now(req);
     check(call != null && rq.inflight() == 3, "svrq.pruned_table");
 

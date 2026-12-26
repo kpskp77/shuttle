@@ -255,12 +255,12 @@ task automatic query_device();
   RegResp replies[$];
   call.wait_all(replies, weave_us(1));
   if (replies.size() == 0) begin
-    call.revoke();  // 结束请求，同时取消这次 call
+    call.revoke();  // 结束请求，同时关闭这次 call
   end
 endtask
 ```
 
-`wait_all` 按请求帧的目标数等应答，每个目标一个。如果请求 topic 上还有只旁观的订阅者，改用 `wait_for(<应答方数量>, timeout)`。`call.cancel()` 只放弃等待方，之后到达的应答记为 stale；`call.revoke()` 还会结算请求帧并运行清理钩子。requester 不会隐式取消。SV 侧只有 `shuttle_publisher::reply()` 这一个应答入口；请求已撤销时，broker 会扣下应答。
+`wait_all` 按请求帧的目标数等应答，每个目标一个。如果请求 topic 上还有只旁观的订阅者，改用 `wait_for(<应答方数量>, timeout)`。`call.close()` 只放弃等待方，之后到达的应答记为 stale；`call.revoke()` 还会结算请求帧并运行清理钩子。requester 不会隐式关闭调用。SV 侧只有 `shuttle_publisher::reply()` 这一个应答入口；请求已撤销时，broker 会扣下应答。
 
 ## 等时钟边沿或手动放行后再发激励
 

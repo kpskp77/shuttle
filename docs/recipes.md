@@ -276,15 +276,15 @@ task automatic query_device();
   RegResp replies[$];
   call.wait_all(replies, weave_us(1));
   if (replies.size() == 0) begin
-    call.revoke();  // stop the request and cancel the call
+    call.revoke();  // stop the request and close the call
   end
 endtask
 ```
 
 `wait_all` expects one reply per target of the request frame. If an observer also subscribes to the
-request topic, use `wait_for(<responder count>, timeout)` instead. `call.cancel()` only abandons the
+request topic, use `wait_for(<responder count>, timeout)` instead. `call.close()` only abandons the
 waiter and counts later replies as stale; `call.revoke()` also settles the request frame and runs
-cleanup hooks. A requester never cancels implicitly. On the SV side, `shuttle_publisher::reply()`
+cleanup hooks. A requester never closes implicitly. On the SV side, `shuttle_publisher::reply()`
 is the only answer verb; the response is withheld when the request has already been revoked.
 
 ## Hold stimulus until a clock edge or manual release

@@ -192,8 +192,8 @@ module shuttle_demo_requester;
       $display("[rpc] wait_for returned 1 reply, then timed out");
     end
 
-    // ── Call::revoke() / cancel(): stop an in-flight request ──
-    // The stuck responder blocks for 10ms; revoke() settles the target revoked and cancels the
+    // ── Call::revoke() / close(): stop an in-flight request ──
+    // The stuck responder blocks for 10ms; revoke() settles the target revoked and closes the
     // call in one verb. A plain SV #delay cannot be interrupted, but the target is already revoked
     // and shuttle_publisher::reply withholds the answer it computes afterwards.
     begin
@@ -206,12 +206,12 @@ module shuttle_demo_requester;
       for (int i = 0; i < 1_000 && stk.entered == 0; i++) #(1ns);
       if (stk.entered != 1) $error("requester: the stuck responder did not enter");
       if (call.revoke() != 1) $error("requester: revoke() must accept an in-flight call");
-      if (call.cancelled() != 1) $error("requester: revoke() must also cancel the call");
+      if (call.closed() != 1) $error("requester: revoke() must also close the call");
       call.publication().wait_done();
       if (call.publication().revoked() != 1) $error("requester: the target must settle revoked");
       call.wait_all(each, weave_us(1));
       if (each.size() != 0) $error("requester: a revoked call must not receive replies");
-      $display("[rpc] Call::revoke() cancelled the call and revoked the frame");
+      $display("[rpc] Call::revoke() closed the call and revoked the frame");
       stk_svc.unsubscribe();
     end
 

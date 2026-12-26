@@ -38,7 +38,7 @@
 //
 // ── Lifetime and stale replies ──────────────────────────────────────────
 // A Call holds the only reference to its slot; the Requester keeps a weak
-// reference, so dropping the handle (or cancel()) frees the slot and any reply
+// reference, so dropping the handle (or close()) frees the slot and any reply
 // that arrives afterwards is counted in stale_responses() and discarded. This is
 // also what makes a shared response topic harmless (still not recommended).
 //
@@ -101,7 +101,7 @@ template <typename TResp>
 struct CallState {
   std::deque<TResp> items;
   weave::Event wake;
-  bool cancelled = false;
+  bool closed = false;
 };
 
 // Shared by the Requester and its Calls: one response subscription, the demux
@@ -126,7 +126,7 @@ struct ResponseTable {
   void deliver(const TResp& resp, std::uint32_t corr_id) {
     auto it = inflight.find(corr_id);
     if (it == inflight.end()) {
-      ++stale;  // response for a call that was cancelled or already dropped
+      ++stale;  // response for a call that was closed or already dropped
       trace_requester()->trace("reply corr={} has no live call, discarding (stale {})", corr_id,
                                stale);
       return;
@@ -139,9 +139,9 @@ struct ResponseTable {
                                corr_id, stale);
       return;
     }
-    if (call->cancelled) {
+    if (call->closed) {
       ++stale;
-      trace_requester()->trace("reply corr={} belongs to a cancelled call, discarding (stale {})",
+      trace_requester()->trace("reply corr={} belongs to a closed call, discarding (stale {})",
                                corr_id, stale);
       return;
     }
@@ -153,13 +153,13 @@ struct ResponseTable {
 };
 
 // Blocks until the call's queue is non-empty, the deadline passes, or the slot
-// is cancelled. The queue is checked before waiting on the deadline, so a reply
+// is closed. The queue is checked before waiting on the deadline, so a reply
 // that is already there is never lost to a timeout.
 template <typename TResp>
 bool wait_call(const std::shared_ptr<CallState<TResp>>& call,
                std::optional<weave::time_point> deadline) {
   while (call->items.empty()) {
-    if (call->cancelled) return false;
+    if (call->closed) return false;
     if (!wait_wake(call->wake, deadline)) return false;
   }
   return true;
@@ -182,7 +182,7 @@ inline void check_topics(const std::string& req_topic, const std::string& resp_t
 // Handle for one outstanding request: the replies that belong to it. revoke() is
 // "this request is no longer wanted" in one step — the frame is revoked (so a
 // parked responder is released and its answer withheld) and the call stops
-// accepting replies; cancel() keeps only the call half, for a caller that wants
+// accepting replies; close() keeps only the call half, for a caller that wants
 // to stop listening while the responders still do their work.
 template <typename TResp>
 class Call {
@@ -196,7 +196,7 @@ public:
   [[nodiscard]] Publication publication() const { return pub_; }
   // Replies that already arrived and are waiting to be taken
   [[nodiscard]] std::size_t queued() const { return state_ ? state_->items.size() : 0; }
-  [[nodiscard]] bool cancelled() const { return !state_ || state_->cancelled; }
+  [[nodiscard]] bool closed() const { return !state_ || state_->closed; }
 
   // Next reply; blocks until one arrives (use the timed form unless a responder
   // is guaranteed to answer).
@@ -225,14 +225,14 @@ public:
     if (!state_) return out;
     const std::optional<weave::time_point> deadline = weave::now() + timeout;
     while (out.size() < n) {
-      if (state_->cancelled) break;
+      if (state_->closed) break;
       if (!detail::wait_call(state_, deadline)) break;
       out.push_back(take());
     }
     if (out.size() < n)
       detail::trace_requester()->debug(
-          "call corr={} got {} of {} expected replies{} (cancelled={})", corr_id_, out.size(), n,
-          state_->cancelled ? "" : " before the deadline", state_->cancelled ? 1 : 0);
+          "call corr={} got {} of {} expected replies{} (closed={})", corr_id_, out.size(), n,
+          state_->closed ? "" : " before the deadline", state_->closed ? 1 : 0);
     return out;
   }
 
@@ -245,32 +245,32 @@ public:
 
   // Revoke the request frame and stop accepting replies: the composition a
   // caller would otherwise write by hand (`publication().revoke()` plus
-  // `cancel()`), because the request's own frame inherits the caller's
+  // `close()`), because the request's own frame inherits the caller's
   // decision and a reply to a frame nobody wants is not worth delivering. The
   // return value is what `revoke()` on the frame answered — false when the
-  // frame was already terminal or already revoking; the call is cancelled
+  // frame was already terminal or already revoking; the call is closed
   // either way.
   bool revoke() {
     const bool accepted = pub_.valid() && pub_.revoke();
-    cancel();
+    close();
     return accepted;
   }
 
   // Stop accepting replies: the slot is freed, later replies become stale, and
   // a blocked recv() returns nullopt.
-  void cancel() {
-    if (!state_ || state_->cancelled) return;
-    detail::trace_requester()->debug("call corr={} cancelled ({} unread replies discarded)",
-                                     corr_id_, state_->items.size());
-    state_->cancelled = true;
+  void close() {
+    if (!state_ || state_->closed) return;
+    detail::trace_requester()->debug("call corr={} closed ({} unread replies discarded)", corr_id_,
+                                     state_->items.size());
+    state_->closed = true;
     state_->items.clear();
     state_->wake.set();
-    if (cancel_) cancel_();
+    if (close_) close_();
   }
 
 private:
   std::shared_ptr<detail::CallState<TResp>> state_;
-  std::function<void()> cancel_;  // erases the slot from the requester's table
+  std::function<void()> close_;  // erases the slot from the requester's table
   std::uint32_t corr_id_ = 0;
   Publication pub_;
 
@@ -283,10 +283,10 @@ private:
     return msg;
   }
 
-  Call(std::shared_ptr<detail::CallState<TResp>> state, std::function<void()> cancel,
+  Call(std::shared_ptr<detail::CallState<TResp>> state, std::function<void()> close,
        std::uint32_t corr_id, Publication pub)
       : state_(std::move(state)),
-        cancel_(std::move(cancel)),
+        close_(std::move(close)),
         corr_id_(corr_id),
         pub_(std::move(pub)) {}
 
@@ -297,9 +297,9 @@ namespace detail {
 
 struct CallAccess {
   template <typename TResp>
-  static Call<TResp> make(std::shared_ptr<CallState<TResp>> state, std::function<void()> cancel,
+  static Call<TResp> make(std::shared_ptr<CallState<TResp>> state, std::function<void()> close,
                           std::uint32_t corr_id, Publication pub) {
-    return Call<TResp>(std::move(state), std::move(cancel), corr_id, std::move(pub));
+    return Call<TResp>(std::move(state), std::move(close), corr_id, std::move(pub));
   }
 };
 
@@ -333,7 +333,7 @@ public:
     }
     return n;
   }
-  // Responses whose corr_id belonged to no live call (cancelled / dropped handles)
+  // Responses whose corr_id belonged to no live call (closed / dropped handles)
   [[nodiscard]] std::uint64_t stale_responses() const { return table_->stale; }
 
   // Same four flavors and parameter shapes as Publisher: send_serial /

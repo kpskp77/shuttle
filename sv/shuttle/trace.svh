@@ -59,7 +59,7 @@ shuttle_sv_logger_ lg_trigger_ = null;
 // sides (Mailbox in C++, shuttle_mailbox in SV).
 shuttle_sv_logger_ lg_mailbox_ = null;
 // Request/response: calls going out, replies demultiplexed by corr_id, stale
-// replies, cancelled calls, responder registration.
+// replies, closed calls, responder registration.
 shuttle_sv_logger_ lg_requester_ = null;
 
 function automatic shuttle_sv_logger_ trace_pub_();

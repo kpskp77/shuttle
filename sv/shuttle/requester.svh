@@ -44,7 +44,7 @@ endclass
 
 // Nonblocking response subscription callback: route the frame by corr_id.
 // It runs on the responder's stack, so accepting is pure bookkeeping — a frame
-// whose id matches no call is an expected event (cancelled or timed-out call),
+// whose id matches no call is an expected event (closed or timed-out call),
 // counted by the requester, never reported.
 class shuttle_response_sink_ implements shuttle_sink_nb;
   local shuttle_reply_target_ link_;
@@ -59,15 +59,15 @@ endclass
 // ── Call: one outstanding request and the replies belonging to it ──────
 class shuttle_call #(type TResp);
   local int unsigned   corr_id_;
-  local weave_notify   notify_;  // wakeup carrier: a reply arrived / the call was cancelled
+  local weave_notify   notify_;  // wakeup carrier: a reply arrived / the call was closed
   local TResp          items[$]; // replies not taken yet
-  local bit            cancelled_;
+  local bit            closed_;
   local shuttle_publication pub_;
 
   function new(int unsigned corr_id);
     corr_id_   = corr_id;
     notify_    = new ();
-    cancelled_ = 0;
+    closed_ = 0;
   endfunction
 
   function int unsigned corr_id();
@@ -84,8 +84,8 @@ class shuttle_call #(type TResp);
     return items.size();
   endfunction
 
-  function bit cancelled();
-    return cancelled_;
+  function bit closed();
+    return closed_;
   endfunction
 
   // ── internal: called by shuttle_requester ─────────────────────────────
@@ -105,7 +105,7 @@ class shuttle_call #(type TResp);
     return items.pop_front();
   endfunction
 
-  // Blocks until a reply is queued, the call is cancelled, or the deadline
+  // Blocks until a reply is queued, the call is closed, or the deadline
   // (femtoseconds, 0 = wait forever) passes. The queue is checked first, so a
   // reply that is already there never turns into a timeout.
   local task automatic wait_nonempty_(output bit ok, input bit has_deadline,
@@ -117,7 +117,7 @@ class shuttle_call #(type TResp);
         ok = 1;
         return;
       end
-      if (cancelled_) return;
+      if (closed_) return;
       // The deadline is checked here, not from the wait's `hit`: a notification
       // latches nothing, so the queue above is the only state, and a reply and
       // the timeout may land in the same time slot.
@@ -130,7 +130,7 @@ class shuttle_call #(type TResp);
     end
   endtask
 
-  // Next reply. ok == 0 means the deadline passed or the call was cancelled
+  // Next reply. ok == 0 means the deadline passed or the call was closed
   // (SV has no TimeoutError to throw); timeout_fs == 0 waits forever.
   task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
     bit     has_deadline;
@@ -170,15 +170,15 @@ class shuttle_call #(type TResp);
 
   // Revoke the request frame and stop accepting replies: the composition a
   // caller would otherwise write by hand (`publication().revoke()` then
-  // `cancel()`). The return value is what the frame's revoke() answered — 0 when
-  // it was already terminal or already revoking; the call is cancelled either
+  // `close()`). The return value is what the frame's revoke() answered — 0 when
+  // it was already terminal or already revoking; the call is closed either
   // way, and a reply computed after the revocation is withheld by
   // shuttle_publisher::reply.
   function bit revoke();
     bit accepted = 0;
-    if (cancelled_) return 0;
+    if (closed_) return 0;
     if (pub_ != null) accepted = pub_.revoke();
-    cancel();
+    close();
     return accepted;
   endfunction
 
@@ -186,13 +186,13 @@ class shuttle_call #(type TResp);
   // returns ok == 0, and whatever still arrives is counted as stale by the
   // requester. Deterministic on purpose — a call nobody waits for any more is
   // finished explicitly, not by luck.
-  function void cancel();
-    if (cancelled_) return;
-    trace_requester_().debug($sformatf("call corr=%0d cancelled (%0d unread replies discarded)",
+  function void close();
+    if (closed_) return;
+    trace_requester_().debug($sformatf("call corr=%0d closed (%0d unread replies discarded)",
                                       corr_id_, items.size()));
-    cancelled_ = 1;
+    closed_ = 1;
     items.delete();
-    // Closed, not notified: weave_notify::close() never suspends, so cancel() stays a
+    // Closed, not notified: weave_notify::close() never suspends, so close() stays a
     // nonblocking function (revoke() calls it) while the event goes away with the call.
     // A reply that still arrives queues as before: notify() on a closed notification
     // is a no-op, and the queue the requester reads is the state.
@@ -276,7 +276,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
     return calls_.num();
   endfunction
 
-  // Replies that arrived for a call nobody waits for any more (cancelled before
+  // Replies that arrived for a call nobody waits for any more (closed before
   // the answer, or published after the call was pruned): counted, never silently
   // dropped.
   function longint stale_responses();
@@ -293,21 +293,21 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
       return;
     end
     call = calls_[corr_id];
-    if (call.cancelled()) begin
+    if (call.closed()) begin
       stale_++;
-      trace_requester_().trace($sformatf("reply corr=%0d belongs to a cancelled call, discarding (stale %0d)",
+      trace_requester_().trace($sformatf("reply corr=%0d belongs to a closed call, discarding (stale %0d)",
                                         corr_id, stale_));
       return;
     end
     call.push_(shuttle_packer #(TResp, CResp)::unpack(payload));
   endfunction
 
-  // Cancelled calls leave the table on the next send, so it stays bounded by the
+  // Closed calls leave the table on the next send, so it stays bounded by the
   // calls still in flight. (SV has no weak references: a call the caller merely
-  // forgot is not detectable, so cancel it.)
+  // forgot is not detectable, so close it.)
   local function void prune_();
     foreach (calls_[id])
-      if (calls_[id].cancelled()) calls_.delete(id);
+      if (calls_[id].closed()) calls_.delete(id);
   endfunction
 
   local function void pack_req_(TReq req, output byte payload[]);

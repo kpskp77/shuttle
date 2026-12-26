@@ -60,7 +60,7 @@ class Call {
   [[nodiscard]] std::uint32_t corr_id() const;
   [[nodiscard]] Publication publication() const;
   [[nodiscard]] std::size_t queued() const;
-  [[nodiscard]] bool cancelled() const;
+  [[nodiscard]] bool closed() const;
 
   [[nodiscard]] std::optional<TResp> recv();
   [[nodiscard]] std::optional<TResp> recv(weave::duration timeout);
@@ -68,7 +68,7 @@ class Call {
   std::vector<TResp> wait_all(weave::duration timeout);
 
   bool revoke();
-  void cancel();
+  void close();
 };
 ```
 
@@ -94,14 +94,14 @@ class shuttle_call #(type TResp);
   function int unsigned corr_id();
   function shuttle_publication publication();
   function int queued();
-  function bit cancelled();
+  function bit closed();
 
   task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
   task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
   task automatic wait_all(output TResp out[$], input longint timeout_fs = 0);
 
   function bit revoke();
-  function void cancel();
+  function void close();
 endclass
 ```
 
@@ -144,10 +144,10 @@ usable call is returned. In SV, a failed publish removes the slot and `send_*` r
 `last_error()` set; the request may already have reached targets, and the failure concerns the
 completion handle.
 
-A call stays in the requester table until cancelled or pruned. SV has no weak references, so a call
-merely forgotten by the caller is not detectable: call `cancel()` or `revoke()` when done; cancelled
-calls are removed from the table on the next send. C++ dropping a `Call` without cancelling leaves
-its slot to expire; later replies are counted stale once the slot is pruned. Call `cancel()` or
+A call stays in the requester table until closed or pruned. SV has no weak references, so a call
+merely forgotten by the caller is not detectable: call `close()` or `revoke()` when done; closed
+calls are removed from the table on the next send. C++ dropping a `Call` without closing leaves
+its slot to expire; later replies are counted stale once the slot is pruned. Call `close()` or
 `revoke()` explicitly when a call is no longer waited for.
 
 ### Reply routing
@@ -155,27 +155,27 @@ its slot to expire; later replies are counted stale once the slot is pruned. Cal
 The response subscription is a nonblocking entry with value type `TResp` and codec type `CResp`;
 it delivers on the responder’s stack or inline in `publish_now`. In C++, the typed subscription
 decodes the frame to `TResp` and routes it by `corr_id` to the matching call’s queue. In SV,
-`shuttle_requester::accept_response_` first checks that `corr_id` has a live, non-cancelled call,
+`shuttle_requester::accept_response_` first checks that `corr_id` has a live, non-closed call,
 then unpacks the frame through `CResp` and passes it to that call. Frames whose id has no live,
-non-cancelled call (timed-out or pruned calls, cancelled calls, or replies published after
-cancellation) are counted in `stale_responses()`, never silently dropped; SV does not decode
+non-closed call (timed-out or pruned calls, closed calls, or replies published after the call was
+closed) are counted in `stale_responses()`, never silently dropped; SV does not decode
 them, and the receive path does not throw for them. A response
 with a wrong type never reaches this requester because it is not a target. `inflight()` reports the
-number of live call slots (expired slots are pruned on send); SV cancelled calls are pruned on the
-next `send_*`, so a cancelled call can still be counted until then.
+number of live call slots (expired slots are pruned on send); SV closed calls are pruned on the
+next `send_*`, so a closed call can still be counted until then.
 
 ### Receiving
 
-C++ `recv()` blocks until a reply is queued or the call is cancelled, then returns the oldest reply
-in FIFO order. It never converts an already-queued reply into a timeout or cancellation error: the
-queue and cancellation flag are checked before any blocking point. Cancellation of the owning task
-throws `weave::CancelledError`; `cancel()` on the call makes it return `std::nullopt`.
+C++ `recv()` blocks until a reply is queued or the call is closed, then returns the oldest reply
+in FIFO order. It never converts an already-queued reply into a timeout or a closed-call result: the
+queue and closed flag are checked before any blocking point. Cancellation of the owning task
+throws `weave::CancelledError`; `close()` on the call makes it return `std::nullopt`.
 `recv(timeout)` checks the queue first, then waits at most `timeout`; it returns `std::nullopt` on
-timeout or if the call was cancelled. `timeout <= 0` is an immediate query.
+timeout or if the call was closed. `timeout <= 0` is an immediate query.
 
 `wait_for(n, timeout)` collects up to `n` replies within one deadline shared by the whole call, not
 a deadline per reply. It returns as soon as `n` replies are collected, or earlier when the call is
-cancelled or the deadline expires (then fewer than `n`, with a debug log). The queue is checked
+closed or the deadline expires (then fewer than `n`, with a debug log). The queue is checked
 before the wait; already delivered replies are never lost to a deadline.
 
 `wait_all(timeout)` is `wait_for(publication().subscriber_count(), timeout)`: the expected count is
@@ -185,7 +185,7 @@ assumes every target answers exactly once; a responder that may not answer needs
 rather than an endless wait.
 
 SV uses output arguments. `recv(ok, msg, timeout_fs)` returns the oldest reply in `msg` with
-`ok = 1`; on timeout or cancellation it sets `ok = 0` and leaves `msg` unassigned. `timeout_fs = 0`
+`ok = 1`; on timeout or when the call is closed it sets `ok = 0` and leaves `msg` unassigned. `timeout_fs = 0`
 waits forever; the queue is checked before the deadline, so an already-queued reply is never lost to
 a timeout. `wait_for(n, out, timeout_fs)` behaves like the C++ form; `out` is always a new queue
 whose previous contents are deleted first. `wait_all(out, timeout_fs)` uses
@@ -194,26 +194,26 @@ return `std::nullopt` / an empty vector without blocking; SV failures are `null`
 than a `valid()` check, and task cancellation propagates as an in-weave cancellation rather than a
 returned status.
 
-### Cancelling and revoking
+### Closing and revoking
 
-`cancel()` is nonblocking and idempotent. It sets the cancelled flag, clears queued replies, wakes
-any parked `recv` or wait (which return empty / `ok == 0`) and erases the call slot from the
-requester table; replies arriving later count `stale_responses()`. It does not revoke the request
-frame.
+`close()` is nonblocking and idempotent. It sets the closed flag, discards queued replies (unlike
+`Mailbox::close()`, whose queue stays readable), wakes any parked `recv` or wait (which return
+empty / `ok == 0`) and erases the call slot from the requester table; replies arriving later count
+`stale_responses()`. It does not revoke the request frame.
 
-`revoke()` is the composition `publication().revoke()` + `cancel()`: it tries to revoke the request
+`revoke()` is the composition `publication().revoke()` + `close()`: it tries to revoke the request
 frame (returning the frame’s `revoke()` answer: true / 1 on the first call that moves an active
 frame into revoking; false / 0 if already terminal or revoking, or if there is no publication), then
-cancels the call regardless. It is nonblocking and idempotent. Calling `cancel()` first and `revoke()` later
-still attempts frame revocation in C++ (it does not short-circuit on the call’s cancelled flag); SV
-returns 0 immediately when the call is already cancelled, without touching the frame. A revoked
+closes the call regardless. It is nonblocking and idempotent. Calling `close()` first and `revoke()` later
+still attempts frame revocation in C++ (it does not short-circuit on the call’s closed flag); SV
+returns 0 immediately when the call is already closed, without touching the frame. A revoked
 request is settled by the broker and its later replies, if any, are discarded or counted stale.
 
 ### Call queries and publication
 
 C++ `valid()` is false for a default-constructed call; `corr_id()` is 0, `publication()` is invalid,
-`queued()` is 0 and `cancelled()` is true for an invalid call. `queued()` is the number of unread
-replies queued for this call. `cancelled()` is the sticky cancellation flag. `publication()` returns
+`queued()` is 0 and `closed()` is true for an invalid call. `queued()` is the number of unread
+replies queued for this call. `closed()` is the sticky closed flag. `publication()` returns
 the request frame’s `Publication`; use it for `failures()`, `subscriber_count()` and
 `revoke_requested()`. Once the request frame is done, `done()` is true.
 
@@ -338,8 +338,8 @@ C++ reports these errors with exceptions; SV leaves a requester or call invalid 
 | `send_serial` / `send_ordered` / `send_unordered` | publish failure | exception propagates | returns `null` with `last_error()` |
 | `Call::recv`, `recv(d)`, `wait_for`, `wait_all` / SV `recv`, `wait_for`, `wait_all` | owning task cancelled while parked | `weave::CancelledError` | cancellation propagates |
 | `Call::recv(d)` / `wait_for(d)` / `wait_all(d)` | deadline expires first | `std::nullopt` / fewer replies (no exception) | `ok == 0` / fewer replies |
-| `Call::revoke` / `shuttle_call::revoke` | frame terminal or already revoking | returns `false`; call is still cancelled | returns `0`; call is still cancelled |
-| `shuttle_call::revoke` | call already cancelled | C++ still attempts frame revocation | returns `0` without touching the frame |
+| `Call::revoke` / `shuttle_call::revoke` | frame terminal or already revoking | returns `false`; call is still closed | returns `0`; call is still closed |
+| `shuttle_call::revoke` | call already closed | C++ still attempts frame revocation | returns `0` without touching the frame |
 | `serve` | empty or identical topics | `std::invalid_argument` | hand-written responder chooses distinct names |
 | `serve` | malformed pattern/topic; type conflict | `TopicPatternError` / `TypeMismatchError` | subscription/publisher path logs |
 | `serve` / responder callback | handler throws | request target `failed`, recorded on the requester’s call publication; no throw to requester | SV has no exceptions; failures recorded through publisher/subscription paths |
@@ -365,9 +365,9 @@ auto call = client.send_serial(Req{21});       // or send_now / send_ordered / s
 auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
 auto one = call.recv(1_ms);                    // optional
 auto two = call.wait_for(2, 1_ms);
-call.cancel();                                 // stop accepting replies
-call.revoke();                                 // cancel + revoke the request frame
-call.corr_id(); call.publication(); call.queued(); call.cancelled();
+call.close();                                  // stop accepting replies
+call.revoke();                                 // close + revoke the request frame
+call.corr_id(); call.publication(); call.queued(); call.closed();
 client.inflight(); client.stale_responses();
 ```
 

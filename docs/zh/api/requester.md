@@ -48,7 +48,7 @@ class Call {
   [[nodiscard]] std::uint32_t corr_id() const;
   [[nodiscard]] Publication publication() const;
   [[nodiscard]] std::size_t queued() const;
-  [[nodiscard]] bool cancelled() const;
+  [[nodiscard]] bool closed() const;
 
   [[nodiscard]] std::optional<TResp> recv();
   [[nodiscard]] std::optional<TResp> recv(weave::duration timeout);
@@ -56,7 +56,7 @@ class Call {
   std::vector<TResp> wait_all(weave::duration timeout);
 
   bool revoke();
-  void cancel();
+  void close();
 };
 ```
 
@@ -82,14 +82,14 @@ class shuttle_call #(type TResp);
   function int unsigned corr_id();
   function shuttle_publication publication();
   function int queued();
-  function bit cancelled();
+  function bit closed();
 
   task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
   task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
   task automatic wait_all(output TResp out[$], input longint timeout_fs = 0);
 
   function bit revoke();
-  function void cancel();
+  function void close();
 endclass
 ```
 
@@ -105,31 +105,31 @@ endclass
 
 `send_serial` / `send_ordered` / `send_unordered` 走对应的后台发布方式，调用立即返回。`send_now` 在调用方栈上按给定策略运行 `publish_now`，默认策略是 `defer`。四种发送方式都先登记调用槽，再发布帧。因此 nonblocking 应答方若在 `publish_now` 内立即应答，调用槽已经存在，应答会直接入队；`send_now` 返回时 `queued()` 已经是 1。返回调用的 `publication()` 是请求帧句柄，可以查看完成状态、失败、`subscriber_count()` 和 `revoke_requested()`。C++ 发布抛异常时，例如 `send_now` 遇到 `NowPolicy::reject` 或回调异常，异常向调用方传播，不会返回可用调用。SV 发布失败时，调用槽被删掉，`send_*` 返回 `null`，原因写入 `last_error()`；请求可能已经到达目标，失败针对的是完成句柄。
 
-调用会留在请求方表里，直到被取消或清理。SV 没有弱引用，调用方单纯忘掉一个调用，库无法察觉：用完应调用 `cancel()` 或 `revoke()`；取消的调用会在下一次发送时从表里清除。C++ 丢弃 `Call` 而不取消时，调用槽会过期；槽清理后到达的应答计入 `stale_responses()`。不再等待某个调用时，应显式调用 `cancel()` 或 `revoke()`。
+调用会留在请求方表里，直到被关闭或清理。SV 没有弱引用，调用方单纯忘掉一个调用，库无法察觉：用完应调用 `close()` 或 `revoke()`，关闭的调用会在下一次发送时从表里清除。C++ 丢弃 `Call` 而不关闭时，调用槽会过期；槽清理后到达的应答计入 `stale_responses()`。不再等待某个调用时，应显式调用 `close()` 或 `revoke()`。
 
 ### 应答路由
 
-应答订阅是类型为 `TResp` 的 nonblocking 入口，在应答方的栈上投递，或在 `publish_now` 中内联执行。C++ 的带类型订阅先解出 `TResp`，再按 `corr_id` 送进对应调用的队列。SV 由 `shuttle_requester::accept_response_` 先确认 `corr_id` 对应活跃且尚未取消的调用，再用 `CResp` 解包，然后交给该调用的 `push_`。如果应答帧找不到活跃且尚未取消的调用（调用可能已超时、被移除或取消，应答也可能在取消之后才发布），就计入 `stale_responses()`，不会悄悄丢掉；SV 不会解码这种帧，接收路径也不会因此抛异常。类型不匹配的应答不是该请求方的目标，根本不会到达这里。`inflight()` 报告活跃调用槽数量，过期槽在发送时清理；SV 取消的调用要等下一次 `send_*` 才清理，所以在那之前仍可能被计数。
+应答订阅是类型为 `TResp` 的 nonblocking 入口，在应答方的栈上投递，或在 `publish_now` 中内联执行。C++ 的带类型订阅先解出 `TResp`，再按 `corr_id` 送进对应调用的队列。SV 由 `shuttle_requester::accept_response_` 先确认 `corr_id` 对应活跃且尚未关闭的调用，再用 `CResp` 解包，然后交给该调用的 `push_`。如果应答帧找不到活跃且尚未关闭的调用（调用可能已超时、被移除或关闭，应答也可能在调用关闭之后才发布），就计入 `stale_responses()`，不会悄悄丢掉；SV 不会解码这种帧，接收路径也不会因此抛异常。类型不匹配的应答不是该请求方的目标，根本不会到达这里。`inflight()` 报告活跃调用槽数量，过期槽在发送时清理；SV 关闭的调用要等下一次 `send_*` 才清理，所以在那之前仍可能被计数。
 
 ### 接收
 
-C++ 的 `recv()` 阻塞到队列里出现应答或调用被取消，然后按 FIFO 返回最早的一条。已经入队的应答不会因为超时或取消而变成错误：队列和取消标志在任何阻塞点之前检查。等待任务被 weave 取消时抛 `weave::CancelledError`；调用 `cancel()` 会让 `recv()` 返回 `std::nullopt`。`recv(timeout)` 先检查队列，再等待至多 `timeout`；超时或调用已取消时返回 `std::nullopt`。`timeout <= 0` 表示立即查询。
+C++ 的 `recv()` 阻塞到队列里出现应答或调用被关闭，然后按 FIFO 返回最早的一条。已经入队的应答不会因超时或调用关闭而变成错误结果：队列和关闭标志在任何阻塞点之前检查。等待任务被 weave 取消时抛 `weave::CancelledError`；调用 `close()` 会让 `recv()` 返回 `std::nullopt`。`recv(timeout)` 先检查队列，再等待至多 `timeout`；超时或调用已关闭时返回 `std::nullopt`。`timeout <= 0` 表示立即查询。
 
-`wait_for(n, timeout)` 在一次调用共享的截止时间内收集至多 `n` 条应答，不会为每条应答重置截止时间。收满 `n` 条后立即返回；调用被取消或截止时间先到时也会提前返回，此时条数少于 `n`，并写一条 debug 日志。等待前先检查队列，已经送达的应答不会因截止时间丢失。
+`wait_for(n, timeout)` 在一次调用共享的截止时间内收集至多 `n` 条应答，不会为每条应答重置截止时间。收满 `n` 条后立即返回；调用被关闭或截止时间先到时也会提前返回，此时条数少于 `n`，并写一条 debug 日志。等待前先检查队列，已经送达的应答不会因截止时间丢失。
 
 `wait_all(timeout)` 等价于 `wait_for(publication().subscriber_count(), timeout)`：期望条数取请求帧的 `subscriber_count()`，没有 publication 句柄时为 0，在发布时固定。它假定每个目标恰好应答一次；可能不应答的应答方应改用 `recv` 或 `wait_for`。已撤销的帧仍保留固定的快照计数，缺少的应答表现为超时，不会无限等待。
 
-SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 `msg`，并令 `ok = 1`；超时或取消时令 `ok = 0`，不改变 `msg`。`timeout_fs = 0` 表示永久等待；检查队列先于截止时间，所以已经入队的应答不会因超时丢失。`wait_for(n, out, timeout_fs)` 与 C++ 形式语义相同；`out` 总是新队列，调用前会先删除旧内容。`wait_all(out, timeout_fs)` 取 `publication().subscriber_count()`，`publication()` 为 null 时取 `n = 0`。C++ 无效调用上的 `recv()` / `wait_for()` / `wait_all()` 不阻塞，返回 `std::nullopt` 或空 vector；SV 的失败句柄是 `null`，没有 `valid()` 检查；任务取消也直接以取消异常传播，不当作返回状态。
+SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 `msg`，并令 `ok = 1`；超时或调用已关闭时令 `ok = 0`，不改变 `msg`。`timeout_fs = 0` 表示永久等待；检查队列先于截止时间，所以已经入队的应答不会因超时丢失。`wait_for(n, out, timeout_fs)` 与 C++ 形式语义相同；`out` 总是新队列，调用前会先删除旧内容。`wait_all(out, timeout_fs)` 取 `publication().subscriber_count()`，`publication()` 为 null 时取 `n = 0`。C++ 无效调用上的 `recv()` / `wait_for()` / `wait_all()` 不阻塞，返回 `std::nullopt` 或空 vector；SV 的失败句柄是 `null`，没有 `valid()` 检查；任务取消也直接以取消异常传播，不当作返回状态。
 
-### 取消与撤销
+### 关闭与撤销
 
-`cancel()` 不阻塞，且幂等。它会置取消标志、清空已入队的应答、唤醒停在阻塞点上的 `recv` 或等待（它们返回空 / `ok == 0`），并把调用槽从请求方的表中删掉。之后到达的应答计入 `stale_responses()`。它不撤销请求帧。
+`close()` 不阻塞，且幂等。它置关闭标志、丢弃已入队的应答（不同于 `Mailbox::close()`，后者的队列仍可读）、唤醒停在阻塞点上的 `recv` 或等待（它们返回空 / `ok == 0`），并把调用槽从请求方的表中删掉。之后到达的应答计入 `stale_responses()`。它不撤销请求帧。
 
-`revoke()` 组合了 `publication().revoke()` 和 `cancel()`。它先尝试撤销请求帧，并返回帧上 `revoke()` 的结果：帧仍在进行中时，第一次调用把它转入撤销状态并返回 true / 1；帧已经进入终态、正在撤销，或者没有 publication 时为 false / 0。无论结果如何，随后都会取消调用。它不阻塞且幂等。先 `cancel()` 再 `revoke()` 时，C++ 仍会尝试撤销帧，因为它不会因调用的取消标志而短路；SV 在调用已取消时直接返回 0，不触碰帧。broker 结算已撤销的请求；之后即使还有应答，也会丢弃或计入 `stale_responses()`。
+`revoke()` 组合了 `publication().revoke()` 和 `close()`。它先尝试撤销请求帧，并返回帧上 `revoke()` 的结果：帧仍在进行中时，第一次调用把它转入撤销状态并返回 true / 1；帧已经进入终态、正在撤销，或者没有 publication 时为 false / 0。无论结果如何，随后都会关闭调用。它不阻塞且幂等。先 `close()` 再 `revoke()` 时，C++ 仍会尝试撤销帧，因为它不会因调用的关闭标志而短路；SV 在调用已关闭时直接返回 0，不触碰帧。broker 结算已撤销的请求；之后即使还有应答，也会丢弃或计入 `stale_responses()`。
 
 ### 调用查询与发布句柄
 
-C++ 默认构造的 `Call` 上，`valid()` 为 false，`corr_id()` 为 0，`publication()` 无效，`queued()` 为 0，`cancelled()` 为 true。`queued()` 是当前调用尚未读取的应答数量；`cancelled()` 是粘性的取消标志。`publication()` 返回请求帧的 `Publication`，可用来查看 `failures()`、`subscriber_count()` 和 `revoke_requested()`。请求帧完成后，`done()` 为 true。
+C++ 默认构造的 `Call` 上，`valid()` 为 false，`corr_id()` 为 0，`publication()` 无效，`queued()` 为 0，`closed()` 为 true。`queued()` 是当前调用尚未读取的应答数量；`closed()` 是粘性的关闭标志。`publication()` 返回请求帧的 `Publication`，可用来查看 `failures()`、`subscriber_count()` 和 `revoke_requested()`。请求帧完成后，`done()` 为 true。
 
 SV 的 `corr_id()` 返回本次请求的关联 id，值不为 0。`publication()` 返回请求帧的 `shuttle_publication`，发布成功前为 null；它提供 `subscriber_count()`（`wait_all()` 期望的应答数）、`done()`、`wait_done()` 和 `first_error()`。
 
@@ -193,8 +193,8 @@ C++ 用异常报告这些错误；SV 让请求方或调用保持无效状态（`
 | `send_serial` / `send_ordered` / `send_unordered` | 发布失败 | 异常向调用方传播 | 返回 `null` 并写 `last_error()` |
 | `Call::recv`、`recv(d)`、`wait_for`、`wait_all` / SV 的 `recv`、`wait_for`、`wait_all` | 等待任务停在阻塞点期间被取消 | `weave::CancelledError` | 取消沿任务传播 |
 | `Call::recv(d)` / `wait_for(d)` / `wait_all(d)` | 截止时间先到 | `std::nullopt` / 应答不足（不抛异常） | `ok == 0` / 应答不足 |
-| `Call::revoke` / `shuttle_call::revoke` | 帧进入终态或正在撤销 | 返回 `false`；调用仍被取消 | 返回 `0`；调用仍被取消 |
-| `shuttle_call::revoke` | 调用已取消 | C++ 仍尝试撤销帧 | 直接返回 `0`，不触碰帧 |
+| `Call::revoke` / `shuttle_call::revoke` | 帧进入终态或正在撤销 | 返回 `false`；调用仍被关闭 | 返回 `0`；调用仍被关闭 |
+| `shuttle_call::revoke` | 调用已关闭 | C++ 仍尝试撤销帧 | 直接返回 `0`，不触碰帧 |
 | `serve` | topic 为空或相同 | `std::invalid_argument` | 手写应答方自己保证名称不同 |
 | `serve` | 模式或 topic 畸形；类型冲突 | `TopicPatternError` / `TypeMismatchError` | 订阅 / 发布者路径记日志 |
 | `serve` / 应答回调 | 处理函数抛异常 | 请求目标 `failed`，记录在请求方调用的 publication 上；不向请求方抛 | SV 没有异常，失败经发布者 / 订阅路径记录 |
@@ -220,9 +220,9 @@ auto call = client.send_serial(Req{21});       // or send_now / send_ordered / s
 auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
 auto one = call.recv(1_ms);                    // optional
 auto two = call.wait_for(2, 1_ms);
-call.cancel();                                 // stop accepting replies
-call.revoke();                                 // cancel + revoke the request frame
-call.corr_id(); call.publication(); call.queued(); call.cancelled();
+call.close();                                  // stop accepting replies
+call.revoke();                                 // close + revoke the request frame
+call.corr_id(); call.publication(); call.queued(); call.closed();
 client.inflight(); client.stale_responses();
 ```
 

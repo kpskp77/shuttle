@@ -384,15 +384,15 @@ The two wakeup carriers (a mailbox queue, one call's reply slot) are
 `weave_notify`, weave's SystemVerilog-only per-object notification (it has no C++ binding):
 `notify()` from the delivery side, `wait_notify()` or `wait_notify_for(fs, hit)` from the waiter.
 Nothing is latched — a notification with no waiter is gone — and that is what these designs want:
-the queue, or the call's `cancelled_` flag, is the state, and the wait loop re-checks it after each
+the queue, or the call's `closed_` flag, is the state, and the wait loop re-checks it after each
 wake with the deadline compared against `weave_now()`. So `hit` answers "the wait ended early",
 never "a frame arrived": a push and the deadline can land in the same time slot, and the old
 status flag could not tell them apart.
 
-`close()` and `cancel()` close the notification. `weave_notify::close()` reaches no blocking
-point — it releases the waiters parked at that moment and destroys the id right there, or hands it
-to the last one out — so both verbs stay nonblocking functions (`cancel()` is also reached from
-`revoke()`), and the event is released with the state it woke instead of lingering for the rest of
+`Mailbox::close()` and `Call::close()` close the notification. `weave_notify::close()` reaches no
+blocking point — it releases the waiters parked at that moment and destroys the id right there, or
+hands it to the last one out — so both verbs stay nonblocking functions (`Call::close()` is also
+reached from `revoke()`), and the event is released with the state it woke instead of lingering for the rest of
 the run. The delivery side keeps its own verb: a push or a reply that arrives after the close still
 queues, because `notify()` on a closed notification is a no-op and the queue — not the event — is
 the state.

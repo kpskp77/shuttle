@@ -412,8 +412,8 @@ Two special cases fall out of the model rather than getting a rule of their own:
   its counts merge back on completion, which is what makes `revoked()` on a `publish_now` handle add
   up.
 - `Requester::call()` is a publication plus a response subscription; revocation does not silently
-  cancel the call, and `Call::revoke()` is the one verb that does both halves
-  (`publication().revoke()` + `cancel()`) and answers with what the frame said. Writing the two out
+  close the call, and `Call::revoke()` is the one verb that does both halves
+  (`publication().revoke()` + `close()`) and answers with what the frame said. Writing the two out
   by hand still works — that is what the handle exposes — but a caller that wants "this request is
   no longer wanted" should not have to remember both.
 
@@ -618,7 +618,7 @@ Why not in the payload, in three load-bearing arguments:
 
 The counter is a process-level plain `static` (sound under the single-active-process model), so
 two `Requester` instances sharing a response topic do not collide. The reply table holds
-`weak_ptr`s; the `Call` holds the only strong reference, so dropping the handle (or `cancel()`)
+`weak_ptr`s; the `Call` holds the only strong reference, so dropping the handle (or `close()`)
 releases the slot and late replies land in `stale_responses()` — countable, never silently
 misdelivered. Without the id, out-of-order replies misassign (two in-flight requests, FIFO
 order, swapped answers are undetectable when values coincide), a 3-target request cannot answer
@@ -644,17 +644,17 @@ topic mint the same id).
 
 The differences are the language, not the design: SV has no exceptions, so a failed constructor
 leaves `valid()` false with `last_error()` set, `send_*` returns a null call instead of throwing,
-and `recv`/`wait_*` report `ok == 0` for both timeout and cancellation (`TimeoutError` /
+and `recv`/`wait_*` report `ok == 0` for both timeout and a closed call (`TimeoutError` /
 `CancelledError` do not exist there). The demux needs a handlable subscription callback, while the
 call queue is parameterized only on `TResp`. `shuttle_reply_target_` is therefore a
 non-parameterized base: `shuttle_response_sink_` forwards the raw payload and `corr_id`, and the
-requester’s `accept_response_` checks for a live, non-cancelled call before unpacking through
+requester’s `accept_response_` checks for a live, non-closed call before unpacking through
 `CResp` and passing the value to `shuttle_call::push_`. `shuttle_call` has no codec parameter;
 response decoding belongs to the requester. Requests go out through the publish DPI entries
 directly, not through `shuttle_publisher` — the public quartet has no `corr_id` parameter, on purpose, and
-that is exactly why `shuttle_publisher::reply` bypasses it too. Cancellation is explicit
-(`cancel()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune_()` can only
-drop cancelled calls, and replies for those are counted in `stale_responses()`.
+that is exactly why `shuttle_publisher::reply` bypasses it too. Closing is explicit
+(`close()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune_()` can only
+drop closed calls, and replies for those are counted in `stale_responses()`.
 
 ### Mailbox is a subscriber plus a queue, not a new delivery mechanism
 
@@ -970,7 +970,7 @@ twice.
 | `shuttle.trigger` | `after_any` races; SV: a trigger built from a dead edge |
 | `shuttle.svdpi` | the external facade (`ext_*` / `pub_*`), i.e. the SV side of the same operations |
 | `shuttle.mailbox` | queue overflow, receive timeouts, close — both halves |
-| `shuttle.requester` | calls going out, reply demultiplexing, stale replies, cancelled calls, responders — both halves |
+| `shuttle.requester` | calls going out, reply demultiplexing, stale replies, closed calls, responders — both halves |
 
 A module is a module regardless of the language it is written in: simlog keeps one native logger
 per name, so `new ("shuttle.pub")` in `sv/shuttle/trace.svh` and `simlog::get("shuttle.pub")` in
