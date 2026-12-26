@@ -4,8 +4,8 @@ A `Trigger` / `shuttle_trigger` delays the start of a background publication unt
 holds; a C++ `Gate` lets either a condition or a manual `fire()` release the same frame. Both act
 only on when the already-snapshotted delivery starts. The C++ and SystemVerilog surfaces express
 the same idea differently: C++ has free functions over a value handle, while SystemVerilog uses one
-class with built-in simulation-time and edge kinds plus custom SV triggers and interface-edge watch
-wrappers.
+class with built-in simulation-time and edge kinds plus custom SV triggers and RTL signal trigger
+factories.
 
 ## At a glance
 
@@ -17,7 +17,7 @@ wrappers.
 | Edge trigger | `after(weave::Event&)`, `after(weave::Pulse&)`, `after(weave::sv::Edge&)` | `after_edge(weave_edge e)` |
 | Custom SV trigger | — | `new()` with `fire()`, or subclass overriding `wait_ready()` |
 | Combine / gate | `after_all`, `after_any`, `Gate` | subclass or trigger reuse; no separate `Gate` class |
-| Interface edge watches | — | `shuttle_edge_watch_class` and posedge/negedge macros |
+| RTL signal trigger factory | — | `shuttle_edge_watch_class` and posedge/negedge macros |
 
 ## Shared scheduling rules
 
@@ -177,8 +177,9 @@ the same effect. `after_delay(fs)` starts the frame after `fs` femtoseconds of s
 
 `after_edge(e)` starts when the named `weave_edge` fires. Only the edge name crosses the boundary;
 C++ resolves it in weave's edge table. This is edge semantics, not a latch: a fire before the wait
-is established is lost until the next fire. An `after_edge` trigger waits for one fire; use a
-watch wrapper's `after(n)` for a counted condition. A null or invalid edge logs an error.
+is established is lost until the next fire. An `after_edge` trigger waits for one fire; use an
+RTL signal trigger factory's `after(n)` for a counted condition. A null or invalid edge logs an
+error.
 
 ### Custom SV triggers
 
@@ -206,21 +207,22 @@ pulse, so clearing it discards that release.
 wait already in flight is unaffected. Dropping is optional and bounds the registry in long runs.
 
 Built-in triggers (`after_delay`, `after_edge`) are evaluated by C++/weave. `new()` and
-its subclasses are custom SV triggers, and `fire()` is valid only for them. Triggers created by the
-watch macros are also custom SV triggers.
+its subclasses are custom SV triggers, and `fire()` is valid only for them. The RTL signal trigger
+factory macros also create custom SV triggers.
 
-### Interface-edge watch wrappers
+### RTL signal trigger factories
 
 `@(posedge vif.clk)` is procedural code and `always` only exists in module/interface scope, so the
-package provides three macros that generate a wrapper class holding an interface handle and an
-`after(n)` trigger factory:
+package provides three macros that generate an RTL signal trigger factory: a class holding a virtual
+interface handle whose `after(n)` returns a trigger for that signal. The factory itself is not a
+trigger; the value passed to a publish call is the `shuttle_trigger` returned by `after(n)`.
 
 ```systemverilog
 `shuttle_edge_watch_class(uart_clk_watch, uart_if, clk)       // any change (both edges)
 `shuttle_posedge_watch_class(uart_pos_watch, uart_if, clk)    // posedge
 `shuttle_negedge_watch_class(uart_neg_watch, uart_if, clk)    // negedge
 
-// Generated wrapper:
+// Generated factory:
 //   class NAME;
 //     function new(virtual IF vif);
 //     function shuttle_trigger after(int n = 1);
@@ -233,9 +235,9 @@ pub.publish_serial(tx, w.after(3));      // three posedges
 ```
 
 Both generated classes live at package or compilation-unit scope, side by side; the trigger class is
-emitted first because the wrapper's `after()` names it. `after(n)` returns a new `shuttle_trigger`
+emitted first because the factory's `after()` names it. `after(n)` returns a new `shuttle_trigger`
 subclass whose `wait_ready()` performs `repeat(n) @(...)`; `n < 1` is clamped to 1. The count is an
-argument, not a class: one wrapper serves every count, and each trigger is its own condition with
+argument, not a class: one factory serves every count, and each trigger is its own condition with
 its own `fire()` and sticky flag. Hoist the result (`shuttle_trigger t = w.after(3);`) when
 publishing repeatedly; each call allocates a trigger.
 
@@ -250,7 +252,7 @@ SV process stays parked until the edge or `fire()` arrives. This is the same bou
 
 VCS 2018.09 treats `edge` as a reserved word (Verilog-AMS); choose user signal names accordingly.
 Class methods cannot be overloaded in this simulator vintage, hence the separate `after_edge` /
-wrapper `after(n)` names.
+factory `after(n)` names.
 
 ## Example
 

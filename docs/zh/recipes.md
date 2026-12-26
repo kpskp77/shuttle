@@ -304,7 +304,7 @@ task automatic send_after_reset();
 endtask
 ```
 
-`shuttle_trigger start = new();` 是 SV 手动 trigger，`start.fire()` 放行用它发布的帧。要等 RTL 时钟边沿，用 `` `shuttle_posedge_watch_class `` 生成 wrapper，再以 `watch.after(3)` 发布；等待按需进入这一帧自己的投递进程。边沿不锁存：先挂等待再触发；如果早到的放行必须记住，就用 `Gate` 或手动 trigger。
+`shuttle_trigger start = new();` 是 SV 手动 trigger，`start.fire()` 放行用它发布的帧。要等 RTL 时钟边沿，用 `` `shuttle_posedge_watch_class `` 生成 RTL 信号触发条件工厂，再以 `watch.after(3)` 发布；等待按需进入这一帧自己的投递进程。边沿不锁存：先挂等待再触发；如果早到的放行必须记住，就用 `Gate` 或手动 trigger。
 
 ## 复位时取消在途工作
 

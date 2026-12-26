@@ -331,7 +331,7 @@ endtask
 ```
 
 A plain `shuttle_trigger start = new();` is an SV manual trigger: `start.fire()` releases frames
-published with it. For an RTL clock edge, generate a wrapper with
+published with it. For an RTL clock edge, generate an RTL signal trigger factory with
 `` `shuttle_posedge_watch_class `` and publish with `watch.after(3)`; the wait is then entered on
 demand in the frame's delivery process. An edge is not a latch: arm the wait before firing, or use
 a `Gate` / manual trigger when an early release must be remembered.
