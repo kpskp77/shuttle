@@ -13,8 +13,8 @@ the `svdpi` backend carries frames across the language boundary. The behavior ru
 
 - [Publishing and subscribing](publish.md) — subscriptions, frame metadata, publishers, publication
   handles, revocation, batch waits and introspection.
-- [Triggers and Gate](triggers.md) — delayed starts, C++ `Trigger` / `Gate`, SV trigger kinds and
-  SV-side conditions, and interface-edge watch wrappers.
+- [Triggers](triggers.md) — delayed starts, C++ `Trigger` / `Gate`, SV trigger kinds, custom SV
+  triggers, and interface-edge watch wrappers.
 - [Mailbox](mailbox.md) — a queued subscription for receiving frames, capacity and overflow
   policies, and closing.
 - [Request and response](requester.md) — `Requester` / `shuttle_requester`, `Call` / `shuttle_call`,

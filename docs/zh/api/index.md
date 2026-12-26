@@ -7,7 +7,7 @@ shuttle 在 C++ 和 SystemVerilog 两侧提供同一组消息原语。绝大多�
 ## 主题页面
 
 - [发布与订阅](publish.md)：订阅、帧元数据、发布者、发布句柄、撤销、批量等待和内省。
-- [延迟触发与 Gate](triggers.md)：延迟启动、C++ 的 `Trigger` / `Gate`、SV 触发器类型和 SV 侧条件、接口边沿 watch 包装类。
+- [触发器](triggers.md)：延迟启动、C++ 的 `Trigger` / `Gate`、SV 触发器类型、自定义 SV 触发器、接口边沿 watch 包装类。
 - [Mailbox](mailbox.md)：用于接收帧的排队订阅、容量与溢出策略、关闭。
 - [请求与应答](requester.md)：`Requester` / `shuttle_requester`、`Call` / `shuttle_call`、应答方、关联 id 与取消。
 - [编解码与二进制布局](codec.md)：共用的类型映射、二进制布局、反射宏、自定义编解码器和对象引用。

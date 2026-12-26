@@ -1,6 +1,6 @@
-# 延迟触发与 Gate {#triggers}
+# 触发器 {#triggers}
 
-`Trigger` / `shuttle_trigger` 用来推迟后台发布的开始时刻，直到条件成立；C++ 的 `Gate` 让条件和手动 `fire()` 都能放行同一帧。两者都只影响已经取好快照的投递何时开始。C++ 和 SystemVerilog 表达同一个思路的方式不同：C++ 是在值句柄上提供自由函数，SystemVerilog 用一个类承载内置的仿真时间、边沿两种触发类型，另外提供可覆写的 SV 侧条件和接口边沿 watch 包装类。
+`Trigger` / `shuttle_trigger` 用来推迟后台发布的开始时刻，直到条件成立；C++ 的 `Gate` 让条件和手动 `fire()` 都能放行同一帧。两者都只影响已经取好快照的投递何时开始。C++ 和 SystemVerilog 表达同一个思路的方式不同：C++ 是在值句柄上提供自由函数，SystemVerilog 用一个类承载内置的仿真时间、边沿两种触发类型，另外支持自定义 SV 触发器和接口边沿 watch 包装类。
 
 ## 速览
 
@@ -10,7 +10,7 @@
 | 立即触发 | `Trigger{}` 或不传触发器 | `shuttle_trigger::none()` 或不传触发器 |
 | 仿真时间触发 | `after(weave::duration)` | `after_delay(longint fs)` |
 | 边沿触发 | `after(weave::Event&)`、`after(weave::Pulse&)`、`after(weave::sv::Edge&)` | `after_edge(weave_edge e)` |
-| SV 侧条件 | — | 无参 `new()` 加 `fire()`，或子类覆写 `wait_ready()` |
+| 自定义 SV 触发器 | — | 无参 `new()` 加 `fire()`，或子类覆写 `wait_ready()` |
 | 组合与门控 | `after_all`、`after_any`、`Gate` | 子类或触发器复用；没有单独的 `Gate` 类 |
 | 接口边沿 watch | — | `shuttle_edge_watch_class` 及 posedge / negedge 宏 |
 
@@ -99,7 +99,7 @@ class Gate {
 localparam int SHUTTLE_TRIG_NONE  = 0;  // immediate
 localparam int SHUTTLE_TRIG_DELAY = 1;  // after_delay
 localparam int SHUTTLE_TRIG_EDGE  = 2;  // after_edge
-localparam int SHUTTLE_TRIG_SV    = 3;  // SV-side condition
+localparam int SHUTTLE_TRIG_SV    = 3;  // custom SV trigger
 ```
 
 ```systemverilog
@@ -108,7 +108,7 @@ class shuttle_trigger;
   static function shuttle_trigger after_delay(longint fs);
   static function shuttle_trigger after_edge(weave_edge e);
 
-  virtual task wait_ready();     // override point for an SV-side condition
+  virtual task wait_ready();     // override point for a custom SV trigger
   function void fire();
   function bit fired();
   function void drop();
@@ -121,15 +121,15 @@ endclass
 
 `after_edge(e)` 在 `weave_edge` 触发时启动。只有名字跨边界，C++ 在 weave 的名字表里解析它。这是边沿语义，不是锁存：等待建立之前的 fire 会丢失，要等下一次 fire。`after_edge` 只等一次触发；需要计数条件时用 watch 包装类的 `after(n)`。`weave_edge` 为 null 或无效时记一条 error。
 
-### SV 侧条件
+### 自定义 SV 触发器
 
-无参 `new()` 构造 SV 侧条件。基类通过 `fire()` 手动释放；子类可以覆写 `wait_ready()`，直接写设计需要的等待，例如 `repeat (3) @(posedge vif.clk);` 或 `@(vif.valid);`。`wait_ready()` 就是完整的扩展点：它按需运行在这一帧自己的投递进程里，不会预先启动后台检查器，也不会为每条边加 DPI。手动释放和覆写的等待并行运行，先完成的一方丢掉另一方。
+无参 `new()` 创建的触发器，何时就绪由 SV 代码自己决定，不依赖 C++/weave 的内置类型。基类通过 `fire()` 手动释放；子类可以覆写 `wait_ready()`，用它完成设计需要的等待，例如 `repeat (3) @(posedge vif.clk);` 或 `@(vif.valid);`。`wait_ready()` 就是完整的扩展点：它按需运行在这一帧自己的投递进程里，不会预先启动后台检查器，也不会为每条边加 DPI。手动释放和覆写的等待并行运行，先完成的一方丢掉另一方。
 
 `fire()` 置位粘性的释放标志，唤醒当前和以后等待这个对象的所有帧。它幂等，走正常投递；它不是 `revoke()`，后者不投递，直接把帧结算掉。对内置触发器调用 `fire()` 会记一条 error，然后什么都不做。`fired()` 报告 `fire()` 是否已经锁存；一旦为真，晚到的等待会立即返回。手动释放和覆写的等待并行运行，所以 `fire()` 能及时放弃覆写中的等待，哪怕是原生 `@`。
 
 `drop()` 移除对象的注册项。之后创建的帧会报告触发器失败；已经在途的等待不受影响。丢弃是可选项，用来限制长运行期间的注册表大小。
 
-内置触发器（`after_delay`、`after_edge`）由 C++/weave 求值。`new()` 及其子类属于 SV 侧条件，`fire()` 只对它们有效。watch 宏创建的对象也是 SV 侧条件。
+内置触发器（`after_delay`、`after_edge`）由 C++/weave 求值。`new()` 及其子类属于自定义 SV 触发器，`fire()` 只对它们有效。watch 宏创建的对象也属于自定义 SV 触发器。
 
 ### 接口边沿 watch 包装类
 
@@ -188,7 +188,7 @@ pub.publish_serial(msg, gate.trigger());     // starts immediately: fire is stic
 shuttle_publisher #(Txn) pub = new("uart0.tx");
 shuttle_trigger d  = shuttle_trigger::after_delay(weave_us(2));
 shuttle_trigger e  = shuttle_trigger::after_edge(weave_edge("clk"));
-shuttle_trigger s  = new();              // SV-side manual trigger
+shuttle_trigger s  = new();              // custom SV trigger
 shuttle_trigger w  = pos_w.after(3);     // three posedges of vif.clk
 
 pub.publish_serial(tx, d);
@@ -214,4 +214,4 @@ s.fire();                                 // release now; sticky and idempotent
 | `Gate(Trigger)` | 条件之后失败 | 不放行门；锁存器仍可 fire，或者帧被撤销 |
 | 对内置 SV 触发器调用 `fire()` | — | 记 error，触发器保持不变 |
 | 帧使用的 SV 触发器对象已被 `drop()` | — | 报告触发器失败 |
-| 对 SV 侧触发器调用 `fire()` 或运行 `wait_ready()` | — | 正常投递，绝不撤销 |
+| 对自定义 SV 触发器调用 `fire()` 或运行 `wait_ready()` | — | 正常投递，绝不撤销 |
