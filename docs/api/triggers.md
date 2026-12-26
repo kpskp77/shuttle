@@ -252,10 +252,6 @@ point and has a cancellation leg in the task context the delivery task provides.
 condition that calls `weave_edge::wait_edge()` has no cancellation leg; use the bounded
 `wait_edge_for()` when the wait needs a way out.
 
-VCS 2018.09 treats `edge` as a reserved word (Verilog-AMS); choose user signal names accordingly.
-Class methods cannot be overloaded in this simulator vintage, hence the separate `after_edge` /
-factory `after(n)` names.
-
 ## Example
 
 ::: code-group

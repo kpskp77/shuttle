@@ -163,8 +163,6 @@ pub.publish_serial(tx, w.after(3));      // three posedges
 
 生成的触发器在 `wait_ready()` 里用原生 `@` 等待，属于 weave 外阻塞：weave 看不到这次等待，也无法取消停在这里的投递任务，只能等边沿到来或 `fire()` 放行。内置的 C++ 边沿路径（`after(weave::sv::Edge&)` / `shuttle_trigger::after_edge(weave_edge)`）改在帧的投递任务里经 `Edge::wait()` 等待，这是 weave 内阻塞；投递任务提供的任务上下文让这次等待可以响应取消。自定义 SV 条件里的 `weave_edge::wait_edge()` 也没有取消通道；需要能自行结束的等待时，用有界的 `wait_edge_for()`。
 
-VCS 2018.09 把 `edge` 当作保留字（Verilog-AMS），给信号命名时要避开这个词。这个版本的仿真器不支持类方法重载，所以 `after_edge` 和工厂类的 `after(n)` 使用不同名字。
-
 ## 示例
 
 ::: code-group
