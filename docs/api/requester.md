@@ -5,9 +5,10 @@
 
 `Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` is the
 requester’s half of request/response; `RequestHandle<TResp>` / `shuttle_request_handle #(TResp)` is one outstanding
-request. C++ codec parameters default to `Codec<TReq>` / `Codec<TResp>`:
-a type with an available codec crosses an SV or byte boundary automatically, while a type without
-one still works inside C++; pass another codec type to select a different byte layout. SV codec
+request. C++ codec parameters on the requester and on `serve` default to `Codec<TReq>` /
+`Codec<TResp>`: a type with an available codec crosses an SV or byte boundary automatically, while
+a type without one still works inside C++; pass another codec type to select a different byte
+layout. SV codec
 parameters default to `TReq` / `TResp`; both type tags come from
 `shuttle_type_tag #(TReq)::get()` / `shuttle_type_tag #(TResp)::get()`, and the codec never sets
 them. The responder’s half is `serve` in C++
@@ -28,7 +29,7 @@ subscribes the request pattern and publishes the handler’s answer through `pub
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
 | Receiving | `recv`, `try_recv`, `wait_for` | `recv`, `try_recv`, `wait_for` |
 
-## Requester and request handle {#requester-and-request-handle}
+## Requester {#requester}
 
 ::: code-group
 
@@ -51,26 +52,6 @@ class Requester {
   RequestHandle<TResp> send_unordered(TReq req, Trigger trig = {}) const;
   RequestHandle<TResp> send_now(TReq req, NowPolicy policy = NowPolicy::defer) const;
 };
-
-template <typename TResp>
-class RequestHandle {
- public:
-  RequestHandle() = default;
-  [[nodiscard]] bool valid() const;
-  [[nodiscard]] std::uint32_t corr_id() const;
-  [[nodiscard]] Publication publication() const;
-  [[nodiscard]] std::size_t queued() const;
-  [[nodiscard]] bool closed() const;
-
-  [[nodiscard]] std::optional<TResp> recv();
-  [[nodiscard]] std::optional<TResp> recv(weave::duration timeout);
-  [[nodiscard]] std::optional<TResp> try_recv();
-  std::vector<TResp> wait_for(std::size_t n);
-  std::vector<TResp> wait_for(std::size_t n, weave::duration timeout);
-
-  bool revoke();
-  void close();
-};
 ```
 
 ```systemverilog [SystemVerilog]
@@ -89,20 +70,6 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   function shuttle_request_handle #(TResp) send_serial(TReq req, shuttle_trigger trig = null);
   function shuttle_request_handle #(TResp) send_ordered(TReq req, shuttle_trigger trig = null);
   function shuttle_request_handle #(TResp) send_unordered(TReq req, shuttle_trigger trig = null);
-endclass
-
-class shuttle_request_handle #(type TResp);
-  function int unsigned corr_id();
-  function shuttle_publication publication();
-  function int queued();
-  function bit closed();
-
-  function bit try_recv(output TResp msg);
-  task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
-  task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
-
-  function bit revoke();
-  function void close();
 endclass
 ```
 
@@ -131,7 +98,7 @@ topic cannot hand one id to two live requests. The id is written into the reques
 `Meta::corr_id`; the responder echoes it into the response frame. `send_*` returns a request handle
 whose `corr_id()` is the allocated id.
 
-### Sending and request handle lifetime
+### Sending
 
 `send_serial` / `send_ordered` / `send_unordered` publish through the matching background flavor
 and return immediately; `send_now` runs `publish_now` with the given policy (default `defer`) on
@@ -145,13 +112,7 @@ usable handle is returned. In SV, a failed publish removes the slot and `send_*`
 `last_error()` set; the request may already have reached targets, and the failure concerns the
 completion handle.
 
-A request handle stays in the requester table until closed or pruned. SV has no weak references,
-so a handle merely forgotten by the caller is not detectable: call `close()` or `revoke()` when
-done; closed handles are removed from the table on the next send. C++ dropping a `RequestHandle`
-without closing leaves its slot to expire; later replies are counted stale once the slot is pruned.
-Call `close()` or `revoke()` explicitly when a handle is no longer waited for.
-
-### Reply routing
+### Reply routing and counters
 
 The response subscription is a nonblocking entry with value type `TResp` and codec type `CResp`;
 it delivers on the responder’s stack or inline in `publish_now`. In C++, the typed subscription
@@ -164,6 +125,68 @@ them, and the receive path does not throw for them. A response
 with a wrong type never reaches this requester because it is not a target. `inflight()` reports the
 number of live request-handle slots (expired slots are pruned on send); SV closed handles are pruned
 on the next `send_*`, so a closed handle can still be counted until then.
+
+A request handle stays in the requester table until closed or pruned. SV has no weak references,
+so a handle merely forgotten by the caller is not detectable: call `close()` or `revoke()` when
+done; closed handles are removed from the table on the next send. C++ dropping a `RequestHandle`
+without closing leaves its slot to expire; later replies are counted stale once the slot is pruned.
+Call `close()` or `revoke()` explicitly when a handle is no longer waited for.
+
+## RequestHandle {#request-handle}
+
+::: code-group
+
+```cpp [C++]
+template <typename TResp>
+class RequestHandle {
+ public:
+  RequestHandle() = default;
+  [[nodiscard]] bool valid() const;
+  [[nodiscard]] std::uint32_t corr_id() const;
+  [[nodiscard]] Publication publication() const;
+  [[nodiscard]] std::size_t queued() const;
+  [[nodiscard]] bool closed() const;
+
+  [[nodiscard]] std::optional<TResp> recv();
+  [[nodiscard]] std::optional<TResp> recv(weave::duration timeout);
+  [[nodiscard]] std::optional<TResp> try_recv();
+  std::vector<TResp> wait_for(std::size_t n);
+  std::vector<TResp> wait_for(std::size_t n, weave::duration timeout);
+
+  bool revoke();
+  void close();
+};
+```
+
+```systemverilog [SystemVerilog]
+class shuttle_request_handle #(type TResp);
+  function int unsigned corr_id();
+  function shuttle_publication publication();
+  function int queued();
+  function bit closed();
+
+  function bit try_recv(output TResp msg);
+  task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
+  task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
+
+  function bit revoke();
+  function void close();
+endclass
+```
+
+:::
+
+### Queries and publication
+
+C++ `valid()` is false for a default-constructed handle; `corr_id()` is 0, `publication()` is
+invalid, `queued()` is 0 and `closed()` is true for an invalid handle. `queued()` is the number of
+unread replies queued for this handle. `closed()` is the sticky closed flag. `publication()` returns
+the request frame’s `Publication`; use it for `failures()`, `subscriber_count()` and
+`revoke_requested()`. Once the request frame is done, `done()` is true.
+
+SV `corr_id()` returns this request’s correlation id, never 0. `publication()` returns the request
+frame’s `shuttle_publication` or `null` until the publish succeeded; it exposes `subscriber_count()`
+(every target subscriber, not the reply count), `done()`, `wait_done()` and `first_error()`.
 
 ### Receiving
 
@@ -210,21 +233,7 @@ closes the handle regardless. It is nonblocking and idempotent. Calling `close()
 closed flag); SV returns 0 immediately when the handle is already closed, without touching the frame. A revoked
 request is settled by the broker and its later replies, if any, are discarded or counted stale.
 
-### RequestHandle queries and publication
-
-C++ `valid()` is false for a default-constructed handle; `corr_id()` is 0, `publication()` is
-invalid, `queued()` is 0 and `closed()` is true for an invalid handle. `queued()` is the number of
-unread replies queued for this handle. `closed()` is the sticky closed flag. `publication()` returns
-the request frame’s `Publication`; use it for `failures()`, `subscriber_count()` and
-`revoke_requested()`. Once the request frame is done, `done()` is true.
-
-SV `corr_id()` returns this request’s correlation id, never 0. `publication()` returns the request
-frame’s `shuttle_publication` or `null` until the publish succeeded; it exposes `subscriber_count()`
-(every target subscriber, not the reply count), `done()`, `wait_done()` and `first_error()`.
-
-## Responding
-
-### Registering the responder
+## Responder {#responder}
 
 ::: code-group
 
@@ -254,11 +263,11 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 
 :::
 
+### Registering the responder
+
 In C++, `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` requires
 `handler(const TReq&, const Meta&) -> TResp`, a blocking handler that may suspend. `CReq` and
-`CResp` default to `Codec<TReq>` and `Codec<TResp>`: a type with an available codec crosses an SV
-or byte boundary automatically, while a type without one still works inside C++; pass another
-codec type to select a different byte layout. The
+`CResp` default to `Codec<TReq>` and `Codec<TResp>`, as described at the top of this page. The
 nonblocking
 overload takes `nb(handler)` and invokes it synchronously on the publisher’s stack; that handler
 must not block. The four-argument `serve` overload requires both
@@ -285,7 +294,7 @@ registers the nonblocking entry (`function void shuttle_invoke_nb`), invoked inl
 including inside `send_now`; it must not reach a blocking point. One registration is one entry;
 register the same object twice if it needs both blocking and nonblocking entries.
 
-### Topics and reply
+### Request and response topics
 
 The request `req_pattern` may be a subscription pattern (wildcards allowed); the response
 `resp_topic` is a concrete topic. Both must be non-empty and must differ as strings; otherwise C++
@@ -294,6 +303,8 @@ topic equal to the request pattern would deadlock the serial chain, hence the re
 subscription validates the request pattern and the response publisher validates the response topic,
 both through the ordinary paths; `shuttle_requester` rejects an equal pair at construction, and a
 hand-written responder chooses distinct names itself.
+
+### Reply publishing and settlement
 
 Each request invokes the handler (C++) or sink (SV) with the unpacked `TReq` and metadata. The
 answer is published on `resp_topic` through `publish_now` with `NowPolicy::skip` /
@@ -318,18 +329,20 @@ or is revoked.
 
 ### Cleanup hook
 
-C++ `serve` with an `on_cleanup` argument and SV `shuttle_subscribe_with_cleanup` attach a cleanup hook to the
-blocking registration. C++ receives `on_cleanup(const TReq&, const Meta&)`; SV
-`shuttle_cleanup_sink::shuttle_cleanup(payload, meta)` receives the raw request payload and metadata and
-decodes it itself when it needs the typed request. The hook runs in the revoking process before the
-handler task is cancelled at its next in-weave blocking point, must not block, must be idempotent,
-and releases what the handler acquired. There is no nonblocking cleanup variant. A hook exception (C++) or a nonzero SV return is
-recorded as that target’s `Failure`, and the target settles `failed`.
+A responder's cleanup hook is the ordinary subscription cleanup hook: it is attached to the blocking
+registration and settles the target the same way. Its timing, constraints and the settlement of a
+failing hook are described under [Cleanup hook](publish.md#cleanup-hook). C++ `serve` with an
+`on_cleanup` argument and SV `shuttle_subscribe_with_cleanup` attach it. C++
+receives `on_cleanup(const TReq&, const Meta&)`; SV
+`shuttle_cleanup_sink::shuttle_cleanup(payload, meta)` receives the raw request payload and metadata
+and decodes it itself when it needs the typed request.
 
 ## Failures
 
 C++ reports these errors with exceptions; SV leaves a requester or request handle invalid
 (`valid() == false`, `last_error()`, or `null`) and logs through the ordinary paths.
+
+### Requester and request handle
 
 | Operation | Condition | C++ | SystemVerilog |
 |---|---|---|---|
@@ -342,6 +355,11 @@ C++ reports these errors with exceptions; SV leaves a requester or request handl
 | `RequestHandle::recv(d)` / `wait_for(n, d)` | deadline expires first | `std::nullopt` / fewer replies (no exception) | `ok == 0` / fewer replies |
 | `RequestHandle::revoke` / `shuttle_request_handle::revoke` | frame terminal or already revoking | returns `false`; handle is still closed | returns `0`; handle is still closed |
 | `shuttle_request_handle::revoke` | handle already closed | C++ still attempts frame revocation | returns `0` without touching the frame |
+
+### Responder
+
+| Operation | Condition | C++ | SystemVerilog |
+|---|---|---|---|
 | `serve` | empty or identical topics | `std::invalid_argument` | hand-written responder chooses distinct names |
 | `serve` | malformed pattern/topic; type conflict | `TopicPatternError` / `TypeMismatchError` | subscription/publisher path logs |
 | `serve` / responder callback | handler throws | request target `failed`, recorded on the request handle’s publication; no throw to requester | SV has no exceptions; failures recorded through publisher/subscription paths |
