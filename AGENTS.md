@@ -95,7 +95,7 @@ and every bullet is checkable against a diff on its own.
   the span finishes underneath.
 - The cleanup hook is a property of the registration (`subscribe`, `subscribe_bytes`, and `serve`
   cleanup overloads / `shuttle_subscribe_with_cleanup`), blocking entries only, and it must not
-  block. `shuttle_sink` gains no `cleanup`.
+  block. `shuttle_sink` gains no `shuttle_cleanup`.
 - A request handle is never cancelled implicitly; `RequestHandle::revoke()` / `shuttle_request_handle::revoke()` is
   the explicit verb.
 - `finished` advances per target only in `Broker::settle_target()`, and every terminal path goes
@@ -221,8 +221,8 @@ Dependencies point downwards only.
   package-level functions/tasks/variables/typedefs (`trace_pub_`, `lg_pub_`, `shuttle_sv_logger_`) —
   ends in one `_`, and every DPI symbol does on both sides: the C++ declaration carries the same
   spelling, no `c_name` mapping. Public identifiers keep none (`shuttle_subscribe`, `shuttle_pkg`
-  classes, `shuttle_meta` fields, the `SHUTTLE_*` localparams, interface methods `invoke` /
-  `invoke_nb` / `cleanup` / `respond`, public class methods).
+  classes, `shuttle_meta` fields, the `SHUTTLE_*` localparams, interface methods `shuttle_invoke` /
+  `shuttle_invoke_nb` / `shuttle_cleanup`, public class methods).
 - C++ conventions otherwise: `snake_case` functions, `PascalCase` types, `detail::` and `g_*`
   unconstrained. Build as C++17 and keep the public API complete there.
 - Docs and commits in English; twins under `docs/zh/` rewrite, never translate (no calques: stacked 的, long

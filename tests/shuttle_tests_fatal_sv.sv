@@ -18,7 +18,7 @@ module shuttle_tests_fatal_sv;
   class FatalSink implements shuttle_sink;
     shuttle_publisher #(XMsg) pub;
 
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XMsg              echo  = new();
       shuttle_publication inner;
       echo.addr = 32'hD2;

@@ -53,7 +53,7 @@ module uart_monitor;
     int unsigned count = 0;
     UartTx last;
 
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(UartTx)::unpack(payload);
       count++;
       $display("uart0.tx seq=%0d addr=0x%08h data=0x%08h",
@@ -232,7 +232,7 @@ class RegBlock implements shuttle_sink;
     pub_ = new(resp_topic);
   endfunction
 
-  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
     RegReq req = shuttle_packer #(RegReq)::unpack(payload);
     RegResp resp = new();
     #(10ns);
@@ -357,12 +357,12 @@ SV 侧用 cleanup sink：
 class JobWatch implements shuttle_cleanup_sink;
   int cleaned = 0;
 
-  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
     started++;
     #(10ns);  // weave 外工作：回调可以执行完这段延时，目标仍记 revoked
   endtask
 
-  virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+  virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
     cleaned++;
     return 0;
   endfunction
@@ -389,7 +389,7 @@ task automatic reset_job();
 endtask
 ```
 
-`cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。SV 的钩子返回 `int`：返回 0 表示成功，返回非 0 表示清理失败，此时记一条 `Failure`，目标按 `failed` 结算。回调停在 weave 外阻塞时，那段延时仍可能执行完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不影响之后发布的帧。
+`shuttle_cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。SV 的钩子返回 `int`：返回 0 表示成功，返回非 0 表示清理失败，此时记一条 `Failure`，目标按 `failed` 结算。回调停在 weave 外阻塞时，那段延时仍可能执行完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不影响之后发布的帧。
 
 ## 排查挂死和计数器不一致
 

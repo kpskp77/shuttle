@@ -97,16 +97,16 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 
 ```systemverilog [SystemVerilog]
 interface class shuttle_sink;
-  pure virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  pure virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_sink_nb;
-  pure virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+  pure virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_cleanup_sink extends shuttle_sink;
   // 返回 0 表示成功，非 0 都是清理失败。
-  pure virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+  pure virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
 endclass
 ```
 
@@ -451,7 +451,7 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | `reply` 遇到已撤销请求 | 请求帧已撤销 | — | 扣下应答，写一条 debug 日志并返回 `null` |
 | `wait_done` | 超时或失败 | — | 记 `error`；正常或取消完成记 `trace` |
 
-`error` 级日志用来标记调用方可能漏掉的失败：注册失败，`publish_serial` / `publish_ordered` / `publish_unordered` 失败，`wait_done` 超时或失败，批量等待或静止等待超时或失败，mailbox 解码或引用释放出错，以及对内置触发器调用 `fire()`。`debug` / `trace` 日志覆盖生命周期和热路径事件，用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。自等待在第一个阻塞点之前就会诊断，并用 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::invoke_nb` 在 `publish_now` 内遇到阻塞点时，发布方自己的进程会挂起，违反 nonblocking 入口的契约。
+`error` 级日志用来标记调用方可能漏掉的失败：注册失败，`publish_serial` / `publish_ordered` / `publish_unordered` 失败，`wait_done` 超时或失败，批量等待或静止等待超时或失败，mailbox 解码或引用释放出错，以及对内置触发器调用 `fire()`。`debug` / `trace` 日志覆盖生命周期和热路径事件，用 `SIMLOG_LEVEL="shuttle*=debug"` 打开。诊断里的订阅者句柄，SV 写成 `sv sid N`，C++ 写成 `cpp sub N`。自等待在第一个阻塞点之前就会诊断，并用 `weave::fatal` 结束运行；没有 SV 状态能表示它。`shuttle_sink_nb::shuttle_invoke_nb` 在 `publish_now` 内遇到阻塞点时，发布方自己的进程会挂起，违反 nonblocking 入口的契约。
 
 ## 示例
 
@@ -504,7 +504,7 @@ if (auto info = shuttle::broker::topic_info("uart0.tx"); info.has_value()) {
 
 ```systemverilog [SystemVerilog]
 class TxSink implements shuttle_sink;
-  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
     UartTx tx = shuttle_packer #(UartTx)::unpack(payload);
     // may consume simulation time
   endtask

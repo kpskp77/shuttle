@@ -43,7 +43,7 @@ module shuttle_tests_ref;
   endclass
 
   // Callback form: the sink receives the ordinary payload and decodes the handle itself.
-  // One class can hold one entry of each kind — invoke is a task, invoke_nb a function.
+  // One class can hold one entry of each kind — shuttle_invoke is a task, shuttle_invoke_nb a function.
   class FWatch implements shuttle_sink, shuttle_sink_nb;
     int  n;
     FObj last;
@@ -51,11 +51,11 @@ module shuttle_tests_ref;
       n    = 0;
       last = null;
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       n++;
       last = shuttle_packer #(FObj)::unpack(payload);
     endtask
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       n++;
       last = shuttle_packer #(FObj)::unpack(payload);
     endfunction
@@ -73,7 +73,7 @@ module shuttle_tests_ref;
       last  = null;
       stamp = 0;
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(FObj)::unpack(payload);
       #(100ns);
       stamp = weave_now();
@@ -200,7 +200,7 @@ module shuttle_tests_ref;
   endtask
 
   // Reference receiver whose registration carries a cleanup hook: the hook runs in the revoking
-  // process and gets the *resolved* handle (the same object invoke got), while the callback
+  // process and gets the *resolved* handle (the same object shuttle_invoke got), while the callback
   // itself runs on — it is parked in a plain SV delay, which is out-of-weave blocking — and the
   // target is still counted revoked. The broker decides that; the sink declares nothing.
   class FRevoke implements shuttle_cleanup_sink;
@@ -216,12 +216,12 @@ module shuttle_tests_ref;
       hook_last = null;
       hook_seq  = -1;
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(FObj)::unpack(payload);
       n++;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       hook_last = shuttle_packer #(FObj)::unpack(payload);
       hook_n++;
       hook_seq = meta.topic_seq;
@@ -247,7 +247,7 @@ module shuttle_tests_ref;
     int  s_n;
     FObj last_f;
     SObj last_s;
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       if (meta.type_tag == "FObj") begin
         last_f = shuttle_packer #(FObj)::unpack(payload);
         f_n++;
@@ -352,7 +352,7 @@ module shuttle_tests_ref;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       AskObj req;
       RspVal r;
       req    = shuttle_packer #(AskObj)::unpack(payload);

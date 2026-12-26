@@ -438,7 +438,7 @@ private:
 // request. The handler may throw: that is recorded as the request frame's
 // delivery Failure. `serve` with an `on_cleanup` argument is the same registration
 // plus the cleanup hook of the three-argument subscribe overload. On the SV side answer through a
-// plain sink's task `invoke` (blocking) or function `invoke_nb` (nonblocking), plus
+// plain sink's task `shuttle_invoke` (blocking) or function `shuttle_invoke_nb` (nonblocking), plus
 // `shuttle_publisher::reply` from inside the callback; a skeleton that answers
 // asynchronously still writes the composition by hand and decodes the raw payload
 // itself, because no framework object can decide when such a service is done.
@@ -447,7 +447,7 @@ private:
 // blocking entry (a responder usually consumes simulation time), nb(handler) the
 // nonblocking one. Deliberately no runtime entry flag: one registration =
 // one entry, and the entry must be visible at the call site (on the SV side that is
-// a task `shuttle_sink::invoke` vs a function `shuttle_sink_nb::invoke_nb`).
+// a task `shuttle_sink::shuttle_invoke` vs a function `shuttle_sink_nb::shuttle_invoke_nb`).
 //
 // The response goes out through publish_now with NowPolicy::skip, so with
 // nb(handler) the whole round trip completes on the requester's stack: no task

@@ -24,7 +24,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
       req       = shuttle_packer #(XRqReq)::unpack(payload);
@@ -40,7 +40,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
       req       = shuttle_packer #(XRqReq)::unpack(payload);
@@ -57,7 +57,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
       req = shuttle_packer #(XRqReq)::unpack(payload);
@@ -76,7 +76,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
       req = shuttle_packer #(XRqReq)::unpack(payload);
@@ -98,7 +98,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
       req = shuttle_packer #(XRqReq)::unpack(payload);
@@ -113,7 +113,7 @@ module shuttle_tests_requester;
 
   // A blocking sink that holds its frame, so the case owns a publication that stays in flight.
   class SvHold implements shuttle_sink;
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       #(10us);
     endtask
   endclass
@@ -196,7 +196,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
       req = shuttle_packer #(XRqReq)::unpack(payload);
@@ -206,7 +206,7 @@ module shuttle_tests_requester;
       resp.data = req.op;
       void'(pub_.reply(resp, meta));
     endtask
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       XRqReq req;
       req = shuttle_packer #(XRqReq)::unpack(payload);
       hook_count++;
@@ -225,7 +225,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XRqReq  req;
       XRqResp resp;
       req = shuttle_packer #(XRqReq)::unpack(payload);
@@ -235,7 +235,7 @@ module shuttle_tests_requester;
       resp.data = req.op + 3000;
       void'(pub_.reply(resp, meta));  // withheld: the request was revoked during the delay
     endtask
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       hook_count++;
       return 0;
     endfunction
@@ -606,7 +606,7 @@ module shuttle_tests_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       int req = shuttle_packer #(int, shuttle_codec_i32)::unpack(payload);
       int resp = req * 2;
       void'(pub_.reply(resp, meta));

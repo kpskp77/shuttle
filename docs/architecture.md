@@ -1022,8 +1022,9 @@ The payoff is mechanical: a reader of user code can tell at a glance whether a n
 touch, an import/export needs no `c_name` mapping because the two declarations spell the same
 symbol, and a rename that forgets one half fails to link instead of silently binding to the wrong
 entry. What stays unsuffixed is what the concepts page shows: `shuttle_meta`'s fields, the
-`SHUTTLE_*` localparams, the interface method names (`invoke`, `invoke_nb`, `cleanup`), and the public class
-methods — plus the codec class methods (`encode` / `decode`) and `shuttle_packer #(T, C)::unpack()`.
+`SHUTTLE_*` localparams, the interface method names (`shuttle_invoke`, `shuttle_invoke_nb`,
+`shuttle_cleanup`), and the public class methods — plus the codec class methods (`encode` /
+`decode`) and `shuttle_packer #(T, C)::unpack()`.
 
 ## Layering of the public surface
 

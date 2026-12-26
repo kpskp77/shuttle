@@ -199,7 +199,7 @@ int pub_id(const Publication& p);
 // broker as-is and passed back at dispatch time.
 // Returns 0 on success, non-zero on failure (type-binding conflict, etc.).
 // `has_cleanup` marks the registration as carrying an SV-side cleanup hook
-// (`shuttle_cleanup_sink::cleanup`), reached through backend::revoke; it is
+// (`shuttle_cleanup_sink::shuttle_cleanup`), reached through backend::revoke; it is
 // rejected unless the entry is blocking.
 int ext_sub(std::string topic_pattern, int caps, std::string type_tag, int handle,
             bool has_cleanup = false);

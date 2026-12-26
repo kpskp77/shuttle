@@ -156,9 +156,9 @@ Exports — provided by `sv/shuttle/shuttle_pkg.sv`, called back by the C++ brok
 
 | Symbol | Kind | Signature | Purpose |
 | --- | --- | --- | --- |
-| `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry_` to the subscriber's `shuttle_sink::invoke`. |
-| `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, calls `shuttle_sink_nb::invoke_nb`. |
-| `shuttle_sv_revoke_` | function | same arguments → `int` | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_cleanup_sink::cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. Returns 0 on success and nonzero on cleanup failure. |
+| `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry_` to the subscriber's `shuttle_sink::shuttle_invoke`. |
+| `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, calls `shuttle_sink_nb::shuttle_invoke_nb`. |
+| `shuttle_sv_revoke_` | function | same arguments → `int` | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_cleanup_sink::shuttle_cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. Returns 0 on success and nonzero on cleanup failure. |
 | `shuttle_sv_trigger_wait_` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
@@ -285,7 +285,7 @@ integers:
   `shuttle_publication`.
 - Dispatch is two hops: the export (`shuttle_sv_dispatch_` / `_nb`) pulls the
   payload and builds the `shuttle_meta`, then `shuttle_registry_::dispatch_` / `dispatch_nb_`
-  routes by id to `invoke` / `invoke_nb`.
+  routes by id to `shuttle_invoke` / `shuttle_invoke_nb`.
 - Unsubscribe-during-flight: `shuttle_registry_::remove_` deletes the sink and
   sets `retired_[id]`. A dispatch that arrives after that is dropped silently
   on the SV side — not an error — but calls `shuttle_c_sub_retired_` so C++
@@ -296,7 +296,7 @@ integers:
   `shuttle_cleanup_sink extends shuttle_sink`, and
   `shuttle_subscribe_with_cleanup` registers the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
   `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
-  not of every subscriber, and adding a `cleanup` method to `shuttle_sink` would
+  not of every subscriber, and adding a `shuttle_cleanup` method to `shuttle_sink` would
   force every existing sink to implement a body it never needs. Being revocable is
   not what the array marks; revocation does not depend on a cleanup hook, and the array says where
   the cleanup of a revoked frame runs. `shuttle_sv_revoke_` routes by id to

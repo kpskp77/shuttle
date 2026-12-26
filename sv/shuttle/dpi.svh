@@ -59,7 +59,7 @@ import "DPI-C" context function void shuttle_c_sub_retired_(int sv_sid);
 // additionally answers SHUTTLE_WAIT_CANCELLED when the revocation cancelled the
 // wait itself.
 import "DPI-C" context function int shuttle_c_frame_revoked_();
-// `has_cleanup` nonzero marks a registration with shuttle_cleanup_sink::cleanup,
+// `has_cleanup` nonzero marks a registration with shuttle_cleanup_sink::shuttle_cleanup,
 // which C++ runs when a frame targeting this subscriber is revoked while its
 // callback is running. Every target is revocable; the hook only decides where
 // the cleanup runs, and only the blocking entry can carry one.

@@ -476,7 +476,7 @@ endclass
 
 `shuttle_frame_bytes_(output byte b[])` is the only payload-pull helper: it queries the current
 dispatch context's payload length, allocates `b = new [n]`, and fills it. It is usable only inside
-a `shuttle_sink::invoke` / `shuttle_sink_nb::invoke_nb` body (the single-active-process invariant),
+a `shuttle_sink::shuttle_invoke` / `shuttle_sink_nb::shuttle_invoke_nb` body (the single-active-process invariant),
 not from an arbitrary SV process. Typed message classes use `shuttle_packer #(T)::unpack(payload)` instead.
 
 ## Example

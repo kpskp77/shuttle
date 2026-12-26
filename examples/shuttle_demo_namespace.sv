@@ -26,7 +26,7 @@ module shuttle_demo_namespace;
   class CfgRec implements shuttle_sink;
     int     count = 0;
     UartCfg last;
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       UartCfg c = shuttle_packer #(UartCfg)::unpack(payload);
       count++;
       last = c;

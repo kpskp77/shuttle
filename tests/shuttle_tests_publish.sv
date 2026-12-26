@@ -18,7 +18,7 @@ module shuttle_tests_publish;
   // ── Subscriber whose entry is blocking: `publish_now` should error or skip ─────────────────────
   class BlkRec implements shuttle_sink;
     int count = 0;
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       count++;
       #(1ns);
     endtask
@@ -31,17 +31,17 @@ module shuttle_tests_publish;
     function new(time d = 5ns);
       delay_ns = d;
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       count++;
       #(delay_ns);
     endtask
   endclass
 
-  // ── Subscriber with only a nonblocking entry (invoke_nb): `serial`/`ordered` must still deliver (via the nonblocking entry) ──
+  // ── Subscriber with only a nonblocking entry (shuttle_invoke_nb): `serial`/`ordered` must still deliver (via the nonblocking entry) ──
   class NbRec implements shuttle_sink_nb;
     int  count = 0;
     XMsg last;
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       last = m;
@@ -100,7 +100,7 @@ module shuttle_tests_publish;
       h.wait_done();
     end
     check(rec.blk_count == 3, "serial.all_arrived");
-    // this registration declared only the blocking entry → only invoke runs; invoke_nb is never called
+    // this registration declared only the blocking entry → only shuttle_invoke runs; shuttle_invoke_nb is never called
     check(rec.nb_count == 0, "serial.blocking_entry_only");
     check(rec.order.size() == 3 && rec.order[0] == 1 && rec.order[1] == 2 && rec.order[2] == 3,
           "serial.fifo");
@@ -199,14 +199,14 @@ module shuttle_tests_publish;
     XMsg    hook_last;
     longint hook_seq = -1;
 
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       blk_count++;
       last = m;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
 
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       hook_count++;
       hook_last = m;
@@ -342,11 +342,11 @@ module shuttle_tests_publish;
   class FailingCleanupRec implements shuttle_cleanup_sink;
     int entered    = 0;
     int hook_count = 0;
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       entered++;
       #(10ns);
     endtask
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       hook_count++;
       return 7;
     endfunction
@@ -431,7 +431,7 @@ module shuttle_tests_publish;
     int    count = 0;
     int    swept = -1;
     string topic;
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
       swept = shuttle_revoke_topic(topic);
     endfunction
@@ -469,12 +469,12 @@ module shuttle_tests_publish;
     int    hook_count = 0;
     int    swept      = -1;
     string topic;
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       count++;
       swept = shuttle_revoke_topic(topic);  // the frame this callback is part of
       #(1ns);  // no cooperation needed: the target is settled revoked all the same
     endtask
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       hook_count++;
       return 0;
     endfunction
@@ -601,7 +601,7 @@ module shuttle_tests_publish;
     int          count     = 0;
     int unsigned last_corr = 0;
     XMsg         last;
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       last      = m;
@@ -628,7 +628,7 @@ module shuttle_tests_publish;
   class TimeRec implements shuttle_sink_nb;
     int     count      = 0;
     longint last_stamp = -1;
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
       last_stamp = meta.stamp;
     endfunction

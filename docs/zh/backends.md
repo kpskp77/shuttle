@@ -86,9 +86,9 @@ Export 由 `sv/shuttle/shuttle_pkg.sv` 提供，C++ broker 回调（原型在 br
 
 | 符号 | 类别 | 签名 | 用途 |
 | --- | --- | --- | --- |
-| `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | 投递的 blocking 入口：在后台仿真进程里运行，可消耗仿真时间。先按帧拉取协议取回载荷，再交给 `shuttle_registry_` 分发到订阅者的 `shuttle_sink::invoke`。 |
-| `shuttle_sv_dispatch_nb_` | function | 同参数 | nonblocking 入口：在发布者进程上下文里运行，必须零延迟，再调用 `shuttle_sink_nb::invoke_nb`。 |
-| `shuttle_sv_revoke_` | function | 同参数 → `int` | 撤销某次投递时的清理钩子：由撤销方进程（永远不是被取消方）里的 C++ 代码调用它，再转到 `shuttle_cleanup_sink::cleanup`，携带的正是回调收到的那一帧。它是 function 而不是 task：钩子不许消耗时间。成功返回 0，清理失败返回非 0。 |
+| `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | 投递的 blocking 入口：在后台仿真进程里运行，可消耗仿真时间。先按帧拉取协议取回载荷，再交给 `shuttle_registry_` 分发到订阅者的 `shuttle_sink::shuttle_invoke`。 |
+| `shuttle_sv_dispatch_nb_` | function | 同参数 | nonblocking 入口：在发布者进程上下文里运行，必须零延迟，再调用 `shuttle_sink_nb::shuttle_invoke_nb`。 |
+| `shuttle_sv_revoke_` | function | 同参数 → `int` | 撤销某次投递时的清理钩子：由撤销方进程（永远不是被取消方）里的 C++ 代码调用它，再转到 `shuttle_cleanup_sink::shuttle_cleanup`，携带的正是回调收到的那一帧。它是 function 而不是 task：钩子不许消耗时间。成功返回 0，清理失败返回非 0。 |
 | `shuttle_sv_trigger_wait_` | task | `(int trig_id, output int status)` | 等一个 SV 侧触发条件（`SHUTTLE_TRIG_SV`）：C++ 从该帧的投递 task 调用，export 在 SV 注册表里查 id，并在该进程里运行 `shuttle_trigger::wait_release()`。`status` = 1 表示帧创建之后这个 id 被释放了（该帧记一次 `<trigger>` 失败），因此这个入口做成带输出参数的 task，不走异常通道。 |
 
 meta 字段以独立 DPI 实参跨边界，不打包成字节，所以 C++ 日志与 SV `$display` 可以直接按 `(topic_name, topic_seq)` 对齐。
@@ -143,9 +143,9 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 
 - `shuttle_registry_` 用整数 id（`sv_sid`，从 1 向上分配）索引回调对象，对象放进两个关联数组之一：`sinks_` 存实现 `shuttle_sink` 的对象，对应 blocking 入口；`sinks_nb_` 存实现 `shuttle_sink_nb` 的对象，对应 nonblocking 入口。一个对象可以同时实现两个接口，但必须注册两次，两个入口才会都生效。一次注册只管一个入口，这条规则与 C++ 侧一致。入口由注册调用决定：`shuttle_subscribe` 注册 `shuttle_sink`，`shuttle_subscribe_nb` 注册 `shuttle_sink_nb`，`shuttle_subscribe_with_cleanup` 注册 `shuttle_cleanup_sink`（同时记进 `sinks_cleanup_`）。应答方就是一个持有 `shuttle_publisher` 的普通 sink，在回调里调用 `reply` 应答；注册表没有针对应答方的适配器或注册分支。
 - `sv_sid` 由 SV 侧分配：注册表把 id 当作不透明 `handle` 传给 `shuttle_c_subscribe_`，派发时 C++ 原样带回。注册表本身不维护反向映射；broker 另有一张 `Broker::external_subs`，按 `sv_sid` 保留外部订阅者状态，供 `shuttle_subscription` 查询计数器，退订后条目仍在。这张表和 `pubs` 一样只增不减。`pub_id` 的归属正好相反：C++ 在发布时分配，SV 把它存进 `shuttle_publication`。
-- 派发分两步：export（`shuttle_sv_dispatch_` / `_nb`）先拉取载荷、组装 `shuttle_meta`，再由 `shuttle_registry_::dispatch_` / `dispatch_nb_` 按 id 路由到 `invoke` / `invoke_nb`。
+- 派发分两步：export（`shuttle_sv_dispatch_` / `_nb`）先拉取载荷、组装 `shuttle_meta`，再由 `shuttle_registry_::dispatch_` / `dispatch_nb_` 按 id 路由到 `shuttle_invoke` / `shuttle_invoke_nb`。
 - 在途退订：`shuttle_registry_::remove_` 删除 sink，同时置 `retired_[id]`。之后再到的派发在 SV 侧静默丢弃，不算错误，但会调用 `shuttle_c_sub_retired_`，让 C++ 把这次投递记为终态 retired，而不是并未发生的 delivered。如果 id 从未登记过，仍在 `shuttle.sub` 上写一行 `error`，避免掩盖真正的缺陷。
-- 带清理钩子的登记放在第三个独立数组里：`shuttle_cleanup_sink extends shuttle_sink`，`shuttle_subscribe_with_cleanup` 把对象同时放进 `sinks_` 和 `sinks_cleanup_`。不把 `cleanup` 并进 `shuttle_sink` 是有意的：清理钩子属于注册，不属于每个订阅者；在 `shuttle_sink` 上加 `cleanup`，会迫使所有现有 sink 实现一个永远用不到的空方法。这个数组标记的不是“能否撤销”：撤销不取决于有没有清理钩子，数组只决定这帧撤销时清理代码从哪里进入。`shuttle_sv_revoke_` 按 id 路由到 `dispatch_cleanup_`：订阅者已退订的 id 静默处理，因为那里已经没有代码运行；从未按这种方式登记的 id 写 `error`，说明 broker 与注册表不一致。钩子成功或 id 已退订时，`dispatch_cleanup_` 返回 0；钩子失败或缺少清理入口时返回非 0。broker 把非 0 当作清理失败，为目标记一条 `Failure`。
+- 带清理钩子的登记放在第三个独立数组里：`shuttle_cleanup_sink extends shuttle_sink`，`shuttle_subscribe_with_cleanup` 把对象同时放进 `sinks_` 和 `sinks_cleanup_`。不把 `shuttle_cleanup` 并进 `shuttle_sink` 是有意的：清理钩子属于注册，不属于每个订阅者；在 `shuttle_sink` 上加 `shuttle_cleanup`，会迫使所有现有 sink 实现一个永远用不到的空方法。这个数组标记的不是“能否撤销”：撤销不取决于有没有清理钩子，数组只决定这帧撤销时清理代码从哪里进入。`shuttle_sv_revoke_` 按 id 路由到 `dispatch_cleanup_`：订阅者已退订的 id 静默处理，因为那里已经没有代码运行；从未按这种方式登记的 id 写 `error`，说明 broker 与注册表不一致。钩子成功或 id 已退订时，`dispatch_cleanup_` 返回 0；钩子失败或缺少清理入口时返回非 0。broker 把非 0 当作清理失败，为目标记一条 `Failure`。
 - 撤销没法像对 C++ 协程那样推进 SV 进程：C++ broker 正停在 export 调用里，没有可恢复的续体。不过框架自己管理的阻塞点仍然可以打断：`shuttle_c_wait_pub_` 是同步类组合等待，借带取消通道的 `Event::wait()` 叶子等待停住；处于任务上下文时，取消投递单元会取消这次叶子等待，入口返回 `SHUTTLE_WAIT_CANCELLED`（见“wait_done 借无主等待停住普通 SV 进程”）。如果回调处于 weave 外阻塞，比如普通 `#delay` 或等一个 SV event，撤销打断不了它，只能等回调返回。两种情况下终态都由 broker 判定，不由 sink 上报：钩子（`revoke`）只告诉回调为什么停；`Broker::revoke_pub` 会在运行钩子的那些槽位上记下“撤销被接受时目标正在 active”，`deliver` 返回后据此把目标记成 `revoked`。可中断和不可中断的回调最后得到同一个结果。`FrameScope` 发布的标志只用于让 `shuttle_publisher::reply` 丢掉回调可能已经算出的应答。SV API 中没有任何声明终态的入口。
 - SV 侧的 error 行不会传回 C++：SV 代码调用 import 成功，就按成功返回。需要严格错误通道的接口必须显式返回错误。`shuttle_c_subscribe_` 和发布 import 用返回码应答，原因就在这里；`shuttle_publisher::publish_now` 失败时保持静默，而 `publish_serial` / `publish_ordered` / `publish_unordered` 立即写日志，因为即发即弃的异步接口没有更晚的时机可以报错。
 

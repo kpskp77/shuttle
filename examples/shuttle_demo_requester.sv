@@ -23,7 +23,7 @@ module shuttle_demo_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       UartTx req;
       UartTx resp;
       req       = shuttle_packer #(UartTx)::unpack(payload);
@@ -41,7 +41,7 @@ module shuttle_demo_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       UartTx req;
       UartTx resp;
       req = shuttle_packer #(UartTx)::unpack(payload);
@@ -60,7 +60,7 @@ module shuttle_demo_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       UartTx resp;
       entered++;
       #(10ms);  // never reached: the handle is revoked first
@@ -78,14 +78,14 @@ module shuttle_demo_requester;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       UartTx resp;
       entered++;
       #(10ms);  // way past the revoke below
       resp = new();
       void'(pub_.reply(resp, meta));
     endtask
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       cleaned++;
       return 0;
     endfunction

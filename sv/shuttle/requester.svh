@@ -51,7 +51,7 @@ class shuttle_response_sink_ implements shuttle_sink_nb;
   function new(shuttle_reply_target_ link);
     link_ = link;
   endfunction
-  virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+  virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
     if (link_ != null) link_.accept_response_(payload, meta.corr_id);
   endfunction
 endclass

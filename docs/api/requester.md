@@ -280,8 +280,8 @@ their value types, so a reflected message class needs neither written out. The s
 is the request type tag: `shuttle_type_tag #(TReq)::get()`, or `TReq::type_tag` for a
 cross-language responder. The sink owns the response publisher; the callback
 implements no responder interface. `shuttle_subscribe` registers the blocking entry (`task
-invoke`), which may consume simulation time and runs on the background chain. `shuttle_subscribe_nb`
-registers the nonblocking entry (`function void invoke_nb`), invoked inline on the caller’s stack,
+shuttle_invoke`), which may consume simulation time and runs on the background chain. `shuttle_subscribe_nb`
+registers the nonblocking entry (`function void shuttle_invoke_nb`), invoked inline on the caller’s stack,
 including inside `send_now`; it must not reach a blocking point. One registration is one entry;
 register the same object twice if it needs both blocking and nonblocking entries.
 
@@ -320,7 +320,7 @@ or is revoked.
 
 C++ `serve` with an `on_cleanup` argument and SV `shuttle_subscribe_with_cleanup` attach a cleanup hook to the
 blocking registration. C++ receives `on_cleanup(const TReq&, const Meta&)`; SV
-`shuttle_cleanup_sink::cleanup(payload, meta)` receives the raw request payload and metadata and
+`shuttle_cleanup_sink::shuttle_cleanup(payload, meta)` receives the raw request payload and metadata and
 decodes it itself when it needs the typed request. The hook runs in the revoking process before the
 handler task is cancelled at its next in-weave blocking point, must not block, must be idempotent,
 and releases what the handler acquired. There is no nonblocking cleanup variant. A hook exception (C++) or a nonzero SV return is
@@ -381,7 +381,7 @@ class Doubler implements shuttle_sink;
   function new(string resp_topic);
     pub_ = new (resp_topic);
   endfunction
-  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
     XRqReq  req  = shuttle_packer #(XRqReq)::unpack(payload);
     XRqResp resp = new();
     #(10ns);                        // a blocking entry may consume time

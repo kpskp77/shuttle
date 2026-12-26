@@ -103,7 +103,7 @@ class shuttle_publisher #(type T = byte, type C = T);
   // `publish_now`: synchronous callbacks on the publisher's stack; never
   // reaches a blocking point (invokes all subscribers with a nonblocking entry).
   // policy: how to handle targets whose entry is blocking (cannot be called
-  //         on the caller's stack, i.e. the shuttle_sink invoke task);
+  //         on the caller's stack, i.e. the shuttle_sink `shuttle_invoke` task);
   //         defaults to SHUTTLE_NOW_DEFER (hand to the background serial
   //         chain, callback later).
   //         — one registration has exactly one entry; the policy only sees

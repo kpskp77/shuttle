@@ -301,7 +301,7 @@ endclass
 
 ## Payload 辅助（仅 SystemVerilog）
 
-`shuttle_frame_bytes_(output byte b[])` 是唯一的 payload 拉取辅助函数：它查询当前分发上下文的 payload 长度，分配 `b = new [n]` 并填入内容。它只能在 `shuttle_sink::invoke` / `shuttle_sink_nb::invoke_nb` 函数体内使用（依据同一时刻只有一个活动进程的约定），不能从任意 SV 进程里调用。带类型消息类改用 `shuttle_packer #(T, C)::unpack(payload)`，默认 `C = T`。
+`shuttle_frame_bytes_(output byte b[])` 是唯一的 payload 拉取辅助函数：它查询当前分发上下文的 payload 长度，分配 `b = new [n]` 并填入内容。它只能在 `shuttle_sink::shuttle_invoke` / `shuttle_sink_nb::shuttle_invoke_nb` 函数体内使用（依据同一时刻只有一个活动进程的约定），不能从任意 SV 进程里调用。带类型消息类改用 `shuttle_packer #(T, C)::unpack(payload)`，默认 `C = T`。
 
 ## 示例
 

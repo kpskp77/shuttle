@@ -12,7 +12,7 @@
 //                                          frames this call newly revoked (0 on a repeat).
 // SV declares no terminal state: a revocation reaches a running callback as a cancelled wait
 // (shuttle_c_wait_pub_ → SHUTTLE_WAIT_CANCELLED), and the broker settles the target revoked from its
-// own state. The sink's cleanup() runs before any cancel and must not block.
+// own state. The sink's shuttle_cleanup() runs before any cancel and must not block.
 // ============================================================================
 
 module shuttle_demo_revoke;
@@ -20,8 +20,8 @@ module shuttle_demo_revoke;
   import shuttle_pkg::*;
   import shuttle_demo_msgs::*;
 
-  // ── Sink with a cleanup hook: invoke() holds the frame, cleanup() releases what it acquired ──
-  // invoke() blocks on a plain SV delay (out-of-weave blocking, where cancellation cannot reach it): the callback returns as if
+  // ── Sink with a cleanup hook: shuttle_invoke() holds the frame, shuttle_cleanup() releases what it acquired ──
+  // shuttle_invoke() blocks on a plain SV delay (out-of-weave blocking, where cancellation cannot reach it): the callback returns as if
   // nothing happened, and the target is still counted revoked — nothing is declared from the sink.
   class CleanupWatch implements shuttle_cleanup_sink;
     int     blk_count  = 0;
@@ -30,14 +30,14 @@ module shuttle_demo_revoke;
     UartTx  hook_last;
     longint hook_seq = -1;
 
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       blk_count++;
       last = m;
       #(10ns);  // stand-in for a device handler that cannot be interrupted mid-operation
     endtask
 
-    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+    virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
       UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       hook_count++;
       hook_last = m;
@@ -49,7 +49,7 @@ module shuttle_demo_revoke;
   // ── Plain blocking sink: a target with no hook is equally revocable ──
   class Watch implements shuttle_sink;
     int blk_count = 0;
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       blk_count++;
       #(10ns);
     endtask

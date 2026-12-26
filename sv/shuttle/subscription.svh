@@ -8,7 +8,7 @@ interface class shuttle_sink;
   // invoked by the delivery units of `serial`/`ordered`/`unordered` and by the defer
   // section of `publish_now` (runs in a background simulation process, may
   // consume time)
-  pure virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  pure virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_sink_nb;
@@ -16,15 +16,15 @@ interface class shuttle_sink_nb;
   // entry — invoked synchronously by `publish_now` inside the publisher's
   // process, and also by `serial`/`ordered`/`unordered` (the compiler enforces zero
   // blocking)
-  pure virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+  pure virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 // Cleanup hook: a blocking subscriber whose registration also carries one.
-// `cleanup` runs in the revoking process (the publisher's, not the cancelled
+// `shuttle_cleanup` runs in the revoking process (the publisher's, not the cancelled
 // one) when a frame targeting this subscriber is revoked while its callback is
 // running — before the callback is cancelled at its next in-weave blocking point.
-// It must not block, must be idempotent, and must release whatever `invoke`
-// acquired; `payload`/`meta` are exactly what `invoke` was handed and are only
+// It must not block, must be idempotent, and must release whatever `shuttle_invoke`
+// acquired; `payload`/`meta` are exactly what `shuttle_invoke` was handed and are only
 // valid for the duration of the call. Every target of a frame is revocable;
 // implementing this class only says where the cleanup runs. What the target ends
 // up counted as is decided by the broker: a revoked frame's target is revoked
@@ -32,7 +32,7 @@ endclass
 interface class shuttle_cleanup_sink extends shuttle_sink;
   // Returns 0 on success; any nonzero value is a cleanup failure and is
   // recorded as the target's Failure (future error codes may be assigned).
-  pure virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+  pure virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 // ── Subscription registry: sub_id → callback object ─────────────────────
@@ -85,7 +85,7 @@ class shuttle_registry_;
                                   id));
       return;
     end
-    sinks_[id].invoke(payload, meta);
+    sinks_[id].shuttle_invoke(payload, meta);
   endtask
 
   // Cleanup dispatch: called by the exported function shuttle_sv_revoke_ from the
@@ -101,7 +101,7 @@ class shuttle_registry_;
       end
       return 0;
     end
-    return sinks_cleanup_[id].cleanup(payload, meta);
+    return sinks_cleanup_[id].shuttle_cleanup(payload, meta);
   endfunction
 
   // Nonblocking dispatch (`publish_now`): called by the exported function shuttle_sv_dispatch_nb_
@@ -118,7 +118,7 @@ class shuttle_registry_;
                     id));
       return;
     end
-    sinks_nb_[id].invoke_nb(payload, meta);
+    sinks_nb_[id].shuttle_invoke_nb(payload, meta);
   endfunction
 endclass
 

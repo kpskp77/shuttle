@@ -401,7 +401,7 @@ SIMLOG_LEVEL='shuttle.sub=trace'           # 两侧的订阅生命周期
 
 ## SV 包用尾下划线标出非公开的那一半
 
-SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见，包内引用更是一路通行，DPI 边界连这层遮拦都没有，C++ 侧只按名字对符号。所以 SV 这一半沿用 weave 已经定下的规矩（`weave_pkg.sv`）：凡是不属于公开面的标识符都以一个下划线收尾，包括类数据成员、包级函数、任务、类、变量、typedef，以及两侧同名的 DPI 符号。好处很直接：读用户代码的人一眼能看出某个名字该不该碰；import/export 不需要 `c_name` 映射，因为两边声明本来就写成同一个符号；改名时漏掉一侧会直接链接失败，而不是悄悄绑到错的入口。不收下划线的是概念页里出现的东西：`shuttle_meta` 的字段、`SHUTTLE_*` localparam、接口方法名（`invoke`、`invoke_nb`、`cleanup`）、公开类的方法，以及编解码类的 `encode` / `decode` 和 `shuttle_packer #(T, C)::unpack()`。
+SV 的可见性修饰名不副实：`local` 成员在派生类里照样看得见，包内引用更是一路通行，DPI 边界连这层遮拦都没有，C++ 侧只按名字对符号。所以 SV 这一半沿用 weave 已经定下的规矩（`weave_pkg.sv`）：凡是不属于公开面的标识符都以一个下划线收尾，包括类数据成员、包级函数、任务、类、变量、typedef，以及两侧同名的 DPI 符号。好处很直接：读用户代码的人一眼能看出某个名字该不该碰；import/export 不需要 `c_name` 映射，因为两边声明本来就写成同一个符号；改名时漏掉一侧会直接链接失败，而不是悄悄绑到错的入口。不收下划线的是概念页里出现的东西：`shuttle_meta` 的字段、`SHUTTLE_*` localparam、接口方法名（`shuttle_invoke`、`shuttle_invoke_nb`、`shuttle_cleanup`）、公开类的方法，以及编解码类的 `encode` / `decode` 和 `shuttle_packer #(T, C)::unpack()`。
 
 ## 公开面的分层
 

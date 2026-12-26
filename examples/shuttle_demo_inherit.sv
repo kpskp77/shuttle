@@ -13,7 +13,7 @@ module shuttle_demo_inherit;
   class TagRec implements shuttle_sink;
     int        count = 0;
     UartTagged last;
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       UartTagged t = shuttle_packer #(UartTagged)::unpack(payload);
       count++;
       last = t;

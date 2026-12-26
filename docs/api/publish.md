@@ -118,16 +118,16 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 
 ```systemverilog [SystemVerilog]
 interface class shuttle_sink;
-  pure virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  pure virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_sink_nb;
-  pure virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+  pure virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_cleanup_sink extends shuttle_sink;
   // Returns 0 on success; any nonzero value is a cleanup failure.
-  pure virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
+  pure virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
 endclass
 ```
 
@@ -170,9 +170,9 @@ them, and the failure reaches the caller through `Publication::result()`. `publi
 In the opposite direction, a typed subscriber receiving a `raw_ops` frame throws `PublishError`
 with the text "shuttle: frame of topic ... was not materialized as a C++ object (type unbound)".
 
-SV has no closures. A blocking callback implements `task invoke(payload, meta)`, may consume
+SV has no closures. A blocking callback implements `task shuttle_invoke(payload, meta)`, may consume
 simulation time, and runs on the background chain; a nonblocking callback implements
-`function void invoke_nb(payload, meta)`, must not consume time, and is also invoked inline by
+`function void shuttle_invoke_nb(payload, meta)`, must not consume time, and is also invoked inline by
 `publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
 both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
 handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` wildcard
@@ -728,7 +728,7 @@ batch wait/quiesce timeout/failure, mailbox decode/free errors, `fire()` on a bu
 `debug`/`trace` lines cover lifecycle and hot-path events; enable them with
 `SIMLOG_LEVEL="shuttle*=debug"`. Subscriber handles in diagnostics are `sv sid N`; C++ handles are
 `cpp sub N`. A self-wait is diagnosed before the first blocking point and ends the run through
-`weave::fatal`; no SV status represents it. `shuttle_sink_nb::invoke_nb` reaching a blocking point
+`weave::fatal`; no SV status represents it. `shuttle_sink_nb::shuttle_invoke_nb` reaching a blocking point
 inside `publish_now` suspends the publisher's process, violating the nonblocking entry contract.
 
 ## Example
@@ -782,7 +782,7 @@ if (auto info = shuttle::broker::topic_info("uart0.tx"); info.has_value()) {
 
 ```systemverilog [SystemVerilog]
 class TxSink implements shuttle_sink;
-  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+  virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
     UartTx tx = shuttle_packer #(UartTx)::unpack(payload);
     // may consume simulation time
   endtask

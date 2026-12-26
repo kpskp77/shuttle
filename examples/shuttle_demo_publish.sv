@@ -23,14 +23,14 @@ module shuttle_demo_publish;
     int     nb_count   = 0;
 
     // Blocking callback: runs in a broker background simulation process; consuming simulation time is allowed
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       UartTx tx = shuttle_packer #(UartTx)::unpack(payload);
       $display("[monitor] seq=%0d addr=0x%08h data=0x%08h", meta.topic_seq, tx.addr, tx.data);
       #(10ns);
     endtask
 
     // Nonblocking callback: `publish_now` executes it synchronously inside the publisher's process; a function is compiler-enforced zero-delay
-    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(UartTx)::unpack(payload);
       last_stamp = meta.stamp;
       nb_count++;
@@ -52,8 +52,8 @@ module shuttle_demo_publish;
     sub_nb = shuttle_subscribe_nb("uart0.tx", mon, UartTx::type_tag);
 
     // ── `publish_now`: synchronous callbacks on the publisher's stack; the publishing process never suspends ───────────────────
-    // The registration with a nonblocking entry is invoked synchronously (invoke_nb); the one with a blocking entry is handled per policy —
-    // here we skip it with skip; omitting the policy defaults to defer (hand to the background serial chain, invoke called later).
+    // The registration with a nonblocking entry is invoked synchronously (shuttle_invoke_nb); the one with a blocking entry is handled per policy —
+    // here we skip it with skip; omitting the policy defaults to defer (hand to the background serial chain, shuttle_invoke called later).
     tx.addr = 32'h10; tx.data = 32'hA5;
     begin
       automatic shuttle_publication hn = pub.publish_now(tx, SHUTTLE_NOW_SKIP);

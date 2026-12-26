@@ -18,7 +18,7 @@ module shuttle_tests_fatal_sv_batch;
   class BatchWaitSink implements shuttle_sink;
     shuttle_publisher #(XMsg) pub;
 
-    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
+    virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
       shuttle_wait_all();
       $display("[fatal-sv-batch] wait_all returned: the diagnosis is catchable again");
       $fatal(1, "SHUTTLE FATAL SV BATCH PAYLOAD RETURNED");
