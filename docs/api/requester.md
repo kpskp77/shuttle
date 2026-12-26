@@ -381,7 +381,7 @@ class Doubler implements shuttle_sink;
   function new(string resp_topic);
     pub_ = new (resp_topic);
   endfunction
-  virtual task invoke(input byte payload[], input shuttle_meta meta);
+  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
     XRqReq  req  = shuttle_packer #(XRqReq)::unpack(payload);
     XRqResp resp = new();
     #(10ns);                        // a blocking entry may consume time

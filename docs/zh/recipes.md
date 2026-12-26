@@ -53,7 +53,7 @@ module uart_monitor;
     int unsigned count = 0;
     UartTx last;
 
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(UartTx)::unpack(payload);
       count++;
       $display("uart0.tx seq=%0d addr=0x%08h data=0x%08h",
@@ -232,7 +232,7 @@ class RegBlock implements shuttle_sink;
     pub_ = new(resp_topic);
   endfunction
 
-  virtual task invoke(input byte payload[], input shuttle_meta meta);
+  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
     RegReq req = shuttle_packer #(RegReq)::unpack(payload);
     RegResp resp = new();
     #(10ns);
@@ -357,12 +357,12 @@ SV 侧用 cleanup sink：
 class JobWatch implements shuttle_cleanup_sink;
   int cleaned = 0;
 
-  virtual task invoke(input byte payload[], input shuttle_meta meta);
+  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
     started++;
     #(10ns);  // weave 外工作：回调可以执行完这段延时，目标仍记 revoked
   endtask
 
-  virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+  virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
     cleaned++;
     return 0;
   endfunction

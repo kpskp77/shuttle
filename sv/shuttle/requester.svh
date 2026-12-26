@@ -37,7 +37,7 @@
 // belongs to the parameterized request handle, so the requester exposes one virtual hook
 // that its own subclass overrides: the sink (non-parameterized) forwards into it.
 class shuttle_reply_target_;
-  virtual function void accept_response_(input byte payload[], input int unsigned corr_id);
+  virtual function void accept_response_(const ref byte payload[], input int unsigned corr_id);
     // Intentionally empty: shuttle_requester overrides it.
   endfunction
 endclass
@@ -51,7 +51,7 @@ class shuttle_response_sink_ implements shuttle_sink_nb;
   function new(shuttle_reply_target_ link);
     link_ = link;
   endfunction
-  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+  virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
     if (link_ != null) link_.accept_response_(payload, meta.corr_id);
   endfunction
 endclass
@@ -284,7 +284,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   endfunction
 
   // ── Demux (delivery path) ─────────────────────────────────────────────
-  virtual function void accept_response_(input byte payload[], input int unsigned corr_id);
+  virtual function void accept_response_(const ref byte payload[], input int unsigned corr_id);
     shuttle_request_handle #(TResp) handle;
     if (!handles_.exists(corr_id)) begin
       stale_++;

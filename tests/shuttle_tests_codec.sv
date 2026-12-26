@@ -237,7 +237,7 @@ module shuttle_tests_codec;
   class NativeIntSink implements shuttle_sink_nb;
     int count = 0;
     int last;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(int, shuttle_codec_i32)::unpack(payload);
       count++;
     endfunction
@@ -274,7 +274,7 @@ module shuttle_tests_codec;
   class BindingSink implements shuttle_sink_nb;
     int count = 0;
     e8_t last;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(e8_t, e8_codec)::unpack(payload);
       count++;
     endfunction
@@ -309,7 +309,7 @@ module shuttle_tests_codec;
   class UnregisteredEnumSink implements shuttle_sink_nb;
     int count = 0;
     e16_t last;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(e16_t, e16_codec)::unpack(payload);
       count++;
     endfunction

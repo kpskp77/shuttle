@@ -18,7 +18,7 @@ module shuttle_tests_publish;
   // ── Subscriber whose entry is blocking: `publish_now` should error or skip ─────────────────────
   class BlkRec implements shuttle_sink;
     int count = 0;
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       count++;
       #(1ns);
     endtask
@@ -31,7 +31,7 @@ module shuttle_tests_publish;
     function new(time d = 5ns);
       delay_ns = d;
     endfunction
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       count++;
       #(delay_ns);
     endtask
@@ -41,7 +41,7 @@ module shuttle_tests_publish;
   class NbRec implements shuttle_sink_nb;
     int  count = 0;
     XMsg last;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       last = m;
@@ -199,14 +199,14 @@ module shuttle_tests_publish;
     XMsg    hook_last;
     longint hook_seq = -1;
 
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       blk_count++;
       last = m;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
 
-    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       hook_count++;
       hook_last = m;
@@ -342,11 +342,11 @@ module shuttle_tests_publish;
   class FailingCleanupRec implements shuttle_cleanup_sink;
     int entered    = 0;
     int hook_count = 0;
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       entered++;
       #(10ns);
     endtask
-    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
       hook_count++;
       return 7;
     endfunction
@@ -431,7 +431,7 @@ module shuttle_tests_publish;
     int    count = 0;
     int    swept = -1;
     string topic;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
       swept = shuttle_revoke_topic(topic);
     endfunction
@@ -469,12 +469,12 @@ module shuttle_tests_publish;
     int    hook_count = 0;
     int    swept      = -1;
     string topic;
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       count++;
       swept = shuttle_revoke_topic(topic);  // the frame this callback is part of
       #(1ns);  // no cooperation needed: the target is settled revoked all the same
     endtask
-    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
       hook_count++;
       return 0;
     endfunction
@@ -601,7 +601,7 @@ module shuttle_tests_publish;
     int          count     = 0;
     int unsigned last_corr = 0;
     XMsg         last;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       count++;
       last      = m;
@@ -628,7 +628,7 @@ module shuttle_tests_publish;
   class TimeRec implements shuttle_sink_nb;
     int     count      = 0;
     longint last_stamp = -1;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
       last_stamp = meta.stamp;
     endfunction

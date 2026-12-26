@@ -8,7 +8,7 @@ interface class shuttle_sink;
   // invoked by the delivery units of `serial`/`ordered`/`unordered` and by the defer
   // section of `publish_now` (runs in a background simulation process, may
   // consume time)
-  pure virtual task invoke(input byte payload[], input shuttle_meta meta);
+  pure virtual task invoke(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_sink_nb;
@@ -16,7 +16,7 @@ interface class shuttle_sink_nb;
   // entry — invoked synchronously by `publish_now` inside the publisher's
   // process, and also by `serial`/`ordered`/`unordered` (the compiler enforces zero
   // blocking)
-  pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+  pure virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 // Cleanup hook: a blocking subscriber whose registration also carries one.
@@ -32,7 +32,7 @@ endclass
 interface class shuttle_cleanup_sink extends shuttle_sink;
   // Returns 0 on success; any nonzero value is a cleanup failure and is
   // recorded as the target's Failure (future error codes may be assigned).
-  pure virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+  pure virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 // ── Subscription registry: sub_id → callback object ─────────────────────
@@ -70,7 +70,7 @@ class shuttle_registry_;
   endfunction
 
   // Blocking dispatch (`serial`/`ordered`): called by the exported task shuttle_sv_dispatch_
-  static task automatic dispatch_(int id, byte payload[], shuttle_meta meta);
+  static task automatic dispatch_(int id, const ref byte payload[], shuttle_meta meta);
     if (!sinks_.exists(id)) begin
       // In-flight delivery after unsubscribing: dropped silently on the SV
       // side (no line of its own), but C++ must be told, otherwise it would record
@@ -93,7 +93,7 @@ class shuttle_registry_;
   // has no cleanup to run (the subscriber left, its callback cannot be running
   // any more); an id that was never registered with a cleanup hook is a
   // broker/registry mismatch and is an error.
-  static function automatic int dispatch_cleanup_(int id, byte payload[], shuttle_meta meta);
+  static function automatic int dispatch_cleanup_(int id, const ref byte payload[], shuttle_meta meta);
     if (!sinks_cleanup_.exists(id)) begin
       if (!retired_.exists(id)) begin
         trace_sub_().error($sformatf("subscriber %0d has no cleanup entry", id));
@@ -105,7 +105,7 @@ class shuttle_registry_;
   endfunction
 
   // Nonblocking dispatch (`publish_now`): called by the exported function shuttle_sv_dispatch_nb_
-  static function automatic void dispatch_nb_(int id, byte payload[], shuttle_meta meta);
+  static function automatic void dispatch_nb_(int id, const ref byte payload[], shuttle_meta meta);
     if (!sinks_nb_.exists(id)) begin
       if (retired_.exists(id)) begin
         trace_sub_().trace($sformatf("sid %0d retired: nonblocking delivery arrived after unsubscribe",

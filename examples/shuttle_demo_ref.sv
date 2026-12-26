@@ -45,7 +45,7 @@ module shuttle_demo_ref;
   class SampleWatch implements shuttle_sink_nb;
     int    count = 0;
     Sample last;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
       last = shuttle_packer #(Sample)::unpack(payload);
     endfunction
@@ -55,7 +55,7 @@ module shuttle_demo_ref;
   // frames — the payload is a reference this side never resolves (no object behind it).
   class ReadyWatch implements shuttle_sink_nb;
     int count = 0;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
     endfunction
   endclass
@@ -89,7 +89,7 @@ module shuttle_demo_ref;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       SampleAsk req;
       SampleAnswer r;
       req    = shuttle_packer #(SampleAsk)::unpack(payload);

@@ -51,11 +51,11 @@ module shuttle_tests_ref;
       n    = 0;
       last = null;
     endfunction
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       n++;
       last = shuttle_packer #(FObj)::unpack(payload);
     endtask
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       n++;
       last = shuttle_packer #(FObj)::unpack(payload);
     endfunction
@@ -73,7 +73,7 @@ module shuttle_tests_ref;
       last  = null;
       stamp = 0;
     endfunction
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(FObj)::unpack(payload);
       #(100ns);
       stamp = weave_now();
@@ -216,12 +216,12 @@ module shuttle_tests_ref;
       hook_last = null;
       hook_seq  = -1;
     endfunction
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       last = shuttle_packer #(FObj)::unpack(payload);
       n++;
       #(10ns);  // no cooperation, no declaration: the callback simply keeps running
     endtask
-    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
       hook_last = shuttle_packer #(FObj)::unpack(payload);
       hook_n++;
       hook_seq = meta.topic_seq;
@@ -247,7 +247,7 @@ module shuttle_tests_ref;
     int  s_n;
     FObj last_f;
     SObj last_s;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       if (meta.type_tag == "FObj") begin
         last_f = shuttle_packer #(FObj)::unpack(payload);
         f_n++;
@@ -352,7 +352,7 @@ module shuttle_tests_ref;
     function new(string resp_topic);
       pub_ = new (resp_topic);
     endfunction
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       AskObj req;
       RspVal r;
       req    = shuttle_packer #(AskObj)::unpack(payload);

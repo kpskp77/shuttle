@@ -162,7 +162,7 @@ class shuttle_mailbox_sink_ #(type T, type C = T) extends shuttle_mailbox_queue_
     super.new(capacity, overflow, pattern);
   endfunction
 
-  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+  virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
     push_(shuttle_packer #(T, C)::unpack(payload), meta);
   endfunction
 endclass
@@ -174,7 +174,7 @@ class shuttle_mailbox_sink_bytes_ extends shuttle_mailbox_queue_ #(shuttle_bytes
     super.new(capacity, overflow, pattern);
   endfunction
 
-  virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+  virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
     push_(payload, meta);
   endfunction
 endclass

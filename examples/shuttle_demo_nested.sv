@@ -13,7 +13,7 @@ module shuttle_demo_nested;
   class BurstRec implements shuttle_sink;
     int       count = 0;
     UartBurst last;
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       UartBurst b = shuttle_packer #(UartBurst)::unpack(payload);
       count++;
       last = b;

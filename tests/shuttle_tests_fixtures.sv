@@ -146,7 +146,7 @@ package shuttle_tests_fixtures;
     longint seqs[$];    // received seq sequence (monotonicity assertion)
     XMsg    last;
 
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       blk_count++;
       last = m;
@@ -155,7 +155,7 @@ package shuttle_tests_fixtures;
       #(1ns);  // consuming simulation time inside a blocking callback is a legal usage
     endtask
 
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       XMsg m = shuttle_packer #(XMsg)::unpack(payload);
       nb_count++;
       last = m;

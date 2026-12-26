@@ -40,7 +40,7 @@ module shuttle_demo_trigger;
   class AlarmWatch implements shuttle_sink;
     int     count = 0;
     UartTx  last;
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       count++;
       last = m;

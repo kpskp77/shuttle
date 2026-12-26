@@ -21,7 +21,7 @@ module shuttle_demo_anytype;
     int    count = 0;
     string tags[$];
     int    last_bytes = 0;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
       tags.push_back(meta.type_tag);
       last_bytes = payload.size();
@@ -31,7 +31,7 @@ module shuttle_demo_anytype;
   // ── Typed sink: registered with UartTx::type_tag, so UartBurst never reaches it ───────────────
   class TxWatch implements shuttle_sink_nb;
     int count = 0;
-    virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+    virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
       count++;
     endfunction
   endclass

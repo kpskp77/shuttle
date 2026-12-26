@@ -97,16 +97,16 @@ using ByteCallback = std::function<void(const std::vector<std::byte>&, const Met
 
 ```systemverilog [SystemVerilog]
 interface class shuttle_sink;
-  pure virtual task invoke(input byte payload[], input shuttle_meta meta);
+  pure virtual task invoke(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_sink_nb;
-  pure virtual function void invoke_nb(input byte payload[], input shuttle_meta meta);
+  pure virtual function void invoke_nb(const ref byte payload[], input shuttle_meta meta);
 endclass
 
 interface class shuttle_cleanup_sink extends shuttle_sink;
   // 返回 0 表示成功，非 0 都是清理失败。
-  pure virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+  pure virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
 endclass
 ```
 
@@ -504,7 +504,7 @@ if (auto info = shuttle::broker::topic_info("uart0.tx"); info.has_value()) {
 
 ```systemverilog [SystemVerilog]
 class TxSink implements shuttle_sink;
-  virtual task invoke(input byte payload[], input shuttle_meta meta);
+  virtual task invoke(const ref byte payload[], input shuttle_meta meta);
     UartTx tx = shuttle_packer #(UartTx)::unpack(payload);
     // may consume simulation time
   endtask

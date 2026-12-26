@@ -30,14 +30,14 @@ module shuttle_demo_revoke;
     UartTx  hook_last;
     longint hook_seq = -1;
 
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       blk_count++;
       last = m;
       #(10ns);  // stand-in for a device handler that cannot be interrupted mid-operation
     endtask
 
-    virtual function int cleanup(input byte payload[], input shuttle_meta meta);
+    virtual function int cleanup(const ref byte payload[], input shuttle_meta meta);
       UartTx m = shuttle_packer #(UartTx)::unpack(payload);
       hook_count++;
       hook_last = m;
@@ -49,7 +49,7 @@ module shuttle_demo_revoke;
   // ── Plain blocking sink: a target with no hook is equally revocable ──
   class Watch implements shuttle_sink;
     int blk_count = 0;
-    virtual task invoke(input byte payload[], input shuttle_meta meta);
+    virtual task invoke(const ref byte payload[], input shuttle_meta meta);
       blk_count++;
       #(10ns);
     endtask
