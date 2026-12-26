@@ -19,7 +19,7 @@ const githubSlug = (heading: string) =>
 // API sidebar groups, in the order the reference reads.
 const apiEn = [
   { text: 'Publishing and subscribing', link: '/api/publish' },
-  { text: 'Triggers and Gate', link: '/api/triggers' },
+  { text: 'Triggers', link: '/api/triggers' },
   { text: 'Mailbox', link: '/api/mailbox' },
   { text: 'Request and response', link: '/api/requester' },
   { text: 'Codec and binary layout', link: '/api/codec' },
@@ -34,7 +34,7 @@ const apiEn = [
 
 const apiZh = [
   { text: '发布与订阅', link: '/zh/api/publish' },
-  { text: '延迟触发与 Gate', link: '/zh/api/triggers' },
+  { text: '触发器', link: '/zh/api/triggers' },
   { text: 'Mailbox', link: '/zh/api/mailbox' },
   { text: '请求与应答', link: '/zh/api/requester' },
   { text: '编解码与二进制布局', link: '/zh/api/codec' },
