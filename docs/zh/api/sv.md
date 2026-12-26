@@ -10,8 +10,6 @@ SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败
 
 所有 SV 超时都是 `longint ..._fs` 参数，单位为飞秒，这是整个仿真统一的单位；`0` 表示一直等。时间界用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` 构造，不要写裸整数字面量去赌某个 timescale；读当前时间用 `weave_now()`。包自己的 timeunit/timeprecision 是 `1ps/1ps`，时间值过边界时仍然一律用飞秒。
 
-topic pattern 沿用 NATS 语法：`*` 匹配一段，`>` 匹配末尾的剩余部分。通配符只属于订阅 pattern；畸形 pattern 或者发布名称里带通配符，都会被 DPI 层拒绝，报成失败调用或 trace 错误。元数据、共享常量和 payload 辅助放在实际用到它们的主题页上。
-
 ## 包内单元
 
 | 单元 | 公开内容 | 参考 |

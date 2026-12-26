@@ -21,11 +21,6 @@ means wait forever. Build a bound with `weave_ns` / `weave_us` / `weave_ms` / `w
 integer literals in an arbitrary timescale) and read the current time with `weave_now()`. The
 package's timeunit/timeprecision is `1ps/1ps`; time values still cross as femtoseconds.
 
-Topic patterns follow the NATS syntax: `*` matches one segment and `>` a terminal tail. Wildcards
-belong to subscription patterns only; a malformed pattern or a wildcard in a publish name is
-rejected by the DPI layer and reported as a failed call or trace error. Metadata, shared constants
-and payload helpers are documented on the pages that use them.
-
 ## Package units
 
 | Unit | Public surface | Reference |
