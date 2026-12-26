@@ -125,10 +125,10 @@ true`. SV `valid()` / `last_error()` report whether construction fully succeeded
 `req_topic()` / `resp_topic()` return the stored names even after failure.
 
 `corr_id` is allocated from a process-global broker counter, skipping 0; C++ `next_corr_id()`
-reports the next value. The same sequence serves C++ and SV requesters (SV calls
-`shuttle_c_take_corr_id_()`), so a shared response topic cannot hand one id to two live calls. The
-id is written into the request frame’s `Meta::corr_id`; the responder echoes it into the response
-frame. `send_*` returns a call whose `corr_id()` is the allocated id.
+reports the next value. The same sequence serves C++ and SV requesters, so a shared response
+topic cannot hand one id to two live calls. The id is written into the request frame’s
+`Meta::corr_id`; the responder echoes it into the response frame. `send_*` returns a call whose
+`corr_id()` is the allocated id.
 
 ### Sending and call lifetime
 
