@@ -27,10 +27,20 @@
 // callback has finished". Request/response usually wants both.
 //
 // ── Ordering ────────────────────────────────────────────────────────────
-// The queue order is the order in which this subscriber's callback was invoked:
-// `serial` = join order, `ordered` = per-subscriber chain order (also publish
-// order, since each subscriber's chain is FIFO), `publish_now` = registration
-// order; `unordered` gives no ordering guarantee. Ordering across flavors is not promised.
+// This is FIFO order within one mailbox queue. A mailbox is one subscriber
+// with one nonblocking entry, so no order is defined against another
+// subscriber. The queue preserves the order in which this subscriber's
+// callback is actually invoked:
+//   · publish_serial: per topic, join order on the topic serial chain
+//     (publish-call order for immediate triggers; trigger time otherwise);
+//   · publish_ordered: per (topic, subscriber) chain join order (publish-call
+//     order for immediate triggers; trigger time otherwise);
+//   · publish_now: actual inline invocation order on publisher stacks; the
+//     frame is queued before each call returns;
+//   · publish_unordered: no chain and no ordering guarantee.
+// Cross-flavor ordering is not promised, and neither is ordering across topics
+// matched by one wildcard subscription. Subscriber registration order only
+// orders different subscribers visited by one call, not items in one mailbox.
 //
 // ── Capacity and overflow ────────────────────────────────────────────────
 // A mailbox takes its queue capacity and overflow policy at construction.

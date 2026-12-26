@@ -118,10 +118,6 @@ SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C
 
 溢出策略没有阻塞版本：投递回调可能在 `publish_now` 里运行在发布方栈上，此时阻塞会让发布方死锁。`reject` 在 SV 侧没有对应实现，因为 SV 没有异常可抛。C++ 使用 `reject` 时，抛出的异常成为该订阅者的 `Failure`，并计入 `dropped` 的 `failed`；在 `publish_now` 下，异常还会继续传给发布方。`received()` 统计推入队列的帧数，包括之后被 `drop_oldest` 挤出的 mailbox item；它不等于 `size() + overflowed()`。mailbox 关闭后不再接收新帧，`received` 和 `overflowed` 都不再增加。
 
-### 顺序
-
-队列顺序与回调调用顺序一致。`publish_serial` 下是加入顺序；`publish_ordered` 下是该订阅者串行链上的顺序（即发布顺序）；`publish_now` 下是 nonblocking 入口的注册顺序；`publish_unordered` 不保证顺序。不同发布方式之间不承诺顺序。
-
 ### 接收
 
 C++ 的 `recv()` 阻塞到队列非空，然后以移动语义返回队首 mailbox item。mailbox 已关闭且队列为空时，它抛出 `MailboxClosed("shuttle: receiving from a closed mailbox (queue drained)")`。这个等待属于同步组合等待；任务有主时，等待期间置位的取消在这里以 `CancelledError` 抛出。无主等待不会被取消。调用 `close()` 之后，`recv()` / `recv(timeout)` / `try_recv()` 仍可排空已入队的 mailbox item。

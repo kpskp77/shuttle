@@ -149,13 +149,6 @@ reaches the publisher). `received()` counts frames pushed into the queue, includ
 evicted by `drop_oldest`; it is not `size() + overflowed()`. A closed mailbox ignores incoming
 pushes (no `received` / `overflowed` increment).
 
-### Ordering
-
-Queue order equals callback invocation order. For `publish_serial` it is join order; for
-`publish_ordered` it is this subscriber's chain order (publish order); for `publish_now` it is
-registration order among nonblocking entries; `publish_unordered` offers no ordering. Cross-flavor
-ordering is not promised.
-
 ### Receiving
 
 C++ `recv()` blocks until the queue is non-empty and returns the front item by move. If the mailbox
