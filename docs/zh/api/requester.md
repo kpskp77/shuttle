@@ -3,7 +3,7 @@
 **C++ 头文件：** `<shuttle/requester.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_requester`、`shuttle_call`、`shuttle_publisher`、`shuttle_subscribe_with_cleanup`）
 
-`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp, CResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由回复；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数的答案，同时回显 `corr_id`。
+`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`Call<TResp>` / `shuttle_call #(TResp, CResp)` 表示一次未完成的请求。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定类型标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由应答；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数返回的应答，同时回显 `corr_id`。
 
 ## 速览
 
@@ -97,41 +97,41 @@ endclass
 
 ### 构造与关联 id
 
-请求和应答 topic 都必填，且不能相同；否则不会创建任何状态。C++ 的 `Requester` 抛 `std::invalid_argument`，错误文本为 `shuttle: request/response needs two non-empty topic names` 和 `shuttle: request/response topics must differ`。SV 的 `new` 让对象保持 `valid() == false`，写入 `last_error()`，并写一条 debug 日志。请求 topic 按具体 topic 校验，并由内部请求发布者绑定到 `TReq`。应答 topic 注册为 `TResp` 的 nonblocking 带类型订阅；具体应答 topic 也会绑定到 `TResp`。名称畸形在 C++ 抛 `TopicPatternError`，标签冲突抛 `TypeMismatchError`。具体请求 topic 和应答 topic 在构造时立即分别绑定到 `TReq` 和 `TResp`。SV 先注册应答订阅，再构造请求发布者；请求发布者的 `valid()` 为 false 时，SV 退订应答订阅，清掉发布者，并用发布者的 `last_error()` 把构造标记为失败，同时写一条 debug 日志。C++ 构造没有有意义的无效句柄状态；成功构造后 `valid()` 为 true。SV 的 `valid()` / `last_error()` 报告构造是否完整成功以及原因；即使构造失败，`req_topic()` / `resp_topic()` 也返回保存的名称。
+请求和应答 topic 都必填，且不能相同；否则不会创建任何状态。C++ 的 `Requester` 抛 `std::invalid_argument`，错误文本为 `shuttle: request/response needs two non-empty topic names` 和 `shuttle: request/response topics must differ`。SV 的 `new` 让对象保持 `valid() == false`，写入 `last_error()`，并写一条 debug 日志。构造时，内部请求发布者按具体 topic 校验请求 topic，并绑定到 `TReq`；应答 topic 注册为 `TResp` 的 nonblocking 带类型订阅，具体应答 topic 也绑定到 `TResp`。名称格式错误时，C++ 抛 `TopicPatternError`；类型标签冲突时抛 `TypeMismatchError`。这两个具体 topic 名都在构造时立即绑定，不等首次发布。SV 先注册应答订阅，再构造请求发布者；请求发布者的 `valid()` 为 false 时，SV 退订应答订阅，清掉发布者，并用发布者的 `last_error()` 把构造标记为失败，同时写一条 debug 日志。C++ 构造不存在有意义的无效句柄状态；成功构造后 `valid()` 为 true。SV 的 `valid()` / `last_error()` 报告构造是否完整成功以及原因；即使构造失败，`req_topic()` / `resp_topic()` 也返回保存的名称。
 
 `corr_id` 来自进程级 broker 计数器，跳过 0；C++ 的 `next_corr_id()` 报告下一个值。C++ 和 SV 请求方共用这个序列（SV 调用 `shuttle_c_take_corr_id_()`），所以共享应答 topic 的两个活跃调用不会拿到同一个 id。请求把 id 写入帧头 `Meta::corr_id`，应答方再把它回显到应答帧。`send_*` 返回的调用上，`corr_id()` 就是分配到的 id。
 
 ### 发送与调用生命周期
 
-`send_serial` / `send_ordered` / `send_unordered` 走对应的后台发布方式，调用立即返回。`send_now` 在调用方栈上按给定策略运行 `publish_now`，默认策略是 `defer`。四种发送方式都先登记调用槽，再发布帧。因此 nonblocking 应答方若在 `publish_now` 内立即回答，调用槽已经存在，回复会直接入队；`send_now` 返回时 `queued()` 已经是 1。返回调用的 `publication()` 是请求帧句柄，可以查看完成状态、失败、`subscriber_count()` 和 `revoke_requested()`。C++ 发布抛异常时，例如 `send_now` 遇到 `NowPolicy::reject` 或回调异常，异常向调用方传播，不会返回可用调用。SV 发布失败时，调用槽被删掉，`send_*` 返回 `null`，原因写入 `last_error()`；请求可能已经到达目标，失败针对的是完成句柄。
+`send_serial` / `send_ordered` / `send_unordered` 走对应的后台发布方式，调用立即返回。`send_now` 在调用方栈上按给定策略运行 `publish_now`，默认策略是 `defer`。四种发送方式都先登记调用槽，再发布帧。因此 nonblocking 应答方若在 `publish_now` 内立即应答，调用槽已经存在，应答会直接入队；`send_now` 返回时 `queued()` 已经是 1。返回调用的 `publication()` 是请求帧句柄，可以查看完成状态、失败、`subscriber_count()` 和 `revoke_requested()`。C++ 发布抛异常时，例如 `send_now` 遇到 `NowPolicy::reject` 或回调异常，异常向调用方传播，不会返回可用调用。SV 发布失败时，调用槽被删掉，`send_*` 返回 `null`，原因写入 `last_error()`；请求可能已经到达目标，失败针对的是完成句柄。
 
-调用会留在请求方表里，直到被取消或清理。SV 没有弱引用，调用方单纯忘掉一个调用，库无法察觉：用完应调用 `cancel()` 或 `revoke()`；取消的调用会在下一次发送时从表里清除。C++ 丢弃 `Call` 而不取消时，调用槽会过期；槽清理后到达的回复计入 stale。不再等待某个调用时，应显式调用 `cancel()` 或 `revoke()`。
+调用会留在请求方表里，直到被取消或清理。SV 没有弱引用，调用方单纯忘掉一个调用，库无法察觉：用完应调用 `cancel()` 或 `revoke()`；取消的调用会在下一次发送时从表里清除。C++ 丢弃 `Call` 而不取消时，调用槽会过期；槽清理后到达的应答计入 `stale_responses()`。不再等待某个调用时，应显式调用 `cancel()` 或 `revoke()`。
 
-### 回复路由
+### 应答路由
 
-应答订阅是类型为 `TResp` 的 nonblocking 入口，在应答方栈上投递，或者内联在 `publish_now` 中。回复帧解包成 `TResp` 后，按 `corr_id` 送进对应调用的队列。找不到活跃且未取消调用的帧，包括调用已超时、被移除、已取消，或者回复在取消之后才发布，都会计入 `stale_responses()`，不会悄悄丢掉；接收路径也不会因它抛异常。类型不匹配的应答不是该请求方的目标，根本不会到达这里。`inflight()` 报告活跃调用槽数量，过期槽在发送时清理；SV 取消的调用要等下一次 `send_*` 才清理，所以在那之前仍可能被计数。
+应答订阅是类型为 `TResp` 的 nonblocking 入口，在应答方的栈上投递，或在 `publish_now` 中内联执行。应答帧解包成 `TResp` 后，按 `corr_id` 送进对应调用的队列。如果应答帧找不到活跃且尚未取消的调用（调用可能已超时、被移除或取消，应答也可能在取消之后才发布），就计入 `stale_responses()`，不会悄悄丢掉；接收路径也不会因此抛异常。类型不匹配的应答不是该请求方的目标，根本不会到达这里。`inflight()` 报告活跃调用槽数量，过期槽在发送时清理；SV 取消的调用要等下一次 `send_*` 才清理，所以在那之前仍可能被计数。
 
 ### 接收
 
-C++ 的 `recv()` 阻塞到队列里出现回复或者调用被取消，然后按 FIFO 返回最早的一条。已经入队的回复不会因为超时或取消而变成错误：队列和取消标志在任何阻塞点之前检查。等待任务被 weave 取消时抛 `weave::CancelledError`；调用 `cancel()` 会让 `recv()` 返回 `std::nullopt`。`recv(timeout)` 先检查队列，再等待至多 `timeout`；超时或调用已取消时返回 `std::nullopt`。`timeout <= 0` 表示立即查询。
+C++ 的 `recv()` 阻塞到队列里出现应答或调用被取消，然后按 FIFO 返回最早的一条。已经入队的应答不会因为超时或取消而变成错误：队列和取消标志在任何阻塞点之前检查。等待任务被 weave 取消时抛 `weave::CancelledError`；调用 `cancel()` 会让 `recv()` 返回 `std::nullopt`。`recv(timeout)` 先检查队列，再等待至多 `timeout`；超时或调用已取消时返回 `std::nullopt`。`timeout <= 0` 表示立即查询。
 
-`wait_for(n, timeout)` 在一次调用共享的截止时间内收集至多 `n` 条回复，不会为每条回复重置截止时间。收满 `n` 条后立即返回；调用被取消或截止时间先到时也会提前返回，此时条数少于 `n`，并写一条 debug 日志。等待前先检查队列，已经送达的回复不会因截止时间丢失。
+`wait_for(n, timeout)` 在一次调用共享的截止时间内收集至多 `n` 条应答，不会为每条应答重置截止时间。收满 `n` 条后立即返回；调用被取消或截止时间先到时也会提前返回，此时条数少于 `n`，并写一条 debug 日志。等待前先检查队列，已经送达的应答不会因截止时间丢失。
 
-`wait_all(timeout)` 等价于 `wait_for(publication().subscriber_count(), timeout)`：期望条数取请求帧的 `subscriber_count()`，没有 publication 句柄时为 0，在发布时固定。它假定每个目标恰好回答一次；可能不回答的应答方应改用 `recv` 或 `wait_for`。被撤销的帧仍保留固定的快照计数，缺少的答案表现为超时，不会无限等待。
+`wait_all(timeout)` 等价于 `wait_for(publication().subscriber_count(), timeout)`：期望条数取请求帧的 `subscriber_count()`，没有 publication 句柄时为 0，在发布时固定。它假定每个目标恰好应答一次；可能不应答的应答方应改用 `recv` 或 `wait_for`。已撤销的帧仍保留固定的快照计数，缺少的应答表现为超时，不会无限等待。
 
-SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条回复放进 `msg`，并令 `ok = 1`；超时或取消时令 `ok = 0`，不改变 `msg`。`timeout_fs = 0` 表示永久等待；检查队列先于截止时间，所以已经入队的回复不会因超时丢失。`wait_for(n, out, timeout_fs)` 与 C++ 形式语义相同；`out` 总是新队列，调用前会先删除旧内容。`wait_all(out, timeout_fs)` 取 `publication().subscriber_count()`，`publication()` 为 null 时取 `n = 0`。C++ 无效调用上的 `recv()` / `wait_for()` / `wait_all()` 不阻塞，返回 `std::nullopt` 或空 vector；SV 的失败句柄是 `null`，没有 `valid()` 检查，任务取消也以取消异常传播，不作为返回状态。
+SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 `msg`，并令 `ok = 1`；超时或取消时令 `ok = 0`，不改变 `msg`。`timeout_fs = 0` 表示永久等待；检查队列先于截止时间，所以已经入队的应答不会因超时丢失。`wait_for(n, out, timeout_fs)` 与 C++ 形式语义相同；`out` 总是新队列，调用前会先删除旧内容。`wait_all(out, timeout_fs)` 取 `publication().subscriber_count()`，`publication()` 为 null 时取 `n = 0`。C++ 无效调用上的 `recv()` / `wait_for()` / `wait_all()` 不阻塞，返回 `std::nullopt` 或空 vector；SV 的失败句柄是 `null`，没有 `valid()` 检查；任务取消也直接以取消异常传播，不当作返回状态。
 
 ### 取消与撤销
 
-`cancel()` 不阻塞，且幂等。它会置取消标志、清空已入队的回复、唤醒停在阻塞点上的 `recv` 或等待（它们返回空 / `ok == 0`），并把调用槽从请求方的表中删掉。之后到达的回复计入 `stale_responses()`。它不撤销请求帧。
+`cancel()` 不阻塞，且幂等。它会置取消标志、清空已入队的应答、唤醒停在阻塞点上的 `recv` 或等待（它们返回空 / `ok == 0`），并把调用槽从请求方的表中删掉。之后到达的应答计入 `stale_responses()`。它不撤销请求帧。
 
-`revoke()` 组合了 `publication().revoke()` 和 `cancel()`。它先尝试撤销请求帧，并返回帧上 `revoke()` 的结果：帧仍在进行中时，第一次调用把它转入撤销状态并返回 true / 1；帧已经进入终态、正在撤销，或者没有 publication 时为 false / 0。无论结果如何，随后都会取消调用。它不阻塞且幂等。先 `cancel()` 再 `revoke()` 时，C++ 仍会尝试撤销帧，因为它不会因调用的取消标志而短路；SV 在调用已取消时直接返回 0，不触碰帧。被撤销的请求由 broker 结算，之后即使还有回复，也会被丢弃或计入 stale。
+`revoke()` 组合了 `publication().revoke()` 和 `cancel()`。它先尝试撤销请求帧，并返回帧上 `revoke()` 的结果：帧仍在进行中时，第一次调用把它转入撤销状态并返回 true / 1；帧已经进入终态、正在撤销，或者没有 publication 时为 false / 0。无论结果如何，随后都会取消调用。它不阻塞且幂等。先 `cancel()` 再 `revoke()` 时，C++ 仍会尝试撤销帧，因为它不会因调用的取消标志而短路；SV 在调用已取消时直接返回 0，不触碰帧。broker 结算已撤销的请求；之后即使还有应答，也会丢弃或计入 `stale_responses()`。
 
 ### 调用查询与发布句柄
 
-C++ 默认构造的 `Call` 上，`valid()` 为 false，`corr_id()` 为 0，`publication()` 无效，`queued()` 为 0，`cancelled()` 为 true。`queued()` 是当前调用尚未读取的回复数量；`cancelled()` 是粘性的取消标志。`publication()` 返回请求帧的 `Publication`，可用来查看 `failures()`、`subscriber_count()` 和 `revoke_requested()`。请求帧完成后，`done()` 为 true。
+C++ 默认构造的 `Call` 上，`valid()` 为 false，`corr_id()` 为 0，`publication()` 无效，`queued()` 为 0，`cancelled()` 为 true。`queued()` 是当前调用尚未读取的应答数量；`cancelled()` 是粘性的取消标志。`publication()` 返回请求帧的 `Publication`，可用来查看 `failures()`、`subscriber_count()` 和 `revoke_requested()`。请求帧完成后，`done()` 为 true。
 
-SV 的 `corr_id()` 返回本次请求的关联 id，值不为 0。`publication()` 返回请求帧的 `shuttle_publication`，发布成功前为 null；它提供 `subscriber_count()`（`wait_all()` 期望的回复数）、`done()`、`wait_done()` 和 `first_error()`。
+SV 的 `corr_id()` 返回本次请求的关联 id，值不为 0。`publication()` 返回请求帧的 `shuttle_publication`，发布成功前为 null；它提供 `subscriber_count()`（`wait_all()` 期望的应答数）、`done()`、`wait_done()` 和 `first_error()`。
 
 ## 应答方
 
@@ -165,21 +165,21 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 
 :::
 
-C++ 的 `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` 要求 `handler(const TReq&, const Meta&) -> TResp`，这是 blocking 处理函数，可以挂起。`CReq` 和 `CResp` 默认取 `Codec<TReq>` 和 `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。nonblocking 重载接受 `nb(handler)`，在发布方栈上同步调用处理函数，处理函数不得阻塞。四参数 `serve` 重载同时要求 `handler(const TReq&, const Meta&) -> TResp` 和 `on_cleanup(const TReq&, const Meta&) -> void`，注册的是 blocking 入口加清理钩子，形式对应 `subscribe` 的三参数重载；nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。返回的 `Subscription` 是请求注册。应答发布者为 `TResp` 建在 `resp_topic` 上，创建时校验具体名称并绑定 `TResp`，失败时抛 `TopicPatternError` 或 `TypeMismatchError`。
+C++ 的 `serve<TReq, TResp, CReq, CResp>(req_pattern, resp_topic, handler)` 要求 `handler(const TReq&, const Meta&) -> TResp`，这是 blocking 处理函数，可以挂起。`CReq` 和 `CResp` 默认取 `Codec<TReq>` 和 `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。nonblocking 重载接受 `nb(handler)`，在发布方栈上同步调用处理函数，处理函数不得阻塞。四参数 `serve` 重载同时要求 `handler(const TReq&, const Meta&) -> TResp` 和 `on_cleanup(const TReq&, const Meta&) -> void`，注册的是 blocking 入口加清理钩子，形式对应 `subscribe` 的三参数重载；nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。返回的 `Subscription` 是请求注册。应答发布者按 `TResp` 建在 `resp_topic` 上；创建时校验具体名称并绑定 `TResp`，失败时抛 `TopicPatternError` 或 `TypeMismatchError`。
 
-SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个普通订阅回调：用 `shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup` 在请求 topic 上注册 `shuttle_sink`、`shuttle_sink_nb` 或 `shuttle_cleanup_sink`，用 `shuttle_packer #(TReq, CReq)::unpack(payload)` 解码请求，再用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` 回应答。订阅过滤参数是请求类型标签：`shuttle_type_tag #(TReq)::get()`，跨语言应答方也可以直接写 `TReq::type_tag`。sink 持有应答发布者；回调不需要实现应答方接口。`shuttle_subscribe` 注册 blocking 入口（`task invoke`），它可以消耗仿真时间，运行在后台串行链上。`shuttle_subscribe_nb` 注册 nonblocking 入口（`function void invoke_nb`），它在调用方栈上同步执行，包括在 `send_now` 内；这个回调不得进入阻塞点。一次注册只有一个入口；同一个对象同时需要 blocking 和 nonblocking 入口时，要注册两次。
+SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个普通订阅回调：用 `shuttle_subscribe`、`shuttle_subscribe_nb` 或 `shuttle_subscribe_with_cleanup` 在请求 topic 上注册 `shuttle_sink`、`shuttle_sink_nb` 或 `shuttle_cleanup_sink`，用 `shuttle_packer #(TReq, CReq)::unpack(payload)` 解码请求，再用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` 回应答。订阅的类型标签参数取请求类型标签 `shuttle_type_tag #(TReq)::get()`；跨语言应答方也可以直接写 `TReq::type_tag`。sink 持有应答发布者，回调不必实现应答方接口。`shuttle_subscribe` 注册 blocking 入口（`task invoke`），它可以消耗仿真时间，运行在后台串行链上。`shuttle_subscribe_nb` 注册 nonblocking 入口（`function void invoke_nb`），它在调用方栈上同步执行，包括在 `send_now` 内；这个回调不得进入阻塞点。一次注册只有一个入口；同一个对象同时需要 blocking 和 nonblocking 入口时，要注册两次。
 
-### topic 与回复
+### topic 与应答
 
 请求 `req_pattern` 可以是订阅模式，允许通配符；应答 `resp_topic` 是具体 topic。两者都不能为空，字符串也不能相同；否则 C++ 的 `serve` 在创建任何订阅或发布者之前抛 `std::invalid_argument`。应答 topic 若等于请求模式，会让串行链死锁，因此这种组合直接拒绝。SV 的订阅按普通路径校验请求模式，应答发布者也按普通路径校验应答 topic；`shuttle_requester` 在构造时拒绝相同的 topic 对，手写应答方要自己选不同的名字。
 
-每个请求把解包后的 `TReq` 和元数据交给处理函数（C++）或 sink（SV）。答案通过 `publish_now` 加 `NowPolicy::skip` / `SHUTTLE_NOW_SKIP` 发布到 `resp_topic`，并带上请求的 `corr_id`；C++ 的 `serve` 直接发布处理函数返回的 `TResp`，SV 调用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`。应答 topic 上的 blocking 订阅者绝不会成为回复目标，而是计入 `skipped()`。nonblocking 应答方在 `send_now` 返回之前就已在请求方栈上回答；blocking 应答方则在后台串行链上回答。C++ 的应答帧属于内部状态，不暴露其 `Publication`；SV 的 `reply` 返回应答的 `shuttle_publication`。SV 返回 null 并写一条 debug 日志表示请求帧已撤销、答案被扣留，这种情况不是错误；发布失败会写 error 并返回 null。
+每个请求把解包后的 `TReq` 和元数据交给处理函数（C++）或 sink（SV）。应答通过 `publish_now` 加 `NowPolicy::skip` / `SHUTTLE_NOW_SKIP` 发布到 `resp_topic`，并带上请求的 `corr_id`；C++ 的 `serve` 直接发布处理函数返回的 `TResp`，SV 调用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`。应答 topic 上的 blocking 订阅者绝不会成为应答目标，而是计入 `skipped()`。nonblocking 应答方在 `send_now` 返回之前就已在请求方栈上完成应答；blocking 应答方则在后台串行链上应答。C++ 的应答帧属于内部状态，不暴露其 `Publication`；SV 的 `reply` 返回应答的 `shuttle_publication`。如果请求帧已经撤销、应答被扣留，SV 返回 `null` 并写一条 debug 日志；这不属于错误。发布失败时写一条 error 日志并返回 `null`。
 
-撤销后的请求按撤销规则处理：broker 结算请求目标，撤销之后才计算出的回复不会作为回复投递，以请求帧的终态为准。处理函数抛异常时按普通投递失败规则处理：C++ 中异常成为该请求目标的 `Failure`，不会抛给请求方；SV 没有异常，回调和发布失败都走普通订阅和发布者路径报告。`serve` / `shuttle_subscribe` 从不等待请求完成，也不管理 `Call` 对象；调用由请求方自己持有。应答投递失败会记日志，或记录在内部应答帧上；请求目标除非处理函数抛异常（C++）或被撤销，否则按正常规则结算。
+请求一旦撤销，就按撤销规则结算：broker 结算请求目标；撤销之后才计算出的应答不投递，结果以请求帧的终态为准。处理函数抛异常时按普通投递失败规则处理：C++ 中异常成为该请求目标的 `Failure`，不会抛给请求方；SV 没有异常，回调和发布失败都走普通订阅和发布者路径报告。`serve` / `shuttle_subscribe` 从不等待请求完成，也不管理 `Call` 对象；调用由请求方自己持有。应答投递失败会记日志，或记录在内部应答帧上；除处理函数抛异常（C++）或请求被撤销外，请求目标按正常规则结算。
 
 ### 清理钩子
 
-C++ 的 `serve(..., handler, on_cleanup)` 与 SV 的 `shuttle_subscribe_with_cleanup` 给 blocking 注册附加清理钩子。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_cleanup_sink::cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。撤销命中时，钩子在撤销进程里运行，时机早于处理任务在下一个 weave 内阻塞点处被取消的时刻。钩子不得阻塞，必须幂等，并释放处理函数获取的资源。没有 nonblocking 清理变体。钩子抛出异常（C++），或者 SV 钩子返回非 0，都记为该目标的 `Failure`，目标按 `failed` 结算。
+C++ 的 `serve(..., handler, on_cleanup)` 与 SV 的 `shuttle_subscribe_with_cleanup` 给 blocking 注册附加清理钩子。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_cleanup_sink::cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。撤销命中时，钩子在执行撤销的进程里运行，时机早于处理任务在下一个 weave 内阻塞点被取消。钩子不得阻塞，必须幂等，并释放处理函数获取的资源。没有 nonblocking 清理变体。钩子抛出异常（C++），或者 SV 钩子返回非 0，都记为该目标的 `Failure`，目标按 `failed` 结算。
 
 ## 失败
 
@@ -192,7 +192,7 @@ C++ 用异常报告这些错误；SV 让请求方或调用保持无效状态（`
 | `send_now` | blocking 目标加 `NowPolicy::reject`、回调异常、编码错误 | 分别抛 `CapabilityError`、原异常、`PublishError` | 返回 `null` 并写 `last_error()`；请求可能已到达目标 |
 | `send_serial` / `send_ordered` / `send_unordered` | 发布失败 | 异常向调用方传播 | 返回 `null` 并写 `last_error()` |
 | `Call::recv`、`recv(d)`、`wait_for`、`wait_all` / SV 的 `recv`、`wait_for`、`wait_all` | 等待任务停在阻塞点期间被取消 | `weave::CancelledError` | 取消沿任务传播 |
-| `Call::recv(d)` / `wait_for(d)` / `wait_all(d)` | 截止时间先到 | `std::nullopt` / 回复不足（不抛异常） | `ok == 0` / 回复不足 |
+| `Call::recv(d)` / `wait_for(d)` / `wait_all(d)` | 截止时间先到 | `std::nullopt` / 应答不足（不抛异常） | `ok == 0` / 应答不足 |
 | `Call::revoke` / `shuttle_call::revoke` | 帧进入终态或正在撤销 | 返回 `false`；调用仍被取消 | 返回 `0`；调用仍被取消 |
 | `shuttle_call::revoke` | 调用已取消 | C++ 仍尝试撤销帧 | 直接返回 `0`，不触碰帧 |
 | `serve` | topic 为空或相同 | `std::invalid_argument` | 手写应答方自己保证名称不同 |

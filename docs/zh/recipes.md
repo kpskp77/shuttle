@@ -179,7 +179,7 @@ mailbox 注册的是 nonblocking 订阅者，所以 `publish_now` 在调用者�
 
 ## 带超时与复位地读一个寄存器值
 
-C++ test driver 向设备模型查询寄存器。一个应答方负责回复；没有应答时 1 ms 后返回，复位则撤销请求。
+C++ test driver 向设备模型查询寄存器。一个应答方负责应答；没有应答时 1 ms 后返回，复位则撤销请求。
 
 C++ 应答方和请求方：
 
@@ -359,7 +359,7 @@ class JobWatch implements shuttle_cleanup_sink;
 
   virtual task invoke(input byte payload[], input shuttle_meta meta);
     started++;
-    #(10ns);  // weave 外工作：回调可以跑完这段延时，目标仍记 revoked
+    #(10ns);  // weave 外工作：回调可以执行完这段延时，目标仍记 revoked
   endtask
 
   virtual function int cleanup(input byte payload[], input shuttle_meta meta);
@@ -389,7 +389,7 @@ task automatic reset_job();
 endtask
 ```
 
-`cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。SV 的钩子返回 `int`：返回 0 表示成功，返回非 0 表示清理失败，此时记一条 `Failure`，目标按 `failed` 结算。回调停在 weave 外阻塞时，那段延时仍可能跑完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不碰之后发布的帧。
+`cleanup()` 在撤销调用里同步运行，位置在取消之前，不能阻塞。SV 的钩子返回 `int`：返回 0 表示成功，返回非 0 表示清理失败，此时记一条 `Failure`，目标按 `failed` 结算。回调停在 weave 外阻塞时，那段延时仍可能执行完，但目标结算为 `revoked`；之后算出的应答也会被扣下。`Publication::revoke()` 管一帧，`revoke_topic` 和 `revoke_all` 管调用时仍在途的集合，不影响之后发布的帧。
 
 ## 排查挂死和计数器不一致
 
@@ -419,4 +419,4 @@ if (!shuttle::quiesce_topic("uart0.*", 5_ms)) {
 }
 ```
 
-topic 和订阅者两级都满足 `dropped = retired + skipped + failed + revoked`。`deferred` 统计 `publish_now` 交给后台链的 blocking 目标，不算丢帧。常见挂死是回调在自己的 topic 上发布，又等这一帧完成：`serial` 和 `ordered` 共用 topic 链，新帧根本起不来。shuttle 在等待处诊断，经 `weave::fatal` 结束运行。转发时不要等待，或者把往返放到另一个 topic，或者在帧不该加入链时用 `publish_unordered`。还要确认 SV 进程等的投递目标确实在发布快照里，而不是发布之后才注册。
+topic 和订阅者两级都满足 `dropped = retired + skipped + failed + revoked`。`deferred` 统计 `publish_now` 交给后台链的 blocking 目标，不算丢帧。常见挂死原因是回调在自己的 topic 上发布后等待这一帧完成：`serial` 和 `ordered` 共用 topic 链，新帧根本起不来。shuttle 在等待处诊断，经 `weave::fatal` 结束运行。转发时不要等待，或者把往返放到另一个 topic，或者在帧不该加入链时用 `publish_unordered`。还要确认 SV 进程等待的投递目标在发布快照里，而不是发布之后才注册。

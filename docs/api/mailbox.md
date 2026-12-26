@@ -124,12 +124,13 @@ the queue capacity and overflow policy as arguments, then registers a nonblockin
 with `subscribe<T, C>`-equivalent entry, so it joins the target set like any other subscription.
 `C` defaults to `Codec<T>`: a type with an available codec decodes frames arriving as bytes
 automatically, while a type without one still receives C++ typed frames. Pass another codec type
-as `C` to select a different byte layout; it never changes the tag. The subscription's type
+as `C` to select a different byte layout; it never changes the type tag. The subscription's type
 tag is `type_tag_of<T>()`. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an
-empty filter tag (matching every type tag). Both validate the `pattern` through subscription
+empty type tag (matching every type tag). Both validate the pattern through subscription
 registration; `TopicPatternError` propagates. In SV the constructor registers through
-`shuttle_subscribe_nb`: `shuttle_mailbox #(T, C)` filters on `shuttle_type_tag #(T)::get()`
-and decodes with `shuttle_packer #(T, C)`, while `shuttle_mailbox_bytes` uses `"*"` for every tag.
+`shuttle_subscribe_nb`: `shuttle_mailbox #(T, C)` uses `shuttle_type_tag #(T)::get()` as its type
+tag and decodes with `shuttle_packer #(T, C)`, while `shuttle_mailbox_bytes` uses `"*"` to match
+every type tag.
 Pattern or type failures leave the SV mailbox unusable; DPI logs the reason.
 
 `capacity == 0` is unbounded. With `capacity > 0`:
@@ -175,10 +176,10 @@ queue is empty and the front item otherwise. It throws `std::logic_error("shuttl
 handle")` on an invalid handle. A polling loop can keep calling it after `close()` to drain
 remaining items.
 
-In SV, `try_recv(item)` returns `1` and pops the oldest item, or returns `0` with `item = null` when
+In SV, `try_recv(item)` returns `1` and pops the front item, or returns `0` with `item = null` when
 the queue is empty; it does not block and works on a closed mailbox to drain queued items.
 `recv(ok, item, timeout_fs)` blocks until an item is available, the deadline expires, or the
-mailbox is closed and drained. On success `ok = 1` and `item` is the oldest item; on timeout or
+mailbox is closed and drained. On success `ok = 1` and `item` is the front item; on timeout or
 closed-plus-drained it sets `ok = 0` and `item = null`. `timeout_fs = 0` waits forever. The queue is
 checked before the deadline, so an already-delivered frame never turns into a timeout.
 
@@ -227,7 +228,7 @@ does not erase them.
 | Operation | Condition | C++ | SystemVerilog |
 |---|---|---|---|
 | `mailbox<T, C>` / `mailbox_bytes` / mailbox constructors | malformed pattern | `TopicPatternError` | unusable handle; DPI logs the reason |
-| `mailbox<T, C>` / typed mailbox | topic already bound to another tag | `TypeMismatchError` | unusable handle; DPI logs the reason |
+| `mailbox<T, C>` / typed mailbox | topic already bound to another type tag | `TypeMismatchError` | unusable handle; DPI logs the reason |
 | `mailbox<T, C>` | `T` not copy-constructible | compile-time `static_assert` | — |
 | `recv()` / `recv(timeout)` / `try_recv()` | invalid handle | `std::logic_error` | `recv` on a `null` handle is a null object dereference |
 | `recv()` | closed and queue drained | `MailboxClosed` | `ok == 0`, `item = null` |
@@ -256,7 +257,7 @@ mb.close();                            // idempotent; queued items remain readab
 ```
 
 ```systemverilog [SystemVerilog]
-shuttle_mailbox #(Resp) mb;  // C defaults to Resp; tag resolved from Resp
+shuttle_mailbox #(Resp) mb;  // C defaults to Resp; type tag resolved from Resp
 shuttle_mailbox_item #(Resp) item;
 bit ok;
 

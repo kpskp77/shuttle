@@ -99,7 +99,7 @@ is revoked separately. Removing a subscription does not remove earlier frames fr
 Pattern syntax, wildcard matching, and type binding are covered under
 [Topic and type tag](../concepts.md#topic-and-type-tag). A malformed pattern is rejected before any
 subscriber or type binding is created, and every SV registration entry requires `type_tag`: `"*"`
-is the wildcard filter, while an empty tag is rejected at the DPI boundary.
+is the wildcard type tag, while an empty type tag is rejected at the DPI boundary.
 
 ### Callbacks and payloads
 
@@ -175,8 +175,8 @@ simulation time, and runs on the background chain; a nonblocking callback implem
 `function void invoke_nb(payload, meta)`, must not consume time, and is also invoked inline by
 `publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
 both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
-handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` filter
-receives frames of every tag. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
+handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` wildcard
+type tag receives frames of every type tag. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
 or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
 pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
 under the single-active-process invariant, never from an arbitrary SV process.
@@ -258,7 +258,7 @@ endclass
 | Field | Meaning |
 |---|---|
 | `topic_name` | The concrete topic name; a wildcard subscription still sees the real name, not its pattern. |
-| `type_tag` | The tag of the frame's publisher. Equals the type bound to the topic. |
+| `type_tag` | The type tag of the frame's publisher. Equals the type bound to the topic. |
 | `topic_seq` | Starts at 1 for each topic and increments once per published frame. All publishers and both languages share one sequence; `(topic_name, topic_seq)` identifies a frame. |
 | `corr_id` | `0` for an ordinary `publish_*`; assigned by `Requester`/`shuttle_requester` and echoed by `serve` and SV `shuttle_publisher::reply`. |
 | `stamp` | `weave::now()` at publish time. In the frame it is the same instant in femtoseconds; `shuttle_meta::stamp` is that `longint` value. |
@@ -315,11 +315,11 @@ own codec and a native
 scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_codec_i32)`. The type tag is
 separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
 `shuttle_type_tag #(T)::get()`, whose registry gives built-in scalars canonical names and
-receives reflected class tags automatically, falling back to `$typename(T)` for an unregistered
-type (see [Codec](codec.md)). The resolved tag is never empty. It owns no broker state beyond the topic name; the binding and counters live
+receives reflected class type tags automatically, falling back to `$typename(T)` for an unregistered
+type (see [Codec](codec.md)). The resolved type tag is never empty. It owns no broker state beyond the topic name; the binding and counters live
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
-bound to another tag fails. On the SV side failed construction leaves an invalid handle:
+bound to another type tag fails. On the SV side failed construction leaves an invalid handle:
 `valid()` is false, `last_error()` holds the reason and publish methods return `null`. Each copy
 refers to the same topic; constructing another publisher for
 the same topic is allowed because it reuses the binding, and all publishers of a topic share its
@@ -336,8 +336,8 @@ On the SV side `C` supplies the static `encode(ref byte q[$], input T o)` and
 them on a message class, and the built-in scalar codecs supply them for native types. With the
 default `C = T`, a reflected class carries its own codec; `shuttle_publisher #(int, shuttle_codec_i32)`
 takes the codec from the second parameter instead. The framework packs through `C::encode`, so a
-handle class can be null without dereferencing `this`. The resolved tag is sent on every
-publish; the empty tag and `"*"` are rejected at the DPI boundary (wildcards belong to
+handle class can be null without dereferencing `this`. The resolved type tag is sent on every
+publish; the empty type tag and `"*"` are rejected at the DPI boundary (wildcards belong to
 subscriptions only).
 
 ### Publishing modes and ordering

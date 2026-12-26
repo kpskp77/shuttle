@@ -30,4 +30,4 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 
 shuttle 定义的异常类都继承 `ShuttleError`，`ShuttleError` 继承 `std::runtime_error`。每个类都有一个非内联的析构函数 / 关键函数，保证 `libshuttle.so` 抛出的异常在 `simv` 里可以跨 DSO 边界捕获。
 
-标准库异常也会出现：`std::logic_error` 对应空句柄（`Publication::wait`/`result`、`Mailbox::recv`/`try_recv`），`std::invalid_argument` 对应非法的 topic 组合（`Requester` 构造、`serve`）。weave 的 `CancelledError` 在任务被取消时于 weave 内阻塞点抛出，它不是 `ShuttleError`。自等待和无法挂载的等待通过 `weave::fatal` 结束运行，没有对应的异常类。各主题页会在自己的失败表里列出可能抛出的异常。
+标准库异常也会出现：`std::logic_error` 对应空句柄（`Publication::wait`/`result`、`Mailbox::recv`/`try_recv`），`std::invalid_argument` 对应非法的 topic 组合（`Requester` 构造、`serve`）。任务被取消时，weave 在 weave 内阻塞点抛出 `CancelledError`；它不是 `ShuttleError`。自等待和无法挂载的等待用 `weave::fatal` 结束运行，没有对应的异常类。各主题页会在自己的失败表里列出可能抛出的异常。

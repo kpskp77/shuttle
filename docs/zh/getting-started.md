@@ -42,7 +42,7 @@ target("my_test")
 
 之后 `import shuttle_pkg::*;`，就可以在 SV 里构造 publisher 和 subscriber。编译选项要加 `-timescale=1ps/1ps`：`weave_pkg` 和 `simlog_pkg` 都不带 `timescale`，而 VCS 不允许后面再出现带 `timescale` 的模块。
 
-SV 消息类必须和 C++ 结构体逐项对应：字段相同、顺序相同、`type_tag` 相同，打包用 `{>>{...}}`。反射宏会把 `type_tag` 登记到 SV 类型标签注册表，publisher、mailbox、requester 句柄因此从类上解析标签，两边不会漂移。两边成对的写法见[常见任务](recipes.md#跨语言边界)。
+SV 消息类必须和 C++ 结构体逐字段对应：字段相同、顺序相同、`type_tag` 相同，打包用 `{>>{...}}`。反射宏会把 `type_tag` 登记到 SV 类型标签注册表，publisher、mailbox、requester 句柄因此从类上解析类型标签，两边不会漂移。两边对应的写法见[常见任务](recipes.md#跨语言边界)。
 
 ## 在仿真器里运行
 
@@ -53,7 +53,7 @@ SV 消息类必须和 C++ 结构体逐项对应：字段相同、顺序相同、
 ```bash
 just example-sc    # systemc 后端，本地运行；最后一行 "WEAVE TEST PASSED"
 just example-vcs   # svdpi 后端，真实 VCS；以 "SHUTTLE DEMO PASSED" 判过
-just example-all   # 两个后端都跑示例
+just example-all   # 两个后端都运行示例
 just test-all      # 两个后端的完整测试套件
 ```
 

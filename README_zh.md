@@ -28,7 +28,7 @@ flowchart TB
     class B core
 ```
 
-所有路径都经过同一个 broker：同语言投递不碰桥，跨语言投递过一次 DPI 边界。shuttle 不是 RPC 框架，不是总线功能模型，也不是 UVM 适配层。它只管一件事：把一帧送到匹配的订阅者手里，并记下每个目标是否被调用、什么时候被调用、从哪个入口进入、最后是什么结局。任务、时间、事件等并发编排全部交给 [weave](https://github.com/kpskp77/weave)。
+所有路径都经过同一个 broker：同语言投递不碰桥，跨语言投递过一次 DPI 边界。shuttle 不是 RPC 框架，不是总线功能模型，也不是 UVM 适配层。它只管一件事：把一帧送到匹配的订阅者手里，并记下是否调用了每个目标、何时调用、从哪个入口进入、最后以什么终态结束。任务、时间、事件等并发编排全部交给 [weave](https://github.com/kpskp77/weave)。
 
 ## 安装
 
@@ -95,7 +95,7 @@ just docs-install && just docs-dev
 ```bash
 just example-sc    # systemc 后端，本地运行；最后一行 "WEAVE TEST PASSED"
 just example-vcs   # svdpi 后端，真实 VCS；以 "SHUTTLE DEMO PASSED" 判过
-just example-all   # 两个后端都跑示例
+just example-all   # 两个后端都运行示例
 just test-all      # 两个后端的完整测试套件
 ```
 

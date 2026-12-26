@@ -65,36 +65,36 @@ subscription may use a pattern with NATS-style wildcards (`*` for one segment,
 valid in a published or declared topic name.
 
 Each topic binds exactly one **type tag** — one data type — the first time
-it is named with a tag. Constructing `Publisher<T, C>(topic)` or registering a
+it is named with a type tag. Constructing `Publisher<T, C>(topic)` or registering a
 typed subscription on a concrete topic binds the topic at that call in C++; in
 SV, constructing `shuttle_publisher #(T, C)` or registering a typed subscription
 on a concrete topic binds it at construction or registration. A typed
-subscription on a wildcard pattern carries a tag without binding a topic; an
-SV raw-byte subscription has no tag. A first publish to a topic still unbound
-(for example a raw-byte publication) binds it with that frame's tag. A
+subscription on a wildcard pattern carries a type tag without binding a topic; an
+SV raw-byte subscription has no type tag. A first publish to a topic still unbound
+(for example a raw-byte publication) binds it with that frame's type tag. A
 publisher fixes both the concrete topic and its type tag. A subscription fixes
 its type tag and may use a concrete topic or wildcard pattern; a raw-byte
 subscription (`subscribe_bytes`, SV `"*"`) has no type filter and matches
-every tag. A byte subscriber receives the frame's encoded bytes rather than the
+every type tag. A byte subscriber receives the frame's encoded bytes rather than the
 C++ object, so a typed publication reaching it requires `T` to have a codec. A
 type without a codec still delivers to typed C++ subscribers, but a wildcard
 byte subscription requires every matched typed publisher's type to have a
-codec. Cross-language delivery requires both sides to agree on the tag string. On the SV side
+codec. Cross-language delivery requires both sides to agree on the type tag string. On the SV side
 that string comes from a registry: built-in scalars have canonical names, reflected classes
 register their `type_tag` automatically, and other types register with
-`` `shuttle_register_type ``. Handles derive the tag from `T`; a conflicting registration is fatal,
+`` `shuttle_register_type ``. Handles derive the type tag from `T`; a conflicting registration is fatal,
 so one type cannot acquire two spellings, and an unregistered type falls back to `$typename(T)`.
-Cross-language delivery needs a portable tag, supplied by reflection or `` `shuttle_register_type ``.
+Cross-language delivery needs a portable type tag, supplied by reflection or `` `shuttle_register_type ``.
 
-Binding conflicts are errors (`TypeMismatchError`): using a tag other than
-the bound tag to declare a topic, construct its publisher, publish to it, or
-register a subscription on a concrete topic; or first binding a topic to a tag
+Binding conflicts are errors (`TypeMismatchError`): using a type tag other than
+the bound type tag to declare a topic, construct its publisher, publish to it, or
+register a subscription on a concrete topic; or first binding a topic to a type tag
 that disagrees with an existing concrete typed subscription (wildcard
 subscriptions are not part of that check). An SV publisher constructor that
 fails this way leaves an invalid handle: `valid()` is false and `last_error()`
-carries the reason. A wildcard typed subscription whose tag does not match a
+carries the reason. A wildcard typed subscription whose type tag does not match a
 frame is not an error: it is simply not a target of that frame and is counted
-in no counter. A raw-byte subscription matches every tag and never declares a
+in no counter. A raw-byte subscription matches every type tag and never declares a
 binding.
 
 The broker keeps no payload between frames. A subscriber receives only frames whose target
@@ -110,7 +110,7 @@ creates a frame and fixes its payload and target subscriber set;
 The **target set** is fixed at the publish call: subscriptions whose pattern
 matches the concrete topic name and whose type filter matches the frame's
 `type_tag` (name ∩ type). A raw-byte subscription has no type filter and
-matches every tag. A type-disjoint subscriber is not a target at all — it gets
+matches every type tag. A type-disjoint subscriber is not a target at all — it gets
 no delivery and is counted in no frame or subscriber counter.
 
 Every delivery carries a `Meta` (C++) / `shuttle_meta` (SV) with the same
