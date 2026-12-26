@@ -502,5 +502,44 @@ void shuttle_tests_trigger() {
     s.unsubscribe();
   });
 
+  // case19: Gate::clear() re-arms the latch — a cleared gate is not fired, later frames wait for
+  // the condition or a new fire(), and copies share the reset; an immediate gate has nothing to
+  // clear
+  run_case(__func__, "case19", [] {
+    shuttle::Publisher<TrigMsg> pub("trig.gate.clear");
+    std::uint32_t seen = 0;
+    auto s = shuttle::subscribe<TrigMsg>(
+        "trig.gate.clear", [&](const TrigMsg& m, const shuttle::Meta&) { seen = m.v; });
+
+    shuttle::Gate gate(shuttle::after(10_ms));
+    expect(!gate.clear(), "an unfired gate has nothing to clear");
+    auto h = pub.publish_serial(TrigMsg{1}, gate.trigger());
+    expect(gate.fire(), "the first fire() sets the latch");
+    expect(h.wait(200_us), "the fire releases the frame");
+    expect(gate.clear(), "clear() re-arms the fired gate");
+    expect(!gate.clear(), "a second clear() has no state to change");
+    expect(!gate.fired(), "a cleared gate is not fired");
+
+    shuttle::Gate copy = gate;
+    auto h2 = pub.publish_serial(TrigMsg{2}, gate.trigger());
+    expect(!h2.wait(50_us), "a cleared gate holds later frames again");
+    expect(!copy.fired(), "the copy sees the cleared state");
+    expect(copy.fire(), "the copy fires the shared latch");
+    expect(h2.wait(200_us), "the copy's fire releases the frame");
+    expect_eq(static_cast<long long>(seen), 2, "the later frame delivers its own payload");
+
+    expect(copy.clear(), "the copy clears the shared gate");
+    expect(!gate.fired(), "the original sees the cleared state");
+    auto h3 = pub.publish_serial(TrigMsg{3}, copy.trigger());
+    expect(!h3.wait(50_us), "the shared gate is re-armed for either copy");
+    expect(gate.fire(), "the original fires the shared latch");
+    expect(h3.wait(200_us), "the original's fire releases the frame");
+    expect_eq(static_cast<long long>(seen), 3, "the third frame delivers");
+
+    shuttle::Gate instant;
+    expect(!instant.clear(), "an immediate gate has nothing to clear");
+    s.unsubscribe();
+  });
+
   report(__func__);
 }

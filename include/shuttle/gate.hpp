@@ -15,8 +15,10 @@
 //   · fire() means "the condition holds", nothing else: a frame released this way is delivered
 //     normally. `Publication::revoke()` is the verb that settles a frame *without* delivering it —
 //     the two are not interchangeable and neither implies the other;
-//   · sticky, broadcast, idempotent: a wait entered after the fire returns at once, every frame
-//     publishing with the gate sees the same release, and a second fire() is a no-op (false);
+//   · sticky, broadcast, idempotent, clearable: a wait entered after the fire returns at once,
+//     every frame publishing with the gate sees the same release, a second fire() is a no-op
+//     (false), and clear() re-arms the latch so later frames wait for the condition or a new
+//     fire() again (frames released by the earlier fire are unaffected);
 //   · the manual release is one more operand in the race, not a cancellation of the condition.
 //     Cancelling the condition would make "released" and "the frame itself was cancelled" throw the
 //     same CancelledError at the same blocking point, and a frame released by fire() must still be
@@ -61,6 +63,17 @@ public:
     if (!st_ || st_->fired) return false;
     st_->fired = true;
     st_->latch.set();
+    return true;
+  }
+
+  // Re-arm the gate: clears the latch and the fired flag so later frames wait for the condition
+  // or a new fire() again. True when it cleared a fired gate; false when already clear or
+  // immediate. A fire() followed by clear() before a published frame reaches its wait drops that
+  // release.
+  bool clear() {
+    if (!st_ || !st_->fired) return false;
+    st_->fired = false;
+    st_->latch.clear();
     return true;
   }
 

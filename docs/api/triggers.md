@@ -114,6 +114,7 @@ class Gate {
 
   [[nodiscard]] Trigger trigger() const;
   bool fire();
+  bool clear();
   [[nodiscard]] bool fired() const;
   [[nodiscard]] bool immediate() const;
 };
@@ -133,6 +134,12 @@ One `fire()` releases every frame waiting on that gate and every later frame pub
 gate never stores broker state; it is only the latch and the condition racing together. A condition
 that fails does not release the gate or fail the frame; the latch can still fire. Copying a gate
 shares its latch and release state, so either copy can `fire()` and both observe `fired()`.
+`clear()` re-arms the gate: `clear()` clears the latch and the fired flag, returns `true` once and
+`false` afterwards (idempotent; an immediate gate has nothing to clear). Frames already released by
+the earlier `fire()` are unaffected; frames published afterwards wait for the condition or a new
+`fire()` again. Because copies share the latch, clearing through any copy clears every copy. Do not
+clear immediately after `fire()` while a frame published with the gate has not yet reached its
+wait: the release is a latched state, not a pulse, so clearing it discards that release.
 `immediate()` reports the construction shape, not whether the condition is currently satisfied: a
 gate built over a future delay reports `false` even after it has fired. `Gate` never blocks; the
 release trigger's wait happens in the frame's delivery process like any other trigger.
@@ -287,6 +294,7 @@ s.fire();                                 // release now; sticky and idempotent
 | `after(Pulse)` / `after_edge` | fired before waiting starts | fire is lost; wait stays pending until the next fire |
 | `after_edge` | null or invalid edge | logs an error; the frame does not wait on an edge |
 | `Gate::fire()` | gate immediate, or already fired | returns `false`; no state change |
+| `Gate::clear()` | gate immediate, or not fired | returns `false`; no state change |
 | `Gate(Trigger)` | condition later fails | it does not release the gate; the latch can still fire or the frame can be revoked |
 | `fire()` on a built-in SV trigger | — | logs an error and leaves the trigger unchanged |
 | A frame using a dropped SV trigger object | — | reports a trigger failure |

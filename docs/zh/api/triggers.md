@@ -79,6 +79,7 @@ class Gate {
 
   [[nodiscard]] Trigger trigger() const;
   bool fire();
+  bool clear();
   [[nodiscard]] bool fired() const;
   [[nodiscard]] bool immediate() const;
 };
@@ -88,7 +89,7 @@ class Gate {
 
 `Gate(cond)` 的条件不是立即就绪时，`cond` 和一个内部 `weave::Event` 锁存器经 `after_any` 合成同一个触发器。构造只组装这份配方；真正的竞争在帧的投递任务开始等待时建立，所以构造门不需要任务上下文。`trigger()` 返回这份触发器。`fire()` 置位锁存器，放行所有用这个门发布的帧；第一次返回 `true`，之后返回 `false`（幂等）。释放状态保持粘性：`fire()` 之后发布的帧立即开始，`fired()` 一直为 `true`。
 
-一次 `fire()` 放行所有正在等待的帧，也放行之后用同一个门发布的帧。门不保存 broker 状态，它只负责锁存器和条件的竞争。条件之后失败，既不放行门，也不会让帧失败；锁存器仍然可以 fire。复制一份门会共享锁存器和释放状态；任一副本调用 `fire()`，两个副本都能看到 `fired()` 为真。`immediate()` 报告构造形态，不报告条件此刻是否已经满足：在未来延时上构造的门即使已经 fire，也仍然返回 `false`。`Gate` 从不阻塞；释放触发的等待发生在帧的投递进程里，与其他触发器一样。
+一次 `fire()` 放行所有正在等待的帧，也放行之后用同一个门发布的帧。门不保存 broker 状态，它只负责锁存器和条件的竞争。条件之后失败，既不放行门，也不会让帧失败；锁存器仍然可以 fire。复制一份门会共享锁存器和释放状态；任一副本调用 `fire()`，两个副本都能看到 `fired()` 为真。`clear()` 让门重新上膛：它清除锁存器和释放标志；第一次调用返回 `true`，之后返回 `false`（幂等），立即门没有可清除的状态。已由先前 `fire()` 放行的帧不受影响；之后用这个门发布的帧重新等待条件或下一次 `fire()`。副本共享锁存器，经任一副本 `clear()` 都会清除所有副本。不要在 `fire()` 之后立刻 `clear()` 而此前发布的帧还没进入等待：释放是锁存状态，不是脉冲，清掉它就会丢掉这次释放。`immediate()` 报告构造形态，不报告条件此刻是否已经满足：在未来延时上构造的门即使已经 fire，也仍然返回 `false`。`Gate` 从不阻塞；释放触发的等待发生在帧的投递进程里，与其他触发器一样。
 
 ## SystemVerilog 触发器 {#sv-triggers}
 
@@ -209,6 +210,7 @@ s.fire();                                 // release now; sticky and idempotent
 | `after(Pulse)` / `after_edge` | 等待开始前已经 fire | fire 丢失；继续等下一次 fire |
 | `after_edge` | `weave_edge` 为 null 或无效 | 记 error；帧不会等待它 |
 | `Gate::fire()` | 门是立即门，或者已经释放过 | 返回 `false`；状态不变 |
+| `Gate::clear()` | 门是立即门，或者尚未释放过 | 返回 `false`；状态不变 |
 | `Gate(Trigger)` | 条件之后失败 | 不放行门；锁存器仍可 fire，或者帧被撤销 |
 | 对内置 SV 触发器调用 `fire()` | — | 记 error，触发器保持不变 |
 | 帧使用的 SV 触发器对象已被 `drop()` | — | 报告触发器失败 |

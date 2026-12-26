@@ -788,7 +788,8 @@ already has with a bare `#delay`, and it is why the built-in kinds keep their in
 The C++ answer to the same question — "start these frames now, condition or not" — is a `Gate`:
 one `weave::Event` latch and `after_any({cond, after(latch)})`, with `fire()` = set the latch.
 Sticky, broadcast and idempotent are then properties of the latch rather than rules the code
-restates, the delivery unit still parks at an `Event::wait()` blocking point (so a revocation interrupts it in
+restates, `clear()` is the latch's own `Event::clear()`, and the delivery unit still parks at an
+`Event::wait()` blocking point (so a revocation interrupts it in
 one hop), and the whole thing is a header of twenty lines with no broker state,
 no backend change and no new DPI entry. A condition that fails does not release `after_any`, so
 the gate stays closed and can still be fired; cancellation of the frame's own delivery unit still
