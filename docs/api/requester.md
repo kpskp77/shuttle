@@ -10,8 +10,7 @@ a type with an available codec crosses an SV or byte boundary automatically, whi
 one still works inside C++; pass another codec type to select a different byte layout. SV codec
 parameters default to `TReq` / `TResp`; both type tags come from
 `shuttle_type_tag #(TReq)::get()` / `shuttle_type_tag #(TResp)::get()`, and the codec never sets
-them. The SV requester owns response decoding through `CResp`; `shuttle_call` only stores the
-already-decoded `TResp` values and has no codec parameter. The responder’s half is `serve` in C++
+them. The responder’s half is `serve` in C++
 and an ordinary subscription sink calling `shuttle_publisher::reply` in SystemVerilog. Both are
 sugar over the ordinary publish/subscribe primitives plus the frame’s `corr_id`: the requester
 allocates the id, subscribes a nonblocking response entry and routes replies by id; the responder
