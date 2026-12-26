@@ -104,9 +104,9 @@ endclass
 
 ### 构造与容量
 
-C++ 的 mailbox 只能通过工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造，只传字节时改用 `mailbox_bytes`。工厂接收队列容量和溢出策略两个参数，并注册一个 nonblocking 带类型订阅者，其入口与 `subscribe<T, C>` 相同，因此它也像普通订阅一样加入目标集合。`C` 默认是 `Codec<T>`：类型有可用编解码器时，mailbox 会自动解码以字节形式到达的帧；没有可用编解码器的类型仍能接收 C++ 带类型帧。要换一种字节布局，就把另一个编解码器写进 `C`；编解码器不会改变类型标签。订阅的类型标签是 `type_tag_of<T>()`。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，类型标签为空，匹配所有类型标签。两个 C++ 工厂都在订阅注册阶段校验模式，`TopicPatternError` 照常向外传播。
+C++ 的 mailbox 只能通过工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造，只传字节时改用 `mailbox_bytes`。工厂接收队列容量和溢出策略两个参数，并注册一个 nonblocking 带类型订阅者，其入口与 `subscribe<T, C>` 相同，因此它也像普通订阅一样加入目标集合。`C` 默认是 `Codec<T>`：类型有可用编解码器时，mailbox 会自动解码以字节形式到达的帧；没有可用编解码器的类型仍能接收 C++ 带类型帧。要换一种字节布局，就把另一个编解码器写进 `C`；编解码器不会改变类型标签。订阅的类型标签是 `type_tag_of<T>()`。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，类型标签为空，匹配所有类型标签。两个 C++ 工厂都在订阅注册阶段校验 pattern，`TopicPatternError` 照常向外传播。
 
-SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C)` 把 `shuttle_type_tag #(T)::get()` 当作类型标签，并用 `shuttle_packer #(T, C)` 解码；`shuttle_mailbox_bytes` 用 `"*"` 匹配所有类型标签。模式或类型校验失败时，SV mailbox 变为不可用，DPI 把具体原因写入日志。
+SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C)` 把 `shuttle_type_tag #(T)::get()` 当作类型标签，并用 `shuttle_packer #(T, C)` 解码；`shuttle_mailbox_bytes` 用 `"*"` 匹配所有类型标签。pattern 或类型校验失败时，SV mailbox 变为不可用，DPI 把具体原因写入日志。
 
 `capacity == 0` 时队列无界。`capacity > 0` 时按策略处理：
 
@@ -132,7 +132,7 @@ SV 的 `try_recv(item)` 在队列非空时返回 `1` 并弹出队首 mailbox ite
 
 `close()` 是幂等的。它退订底层订阅，此后不再有新帧以该 mailbox 为目标；已经进入快照但尚未开始的投递，在投递时以 `retired` 结束。它还会唤醒所有阻塞中的 `recv`，队列里已有的 mailbox item 仍可继续读取，直到排空。关闭后 `closed()` 返回 true。`valid()` 只表示句柄非空；SV 上也表示构造时注册成功。它不表示 mailbox 是否打开：调用 `close()` 后仍为 true。在 C++ 中对无效句柄调用 `close()` 是空操作；在 SV 中对已经关闭的 mailbox 再次调用 `close()` 也同样什么都不做。
 
-C++ 的 `pattern()` 返回订阅模式（无效句柄返回空串）；`subscription()` 返回底层 `Subscription` 句柄，其 `received()` / `dropped()` / `revoked()` 在投递层计数，补充队列层的 `received()` / `overflowed()`。`received()` / `overflowed()` 是队列计数器，`size()` 是当前队列长度，`closed()` 是关闭标志。`Mailbox` 的副本共享同一个队列和订阅；所有副本都销毁后，最后一个 `Subscription` 的析构函数完成退订。SV 不提供 `pattern()` 和 `subscription()` 访问器；它的队列层计数器与订阅的投递层 `dropped` 计数器彼此独立。
+C++ 的 `pattern()` 返回订阅 pattern（无效句柄返回空串）；`subscription()` 返回底层 `Subscription` 句柄，其 `received()` / `dropped()` / `revoked()` 在投递层计数，补充队列层的 `received()` / `overflowed()`。`received()` / `overflowed()` 是队列计数器，`size()` 是当前队列长度，`closed()` 是关闭标志。`Mailbox` 的副本共享同一个队列和订阅；所有副本都销毁后，最后一个 `Subscription` 的析构函数完成退订。SV 不提供 `pattern()` 和 `subscription()` 访问器；它的队列层计数器与订阅的投递层 `dropped` 计数器彼此独立。
 
 ### Mailbox item
 
@@ -144,7 +144,7 @@ C++ 用异常报告错误。SV 没有异常，注册错误经订阅路径写入�
 
 | 操作 | 条件 | C++ | SystemVerilog |
 |---|---|---|---|
-| `mailbox<T, C>` / `mailbox_bytes` / mailbox 构造 | 模式畸形 | `TopicPatternError` | 句柄不可用，DPI 记录原因 |
+| `mailbox<T, C>` / `mailbox_bytes` / mailbox 构造 | pattern 畸形 | `TopicPatternError` | 句柄不可用，DPI 记录原因 |
 | `mailbox<T, C>` / 带类型 mailbox | topic 已绑定其他类型标签 | `TypeMismatchError` | 句柄不可用，DPI 记录原因 |
 | `mailbox<T, C>` | `T` 不可拷贝构造 | 编译期 `static_assert` | — |
 | `recv()` / `recv(timeout)` / `try_recv()` | 句柄无效 | `std::logic_error` | 对 `null` 句柄调用 `recv` 是空对象解引用 |

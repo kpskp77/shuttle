@@ -3,7 +3,7 @@
 **C++ 头文件：** `<shuttle/requester.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_requester`、`shuttle_request_handle`、`shuttle_publisher`、`shuttle_subscribe_with_cleanup`）
 
-`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`RequestHandle<TResp>` / `shuttle_request_handle #(TResp)` 表示一次未完成请求的句柄。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定类型标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由应答；应答方订阅请求模式，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数返回的应答，同时回显 `corr_id`。
+`Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`RequestHandle<TResp>` / `shuttle_request_handle #(TResp)` 表示一次未完成请求的句柄。C++ 的编解码器参数默认是 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定类型标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由应答；应答方订阅请求 pattern，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数返回的应答，同时回显 `corr_id`。
 
 ## 速览
 
@@ -172,7 +172,7 @@ SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个�
 
 ### topic 与应答
 
-请求 `req_pattern` 可以是订阅模式，允许通配符；应答 `resp_topic` 是具体 topic。两者都不能为空，字符串也不能相同；否则 C++ 的 `serve` 在创建任何订阅或发布者之前抛 `std::invalid_argument`。应答 topic 若等于请求模式，会让串行链死锁，因此这种组合直接拒绝。SV 的订阅按普通路径校验请求模式，应答发布者也按普通路径校验应答 topic；`shuttle_requester` 在构造时拒绝相同的 topic 对，手写应答方要自己选不同的名字。
+请求 `req_pattern` 可以是通配符 pattern；应答 `resp_topic` 是具体 topic。两者都不能为空，字符串也不能相同；否则 C++ 的 `serve` 在创建任何订阅或发布者之前抛 `std::invalid_argument`。应答 topic 若等于请求 pattern，会让串行链死锁，因此这种组合直接拒绝。SV 的订阅按普通路径校验请求 pattern，应答发布者也按普通路径校验应答 topic；`shuttle_requester` 在构造时拒绝相同的 topic 对，手写应答方要自己选不同的名字。
 
 每个请求把解包后的 `TReq` 和元数据交给处理函数（C++）或 sink（SV）。应答通过 `publish_now` 加 `NowPolicy::skip` / `SHUTTLE_NOW_SKIP` 发布到 `resp_topic`，并带上请求的 `corr_id`；C++ 的 `serve` 直接发布处理函数返回的 `TResp`，SV 调用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`。应答 topic 上的 blocking 订阅者绝不会成为应答目标，而是计入 `skipped()`。nonblocking 应答方在 `send_now` 返回之前就已在请求方栈上完成应答；blocking 应答方则在后台串行链上应答。C++ 的应答帧属于内部状态，不暴露其 `Publication`；SV 的 `reply` 返回应答的 `shuttle_publication`。如果请求帧已经撤销、应答被扣留，SV 返回 `null` 并写一条 debug 日志；这不属于错误。发布失败时写一条 error 日志并返回 `null`。
 
@@ -189,7 +189,7 @@ C++ 用异常报告这些错误；SV 让请求方或请求句柄保持无效状�
 | 操作 | 条件 | C++ | SystemVerilog |
 |---|---|---|---|
 | 请求方构造 | 请求 / 应答 topic 为空或相同 | `std::invalid_argument` | `valid() == false`，写 `last_error()` 和 debug 日志 |
-| 请求方构造 | 请求 topic 或应答模式畸形；类型绑定冲突 | `TopicPatternError` / `TypeMismatchError` | `valid() == false`，写 `last_error()` 和 DPI 日志 |
+| 请求方构造 | 请求 topic 或应答 pattern 畸形；类型绑定冲突 | `TopicPatternError` / `TypeMismatchError` | `valid() == false`，写 `last_error()` 和 DPI 日志 |
 | `send_now` | blocking 目标加 `NowPolicy::reject`、回调异常、编码错误 | 分别抛 `CapabilityError`、原异常、`PublishError` | 返回 `null` 并写 `last_error()`；请求可能已到达目标 |
 | `send_serial` / `send_ordered` / `send_unordered` | 发布失败 | 异常向调用方传播 | 返回 `null` 并写 `last_error()` |
 | `RequestHandle::recv`、`recv(d)`、`wait_for` / SV 的 `recv`、`wait_for` | 等待任务停在阻塞点期间被取消 | `weave::CancelledError` | 取消沿任务传播 |
@@ -198,7 +198,7 @@ C++ 用异常报告这些错误；SV 让请求方或请求句柄保持无效状�
 | `RequestHandle::revoke` / `shuttle_request_handle::revoke` | 帧进入终态或正在撤销 | 返回 `false`；句柄仍被关闭 | 返回 `0`；句柄仍被关闭 |
 | `shuttle_request_handle::revoke` | 句柄已关闭 | C++ 仍尝试撤销帧 | 直接返回 `0`，不触碰帧 |
 | `serve` | topic 为空或相同 | `std::invalid_argument` | 手写应答方自己保证名称不同 |
-| `serve` | 模式或 topic 畸形；类型冲突 | `TopicPatternError` / `TypeMismatchError` | 订阅 / 发布者路径记日志 |
+| `serve` | pattern 或 topic 畸形；类型冲突 | `TopicPatternError` / `TypeMismatchError` | 订阅 / 发布者路径记日志 |
 | `serve` / 应答回调 | 处理函数抛异常 | 请求目标 `failed`，记录在请求句柄的 publication 上；不向请求方抛 | SV 没有异常，失败经发布者 / 订阅路径记录 |
 | `serve` 清理钩子重载 / `shuttle_subscribe_with_cleanup` | 撤销时钩子失败（C++ 抛异常；SV 返回非 0） | 目标 `failed`；记录为 `Failure` | 目标 `failed`；记录为 `Failure` |
 

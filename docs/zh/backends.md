@@ -65,11 +65,11 @@ Import 由 libshuttle.so 提供（dpi.cpp），SV 侧调用（`sv/shuttle/shuttl
 | `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | 发布计数查询；`kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked；未知 `pub_id` 返回 −1。 |
 | `shuttle_c_pub_revoke_` | function | `(int pub_id) → int` | 请求撤销这次发布：1 = 接受，0 = 已终态或已在撤销中，−1 = 未知 `pub_id`。不阻塞：执行清理钩子、取消正在运行的投递、结算永远不会启动的目标，然后返回；完成仍由 `shuttle_c_wait_pub_` / `done()` 负责。 |
 | `shuttle_c_pub_revoking_` | function | `(int pub_id) → int` | 这次发布是否接受过撤销（锁存，与结果计数无关）。 |
-| `shuttle_c_revoke_topic_` | function | `(string pattern) → int` | 撤销所有在途发布中 `topic_name` 具体名匹配该 NATS 模式的帧；返回本次新推进到撤销中的帧数（第二次调用返回 0）。 |
+| `shuttle_c_revoke_topic_` | function | `(string pattern) → int` | 撤销所有在途发布中 `topic_name` 具体名匹配该 NATS pattern 的帧；返回本次新推进到撤销中的帧数（第二次调用返回 0）。 |
 | `shuttle_c_revoke_all_` | function | `() → int` | 对每一帧在途发布做同一件事。 |
-| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等待调用时在途且主题名匹配该 NATS 模式的帧。`timeout_fs <= 0` 表示一直等，`status` 是 `SHUTTLE_WAIT_*` 码。快照在第一个阻塞点之前取好，之后发布的帧不在等待范围；被撤销的帧仍算完成。在投递中调用、且当前帧主题命中该模式时，是致命错误。 |
+| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等待调用时在途且主题名匹配该 NATS pattern 的帧。`timeout_fs <= 0` 表示一直等，`status` 是 `SHUTTLE_WAIT_*` 码。快照在第一个阻塞点之前取好，之后发布的帧不在等待范围；被撤销的帧仍算完成。在投递中调用、且当前帧主题命中该 pattern 时，是致命错误。 |
 | `shuttle_c_wait_all_` | task | `(longint timeout_fs, output int status)` | 等待同一张快照里的全部在途帧；状态码和致命规则与上一条相同。在任何投递回调里，快照都包含正在投递的帧，所以这个调用总是致命的。 |
-| `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等到在途帧里不再有主题名匹配该 NATS 模式的帧。它不是只取一次快照：每一轮重新读取在途集合，所以下一轮也会检查任务停住期间发布的帧。`timeout_fs <= 0` 表示一直等；否则截止时仍有匹配帧在途，返回 `SHUTTLE_WAIT_TIMEOUT`。在投递中调用、且当前帧主题命中该模式时，是致命错误。 |
+| `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | 等到在途帧里不再有主题名匹配该 NATS pattern 的帧。它不是只取一次快照：每一轮重新读取在途集合，所以下一轮也会检查任务停住期间发布的帧。`timeout_fs <= 0` 表示一直等；否则截止时仍有匹配帧在途，返回 `SHUTTLE_WAIT_TIMEOUT`。在投递中调用、且当前帧主题命中该 pattern 时，是致命错误。 |
 | `shuttle_c_quiesce_all_` | task | `(longint timeout_fs, output int status)` | 等待所有在途帧；其他行为与上一条相同。在任何投递回调里，当前帧总是在途，所以这个调用总是致命的。 |
 | `shuttle_c_subscribe_` | function | `(string pattern, int caps, string type_tag, int sv_sid, int has_cleanup) → int` | 注册外部订阅者；`caps` 为 1（`SHUTTLE_CAP_BLOCKING`）或 2（`SHUTTLE_CAP_NONBLOCKING`）；`has_cleanup` 非零时附带 `shuttle_cleanup_sink` 清理钩子，只允许与 blocking 入口搭配；`sv_sid` 是 SV 注册表 id，不透明存储，派发时原样带回。成功返回 0，失败返回 1（原因见 `shuttle_c_last_error_`）。 |
 | `shuttle_c_pub_error_` | function | `(int pub_id) → string` | 首个失败订阅者的错误信息（空 = 无失败）。 |

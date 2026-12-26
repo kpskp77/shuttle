@@ -170,7 +170,7 @@ export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，�
 一次撤销的作用域来自快照，不来自策略：
 
 - `Publication::revoke()`：这一帧。
-- `revoke_topic(pattern)`：所有在途帧中 `meta.topic_name` 具体名匹配该模式的帧（NATS 语法，与订阅用同一个匹配器）。它匹配的是帧的主题名，不是订阅模式，所以形参用 `string_view` 就够，broker 状态也不用跟着动。
+- `revoke_topic(pattern)`：所有在途帧中 `meta.topic_name` 具体名匹配该 pattern 的帧（NATS 语法，与订阅用同一个匹配器）。它匹配的是帧的主题名，不是订阅 pattern，所以形参用 `string_view` 就够，broker 状态也不用跟着动。
 - `revoke_all()`：所有在途帧。
 
 两个批量形式都返回“本次调用新移入撤销状态的帧数”，所以第二次调用返回 0，也不会重做任何事情。它们都不等待（等待仍由 `wait()` 负责），不影响 topic 序号和 topic 生命周期，也不阻止后续发布。匹配需要一张在途发布登记表（`Broker::active_pubs`，发布时加入，`pub_complete` 里删除）。批量调用先取快照，再逐个撤销，因为钩子可能自己发布或完成帧；直接遍历活表会把迭代器弄失效。
@@ -220,11 +220,11 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 每个结算状态只在一处产生：`Broker::settle_target(pub, idx, end)`，它读取该目标的 slot。同一个目标因此不可能被结算两次，上面几条计数在四种调度方式下都成立。没有 slot 的两个状态由 `Broker::start_now` 在分组时计上：`skipped`（策略）与 `deferred`（延迟标记）。这两个状态根本不在帧的 slot 列表里。
 
-### 通配符只属于订阅模式
+### 通配符只属于订阅 pattern
 
-发布和 `topic_declare` 只收具体名字。`>` 必须独占模式的末段，`*` 必须独占某一段；两侧都拒绝空段和空字符串（`TopicPatternError`）。校验必须在**建立任何状态之前**运行。
+发布和 `topic_declare` 只收具体名字。`>` 必须独占 pattern 的末段，`*` 必须独占某一段；两侧都拒绝空段和空字符串（`TopicPatternError`）。校验必须在**建立任何状态之前**运行。
 
-发布侧为什么必须拒绝？路由靠字符串比对。允许 `publish_serial("uart.*")` 后，`topics` 表里就会立起一个叫 `uart.*` 的幻影 topic，自带 `seq` 和绑定，而且真的会扇出给 `uart.*`、`uart.>`、`>` 三类订阅者。看着像向子树广播，实际只是名字碰巧相同，`uart0.*` 的订阅者收不到它。更糟的是 `check_bind_compat` 会跳过通配符订阅者，连标签写错都不会露头。订阅侧为什么必须校验？`match` 遇到 `>` 就放行剩余模式，于是 `a.>.b` 静默退化成 `a.>`；`a.rx*` 只能匹配字面量 `a.rx*`。两种都是“注册成功、永远收不到”，一声不响。
+发布侧为什么必须拒绝？路由靠字符串比对。允许 `publish_serial("uart.*")` 后，`topics` 表里就会立起一个叫 `uart.*` 的幻影 topic，自带 `seq` 和绑定，而且真的会扇出给 `uart.*`、`uart.>`、`>` 三类订阅者。看着像向子树广播，实际只是名字碰巧相同，`uart0.*` 的订阅者收不到它。更糟的是 `check_bind_compat` 会跳过通配符订阅者，连标签写错都不会露头。订阅侧为什么必须校验？`match` 遇到 `>` 就放行剩余 pattern，于是 `a.>.b` 静默退化成 `a.>`；`a.rx*` 只能匹配字面量 `a.rx*`。两种都是“注册成功、永远收不到”，一声不响。
 
 只读查询（`topics` / `topic_info`）不做校验，非法或未知名字都得不到结果。`now_preflight` 中名字校验排在策略判定之前：同一个非法名字不应该因为 `NowPolicy` 不同而报出不同的错。
 
@@ -234,7 +234,7 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 - 只保留一个全局序号，同一 topic 相邻帧之间的间隔就没有意义，而所有计数器都按 topic 统计；`topic_seq` 的意义正是和这些计数器对上（跳号说明丢帧；`serial` 链上必须严格递增）。
 - 光有名字分不清帧：同一 topic 上两次发布无法区分，而计数器按 topic 统计，同一 topic 的帧也需要自己的顺序。
-- 名字也不能去掉：一个通配符注册可以匹配多个具体名字，回调必须知道具体来源；`topics` 表也拿它做键。帧永远携带具体名字，模式从不进入 `Meta`。
+- 名字也不能去掉：一个通配符注册可以匹配多个具体名字，回调必须知道具体来源；`topics` 表也拿它做键。帧永远携带具体名字，pattern 从不进入 `Meta`。
 
 `topic_seq` 原样跨过 DPI（`longint topic_seq`），C++ 日志与 SV `$display` 按 `(topic_name, topic_seq)` 对齐。它永远当不了请求-应答的关联号，因为发布方看不到自己帧的 `topic_seq`（见下面的关联号决策）。字段名带作用域前缀，是因为裸 `seq` 曾被误当成全局序号。
 
@@ -246,7 +246,7 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 应答用 `detail::pub_now` 加 `NowPolicy::skip` 发布（SV 的 `shuttle_publisher::reply` 同样如此），绝不走 `publish_serial`。配上 `nb(handler)` 应答方和 `send_now()`，整个往返都发生在请求方栈上：`send_now()` 返回时，应答已经在 `RequestHandle` 里（`handle.queued() == 1`），零往返时延，也不消耗仿真时间。
 
-`skip` 是应答通道契约的全部内容，而且它是投递策略，不是注册规则：应答 topic 对 broker 来说只是一个普通 topic。blocking 入口照样可以注册在上面，覆盖它的通配符模式也一样，但它永远不会成为应答的目标。帧把它算进 `skipped()` 和 `dropped()` 的 skipped 分量，回调不触发，也不碰该 topic 的串行链，所以再慢的 blocking 旁观者也拖不住请求方、应答方或其他旁观者。应答只是请求-应答握手的一半；排在 blocking 旁观者链后面的拷贝只是名义上的应答，所以这里用 `skip` 而不是 `defer`。
+`skip` 是应答通道契约的全部内容，而且它是投递策略，不是注册规则：应答 topic 对 broker 来说只是一个普通 topic。blocking 入口照样可以注册在上面，覆盖它的通配符 pattern 也一样，但它永远不会成为应答的目标。帧把它算进 `skipped()` 和 `dropped()` 的 skipped 分量，回调不触发，也不碰该 topic 的串行链，所以再慢的 blocking 旁观者也拖不住请求方、应答方或其他旁观者。应答只是请求-应答握手的一半；排在 blocking 旁观者链后面的拷贝只是名义上的应答，所以这里用 `skip` 而不是 `defer`。
 
 想观察应答流，就用 `nb()` 注册：应答帧会投递给每个匹配的非阻塞订阅者，包括请求方自己的 `RequestHandle` 表，靠 `Meta::corr_id` 区分。非零值表示从请求回显而来的关联应答，`0` 表示手工发布的帧。名字本身仍然是公开的（`resp_topic()`、跨语言硬编码字符串都合法），手工向应答 topic 发布也合法；手工发布按发布者自己的策略，正常投递到那里的 blocking 入口。
 
