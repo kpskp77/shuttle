@@ -3,7 +3,7 @@
 **C++ 头文件：** `<shuttle/mailbox.hpp>` ·
 **SV package：** `shuttle_pkg`（`shuttle_mailbox`、`shuttle_mailbox_bytes`、`shuttle_mailbox_item`）
 
-mailbox 是带队列的订阅者：它不逐帧运行回调，而是等待下一帧。它注册一个 nonblocking 入口，入口只负责把帧推进队列。因此它和普通订阅者一样加入目标集合、参与计数，队列本身则独立于 broker 状态。C++ 提供 `Mailbox<T>` 和 `mailbox_bytes`；SystemVerilog 的对应接口是 `shuttle_mailbox #(T, C)` 和 `shuttle_mailbox_bytes`，二者都是基于 `shuttle_subscribe_nb` 的纯 SV 队列，没有 DPI mailbox 入口。
+mailbox 是带队列的订阅者，用来把帧的到达和处理分开。命中的帧仍由普通订阅者接收：它的 nonblocking 入口只把每帧推进队列，目标集合、通配匹配和订阅计数都和其他订阅一样。区别在消费方式：普通订阅者在投递时逐帧运行处理回调，mailbox 则等调用方需要时再取帧。调用方用 `recv()` 取下一帧，用 `recv(timeout)` 指定截止时间等待，或用 `try_recv()` 轮询。mailbox 本身不会在后台等待，只有调用 `recv` 或 `recv(timeout)` 时才可能阻塞。适合用 mailbox 的场景包括：由消费方决定何时处理帧；帧到达得比处理快，需要带溢出策略的有界积压；或者想在 `close()` 之后继续排空已入队的帧。它不增加投递路径，也不增加 broker 状态；由于内部入口是 nonblocking 的，`publish_now` 还能在发布方栈上同步把帧填进队列。C++ 提供 `Mailbox<T>` 类，以及两个工厂函数 `mailbox<T, C>()` 和 `mailbox_bytes()`。SystemVerilog 提供 `shuttle_mailbox #(T, C)` 和 `shuttle_mailbox_bytes` 两个类，二者都是基于 `shuttle_subscribe_nb` 的纯 SV 队列，没有 DPI mailbox 入口。
 
 ## 速览
 
@@ -104,7 +104,7 @@ endclass
 
 ### 构造与容量
 
-C++ 的 mailbox 只能通过工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造，只传字节时改用 `mailbox_bytes`。工厂接收队列容量和溢出策略两个参数，并注册一个 nonblocking 带类型订阅者，其入口与 `subscribe<T, C>` 相同，因此它也像普通订阅一样加入目标集合。`C` 默认是 `Codec<T>`：类型有可用编解码器时，mailbox 会自动解码以字节形式到达的帧；没有可用编解码器的类型仍能接收 C++ 带类型帧。要换一种字节布局，就把另一个编解码器写进 `C`；编解码器不会改变类型标签。订阅的类型标签是 `type_tag_of<T>()`。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两个 C++ 工厂都在订阅注册阶段校验模式，`TopicPatternError` 照常向外传播。
+C++ 的 mailbox 只能通过工厂函数创建，构造函数是私有的。`mailbox<T, C>` 用 `static_assert` 要求 `T` 可拷贝构造，只传字节时改用 `mailbox_bytes`。工厂接收队列容量和溢出策略两个参数，并注册一个 nonblocking 带类型订阅者，其入口与 `subscribe<T, C>` 相同，因此它也像普通订阅一样加入目标集合。`C` 默认是 `Codec<T>`：类型有可用编解码器时，mailbox 会自动解码以字节形式到达的帧；没有可用编解码器的类型仍能接收 C++ 带类型帧。要换一种字节布局，就把另一个编解码器写进 `C`；编解码器不会改变类型标签。订阅的类型标签是 `type_tag_of<T>()`。`mailbox_bytes` 注册 nonblocking 原始字节订阅者，过滤标签为空，匹配所有类型标签。两个 C++ 工厂都在订阅注册阶段校验入参 `pattern` 的合法性，`TopicPatternError` 照常向外传播。
 
 SV 的构造函数通过 `shuttle_subscribe_nb` 注册：`shuttle_mailbox #(T, C)` 用 `shuttle_type_tag #(T)::get()` 作为过滤标签，并用 `shuttle_packer #(T, C)` 解码；`shuttle_mailbox_bytes` 用 `"*"` 匹配所有类型标签。模式或类型校验失败时，SV mailbox 变为不可用，具体原因由 DPI 记入日志。
 

@@ -3,12 +3,21 @@
 **C++ header:** `<shuttle/mailbox.hpp>` ·
 **SV package:** `shuttle_pkg` (`shuttle_mailbox`, `shuttle_mailbox_bytes`, `shuttle_mailbox_item`)
 
-A mailbox is a subscriber with a queue: “wait for the next frame” instead of “run a callback for
-every frame”. It registers a nonblocking entry whose body only pushes into the queue, so it is an
-ordinary subscriber for targeting and counters, and its queue is independent of
-broker state. C++ offers `Mailbox<T>` and `mailbox_bytes`; SystemVerilog mirrors them with
-`shuttle_mailbox #(T, C)` and `shuttle_mailbox_bytes` as pure-SV queues over `shuttle_subscribe_nb`
-(no DPI mailbox entry).
+A mailbox is a subscriber with a queue, used to separate frame arrival from frame processing.
+Matching frames still arrive through an ordinary subscriber: its nonblocking entry only pushes
+each frame into the queue, and targeting, wildcard matching and subscription counters behave like
+any other subscription. The difference is how frames are consumed. An ordinary subscriber runs
+its handler for every frame at delivery time; a mailbox leaves processing to the caller, who
+calls `recv()` for the next frame, `recv(timeout)` to wait with a deadline, or `try_recv()` to
+poll. The mailbox never waits in the background; blocking happens only when the caller invokes
+`recv` or `recv(timeout)`. Use a mailbox when the consumer should decide when to process frames,
+when arrivals can outpace processing and a bounded backlog with an overflow policy is needed, or
+when queued frames should still be drainable after `close()`. It adds no delivery path and no
+broker state; because the internal entry is nonblocking, `publish_now` also fills the queue
+synchronously on the publisher's stack. C++ provides the `Mailbox<T>` class and two factory
+functions, `mailbox<T, C>()` and `mailbox_bytes()`. SystemVerilog provides the
+`shuttle_mailbox #(T, C)` and `shuttle_mailbox_bytes` classes, implemented as pure-SV queues over
+`shuttle_subscribe_nb` (no DPI mailbox entry).
 
 ## At a glance
 
@@ -16,7 +25,7 @@ broker state. C++ offers `Mailbox<T>` and `mailbox_bytes`; SystemVerilog mirrors
 |---|---|---|
 | Typed mailbox | `Mailbox<T>` | `shuttle_mailbox #(T, C)` |
 | Raw mailbox | `mailbox_bytes` | `shuttle_mailbox_bytes` |
-| Queue item | `MailboxItem<T>` | `shuttle_mailbox_item #(T)` |
+| Mailbox item | `MailboxItem<T>` | `shuttle_mailbox_item #(T)` |
 | Overflow policy | `OverflowPolicy::{drop_oldest,drop_newest,reject}` | `SHUTTLE_OVERFLOW_DROP_OLDEST`, `SHUTTLE_OVERFLOW_DROP_NEWEST` |
 | Receiving | `recv`, `recv(timeout)`, `try_recv` | `recv(ok, item, timeout_fs)`, `try_recv(item)` |
 | Close and queries | `close`, `valid`, `closed`, `size`, `received`, `overflowed` | `close`, `valid`, `closed`, `size`, `received`, `overflowed` |
@@ -117,7 +126,7 @@ with `subscribe<T, C>`-equivalent entry, so it joins the target set like any oth
 automatically, while a type without one still receives C++ typed frames. Pass another codec type
 as `C` to select a different byte layout; it never changes the tag. The subscription's type
 tag is `type_tag_of<T>()`. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an
-empty filter tag (matching every type tag). Both validate the pattern through subscription
+empty filter tag (matching every type tag). Both validate the `pattern` through subscription
 registration; `TopicPatternError` propagates. In SV the constructor registers through
 `shuttle_subscribe_nb`: `shuttle_mailbox #(T, C)` filters on `shuttle_type_tag #(T)::get()`
 and decodes with `shuttle_packer #(T, C)`, while `shuttle_mailbox_bytes` uses `"*"` for every tag.
