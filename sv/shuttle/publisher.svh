@@ -164,7 +164,7 @@ class shuttle_publisher #(type T = byte, type C = T);
   endfunction
 
   // Responder answer: publish `msg` as the answer to `request`. The frame inherits
-  // request.corr_id, which is what lets the C++ side route it to its Call. This is the *only*
+  // request.corr_id, which is what lets the C++ side route it to its RequestHandle. This is the *only*
   // place correlation is visible; publish_now / publish_serial / publish_ordered /
   // publish_unordered stay unaware of it (they leave corr_id 0), so a publisher never has to
   // think about correlation.

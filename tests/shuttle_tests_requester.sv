@@ -138,7 +138,7 @@ module shuttle_tests_requester;
     automatic shuttle_publisher #(XMsg)            hpub = new ("sv.rq.rev.hold");
     automatic XMsg                                 hm   = new ();
     automatic XRqReq                               req  = new ();
-    automatic shuttle_call #(XRqResp)              call;
+    automatic shuttle_request_handle #(XRqResp)              call;
     automatic XRqResp                              all[$];
     automatic longint                              t0;
 
@@ -241,8 +241,8 @@ module shuttle_tests_requester;
     endfunction
   endclass
 
-  // ── Revoking through the call: `shuttle_call::revoke()` is the one verb a requester needs (the
-  //    frame is revoked, so the responder is released and its answer withheld, and the call stops
+  // ── Revoking through the handle: `shuttle_request_handle::revoke()` is the one verb a requester needs (the
+  //    frame is revoked, so the responder is released and its answer withheld, and the handle stops
   //    accepting replies), and `::with_cleanup` gives the service its release hook ───────────────
   task automatic case_sv_call_revoke();
     automatic SvRqClean cl = new ("sv.rq.call.rev.resp");
@@ -261,7 +261,7 @@ module shuttle_tests_requester;
     automatic shuttle_publisher #(XMsg) hpub = new ("sv.rq.call.rev.hold");
     automatic XMsg                  hm   = new ();
     automatic XRqReq                req  = new ();
-    automatic shuttle_call #(XRqResp) call;
+    automatic shuttle_request_handle #(XRqResp) call;
     automatic XRqResp               all[$];
 
     check(cl_sub != null && cl_rq.valid(), "svrq.crev_valid");
@@ -332,7 +332,7 @@ module shuttle_tests_requester;
 
   // ── SV-side request/response with both ends in SV: the requester allocates its corr_id through
   //    shuttle_c_take_corr_id_ (the counter C++ shares), an nb responder answers inside the publish
-  //    call, and the reply is routed back by that id ─────────────────────────────────
+  //    handle, and the reply is routed back by that id ────────────────────────────────
   task automatic case_sv_requester();
     automatic SvRqDouble                           hdl = new ("sv.rq.resp");
     automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.req", hdl,
@@ -341,7 +341,7 @@ module shuttle_tests_requester;
     automatic XRqReq                               req  = new();
     automatic XRqResp                              resp;
     automatic XRqResp                              all[$];
-    automatic shuttle_call #(XRqResp)              call;
+    automatic shuttle_request_handle #(XRqResp)              call;
     automatic shuttle_requester #(XRqReq, XRqResp) same;
     automatic shuttle_requester #(XRqReq, XRqResp) nameless;
     automatic SvRqDelay                            slow = new ("sv.rq.block.resp");
@@ -373,7 +373,7 @@ module shuttle_tests_requester;
     end
 
     // serial flavor: the request travels the background chain, so the reply arrives later and the
-    // requester parks at a blocking point on the call's own event
+    // requester parks at a blocking point on the handle's own event
     call = rq.send_serial(req);
     check(call != null, "svrq.send_serial_call");
     if (call != null) begin
@@ -384,7 +384,7 @@ module shuttle_tests_requester;
     end
 
     // blocking entry: the responder waits 1ns before answering, so the reply is produced on the
-    // background chain, not on this stack, and the call parks at a blocking point on its own event
+    // background chain, not on this stack, and the handle parks at a blocking point on its own event
     slow_sub = shuttle_subscribe("sv.rq.block.req", slow, XRqReq::type_tag);
     check(slow_sub != null && brq.valid(), "svrq.block_valid");
     t0   = weave_now();
@@ -398,7 +398,7 @@ module shuttle_tests_requester;
       check(weave_now() == t0 + weave_ns(1), "svrq.block_suspended");  // the responder slept 1ns
     end
 
-    // a closed call stops accepting replies: the answer that still arrives is counted as stale,
+    // a closed handle stops accepting replies: the answer that still arrives is counted as stale,
     // and a pending recv returns ok == 0 instead of waiting for its deadline
     call = rq.send_serial(req);
     check(call != null, "svrq.close_call");
@@ -431,7 +431,7 @@ module shuttle_tests_requester;
     automatic shuttle_requester #(XRqReq, XRqResp) rq = new ("xlang.rqsv.req", "xlang.rqsv.resp");
     automatic XRqReq                  req = new();
     automatic XRqResp                 all[$];
-    automatic shuttle_call #(XRqResp) call;
+    automatic shuttle_request_handle #(XRqResp) call;
 
     check(rq.valid(), "rqsv.valid");
 
@@ -456,7 +456,7 @@ module shuttle_tests_requester;
     g_xlang_done++;
   endtask
 
-  // ── send_ordered: the SV twin of Call via publish_ordered ───────────────────
+  // ── send_ordered: the SV twin of RequestHandle via publish_ordered ──────────
   task automatic case_sv_send_ordered();
     automatic SvRqDouble                           hdl = new ("sv.rq.conc.resp");
     automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.conc.req", hdl,
@@ -464,7 +464,7 @@ module shuttle_tests_requester;
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.conc.req", "sv.rq.conc.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              all[$];
-    automatic shuttle_call #(XRqResp)              call;
+    automatic shuttle_request_handle #(XRqResp)              call;
 
     check(rq.valid() && svc != null, "svrq.conc_valid");
     req.op = 21;
@@ -485,7 +485,7 @@ module shuttle_tests_requester;
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.unord.req", "sv.rq.unord.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              all[$];
-    automatic shuttle_call #(XRqResp)              call;
+    automatic shuttle_request_handle #(XRqResp)              call;
 
     check(rq.valid() && svc != null, "svrq.unord_valid");
     req.op = 21;
@@ -507,7 +507,7 @@ module shuttle_tests_requester;
     automatic XRqReq                               req = new();
     automatic XRqResp                              out1[$];
     automatic XRqResp                              out2[$];
-    automatic shuttle_call #(XRqResp)              call;
+    automatic shuttle_request_handle #(XRqResp)              call;
 
     req.op = 21;
     call   = rq.send_serial(req);
@@ -523,7 +523,7 @@ module shuttle_tests_requester;
     end
   endtask
 
-  // ── try_recv(): nonblocking take of the oldest queued reply; empty and closed calls have none ──
+  // ── try_recv(): nonblocking take of the oldest queued reply; empty and closed handles have none ──
   task automatic case_sv_try_recv();
     automatic SvRqDouble                           hdl = new ("sv.rq.try.resp");
     automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.try.req", hdl,
@@ -531,7 +531,7 @@ module shuttle_tests_requester;
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.try.req", "sv.rq.try.resp");
     automatic XRqReq                               req = new ();
     automatic XRqResp                              reply;
-    automatic shuttle_call #(XRqResp)              call;
+    automatic shuttle_request_handle #(XRqResp)              call;
 
     check(rq.valid() && svc != null, "svrq.try_valid");
     req.op = 21;
@@ -565,8 +565,8 @@ module shuttle_tests_requester;
     automatic XRqReq                               req = new ();
     automatic XRqResp                              all[$];
     automatic XRqResp                              partial[$];
-    automatic shuttle_call #(XRqResp)              call;
-    automatic shuttle_call #(XRqResp)              pending;
+    automatic shuttle_request_handle #(XRqResp)              call;
+    automatic shuttle_request_handle #(XRqResp)              pending;
     automatic bit                                  waiter_done = 0;
 
     check(rq.valid() && dsvc != null, "svrq.wfu_valid");
@@ -619,7 +619,7 @@ module shuttle_tests_requester;
         "sv.rq.native.req", resp, "i32");
     automatic shuttle_requester #(int, int, shuttle_codec_i32, shuttle_codec_i32) rq = new (
         "sv.rq.native.req", "sv.rq.native.resp");
-    automatic shuttle_call #(int) call;
+    automatic shuttle_request_handle #(int) call;
     automatic int reply;
     automatic bit ok;
 

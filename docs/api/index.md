@@ -17,7 +17,7 @@ the `svdpi` backend carries frames across the language boundary. The behavior ru
   triggers, and RTL signal trigger factories.
 - [Mailbox](mailbox.md) — a queued subscription for receiving frames, capacity and overflow
   policies, and closing.
-- [Request and response](requester.md) — `Requester` / `shuttle_requester`, `Call` / `shuttle_call`,
+- [Request and response](requester.md) — `Requester` / `shuttle_requester`, `RequestHandle` / `shuttle_request_handle`,
   responders, correlation and cancellation.
 - [Codec and binary layout](codec.md) — shared type mapping, binary layout, reflection macros, custom
   codecs and object references.

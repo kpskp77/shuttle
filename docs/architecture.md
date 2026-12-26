@@ -411,8 +411,8 @@ Two special cases fall out of the model rather than getting a rule of their own:
   background publication, so the handle's revocation is forwarded to it (`PubState::deferred_pub`) and
   its counts merge back on completion, which is what makes `revoked()` on a `publish_now` handle add
   up.
-- `Requester::call()` is a publication plus a response subscription; revocation does not silently
-  close the call, and `Call::revoke()` is the one verb that does both halves
+- A request is a publication plus a response subscription; revocation does not silently close
+  its handle, and `RequestHandle::revoke()` is the one verb that does both halves
   (`publication().revoke()` + `close()`) and answers with what the frame said. Writing the two out
   by hand still works — that is what the handle exposes — but a caller that wants "this request is
   no longer wanted" should not have to remember both.
@@ -566,8 +566,8 @@ code plus `shuttle_c_last_error_()`.
 
 Replies use `detail::pub_now` with `NowPolicy::skip` (SV `shuttle_publisher::reply` likewise),
 never `publish_serial`: with a `nb(handler)` responder and `send_now()`, the entire round trip
-runs on the requester's stack — `send_now()` returns with the reply already in the `Call`
-(`call.queued() == 1`), zero RTT, no simulation time consumed.
+runs on the requester's stack — `send_now()` returns with the reply already in the `RequestHandle`
+(`handle.queued() == 1`), zero RTT, no simulation time consumed.
 
 `skip` is the whole response-channel contract, and it is a delivery policy, not a registration
 rule: a response topic is an ordinary topic to the broker. A blocking entry on it is legal to
@@ -579,7 +579,7 @@ queued behind a blocking observer's chain is a reply in name only, which is why 
 `skip` and not `defer`.
 
 To watch the reply stream, register `nb()`: reply frames are delivered to every matching
-nonblocking subscriber, the requester's own `Call` table included, and `Meta::corr_id`
+nonblocking subscriber, the requester's own `RequestHandle` table included, and `Meta::corr_id`
 distinguishes them — nonzero means a correlated reply (echoed from the request), `0` means a
 hand-published frame. The topic name itself stays public (`resp_topic()`, hardcoded
 cross-language strings are legal), and publishing to the topic by hand is legal; hand-published
@@ -599,7 +599,7 @@ instead of being tied to one by a responder interface.
 ### The correlation id lives in the frame header, not the payload
 
 `Meta::corr_id` is the request-response correlation id: allocated by the requester, echoed back
-by the responder, used to route a reply to its `Call`. It is the only business-writable field of
+by the responder, used to route a reply to its `RequestHandle`. It is the only business-writable field of
 `Meta` (the rest are broker-filled); `0` means "not a correlated exchange". The public publish
 quartet does not expose it — `Publisher::publish_*` always sends `corr_id = 0`; only `Requester::send_*`,
 `serve` and SV `shuttle_publisher::reply` write it (via the trailing argument of the internal
@@ -618,7 +618,7 @@ Why not in the payload, in three load-bearing arguments:
 
 The counter is a process-level plain `static` (sound under the single-active-process model), so
 two `Requester` instances sharing a response topic do not collide. The reply table holds
-`weak_ptr`s; the `Call` holds the only strong reference, so dropping the handle (or `close()`)
+`weak_ptr`s; the `RequestHandle` holds the only strong reference, so dropping the handle (or `close()`)
 releases the slot and late replies land in `stale_responses()` — countable, never silently
 misdelivered. Without the id, out-of-order replies misassign (two in-flight requests, FIFO
 order, swapped answers are undetectable when values coincide), a 3-target request cannot answer
@@ -635,28 +635,28 @@ would queue the reply behind the callback that published it; the constructors th
 
 ### The SV requester is the same design, with the counter across the DPI
 
-`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp)` mirror `Requester` /
-`Call`: the call slot is registered before the frame goes out (an nb responder answers inside the
+`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_request_handle #(TResp)` mirror `Requester` /
+`RequestHandle`: the request-handle slot is registered before the frame goes out (an nb responder answers inside the
 publish call), and `wait_for` takes its expected reply count from the caller: the timed form
-bounds the whole wait with one deadline, the untimed form waits until the count is met or the call
+bounds the whole wait with one deadline, the untimed form waits until the count is met or the handle
 closes, and `try_recv` takes a queued reply without waiting. One piece cannot live in SV and
 becomes a DPI entry instead — `shuttle_c_take_corr_id_` (the [`detail::take_corr_id`] counter is
-process-level C++ state; a second counter would let an SV call and a C++ call on one response
+process-level C++ state; a second counter would let an SV request and a C++ request on one response
 topic mint the same id).
 
 The differences are the language, not the design: SV has no exceptions, so a failed constructor
-leaves `valid()` false with `last_error()` set, `send_*` returns a null call instead of throwing,
-and `recv`/`wait_*` report `ok == 0` for both timeout and a closed call (`TimeoutError` /
+leaves `valid()` false with `last_error()` set, `send_*` returns a null request handle instead of throwing,
+and `recv`/`wait_*` report `ok == 0` for both timeout and a closed handle (`TimeoutError` /
 `CancelledError` do not exist there). The demux needs a handlable subscription callback, while the
-call queue is parameterized only on `TResp`. `shuttle_reply_target_` is therefore a
+handle queue is parameterized only on `TResp`. `shuttle_reply_target_` is therefore a
 non-parameterized base: `shuttle_response_sink_` forwards the raw payload and `corr_id`, and the
-requester’s `accept_response_` checks for a live, non-closed call before unpacking through
-`CResp` and passing the value to `shuttle_call::push_`. `shuttle_call` has no codec parameter;
+requester’s `accept_response_` checks for a live, non-closed handle before unpacking through
+`CResp` and passing the value to `shuttle_request_handle::push_`. `shuttle_request_handle` has no codec parameter;
 response decoding belongs to the requester. Requests go out through the publish DPI entries
 directly, not through `shuttle_publisher` — the public quartet has no `corr_id` parameter, on purpose, and
 that is exactly why `shuttle_publisher::reply` bypasses it too. Closing is explicit
-(`close()`, or `revoke()` for frame and call together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune_()` can only
-drop closed calls, and replies for those are counted in `stale_responses()`.
+(`close()`, or `revoke()` for frame and handle together) because SV has no `weak_ptr`: a slot the caller merely forgot is invisible, so `prune_()` can only
+drop closed handles, and replies for those are counted in `stale_responses()`.
 
 ### Mailbox is a subscriber plus a queue, not a new delivery mechanism
 
@@ -972,7 +972,7 @@ twice.
 | `shuttle.trigger` | `after_any` races; SV: a trigger built from a dead edge |
 | `shuttle.svdpi` | the external facade (`ext_*` / `pub_*`), i.e. the SV side of the same operations |
 | `shuttle.mailbox` | queue overflow, receive timeouts, close — both halves |
-| `shuttle.requester` | calls going out, reply demultiplexing, stale replies, closed calls, responders — both halves |
+| `shuttle.requester` | requests going out, reply demultiplexing, stale replies, closed handles, responders — both halves |
 
 A module is a module regardless of the language it is written in: simlog keeps one native logger
 per name, so `new ("shuttle.pub")` in `sv/shuttle/trace.svh` and `simlog::get("shuttle.pub")` in
@@ -1043,7 +1043,7 @@ shuttle/subscription.hpp subscribe<T, C> / subscribe_bytes (blocking / nonblocki
                          cleanup overloads) / Subscription (pulls detail/interface.hpp)
 shuttle/publisher.hpp    Publisher<T, C> (pulls detail/interface.hpp)
 shuttle/mailbox.hpp      Mailbox<T> + mailbox<T, C> + OverflowPolicy — header-only, no broker state
-shuttle/requester.hpp    Requester<TReq, TResp, CReq, CResp> / Call / serve — header-only, no broker state
+shuttle/requester.hpp    Requester<TReq, TResp, CReq, CResp> / RequestHandle / serve — header-only, no broker state
 shuttle/broker.hpp       read-only introspection (shuttle::broker::topic_info …)
 shuttle.hpp              umbrella
 ```

@@ -78,7 +78,7 @@ consists of four pieces with strictly separated concerns:
 | `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
 | `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
 | `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
-| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_call`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`, the reflection macros, and the `shuttle_codec_ref #(T)` handle codec). |
+| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_request_handle`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`, the reflection macros, and the `shuttle_codec_ref #(T)` handle codec). |
 
 Declarations and definitions are split along "who calls whom": SV calls into
 `dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
@@ -146,7 +146,7 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). SV `shuttle_publisher::reply` reads it before publishing to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
 | `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
 | `shuttle_c_sub_stat_` | function | `(int sv_sid, int kind) → int` | Subscription counter query; `kind` 0–2 = received / dropped / revoked; unknown `sv_sid` returns −1. Counters stay readable after unsubscribe. |
-| `shuttle_c_take_corr_id_` | function | `() → int` | Allocates the next request/response correlation id from the counter `shuttle::Requester` uses; never 0. Kept C++-side so an SV requester and a C++ requester cannot mint the same id for two calls on one response topic. |
+| `shuttle_c_take_corr_id_` | function | `() → int` | Allocates the next request/response correlation id from the counter `shuttle::Requester` uses; never 0. Kept C++-side so an SV requester and a C++ requester cannot mint the same id for two requests on one response topic. |
 | `shuttle_c_last_error_` | function | `() → string` | The most recent error message on this process (the error channel for every entry that reports failure as a return code). |
 | `shuttle_c_frame_len_` | function | `() → int` | Frame-pull protocol: byte length of the frame parked in `g_frame`. |
 | `shuttle_c_frame_payload_` | function | `(output byte payload[])` | Frame-pull protocol: copies the parked frame into the array the SV side allocated (one `memcpy` when the handle is contiguous, per-element accessors otherwise). |
@@ -377,21 +377,21 @@ carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time`
 do that job: it crosses a scope boundary as a bare tick count in the **caller's** timeunit, so a
 `timeunit 1ns` testbench passing `1_000_000` to this `timeunit 1ps` package asked for 1 ms, and
 the deadline then mixed two units. Every shifted bound — `shuttle_mailbox #(T, C)::recv` / `shuttle_mailbox_bytes::recv`,
-`shuttle_call::recv` / `wait_for` — is therefore
+`shuttle_request_handle::recv` / `wait_for` — is therefore
 `longint timeout_fs`, 0 meaning wait forever; a `#delay` in SV code keeps its own unit suffix.
 
-The two wakeup carriers (a mailbox queue, one call's reply slot) are
+The two wakeup carriers (a mailbox queue, one request handle's reply slot) are
 `weave_notify`, weave's SystemVerilog-only per-object notification (it has no C++ binding):
 `notify()` from the delivery side, `wait_notify()` or `wait_notify_for(fs, hit)` from the waiter.
 Nothing is latched — a notification with no waiter is gone — and that is what these designs want:
-the queue, or the call's `closed_` flag, is the state, and the wait loop re-checks it after each
+the queue, or the handle's `closed_` flag, is the state, and the wait loop re-checks it after each
 wake with the deadline compared against `weave_now()`. So `hit` answers "the wait ended early",
 never "a frame arrived": a push and the deadline can land in the same time slot, and the old
 status flag could not tell them apart.
 
-`Mailbox::close()` and `Call::close()` close the notification. `weave_notify::close()` reaches no
+`Mailbox::close()` and `RequestHandle::close()` close the notification. `weave_notify::close()` reaches no
 blocking point — it releases the waiters parked at that moment and destroys the id right there, or
-hands it to the last one out — so both verbs stay nonblocking functions (`Call::close()` is also
+hands it to the last one out — so both verbs stay nonblocking functions (`RequestHandle::close()` is also
 reached from `revoke()`), and the event is released with the state it woke instead of lingering for the rest of
 the run. The delivery side keeps its own verb: a push or a reply that arrives after the close still
 queues, because `notify()` on a closed notification is a no-op and the queue — not the event — is

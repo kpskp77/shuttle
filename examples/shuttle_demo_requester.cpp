@@ -10,7 +10,7 @@
 //     publishes it;
 //   · requester: Requester<Req, Resp>(req_topic, resp_topic) allocates the
 //     corr_id before publishing, hands it to the broker as frame header data,
-//     and demultiplexes the resps back to the call that waited for them.
+//     and demultiplexes the resps back to the handle that waited for them.
 //
 // Same public headers as any user; built for both backends (systemc locally,
 // svdpi inside the simulator).
@@ -137,13 +137,13 @@ void shuttle_demo_requester() {
   auto call_a = driver.client().send_serial(RegReq{0x0006});
   auto call_b = driver.client().send_serial(RegReq{0x0102});
   if (call_a.corr_id() == call_b.corr_id())
-    throw std::logic_error("shuttle_demo_requester: each call needs its own corr_id");
+    throw std::logic_error("shuttle_demo_requester: each request needs its own corr_id");
 
   auto resps_b = call_b.wait_for(2, 1_ms);
   auto resps_a = call_a.wait_for(2, 1_ms);  // deliberately taken out of order
   if (resps_a.size() != 2 || resps_b.size() != 2)
     throw std::logic_error("shuttle_demo_requester: both calls should get both replies");
-  // Call A asked for 0x0006 (low window): the low block answers 0x1006, the high
+  // Request A asked for 0x0006 (low window): the low block answers 0x1006, the high
   // block reports "outside". Demultiplexing must not swap the two answers.
   std::uint32_t a_decoded = 0, b_decoded = 0;
   for (const auto& r : resps_a)
@@ -243,8 +243,8 @@ void shuttle_demo_requester() {
 
   // ── next_corr_id / inflight / stale_responses ──────────────────────────
   // next_corr_id() previews the id the next send will draw (the counter is
-  // shared across every Requester, C++ and SV alike); inflight() counts calls
-  // whose handle is still alive; stale_responses() counts replies whose call
+  // shared across every Requester, C++ and SV alike); inflight() counts requests
+  // whose handle is still alive; stale_responses() counts replies whose handle
   // was closed or dropped before they arrived.
   const auto id_before = nb_client.next_corr_id();
   auto probe = nb_client.send_serial(RegReq{0x1});
@@ -254,13 +254,13 @@ void shuttle_demo_requester() {
   auto stale_probe = nb_client.send_serial(RegReq{0x2});
   stale_probe.wait_for(1, 1_ms);
   if (nb_client.stale_responses() == 0)
-    throw std::logic_error("shuttle_demo_requester: a reply to a closed call must be stale");
-  std::printf("[driver] next_corr_id=%u, then inflight=%zu; a closed call frees its slot\n",
+    throw std::logic_error("shuttle_demo_requester: a reply to a closed handle must be stale");
+  std::printf("[driver] next_corr_id=%u, then inflight=%zu; a closed handle frees its slot\n",
               id_before, nb_client.inflight());
 
-  // ── Call::revoke() and Call::close() ─────────────────────────────────
+  // ── RequestHandle::revoke() and RequestHandle::close() ─────────────────────────────────
   // A responder that never answers (it blocks forever): revoke() stops the
-  // frame and the call in one verb — the target settles revoked, no reply.
+  // frame and the handle in one verb — the target settles revoked, no reply.
   auto stuck = shuttle::serve<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>>(
       "reg.stuck.req", "reg.stuck.resp", [](const RegReq&, const shuttle::Meta&) -> RegResp {
         weave::sleep(10_ms);  // way past the revoke below
@@ -271,16 +271,16 @@ void shuttle_demo_requester() {
   auto stuck_call = stuck_client.send_serial(RegReq{0x5});
   weave::sleep(1_ms);  // let the responder enter its sleep
   if (!stuck_call.revoke())
-    throw std::logic_error("shuttle_demo_requester: revoke() must accept an in-flight call");
+    throw std::logic_error("shuttle_demo_requester: revoke() must accept an in-flight handle");
   if (!stuck_call.closed())
-    throw std::logic_error("shuttle_demo_requester: revoke() must also close the call");
+    throw std::logic_error("shuttle_demo_requester: revoke() must also close the handle");
   stuck_call.publication().wait();  // the cancelled delivery unit settles before revoke() returns
   auto stuck_replies = stuck_call.wait_for(1, 1_ms);
   if (!stuck_replies.empty())
     throw std::logic_error("shuttle_demo_requester: a revoked request must not answer");
   if (stuck_call.publication().revoked() != 1)
     throw std::logic_error("shuttle_demo_requester: the stuck target must settle revoked");
-  std::printf("[driver] Call::revoke() closed the call and revoked the frame\n");
+  std::printf("[driver] RequestHandle::revoke() closed the handle and revoked the frame\n");
 
   // ── serve() cleanup overload: a responder that must release resources ──
   // The cleanup hook runs synchronously in the revoking process, before the

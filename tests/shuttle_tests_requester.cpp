@@ -1,6 +1,6 @@
-// Request/response sugar self-checks: Requester/Call on the caller side, serve()
+// Request/response sugar self-checks: Requester/RequestHandle on the caller side, serve()
 // on the responder side — correlation carried in the frame header, demultiplexing,
-// resp counting, timeouts, closed calls and stale resps.
+// resp counting, timeouts, closed handles and stale resps.
 //
 // The payload types deliberately hold no handshake field: the corr_id lives in
 // shuttle::Meta, so a third-party type can be used as-is.
@@ -70,7 +70,7 @@ void shuttle_tests_requester() {
   });
 
   // case2: several requests on one Requester — distinct corr_ids, resps demultiplexed to their own
-  // Call handles even though both travel on the same resp topic
+  // RequestHandle handles even though both travel on the same resp topic
   run_case(__func__, "case2", [] {
     auto server = shuttle::serve<RqReq, RqResp>(
         "rq.demux.req", "rq.demux.resp",
@@ -84,8 +84,8 @@ void shuttle_tests_requester() {
     // Take them out of order on purpose: each handle only ever sees its own resp.
     auto rb = b.wait_for(1, 1_ms);
     auto ra = a.wait_for(1, 1_ms);
-    expect_eq(static_cast<long long>(rb.size()), 1, "second call got exactly one resp");
-    expect_eq(static_cast<long long>(ra.size()), 1, "first call got exactly one resp");
+    expect_eq(static_cast<long long>(rb.size()), 1, "second request got exactly one resp");
+    expect_eq(static_cast<long long>(ra.size()), 1, "first request got exactly one resp");
     expect_eq(static_cast<long long>(rb.at(0).data), 102, "b's resp belongs to b");
     expect_eq(static_cast<long long>(ra.at(0).data), 101, "a's resp belongs to a");
     expect_eq(static_cast<long long>(client.stale_responses()), 0,
@@ -134,18 +134,18 @@ void shuttle_tests_requester() {
 
     shuttle::Requester<RqReq, RqResp> client("rq.close.req", "rq.close.resp");
     auto call = client.send_serial(RqReq{9});
-    expect_eq(static_cast<long long>(client.inflight()), 1, "one call in flight");
+    expect_eq(static_cast<long long>(client.inflight()), 1, "one request in flight");
     call.close();
     expect(call.closed(), "close() marks the handle");
     expect_eq(static_cast<long long>(client.inflight()), 0, "the slot is released");
     expect(!call.recv(100_us).has_value(), "a closed handle never receives");
 
-    gate.set();  // the responder answers now: the resp has no live call
+    gate.set();  // the responder answers now: the resp has no live handle
     auto pub = call.publication();
     pub.wait();
     for (int i = 0; i < 50 && client.stale_responses() == 0; ++i) weave::sleep(100_us);
     expect_eq(static_cast<long long>(client.stale_responses()), 1,
-              "the reply for the closed call is counted as stale");
+              "the reply for the closed handle is counted as stale");
     (void)server;
   });
 
@@ -231,13 +231,13 @@ void shuttle_tests_requester() {
 
     shuttle::Requester<RqReq, RqResp> client("rq.diag.req", "rq.diag.resp");
     auto call = client.send_serial(RqReq{1});
-    expect(call.corr_id() != 0, "every call carries a corr_id");
+    expect(call.corr_id() != 0, "every request carries a corr_id");
     expect(client.req_topic() == "rq.diag.req" && client.resp_topic() == "rq.diag.resp",
            "topic accessors");
   });
 
   // case11: a nonblocking responder answers on the requester's stack — send_now() returns with the
-  // resp already in the Call (no task switch, no simulation time spent)
+  // resp already in the RequestHandle (no task switch, no simulation time spent)
   run_case(__func__, "case11", [] {
     auto server = shuttle::serve<RqReq, RqResp>(
         "rq.sync.req", "rq.sync.resp",
@@ -248,7 +248,7 @@ void shuttle_tests_requester() {
     const std::int64_t before = weave::now().time_since_epoch().count();
     auto call = client.send_now(RqReq{41});
     expect_eq(static_cast<long long>(call.queued()), 1,
-              "the resp is already in the Call when send_now returns");
+              "the resp is already in the RequestHandle when send_now returns");
     expect_eq(static_cast<long long>(weave::now().time_since_epoch().count()),
               static_cast<long long>(before),
               "no simulation time was spent: the round trip ran on the caller's stack");
@@ -340,9 +340,9 @@ void shuttle_tests_requester() {
     (void)server;
   });
 
-  // case14: Call::revoke() — one verb for "this request is no longer wanted": the frame is revoked
-  // (so a parked responder is released and its answer withheld) and the call stops accepting
-  // replies, which is what composing publication().revoke() with close() used to take
+  // case14: RequestHandle::revoke() — one verb for "this request is no longer wanted": the frame is
+  // revoked (so a parked responder is released and its answer withheld) and the handle stops
+  // accepting replies, which is what composing publication().revoke() with close() used to take
   run_case(__func__, "case14", [] {
     weave::Event entered;
     weave::Event gate;
@@ -360,9 +360,9 @@ void shuttle_tests_requester() {
     shuttle::Requester<RqReq, RqResp> client("rq.close.req", "rq.close.resp");
     auto call = client.send_serial(RqReq{7});
     entered.wait();
-    expect(!call.closed(), "an in-flight call is not closed yet");
+    expect(!call.closed(), "an in-flight handle is not closed yet");
     expect(call.revoke(), "revoke() revokes the frame");
-    expect(call.closed(), "and closes the call in the same step");
+    expect(call.closed(), "and closes the handle in the same step");
     expect_eq(static_cast<long long>(hook_count), 1, "the responder's hook ran");
     auto pub = call.publication();
     pub.wait();
@@ -371,8 +371,8 @@ void shuttle_tests_requester() {
     expect(call.wait_for(1, 200_us).empty(), "the released responder published no reply");
     expect(!call.revoke(), "a second revoke() is refused");
 
-    // A finished frame cannot be revoked any more; the call half still applies, and a reply that is
-    // already queued is dropped rather than handed to a caller who gave up
+    // A finished frame cannot be revoked any more; the handle half still applies, and a reply that
+    // is already queued is dropped rather than handed to a caller who gave up
     auto nb_server = shuttle::serve<RqReq, RqResp>(
         "rq.close.nb.req", "rq.close.nb.resp",
         shuttle::nb([](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op + 1}; }));
@@ -380,7 +380,7 @@ void shuttle_tests_requester() {
     auto done = nb_client.send_now(RqReq{1});
     expect_eq(static_cast<long long>(done.queued()), 1, "a nonblocking responder answers inline");
     expect(!done.revoke(), "revoke() on a finished frame is refused");
-    expect(done.closed(), "the call is closed anyway");
+    expect(done.closed(), "the handle is closed anyway");
     expect(done.wait_for(1, 200_us).empty(), "the dropped reply is not handed out");
     (void)server;
     (void)nb_server;
@@ -469,8 +469,8 @@ void shuttle_tests_requester() {
   // case18: try_recv() takes the oldest queued reply without blocking; empty, invalid and closed
   // calls have none
   run_case(__func__, "case18", [] {
-    shuttle::Call<RqResp> invalid;
-    expect(!invalid.try_recv().has_value(), "an invalid call has no queued reply");
+    shuttle::RequestHandle<RqResp> invalid;
+    expect(!invalid.try_recv().has_value(), "an invalid handle has no queued reply");
 
     auto server = shuttle::serve<RqReq, RqResp>(
         "rq.try.req", "rq.try.resp",

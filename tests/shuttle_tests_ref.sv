@@ -371,7 +371,7 @@ module shuttle_tests_ref;
     automatic shuttle_requester #(AskObj, RspVal) rq = new ("ref.rq.req", "ref.rq.resp");
     automatic FObj                                obj = new (41, "forty-one");
     automatic AskObj                              req = new ();
-    automatic shuttle_call #(RspVal)              call;
+    automatic shuttle_request_handle #(RspVal)              call;
     automatic RspVal                              rsp;
     automatic bit                                 ok = 0;
     check(rq.valid() && svc != null, "ref.rq.valid");

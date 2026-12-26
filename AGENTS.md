@@ -96,7 +96,7 @@ and every bullet is checkable against a diff on its own.
 - The cleanup hook is a property of the registration (`subscribe`, `subscribe_bytes`, and `serve`
   cleanup overloads / `shuttle_subscribe_with_cleanup`), blocking entries only, and it must not
   block. `shuttle_sink` gains no `cleanup`.
-- `Requester::call()` is never cancelled implicitly; `Call::revoke()` / `shuttle_call::revoke()` is
+- A request handle is never cancelled implicitly; `RequestHandle::revoke()` / `shuttle_request_handle::revoke()` is
   the explicit verb.
 - `finished` advances per target only in `Broker::settle_target()`, and every terminal path goes
   through it; the `publish_now(defer)` merge is the one exception, adding that chain's

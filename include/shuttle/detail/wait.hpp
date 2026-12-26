@@ -4,7 +4,7 @@
 //
 // Three things in the framework wait this way and they must not drift apart:
 //   Mailbox::recv(timeout)          (mailbox.hpp)  — the queue's not_empty level
-//   Call::recv/wait_for             (requester.hpp) — the slot's wake level
+//   RequestHandle::recv/wait_for             (requester.hpp) — the slot's wake level
 //   Publication::wait(timeout)      (dispatch.cpp)  — the frame's done level
 // All three are *level* waits, not one-shot signals: the owner keeps the flag set
 // while its condition holds and clears it when it stops (weave's Event, not Pulse).

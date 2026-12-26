@@ -53,7 +53,7 @@ module shuttle_demo_requester;
     endtask
   endclass
 
-  // ── Stuck sink: blocks far longer than any wait here — the target of Call::revoke() ──
+  // ── Stuck sink: blocks far longer than any wait here — the target of RequestHandle::revoke() ──
   class UartStuck implements shuttle_sink;
     local shuttle_publisher #(UartTx) pub_;
     int entered = 0;
@@ -63,7 +63,7 @@ module shuttle_demo_requester;
     virtual task invoke(input byte payload[], input shuttle_meta meta);
       UartTx resp;
       entered++;
-      #(10ms);  // never reached: the call is revoked first
+      #(10ms);  // never reached: the handle is revoked first
       resp = new();
       void'(pub_.reply(resp, meta));  // reply() withholds the answer because the request is revoked
     endtask
@@ -97,7 +97,7 @@ module shuttle_demo_requester;
                                                                               UartTx::type_tag);
     automatic shuttle_requester #(UartTx, UartTx) rq   = new ("uart0.rpc.req", "uart0.rpc.resp");
     automatic UartTx                              each[$];
-    automatic shuttle_call #(UartTx)              call;
+    automatic shuttle_request_handle #(UartTx)              call;
     automatic UartTx                              answer;
     automatic bit                                 got_ok;
     automatic UartTx                              tx = new();
@@ -116,7 +116,7 @@ module shuttle_demo_requester;
     if (got_ok != 1 || answer == null || answer.data != 32'h1001)
       $error("requester: wrong answer");
 
-    // serial flavor: the request travels the background chain, so the call waits on its own event;
+    // serial flavor: the request travels the background chain, so the handle waits on its own event;
     // wait_for asks for one reply from the single responder
     call = rq.send_serial(tx);
     call.wait_for(1, each, weave_us(1));  // 1us
@@ -124,7 +124,7 @@ module shuttle_demo_requester;
     $display("[rpc] corr_id=%0d answer=0x%08h", call.corr_id(), each[0].data);
 
     // blocking flavor: the responder suspends, so the answer arrives on the background chain and
-    // the call waits for it instead of finding it queued
+    // the handle waits for it instead of finding it queued
     begin
       automatic UartSlowEcho                        slow_h = new ("uart0.rpc.slow.resp");
       automatic shuttle_subscription                slow = shuttle_subscribe("uart0.rpc.slow.req",
@@ -192,9 +192,9 @@ module shuttle_demo_requester;
       $display("[rpc] wait_for returned 1 reply, then timed out");
     end
 
-    // ── Call::revoke() / close(): stop an in-flight request ──
+    // ── RequestHandle::revoke() / close(): stop an in-flight request ──
     // The stuck responder blocks for 10ms; revoke() settles the target revoked and closes the
-    // call in one verb. A plain SV #delay cannot be interrupted, but the target is already revoked
+    // handle in one verb. A plain SV #delay cannot be interrupted, but the target is already revoked
     // and shuttle_publisher::reply withholds the answer it computes afterwards.
     begin
       automatic UartStuck            stk = new ("uart0.rpc.stuck.resp");
@@ -205,13 +205,13 @@ module shuttle_demo_requester;
       call = stk_rq.send_serial(tx);
       for (int i = 0; i < 1_000 && stk.entered == 0; i++) #(1ns);
       if (stk.entered != 1) $error("requester: the stuck responder did not enter");
-      if (call.revoke() != 1) $error("requester: revoke() must accept an in-flight call");
-      if (call.closed() != 1) $error("requester: revoke() must also close the call");
+      if (call.revoke() != 1) $error("requester: revoke() must accept an in-flight handle");
+      if (call.closed() != 1) $error("requester: revoke() must also close the handle");
       call.publication().wait_done();
       if (call.publication().revoked() != 1) $error("requester: the target must settle revoked");
       call.wait_for(1, each, weave_us(1));
-      if (each.size() != 0) $error("requester: a revoked call must not receive replies");
-      $display("[rpc] Call::revoke() closed the call and revoked the frame");
+      if (each.size() != 0) $error("requester: a revoked handle must not receive replies");
+      $display("[rpc] RequestHandle::revoke() closed the handle and revoked the frame");
       stk_svc.unsubscribe();
     end
 

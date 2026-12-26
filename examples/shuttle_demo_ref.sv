@@ -145,7 +145,7 @@ module shuttle_demo_ref;
       automatic shuttle_requester #(SampleAsk, SampleAnswer) rq     = new ("ref.demo.ask",
           "ref.demo.answer");
       automatic SampleAsk                 ask    = new ();
-      automatic shuttle_call #(SampleAnswer) call;
+      automatic shuttle_request_handle #(SampleAnswer) call;
       automatic SampleAnswer              answer;
       automatic bit                       ok;
 

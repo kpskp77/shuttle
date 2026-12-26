@@ -58,8 +58,8 @@ shuttle_sv_logger_ lg_trigger_ = null;
 // Mailbox queue: capacity overflow, close. Same object, same name on both
 // sides (Mailbox in C++, shuttle_mailbox in SV).
 shuttle_sv_logger_ lg_mailbox_ = null;
-// Request/response: calls going out, replies demultiplexed by corr_id, stale
-// replies, closed calls, responder registration.
+// Request/response: requests going out, replies demultiplexed by corr_id, stale
+// replies, closed handles, responder registration.
 shuttle_sv_logger_ lg_requester_ = null;
 
 function automatic shuttle_sv_logger_ trace_pub_();

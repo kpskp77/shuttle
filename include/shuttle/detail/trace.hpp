@@ -20,7 +20,7 @@
 //   trigger    after_any races, and (SV) a trigger built from a dead edge
 //   svdpi      the external facade (ext_* / pub_*), i.e. the SV side of the same operations
 //   mailbox    queue overflow, receive timeouts, close
-//   requester  calls going out, reply demultiplexing, stale replies, closed calls
+//   requester  requests going out, reply demultiplexing, stale replies, closed handles
 //
 // Level convention (the same one weave uses): debug = lifecycle and
 // failure-diagnosis events you want when a run hangs or fails (subscriber
@@ -94,8 +94,8 @@ inline std::shared_ptr<spdlog::logger> trace_mailbox() {
   return log;
 }
 
-// Request/response bookkeeping: calls going out, replies demultiplexed by
-// correlation id, stale replies, closed slots.
+// Request/response bookkeeping: requests going out, replies demultiplexed by
+// correlation id, stale replies, closed handles.
 inline std::shared_ptr<spdlog::logger> trace_requester() {
   static const auto log = simlog::get("shuttle.requester");
   return log;

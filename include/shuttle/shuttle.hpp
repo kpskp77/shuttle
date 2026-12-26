@@ -19,7 +19,7 @@
 //   · Hierarchical topic names + wildcard subscription;
 //   · Mailbox (mailbox.hpp): a subscription with a queue — "wait for the next
 //     frame" with an optional timeout, the building block for request/response;
-//   · Requester/Call/serve (requester.hpp): request/response sugar on top of the
+//   · Requester/RequestHandle/serve (requester.hpp): request/response sugar on top of the
 //     mailbox — correlation id in the payload, reply demultiplexing, timeout;
 //   · Zero-copy delivery within C++; encoding/decoding happens only for
 //     cross-language delivery, byte subscribers (subscribe_bytes), or frames
