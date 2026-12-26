@@ -17,7 +17,7 @@ The type mapping and binary layout shared with SV are in
 | `<shuttle/types.hpp>` | `NowPolicy`, `NonBlocking` / `nb`, `ByteCallback` | [Publishing and subscribing](publish.md) |
 | `<shuttle/meta.hpp>` | `Meta` — `topic_name`, `type_tag`, `topic_seq`, `corr_id`, `stamp` | [Frame metadata](publish.md#frame-metadata) |
 | `<shuttle/trigger.hpp>` | `Trigger`, `after(...)`, `after_all`, `after_any` | [C++ triggers](triggers.md#cpp-triggers) |
-| `<shuttle/gate.hpp>` | `Gate` — a trigger plus a manual release | [C++ Gate](triggers.md#cpp-gate) |
+| `<shuttle/gate.hpp>` | `Gate` — a trigger plus a manual release | [Gate](triggers.md#cpp-gate) |
 | `<shuttle/publication.hpp>` | `Publication`, `Publication::Failure`, `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | [Publication](publish.md#publication), [Batch revocation and waits](publish.md#batch-revocation-and-waits) |
 | `<shuttle/subscription.hpp>` | `Subscription`, `subscribe`, `subscribe_bytes` (blocking / nonblocking / cleanup overloads) | [Subscription](publish.md#subscription) |
 | `<shuttle/publisher.hpp>` | `Publisher<T, C>` — `publish_now`, `publish_serial`, `publish_ordered`, `publish_unordered` | [Publisher](publish.md#publisher) |
