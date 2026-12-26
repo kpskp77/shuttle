@@ -26,7 +26,7 @@ subscribes the request pattern and publishes the handler’s answer through `pub
 | Responder registration | `serve` (blocking / nonblocking / cleanup) | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | Response publish | built into `serve` | `shuttle_publisher #(TResp, CResp)::reply` |
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
-| Receiving | `recv`, `wait_for`, `wait_all` | `recv`, `wait_for`, `wait_all` |
+| Receiving | `recv`, `try_recv`, `wait_for` | `recv`, `try_recv`, `wait_for` |
 
 ## Requester and call {#requester-and-call}
 
@@ -64,8 +64,9 @@ class Call {
 
   [[nodiscard]] std::optional<TResp> recv();
   [[nodiscard]] std::optional<TResp> recv(weave::duration timeout);
+  [[nodiscard]] std::optional<TResp> try_recv();
+  std::vector<TResp> wait_for(std::size_t n);
   std::vector<TResp> wait_for(std::size_t n, weave::duration timeout);
-  std::vector<TResp> wait_all(weave::duration timeout);
 
   bool revoke();
   void close();
@@ -96,9 +97,9 @@ class shuttle_call #(type TResp);
   function int queued();
   function bit closed();
 
+  function bit try_recv(output TResp msg);
   task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
   task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
-  task automatic wait_all(output TResp out[$], input longint timeout_fs = 0);
 
   function bit revoke();
   function void close();
@@ -173,26 +174,26 @@ throws `weave::CancelledError`; `close()` on the call makes it return `std::null
 `recv(timeout)` checks the queue first, then waits at most `timeout`; it returns `std::nullopt` on
 timeout or if the call was closed. `timeout <= 0` is an immediate query.
 
-`wait_for(n, timeout)` collects up to `n` replies within one deadline shared by the whole call, not
-a deadline per reply. It returns as soon as `n` replies are collected, or earlier when the call is
-closed or the deadline expires (then fewer than `n`, with a debug log). The queue is checked
-before the wait; already delivered replies are never lost to a deadline.
+`try_recv()` takes the oldest queued reply without blocking and returns `std::nullopt` when an
+invalid or closed call has none. It never waits for a reply that has not arrived.
 
-`wait_all(timeout)` is `wait_for(publication().subscriber_count(), timeout)`: the expected count is
-the request frame’s `subscriber_count()` (0 if no publication handle), fixed at publish time. It
-assumes every target answers exactly once; a responder that may not answer needs `recv` or
-`wait_for`. A revoked frame still has its fixed snapshot count; missing answers surface as a timeout
-rather than an endless wait.
+`wait_for(n)` blocks until `n` replies are collected or the call is closed or revoked, returning
+fewer replies in the latter two cases. `wait_for(n, timeout)` collects up to `n` replies within one
+deadline shared by the whole call, not a deadline per reply. It returns as soon as `n` replies are
+collected, or earlier when the call is closed or the deadline expires (then fewer than `n`, with a
+debug log). The queue is checked before the wait; already delivered replies are never lost to a
+deadline.
 
 SV uses output arguments. `recv(ok, msg, timeout_fs)` returns the oldest reply in `msg` with
 `ok = 1`; on timeout or when the call is closed it sets `ok = 0` and leaves `msg` unassigned. `timeout_fs = 0`
 waits forever; the queue is checked before the deadline, so an already-queued reply is never lost to
-a timeout. `wait_for(n, out, timeout_fs)` behaves like the C++ form; `out` is always a new queue
-whose previous contents are deleted first. `wait_all(out, timeout_fs)` uses
-`publication().subscriber_count()` with `n = 0` when `publication()` is null. C++ invalid calls
-return `std::nullopt` / an empty vector without blocking; SV failures are `null` handles rather
-than a `valid()` check, and task cancellation propagates as an in-weave cancellation rather than a
-returned status.
+a timeout. `try_recv(msg)` takes the oldest queued reply and returns 1, or returns 0 without waiting
+when the queue is empty or the call is closed. `wait_for(n, out, timeout_fs)` behaves like the C++
+form; `timeout_fs = 0` waits without a deadline until `n` replies arrive or the call closes. `out`
+is always a new queue whose previous contents are deleted first. C++ invalid calls return
+`std::nullopt` / an empty vector without blocking; SV failures are `null` handles rather than a
+`valid()` check, and task cancellation propagates as an in-weave cancellation rather than a returned
+status.
 
 ### Closing and revoking
 
@@ -219,7 +220,7 @@ the request frame’s `Publication`; use it for `failures()`, `subscriber_count(
 
 SV `corr_id()` returns this request’s correlation id, never 0. `publication()` returns the request
 frame’s `shuttle_publication` or `null` until the publish succeeded; it exposes `subscriber_count()`
-(the expected reply count for `wait_all()`), `done()`, `wait_done()` and `first_error()`.
+(every target subscriber, not the reply count), `done()`, `wait_done()` and `first_error()`.
 
 ## Responding
 
@@ -336,8 +337,9 @@ C++ reports these errors with exceptions; SV leaves a requester or call invalid 
 | Requester construction | malformed request topic / response pattern; type binding conflict | `TopicPatternError` / `TypeMismatchError` | `valid() == false`, `last_error()`, DPI log |
 | `send_now` | blocking target with `NowPolicy::reject`, callback exception, encode error | `CapabilityError` / original exception / `PublishError` propagates | returns `null` with `last_error()`; request may have reached targets |
 | `send_serial` / `send_ordered` / `send_unordered` | publish failure | exception propagates | returns `null` with `last_error()` |
-| `Call::recv`, `recv(d)`, `wait_for`, `wait_all` / SV `recv`, `wait_for`, `wait_all` | owning task cancelled while parked | `weave::CancelledError` | cancellation propagates |
-| `Call::recv(d)` / `wait_for(d)` / `wait_all(d)` | deadline expires first | `std::nullopt` / fewer replies (no exception) | `ok == 0` / fewer replies |
+| `Call::recv`, `recv(d)`, `wait_for` / SV `recv`, `wait_for` | owning task cancelled while parked | `weave::CancelledError` | cancellation propagates |
+| `Call::try_recv` / `shuttle_call::try_recv` | queue empty, invalid or closed call | `std::nullopt` | returns 0 |
+| `Call::recv(d)` / `wait_for(n, d)` | deadline expires first | `std::nullopt` / fewer replies (no exception) | `ok == 0` / fewer replies |
 | `Call::revoke` / `shuttle_call::revoke` | frame terminal or already revoking | returns `false`; call is still closed | returns `0`; call is still closed |
 | `shuttle_call::revoke` | call already closed | C++ still attempts frame revocation | returns `0` without touching the frame |
 | `serve` | empty or identical topics | `std::invalid_argument` | hand-written responder chooses distinct names |
@@ -362,9 +364,11 @@ auto svc_clean = shuttle::serve<Req, Resp>("dev.rq3", "dev.rs3",
 // Requester
 shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
 auto call = client.send_serial(Req{21});       // or send_now / send_ordered / send_unordered
-auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
+auto first = call.wait_for(1, 1_ms);           // explicit expected count
 auto one = call.recv(1_ms);                    // optional
-auto two = call.wait_for(2, 1_ms);
+auto queued = call.try_recv();                 // nonblocking: queued reply or nullopt
+auto two = call.wait_for(2);                   // no deadline: wait for two or close
+auto by_deadline = call.wait_for(2, 1_ms);     // the whole wait shares one deadline
 call.close();                                  // stop accepting replies
 call.revoke();                                 // close + revoke the request frame
 call.corr_id(); call.publication(); call.queued(); call.closed();

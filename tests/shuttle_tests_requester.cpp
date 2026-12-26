@@ -39,7 +39,7 @@ SHUTTLE_REFLECT(RqResp, data)
 
 void shuttle_tests_requester() {
   // case1: one responder round trip. The requester allocates the corr_id, serve() copies it into
-  // the response frame, and wait_all() expects one resp per request target subscriber
+  // the response frame, and wait_for(1, ...) takes the single expected resp
   run_case(__func__, "case1", [] {
     auto server = shuttle::serve<RqReq, RqResp>(
         "rq.basic.req", "rq.basic.resp",
@@ -51,7 +51,7 @@ void shuttle_tests_requester() {
               "the request targets the single responder");
     expect(call.corr_id() != 0, "the requester allocated a corr_id before publishing");
 
-    auto resps = call.wait_all(1_ms);
+    auto resps = call.wait_for(1, 1_ms);
     expect_eq(static_cast<long long>(resps.size()), 1, "one resp");
     expect_eq(static_cast<long long>(resps.at(0).data), 42, "the responder's answer");
     expect(call.publication().done(), "the request frame completed");
@@ -82,8 +82,8 @@ void shuttle_tests_requester() {
     expect(a.corr_id() != b.corr_id(), "each request gets its own corr_id");
 
     // Take them out of order on purpose: each handle only ever sees its own resp.
-    auto rb = b.wait_all(1_ms);
-    auto ra = a.wait_all(1_ms);
+    auto rb = b.wait_for(1, 1_ms);
+    auto ra = a.wait_for(1, 1_ms);
     expect_eq(static_cast<long long>(rb.size()), 1, "second call got exactly one resp");
     expect_eq(static_cast<long long>(ra.size()), 1, "first call got exactly one resp");
     expect_eq(static_cast<long long>(rb.at(0).data), 102, "b's resp belongs to b");
@@ -105,19 +105,19 @@ void shuttle_tests_requester() {
     auto call = client.send_serial(RqReq{3});
     expect_eq(static_cast<long long>(call.publication().subscriber_count()), 2,
               "two responders are targets");
-    auto resps = call.wait_all(1_ms);  // n = subscriber_count() = 2
+    auto resps = call.wait_for(2, 1_ms);
     expect_eq(static_cast<long long>(resps.size()), 2, "both responders answered");
     std::uint32_t sum = 0;
     for (const auto& r : resps) sum += r.data;
     expect_eq(static_cast<long long>(sum), 61, "both answers arrived (30 + 31)");
   });
 
-  // case4: no responder — recv/wait_all time out without hanging, and the handle stays usable
+  // case4: no responder — recv/wait_for time out without hanging, and the handle stays usable
   run_case(__func__, "case4", [] {
     shuttle::Requester<RqReq, RqResp> client("rq.none.req", "rq.none.resp");
     auto call = client.send_serial(RqReq{5});
     expect(!call.recv(200_us).has_value(), "recv times out when nobody answers");
-    expect(call.wait_all(100_us).empty(), "wait_all times out with no replies");
+    expect(call.wait_for(1, 100_us).empty(), "wait_for times out with no replies");
     expect_eq(static_cast<long long>(call.publication().subscriber_count()), 0,
               "zero targets: the request frame completes immediately");
   });
@@ -161,7 +161,7 @@ void shuttle_tests_requester() {
     call.publication().wait();
     expect_eq(static_cast<long long>(call.publication().failures().size()), 1,
               "the throwing responder is recorded as a failure");
-    expect(call.wait_all(200_us).empty(), "no reply from the failing responder");
+    expect(call.wait_for(1, 200_us).empty(), "no reply from the failing responder");
     (void)bad;
   });
 
@@ -194,7 +194,7 @@ void shuttle_tests_requester() {
 
     shuttle::Requester<RqReq, RqResp> client("rq.header.req", "rq.header.resp");
     auto call = client.send_serial(RqReq{7});
-    auto resps = call.wait_all(1_ms);
+    auto resps = call.wait_for(1, 1_ms);
     expect_eq(static_cast<long long>(resps.size()), 1, "resp received");
     expect_eq(static_cast<long long>(resps.at(0).data), 21, "answer content");
     expect_eq(static_cast<long long>(seen), static_cast<long long>(call.corr_id()),
@@ -288,7 +288,7 @@ void shuttle_tests_requester() {
     auto call = client.send_serial(RqReq{7});
     expect_eq(static_cast<long long>(call.publication().subscriber_count()), 1,
               "the request still targets only the responder");
-    auto resps = call.wait_all(1_ms);
+    auto resps = call.wait_for(1, 1_ms);
     expect_eq(static_cast<long long>(resps.size()), 1, "the resp still arrives");
     expect_eq(static_cast<long long>(seen), 1, "the nonblocking watcher saw the reply");
     expect(reply_corr, "the reply carries a corr_id, a hand-published frame would carry 0");
@@ -335,7 +335,7 @@ void shuttle_tests_requester() {
     pub.wait();
     expect_eq(static_cast<long long>(pub.revoked()), 1, "the target settled revoked");
     expect(pub.failures().empty(), "a cancelled handler is not a failure");
-    expect(call.wait_all(200_us).empty(), "the cancelled responder published no reply");
+    expect(call.wait_for(1, 200_us).empty(), "the cancelled responder published no reply");
     expect(!pub.revoke(), "a second revoke is refused");
     (void)server;
   });
@@ -368,7 +368,7 @@ void shuttle_tests_requester() {
     pub.wait();
     expect_eq(static_cast<long long>(pub.revoked()), 1, "the request target settled revoked");
     expect(pub.failures().empty(), "a released responder is not a failure");
-    expect(call.wait_all(200_us).empty(), "the released responder published no reply");
+    expect(call.wait_for(1, 200_us).empty(), "the released responder published no reply");
     expect(!call.revoke(), "a second revoke() is refused");
 
     // A finished frame cannot be revoked any more; the call half still applies, and a reply that is
@@ -381,7 +381,7 @@ void shuttle_tests_requester() {
     expect_eq(static_cast<long long>(done.queued()), 1, "a nonblocking responder answers inline");
     expect(!done.revoke(), "revoke() on a finished frame is refused");
     expect(done.closed(), "the call is closed anyway");
-    expect(done.wait_all(200_us).empty(), "the dropped reply is not handed out");
+    expect(done.wait_for(1, 200_us).empty(), "the dropped reply is not handed out");
     (void)server;
     (void)nb_server;
   });
@@ -412,7 +412,7 @@ void shuttle_tests_requester() {
     expect_eq(static_cast<long long>(entered), 2,
               "both responders entered before either was released");
     gate.set();
-    auto resps = call.wait_all(1_ms);
+    auto resps = call.wait_for(2, 1_ms);
     expect_eq(static_cast<long long>(resps.size()), 2, "both responders answered");
     std::uint32_t sum = 0;
     for (const auto& r : resps) sum += r.data;
@@ -444,7 +444,7 @@ void shuttle_tests_requester() {
     both_entered.wait();
     expect_eq(static_cast<long long>(entered), 2, "both responders entered before release");
     gate.set();
-    auto resps = call.wait_all(1_ms);
+    auto resps = call.wait_for(2, 1_ms);
     expect_eq(static_cast<long long>(resps.size()), 2, "both responders answered");
     std::uint32_t sum = 0;
     for (const auto& r : resps) sum += r.data;
@@ -461,9 +461,75 @@ void shuttle_tests_requester() {
         [](const std::int32_t& req, const shuttle::Meta&) { return req * 2; });
     shuttle::Requester<std::int32_t, std::int32_t> client("rq.native.req", "rq.native.resp");
     auto call = client.send_serial(21);
-    auto resps = call.wait_all(1_ms);
+    auto resps = call.wait_for(1, 1_ms);
     expect_eq(static_cast<long long>(resps.size()), 1, "native int responder answered");
     expect(!resps.empty() && resps.at(0) == 42, "native int response value");
+  });
+
+  // case18: try_recv() takes the oldest queued reply without blocking; empty, invalid and closed
+  // calls have none
+  run_case(__func__, "case18", [] {
+    shuttle::Call<RqResp> invalid;
+    expect(!invalid.try_recv().has_value(), "an invalid call has no queued reply");
+
+    auto server = shuttle::serve<RqReq, RqResp>(
+        "rq.try.req", "rq.try.resp",
+        shuttle::nb([](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op + 1}; }));
+    shuttle::Requester<RqReq, RqResp> client("rq.try.req", "rq.try.resp");
+    auto call = client.send_now(RqReq{21});
+    expect_eq(static_cast<long long>(call.queued()), 1, "the inline reply is queued");
+    auto reply = call.try_recv();
+    expect(reply.has_value() && reply->data == 22, "try_recv takes the queued reply");
+    expect(!call.try_recv().has_value(), "the queue is empty after try_recv");
+
+    auto closed = client.send_now(RqReq{3});
+    closed.close();
+    expect(!closed.try_recv().has_value(), "close discards the queued reply");
+    (void)server;
+  });
+
+  // case19: untimed wait_for(n) waits until n replies arrive, and close wakes it with the replies
+  // already collected
+  run_case(__func__, "case19", [] {
+    auto first = shuttle::serve<RqReq, RqResp>(
+        "rq.wf.req", "rq.wf.resp",
+        [](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op + 100}; });
+    auto second = shuttle::serve<RqReq, RqResp>(
+        "rq.wf.req", "rq.wf.resp",
+        [](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op + 200}; });
+    shuttle::Requester<RqReq, RqResp> client("rq.wf.req", "rq.wf.resp");
+    auto call = client.send_ordered(RqReq{3});
+    auto resps = call.wait_for(2);
+    expect_eq(static_cast<long long>(resps.size()), 2, "untimed wait_for collects both replies");
+    std::uint32_t sum = 0;
+    for (const auto& r : resps) sum += r.data;
+    expect_eq(static_cast<long long>(sum), 306, "both answers arrived (103 + 203)");
+
+    weave::Event gate;
+    auto held = shuttle::serve<RqReq, RqResp>("rq.wf.close.req", "rq.wf.close.resp",
+                                              [&gate](const RqReq& req, const shuttle::Meta&) {
+                                                gate.wait();
+                                                return RqResp{req.op};
+                                              });
+    shuttle::Requester<RqReq, RqResp> closing("rq.wf.close.req", "rq.wf.close.resp");
+    auto pending = closing.send_serial(RqReq{5});
+    int finished = 0;
+    std::vector<RqResp> partial;
+    auto waiter = weave::create_task("rq-untimed-wait", [&] {
+      partial = pending.wait_for(2);
+      finished = 1;
+    });
+    weave::sleep(10_us);
+    expect_eq(finished, 0, "untimed wait_for stays blocked until the replies or close arrive");
+    pending.close();
+    waiter.await();
+    expect_eq(finished, 1, "close woke the blocked wait_for");
+    expect(partial.empty(), "close returns only the replies already collected");
+    gate.set();
+    pending.publication().wait();
+    (void)first;
+    (void)second;
+    (void)held;
   });
 
   report(__func__);

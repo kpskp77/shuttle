@@ -95,13 +95,12 @@ public:
     return client_;
   }
 
-  // wait_all() uses the "every target replies once" convention, i.e. it waits
-  // for publication().subscriber_count() resps. That is the responder count
-  // only when nothing else subscribes to the request topic (see the observer
-  // case below, and use wait_for(n) when the two differ).
+  // The driver knows there are two responder blocks, so it asks for two
+  // replies explicitly. subscriber_count() is not a reply count: an observer
+  // subscribed to the request topic would raise it without ever answering.
   [[nodiscard]] std::vector<RegResp> query(std::uint32_t addr, weave::duration timeout) {
     auto call = client_.send_serial(RegReq{addr});
-    auto resps = call.wait_all(timeout);
+    auto resps = call.wait_for(2, timeout);
     std::printf("[driver] addr=0x%02x corr_id=%u -> %zu resp(s), %zu target(s)\n", addr,
                 call.corr_id(), resps.size(), call.publication().subscriber_count());
     for (const auto& r : resps)
@@ -140,8 +139,8 @@ void shuttle_demo_requester() {
   if (call_a.corr_id() == call_b.corr_id())
     throw std::logic_error("shuttle_demo_requester: each call needs its own corr_id");
 
-  auto resps_b = call_b.wait_all(1_ms);
-  auto resps_a = call_a.wait_all(1_ms);  // deliberately taken out of order
+  auto resps_b = call_b.wait_for(2, 1_ms);
+  auto resps_a = call_a.wait_for(2, 1_ms);  // deliberately taken out of order
   if (resps_a.size() != 2 || resps_b.size() != 2)
     throw std::logic_error("shuttle_demo_requester: both calls should get both replies");
   // Call A asked for 0x0006 (low window): the low block answers 0x1006, the high
@@ -158,8 +157,8 @@ void shuttle_demo_requester() {
   // ── A subscriber that only observes ────────────────────────────────────
   // It counts requests on the request topic and answers nothing. It is still a
   // target of the request, so subscriber_count() becomes 3 while only two
-  // resps will ever arrive — wait_all() would burn its whole timeout waiting
-  // for the observer. wait_for(<responders>) is the right tool here.
+  // resps will ever arrive — waiting on subscriber_count() would burn the
+  // whole timeout for the observer. wait_for(2, ...) is the right tool here.
   std::size_t observed = 0;
   auto observer = shuttle::subscribe<RegReq, shuttle::Codec<RegReq>>(
       "reg.req", [&](const RegReq&, const shuttle::Meta&) { ++observed; });
@@ -176,7 +175,7 @@ void shuttle_demo_requester() {
   shuttle::Requester<RegReq, RegResp, shuttle::Codec<RegReq>, shuttle::Codec<RegResp>> lonely(
       "reg.orphan.req", "reg.orphan.resp");
   auto orphan = lonely.send_serial(RegReq{0x42});
-  auto nothing = orphan.wait_all(1_ms);
+  auto nothing = orphan.wait_for(1, 1_ms);
   std::printf("[driver] no responder: %zu resp(s), subscribers=%zu\n", nothing.size(),
               orphan.publication().subscriber_count());
   if (!nothing.empty())
@@ -191,7 +190,7 @@ void shuttle_demo_requester() {
       broken_client("reg.broken.req", "reg.broken.resp");
   auto broken_call = broken_client.send_serial(RegReq{0x1});
   broken_call.publication().wait();
-  auto broken_resps = broken_call.wait_all(1_ms);
+  auto broken_resps = broken_call.wait_for(1, 1_ms);
   for (const auto& f : broken_call.publication().failures()) {
     std::string text = "<non-std exception>";
     try {
@@ -230,14 +229,14 @@ void shuttle_demo_requester() {
 
   // send_ordered: the same two register blocks, one unit per target.
   auto conc_call = driver.client().send_ordered(RegReq{0x0042});
-  auto conc_resps = conc_call.wait_all(1_ms);
+  auto conc_resps = conc_call.wait_for(2, 1_ms);
   if (conc_resps.size() != 2)
     throw std::logic_error("shuttle_demo_requester: send_ordered must reach both responders");
   std::printf("[driver] send_ordered: %zu reply/replies\n", conc_resps.size());
 
   // send_unordered: one independent task per responder, no chain.
   auto unord_call = driver.client().send_unordered(RegReq{0x0043});
-  auto unord_resps = unord_call.wait_all(1_ms);
+  auto unord_resps = unord_call.wait_for(2, 1_ms);
   if (unord_resps.size() != 2)
     throw std::logic_error("shuttle_demo_requester: send_unordered must reach both responders");
   std::printf("[driver] send_unordered: %zu reply/replies\n", unord_resps.size());
@@ -253,7 +252,7 @@ void shuttle_demo_requester() {
     throw std::logic_error("shuttle_demo_requester: corr_id / inflight accounting is wrong");
   probe.close();  // drop the handle: the reply (if it arrives later) becomes stale
   auto stale_probe = nb_client.send_serial(RegReq{0x2});
-  stale_probe.wait_all(1_ms);
+  stale_probe.wait_for(1, 1_ms);
   if (nb_client.stale_responses() == 0)
     throw std::logic_error("shuttle_demo_requester: a reply to a closed call must be stale");
   std::printf("[driver] next_corr_id=%u, then inflight=%zu; a closed call frees its slot\n",
@@ -276,7 +275,7 @@ void shuttle_demo_requester() {
   if (!stuck_call.closed())
     throw std::logic_error("shuttle_demo_requester: revoke() must also close the call");
   stuck_call.publication().wait();  // the cancelled delivery unit settles before revoke() returns
-  auto stuck_replies = stuck_call.wait_all(1_ms);
+  auto stuck_replies = stuck_call.wait_for(1, 1_ms);
   if (!stuck_replies.empty())
     throw std::logic_error("shuttle_demo_requester: a revoked request must not answer");
   if (stuck_call.publication().revoked() != 1)

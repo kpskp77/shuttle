@@ -205,7 +205,7 @@ void read_register() {
 
   shuttle::Requester<RegReq, RegResp> client("reg.req", "reg.resp");
   auto call = client.send_serial(RegReq{0x04});
-  auto replies = call.wait_all(1_ms);
+  auto replies = call.wait_for(1, 1_ms);
 
   if (replies.empty()) {
     // 放弃这台设备：结算在途请求，并运行清理钩子。
@@ -253,14 +253,14 @@ task automatic query_device();
   req.addr = 32'h04;
   shuttle_call #(RegResp) call = rq.send_serial(req);
   RegResp replies[$];
-  call.wait_all(replies, weave_us(1));
+  call.wait_for(1, replies, weave_us(1));
   if (replies.size() == 0) begin
     call.revoke();  // 结束请求，同时关闭这次 call
   end
 endtask
 ```
 
-`wait_all` 按请求帧的目标数等应答，每个目标一个。如果请求 topic 上还有只旁观的订阅者，改用 `wait_for(<应答方数量>, timeout)`。`call.close()` 只放弃等待方，之后到达的应答记为 stale；`call.revoke()` 还会结算请求帧并运行清理钩子。requester 不会隐式关闭调用。SV 侧只有 `shuttle_publisher::reply()` 这一个应答入口；请求已撤销时，broker 会扣下应答。
+`wait_for(n, timeout)` 的期望应答数由调用方给出；`wait_for(n)` 不带截止时间，一直等到收满这个数量或调用关闭。`try_recv()` 直接取走已经入队的应答，不阻塞。`subscriber_count()` 统计全部目标订阅者，只旁观的订阅者也计入，所以它不是应答方数量。`call.close()` 只放弃等待方，之后到达的应答记为 stale；`call.revoke()` 还会结算请求帧并运行清理钩子。requester 不会隐式关闭调用。SV 侧只有 `shuttle_publisher::reply()` 这一个应答入口；请求已撤销时，broker 会扣下应答。
 
 ## 等时钟边沿或手动放行后再发激励
 

@@ -625,9 +625,10 @@ order, swapped answers are undetectable when values coincide), a 3-target reques
 "how many replies remain", a late reply from a timed-out request poisons the next one, and SV
 responders have no integer to echo back.
 
-`wait_all()`'s expected reply count is a convention, not knowledge: the framework defaults to
-"each target of the request frame replies exactly once" (`publication().subscriber_count()`);
-with non-replying observer subscribers, use `wait_for(n)` / `recv`. Request and response topics
+The expected reply count is always explicit (`wait_for(n)` / `wait_for(n, timeout)` / `recv`,
+with `try_recv` as the nonblocking take): the framework cannot
+know how many targets will answer, and `publication().subscriber_count()` counts every target
+subscriber, including observers that never reply. Request and response topics
 must differ — the responder publishes its reply inside the request callback, and a shared topic
 would queue the reply behind the callback that published it; the constructors throw
 `std::invalid_argument`.
@@ -636,8 +637,9 @@ would queue the reply behind the callback that published it; the constructors th
 
 `shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp)` mirror `Requester` /
 `Call`: the call slot is registered before the frame goes out (an nb responder answers inside the
-publish call), `wait_for` bounds the whole wait with one deadline, and `wait_all` reads its
-expected count from the request frame's `subscriber_count()`. One piece cannot live in SV and
+publish call), and `wait_for` takes its expected reply count from the caller: the timed form
+bounds the whole wait with one deadline, the untimed form waits until the count is met or the call
+closes, and `try_recv` takes a queued reply without waiting. One piece cannot live in SV and
 becomes a DPI entry instead — `shuttle_c_take_corr_id_` (the [`detail::take_corr_id`] counter is
 process-level C++ state; a second counter would let an SV call and a C++ call on one response
 topic mint the same id).

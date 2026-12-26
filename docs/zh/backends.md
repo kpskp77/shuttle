@@ -164,7 +164,7 @@ DPI export 名是静态的，不可能给每个订阅者单独生成一个 expor
 
 ### SV 侧的等待与时间都走 weave，单位是飞秒
 
-`shuttle_pkg` 不读仿真器提供的时间。绝对时间来自 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都按飞秒计数。`Meta::stamp` 一直使用这个单位，`shuttle_c_wait_pub_` 的 `timeout_fs` 也一直按它接收。用 `time` 实参做不到这一点：跨作用域时它只是一个裸 tick 数，按调用方的 timeunit 解释。`timeunit 1ns` 的 testbench 把 `1_000_000` 传给 `timeunit 1ps` 的包，本意是一毫秒；从截止时间那一刻起，两个单位就混在一起计算。所以所有跨边界传递的时限参数都改成 `longint timeout_fs`，0 表示一直等：`shuttle_mailbox #(T, C)::recv` / `shuttle_mailbox_bytes::recv`、`shuttle_call::recv` / `wait_for` / `wait_all`。SV 代码里的 `#delay` 仍然带自己的单位后缀。
+`shuttle_pkg` 不读仿真器提供的时间。绝对时间来自 `weave_now()`，时长用 `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` / `weave_fs` 构造，于是边界两侧都按飞秒计数。`Meta::stamp` 一直使用这个单位，`shuttle_c_wait_pub_` 的 `timeout_fs` 也一直按它接收。用 `time` 实参做不到这一点：跨作用域时它只是一个裸 tick 数，按调用方的 timeunit 解释。`timeunit 1ns` 的 testbench 把 `1_000_000` 传给 `timeunit 1ps` 的包，本意是一毫秒；从截止时间那一刻起，两个单位就混在一起计算。所以所有跨边界传递的时限参数都改成 `longint timeout_fs`，0 表示一直等：`shuttle_mailbox #(T, C)::recv` / `shuttle_mailbox_bytes::recv`、`shuttle_call::recv` / `wait_for`。SV 代码里的 `#delay` 仍然带自己的单位后缀。
 
 两种唤醒机制（mailbox 队列、一次 call 的应答槽）都用 `weave_notify`，这是 weave 只在 SystemVerilog 侧提供的按对象通知，没有 C++ 绑定：投递侧调 `notify()`，等待侧调 `wait_notify()` 或 `wait_notify_for(fs, hit)`。通知不闩锁，没有等待者时 `notify()` 直接消失，状态保存在队列本身或 call 的 `closed_` 标志里；等待循环每次被唤醒都重新检查状态，并用 `weave_now()` 比较截止时间。所以 `hit` 只回答“等待提前结束”，不回答“来了一帧”：一次 push 和截止可能发生在同一个时间槽，旧的 status 标志分不出这两种情况。
 

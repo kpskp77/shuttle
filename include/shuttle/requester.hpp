@@ -15,7 +15,7 @@
 //   // requester side
 //   shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
 //   auto call = client.send_serial(Req{21});
-//   for (const auto& resp : call.wait_all(1_ms)) use(resp);
+//   for (const auto& resp : call.wait_for(1, 1_ms)) use(resp);
 //
 // ── Correlation ─────────────────────────────────────────────────────────
 // `Meta::corr_id` is the *correlation id*: allocated by the Requester, echoed by
@@ -31,10 +31,11 @@
 //
 // ── Counting replies ────────────────────────────────────────────────────
 // Nothing in the framework knows "how many replies to expect", so the count is
-// explicit: wait_for(n, timeout) waits for up to n replies, and wait_all()
-// assumes the common convention "every target subscriber of the request replies
-// exactly once" (n = the request frame's subscriber_count()). A responder that
-// only observes would break that assumption — use wait_for/recv there.
+// explicit: wait_for(n, timeout) waits for up to n replies within one deadline,
+// wait_for(n) waits until n replies or close(), recv() takes one, and
+// try_recv() takes an already queued one without blocking. The request frame's
+// subscriber_count() counts every target subscriber, including observers that
+// never answer, so it is not a reply count.
 //
 // ── Lifetime and stale replies ──────────────────────────────────────────
 // A Call holds the only reference to its slot; the Requester keeps a weak
@@ -191,8 +192,8 @@ public:
 
   [[nodiscard]] bool valid() const { return static_cast<bool>(state_); }
   [[nodiscard]] std::uint32_t corr_id() const { return corr_id_; }
-  // The request frame (counters: subscriber_count() == expected replies for
-  // wait_all(), failures() if a responder's handler threw)
+  // The request frame (counters: subscriber_count() is every target subscriber,
+  // not the reply count; failures() if a responder's handler threw)
   [[nodiscard]] Publication publication() const { return pub_; }
   // Replies that already arrived and are waiting to be taken
   [[nodiscard]] std::size_t queued() const { return state_ ? state_->items.size() : 0; }
@@ -218,29 +219,21 @@ public:
     return take();
   }
 
+  // Oldest queued reply without blocking; nullopt when the queue is empty, the
+  // call is invalid, or it is closed.
+  [[nodiscard]] std::optional<TResp> try_recv() {
+    if (!state_ || state_->items.empty()) return std::nullopt;
+    return take();
+  }
+
+  // Up to `n` replies; blocks until n replies arrive or the call is closed or
+  // revoked.
+  std::vector<TResp> wait_for(std::size_t n) { return wait_for_impl(n, std::nullopt); }
+
   // Up to `n` replies, giving up after `timeout`. Fewer than n means some
   // responder did not answer (or answered later, which is a stale reply).
   std::vector<TResp> wait_for(std::size_t n, weave::duration timeout) {
-    std::vector<TResp> out;
-    if (!state_) return out;
-    const std::optional<weave::time_point> deadline = weave::now() + timeout;
-    while (out.size() < n) {
-      if (state_->closed) break;
-      if (!detail::wait_call(state_, deadline)) break;
-      out.push_back(take());
-    }
-    if (out.size() < n)
-      detail::trace_requester()->debug(
-          "call corr={} got {} of {} expected replies{} (closed={})", corr_id_, out.size(), n,
-          state_->closed ? "" : " before the deadline", state_->closed ? 1 : 0);
-    return out;
-  }
-
-  // wait_for(the request frame's subscriber_count()): the convention "every
-  // target replies exactly once".
-  std::vector<TResp> wait_all(weave::duration timeout) {
-    const std::size_t expected = pub_.valid() ? pub_.subscriber_count() : 0;
-    return wait_for(expected, timeout);
+    return wait_for_impl(n, weave::now() + timeout);
   }
 
   // Revoke the request frame and stop accepting replies: the composition a
@@ -281,6 +274,22 @@ private:
     // returns immediately and spins.
     if (state_->items.empty()) state_->wake.clear();
     return msg;
+  }
+
+  std::vector<TResp> wait_for_impl(std::size_t n, std::optional<weave::time_point> deadline) {
+    std::vector<TResp> out;
+    if (!state_) return out;
+    while (out.size() < n) {
+      if (state_->closed) break;
+      if (!detail::wait_call(state_, deadline)) break;
+      out.push_back(take());
+    }
+    if (out.size() < n)
+      detail::trace_requester()->debug(
+          "call corr={} got {} of {} expected replies{} (closed={})", corr_id_, out.size(), n,
+          deadline.has_value() && !state_->closed ? " before the deadline" : "",
+          state_->closed ? 1 : 0);
+    return out;
   }
 
   Call(std::shared_ptr<detail::CallState<TResp>> state, std::function<void()> close,

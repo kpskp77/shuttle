@@ -226,7 +226,7 @@ void read_register() {
 
   shuttle::Requester<RegReq, RegResp> client("reg.req", "reg.resp");
   auto call = client.send_serial(RegReq{0x04});
-  auto replies = call.wait_all(1_ms);
+  auto replies = call.wait_for(1, 1_ms);
 
   if (replies.empty()) {
     // Give up on this device: settle the in-flight request and run cleanup hooks.
@@ -274,15 +274,18 @@ task automatic query_device();
   req.addr = 32'h04;
   shuttle_call #(RegResp) call = rq.send_serial(req);
   RegResp replies[$];
-  call.wait_all(replies, weave_us(1));
+  call.wait_for(1, replies, weave_us(1));
   if (replies.size() == 0) begin
     call.revoke();  // stop the request and close the call
   end
 endtask
 ```
 
-`wait_all` expects one reply per target of the request frame. If an observer also subscribes to the
-request topic, use `wait_for(<responder count>, timeout)` instead. `call.close()` only abandons the
+`wait_for(n, timeout)` takes the expected reply count from the caller; `wait_for(n)` waits for that
+count without a deadline until the call closes. `try_recv()` takes a reply already queued without
+blocking. `subscriber_count()` counts
+every target subscriber, including observers that never answer, so it is not a responder count.
+`call.close()` only abandons the
 waiter and counts later replies as stale; `call.revoke()` also settles the request frame and runs
 cleanup hooks. A requester never closes implicitly. On the SV side, `shuttle_publisher::reply()`
 is the only answer verb; the response is withheld when the request has already been revoked.

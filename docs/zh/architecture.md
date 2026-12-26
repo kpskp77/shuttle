@@ -266,11 +266,11 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 计数器是进程级的普通 `static`（在单活跃进程模型下成立），所以两个共用同一应答 topic 的 `Requester` 实例不会撞号。应答表保存 `weak_ptr`；`Call` 持有唯一强引用，丢掉句柄（或调用 `close()`）就释放槽位，迟到的应答计入 `stale_responses()`。这些应答可数，永远不会静默错投。没有这个 id，乱序应答就会错配：两个在途请求、FIFO 顺序、应答互换而数值恰好相同时，根本查不出来。三目标请求也回答不了“还剩几帧应答”；超时请求的迟到应答会污染下一个请求；SV 应答方甚至没有一个整数可以回显。
 
-`wait_all()` 的期望应答数是一条约定，不是已知事实：框架默认“请求帧的每个目标恰好回一帧”（`publication().subscriber_count()`）；有不该应答的旁观订阅者时，改用 `wait_for(n)` / `recv`。请求 topic 和应答 topic 必须不同。应答方在请求回调里发布应答，共用 topic 会让应答排到发布它的那个回调后面；构造时抛 `std::invalid_argument`。
+期望应答数始终由调用方显式给出（`wait_for(n)` / `wait_for(n, timeout)` / `recv`，非阻塞读取用 `try_recv`）：框架无法知道有几个目标会应答，而 `publication().subscriber_count()` 统计全部目标订阅者，只旁观的订阅者也计入。请求 topic 和应答 topic 必须不同。应答方在请求回调里发布应答，共用 topic 会让应答排到发布它的那个回调后面；构造时抛 `std::invalid_argument`。
 
 ### SV 请求方沿用同一套设计，只是计数器跨过 DPI
 
-`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp)` 与 `Requester` / `Call` 逐项对应：调用槽先登记，再发帧（nonblocking 应答方在发布调用内就作答），`wait_for` 用一个截止时刻约束整段等待，`wait_all` 从请求帧的 `subscriber_count()` 取期望应答数。只有一项状态无法放在 SV 侧，因此成为 DPI 入口：`shuttle_c_take_corr_id_`。计数器是进程级 C++ 状态，另一套计数器会让同一应答 topic 上的 SV 调用与 C++ 调用拿到同一个 id。
+`shuttle_requester #(TReq, TResp, CReq, CResp)` / `shuttle_call #(TResp)` 与 `Requester` / `Call` 逐项对应：调用槽先登记，再发帧（nonblocking 应答方在发布调用内就作答），期望应答数由调用方给出。`wait_for` 的带时限形式用一个截止时刻约束整段等待，不带时限的形式一直等到收满期望条数或调用关闭，`try_recv` 则直接取走已入队的应答而不等待。只有一项状态无法放在 SV 侧，因此成为 DPI 入口：`shuttle_c_take_corr_id_`。计数器是进程级 C++ 状态，另一套计数器会让同一应答 topic 上的 SV 调用与 C++ 调用拿到同一个 id。
 
 区别只来自语言：SV 没有异常，所以构造失败后 `valid()` 为假，并留下 `last_error()`；`send_*` 返回空调用而不抛异常；`recv` / `wait_*` 对超时和调用关闭都返回 `ok == 0`（SV 侧没有 `TimeoutError` / `CancelledError`）。分发需要一个能持有句柄的订阅回调，而调用队列只按 `TResp` 参数化，所以 `shuttle_reply_target_` 做成非参数化基类：`shuttle_response_sink_` 把原始载荷和 `corr_id` 转交进来，请求方的 `accept_response_` 先确认调用活跃且尚未关闭，再用 `CResp` 解包，把值交给 `shuttle_call::push_`。`shuttle_call` 不带编解码器参数，应答解码归请求方。请求直接走发布的 DPI 入口，不经过 `shuttle_publisher`：四个公开方法故意没有 `corr_id` 参数，`shuttle_publisher::reply` 绕开它也是这个原因。关闭是显式操作（`close()`，或把帧和调用一起收掉的 `revoke()`）；SV 没有 `weak_ptr`，调用方丢掉的槽不可见，`prune_()` 只能清掉已关闭的调用，它们的应答计入 `stale_responses()`。
 

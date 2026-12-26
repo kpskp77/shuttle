@@ -14,7 +14,7 @@
 | 应答方注册 | `serve`（blocking / nonblocking / 清理钩子） | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
 | 应答发布 | `serve` 内置 | `shuttle_publisher #(TResp, CResp)::reply` |
 | 发送 | `send_now`、`send_serial`、`send_ordered`、`send_unordered` | 同样四个方法 |
-| 接收 | `recv`、`wait_for`、`wait_all` | `recv`、`wait_for`、`wait_all` |
+| 接收 | `recv`、`try_recv`、`wait_for` | `recv`、`try_recv`、`wait_for` |
 
 ## 请求方与调用 {#requester-and-call}
 
@@ -52,8 +52,9 @@ class Call {
 
   [[nodiscard]] std::optional<TResp> recv();
   [[nodiscard]] std::optional<TResp> recv(weave::duration timeout);
+  [[nodiscard]] std::optional<TResp> try_recv();
+  std::vector<TResp> wait_for(std::size_t n);
   std::vector<TResp> wait_for(std::size_t n, weave::duration timeout);
-  std::vector<TResp> wait_all(weave::duration timeout);
 
   bool revoke();
   void close();
@@ -84,9 +85,9 @@ class shuttle_call #(type TResp);
   function int queued();
   function bit closed();
 
+  function bit try_recv(output TResp msg);
   task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
   task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
-  task automatic wait_all(output TResp out[$], input longint timeout_fs = 0);
 
   function bit revoke();
   function void close();
@@ -115,11 +116,11 @@ endclass
 
 C++ 的 `recv()` 阻塞到队列里出现应答或调用被关闭，然后按 FIFO 返回最早的一条。已经入队的应答不会因超时或调用关闭而变成错误结果：队列和关闭标志在任何阻塞点之前检查。等待任务被 weave 取消时抛 `weave::CancelledError`；调用 `close()` 会让 `recv()` 返回 `std::nullopt`。`recv(timeout)` 先检查队列，再等待至多 `timeout`；超时或调用已关闭时返回 `std::nullopt`。`timeout <= 0` 表示立即查询。
 
-`wait_for(n, timeout)` 在一次调用共享的截止时间内收集至多 `n` 条应答，不会为每条应答重置截止时间。收满 `n` 条后立即返回；调用被关闭或截止时间先到时也会提前返回，此时条数少于 `n`，并写一条 debug 日志。等待前先检查队列，已经送达的应答不会因截止时间丢失。
+`try_recv()` 不阻塞，直接取走队首应答；调用无效、队列为空或调用已关闭时返回 `std::nullopt`。它不会等待尚未到达的应答。
 
-`wait_all(timeout)` 等价于 `wait_for(publication().subscriber_count(), timeout)`：期望条数取请求帧的 `subscriber_count()`，没有 publication 句柄时为 0，在发布时固定。它假定每个目标恰好应答一次；可能不应答的应答方应改用 `recv` 或 `wait_for`。已撤销的帧仍保留固定的快照计数，缺少的应答表现为超时，不会无限等待。
+`wait_for(n)` 阻塞到收满 `n` 条应答，或者调用被关闭、撤销；后两种情况下返回已收到的部分应答。`wait_for(n, timeout)` 在一次调用共享的截止时间内收集至多 `n` 条应答，不会为每条应答重置截止时间。收满 `n` 条后立即返回；调用被关闭或截止时间先到时也会提前返回，此时条数少于 `n`，并写一条 debug 日志。等待前先检查队列，已经送达的应答不会因截止时间丢失。
 
-SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 `msg`，并令 `ok = 1`；超时或调用已关闭时令 `ok = 0`，不改变 `msg`。`timeout_fs = 0` 表示永久等待；检查队列先于截止时间，所以已经入队的应答不会因超时丢失。`wait_for(n, out, timeout_fs)` 与 C++ 形式语义相同；`out` 总是新队列，调用前会先删除旧内容。`wait_all(out, timeout_fs)` 取 `publication().subscriber_count()`，`publication()` 为 null 时取 `n = 0`。C++ 无效调用上的 `recv()` / `wait_for()` / `wait_all()` 不阻塞，返回 `std::nullopt` 或空 vector；SV 的失败句柄是 `null`，没有 `valid()` 检查；任务取消也直接以取消异常传播，不当作返回状态。
+SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 `msg`，并令 `ok = 1`；超时或调用已关闭时令 `ok = 0`，不改变 `msg`。`timeout_fs = 0` 表示永久等待；检查队列先于截止时间，所以已经入队的应答不会因超时丢失。`try_recv(msg)` 取走队首应答并返回 1；队列为空或调用已关闭时立即返回 0。`wait_for(n, out, timeout_fs)` 与 C++ 形式语义相同；`timeout_fs = 0` 表示没有截止时间，一直等到收满 `n` 条或调用关闭。`out` 总是新队列，调用前会先删除旧内容。C++ 无效调用上的 `recv()` / `wait_for()` 不阻塞，返回 `std::nullopt` 或空 vector；SV 的失败句柄是 `null`，没有 `valid()` 检查；任务取消也直接以取消异常传播，不当作返回状态。
 
 ### 关闭与撤销
 
@@ -131,7 +132,7 @@ SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 
 
 C++ 默认构造的 `Call` 上，`valid()` 为 false，`corr_id()` 为 0，`publication()` 无效，`queued()` 为 0，`closed()` 为 true。`queued()` 是当前调用尚未读取的应答数量；`closed()` 是粘性的关闭标志。`publication()` 返回请求帧的 `Publication`，可用来查看 `failures()`、`subscriber_count()` 和 `revoke_requested()`。请求帧完成后，`done()` 为 true。
 
-SV 的 `corr_id()` 返回本次请求的关联 id，值不为 0。`publication()` 返回请求帧的 `shuttle_publication`，发布成功前为 null；它提供 `subscriber_count()`（`wait_all()` 期望的应答数）、`done()`、`wait_done()` 和 `first_error()`。
+SV 的 `corr_id()` 返回本次请求的关联 id，值不为 0。`publication()` 返回请求帧的 `shuttle_publication`，发布成功前为 null；它提供 `subscriber_count()`（全部目标订阅者，不是应答数）、`done()`、`wait_done()` 和 `first_error()`。
 
 ## 应答方
 
@@ -191,8 +192,9 @@ C++ 用异常报告这些错误；SV 让请求方或调用保持无效状态（`
 | 请求方构造 | 请求 topic 或应答模式畸形；类型绑定冲突 | `TopicPatternError` / `TypeMismatchError` | `valid() == false`，写 `last_error()` 和 DPI 日志 |
 | `send_now` | blocking 目标加 `NowPolicy::reject`、回调异常、编码错误 | 分别抛 `CapabilityError`、原异常、`PublishError` | 返回 `null` 并写 `last_error()`；请求可能已到达目标 |
 | `send_serial` / `send_ordered` / `send_unordered` | 发布失败 | 异常向调用方传播 | 返回 `null` 并写 `last_error()` |
-| `Call::recv`、`recv(d)`、`wait_for`、`wait_all` / SV 的 `recv`、`wait_for`、`wait_all` | 等待任务停在阻塞点期间被取消 | `weave::CancelledError` | 取消沿任务传播 |
-| `Call::recv(d)` / `wait_for(d)` / `wait_all(d)` | 截止时间先到 | `std::nullopt` / 应答不足（不抛异常） | `ok == 0` / 应答不足 |
+| `Call::recv`、`recv(d)`、`wait_for` / SV 的 `recv`、`wait_for` | 等待任务停在阻塞点期间被取消 | `weave::CancelledError` | 取消沿任务传播 |
+| `Call::try_recv` / `shuttle_call::try_recv` | 队列为空、调用无效或已关闭 | `std::nullopt` | 返回 0 |
+| `Call::recv(d)` / `wait_for(n, d)` | 截止时间先到 | `std::nullopt` / 应答不足（不抛异常） | `ok == 0` / 应答不足 |
 | `Call::revoke` / `shuttle_call::revoke` | 帧进入终态或正在撤销 | 返回 `false`；调用仍被关闭 | 返回 `0`；调用仍被关闭 |
 | `shuttle_call::revoke` | 调用已关闭 | C++ 仍尝试撤销帧 | 直接返回 `0`，不触碰帧 |
 | `serve` | topic 为空或相同 | `std::invalid_argument` | 手写应答方自己保证名称不同 |
@@ -217,9 +219,11 @@ auto svc_clean = shuttle::serve<Req, Resp>("dev.rq3", "dev.rs3",
 // Requester
 shuttle::Requester<Req, Resp> client("dev.req", "dev.resp");
 auto call = client.send_serial(Req{21});       // or send_now / send_ordered / send_unordered
-auto rsps = call.wait_all(1_ms);               // n = request subscriber_count()
+auto first = call.wait_for(1, 1_ms);           // explicit expected count
 auto one = call.recv(1_ms);                    // optional
-auto two = call.wait_for(2, 1_ms);
+auto queued = call.try_recv();                 // nonblocking: queued reply or nullopt
+auto two = call.wait_for(2);                   // no deadline: wait for two or close
+auto by_deadline = call.wait_for(2, 1_ms);     // the whole wait shares one deadline
 call.close();                                  // stop accepting replies
 call.revoke();                                 // close + revoke the request frame
 call.corr_id(); call.publication(); call.queued(); call.closed();

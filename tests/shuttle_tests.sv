@@ -116,6 +116,8 @@ module shuttle_tests;
     m_requester.case_sv_send_ordered();
     m_requester.case_sv_send_unordered();
     m_requester.case_sv_wait_for();
+    m_requester.case_sv_try_recv();
+    m_requester.case_sv_wait_for_untimed();
     m_requester.case_sv_responder_revoked();
     m_requester.case_sv_call_revoke();
     m_requester.case_sv_requester_native();

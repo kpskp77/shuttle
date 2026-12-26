@@ -117,9 +117,9 @@ module shuttle_demo_requester;
       $error("requester: wrong answer");
 
     // serial flavor: the request travels the background chain, so the call waits on its own event;
-    // wait_all expects one answer per target of the request frame
+    // wait_for asks for one reply from the single responder
     call = rq.send_serial(tx);
-    call.wait_all(each, weave_us(1));  // 1us
+    call.wait_for(1, each, weave_us(1));  // 1us
     if (each.size() != 1 || each[0].data != 32'h1001) $error("requester: serial answer");
     $display("[rpc] corr_id=%0d answer=0x%08h", call.corr_id(), each[0].data);
 
@@ -136,7 +136,7 @@ module shuttle_demo_requester;
       if (!srq.valid()) $error("requester: %0s", srq.last_error());
       call = srq.send_serial(tx);
       if (call == null) $error("requester: the slow request was not published");
-      call.wait_all(each, weave_us(1));  // 1us
+      call.wait_for(1, each, weave_us(1));  // 1us
       if (each.size() != 1 || each[0].data != 32'h1002) $error("requester: slow answer");
       $display("[rpc] blocking answer=0x%08h after the responder's wait", each[0].data);
       slow.unsubscribe();
@@ -144,7 +144,7 @@ module shuttle_demo_requester;
 
     // ── send_ordered: one request fans out to every responder on the topic ──
     // Two responders register on the same request pattern; the ordered flavor gives each its
-    // own delivery unit, so the single request reaches both and wait_all collects two replies.
+    // own delivery unit, so the single request reaches both and wait_for(2) collects two replies.
     begin
       automatic UartEcho             hdl2 = new ("uart0.rpc.conc.resp");
       automatic UartEcho             hdl3 = new ("uart0.rpc.conc.resp");
@@ -155,7 +155,7 @@ module shuttle_demo_requester;
       automatic shuttle_requester #(UartTx, UartTx) crq = new ("uart0.rpc.conc.req",
                                                               "uart0.rpc.conc.resp");
       call = crq.send_ordered(tx);
-      call.wait_all(each, weave_us(1));
+      call.wait_for(2, each, weave_us(1));
       if (each.size() != 2) $error("requester: send_ordered must reach both responders");
       $display("[rpc] send_ordered: %0d replies", each.size());
       svc2.unsubscribe();
@@ -173,7 +173,7 @@ module shuttle_demo_requester;
       automatic shuttle_requester #(UartTx, UartTx) urq = new ("uart0.rpc.unord.req",
                                                               "uart0.rpc.unord.resp");
       call = urq.send_unordered(tx);
-      call.wait_all(each, weave_us(1));
+      call.wait_for(2, each, weave_us(1));
       if (each.size() != 2) $error("requester: send_unordered must reach both responders");
       $display("[rpc] send_unordered: %0d replies", each.size());
       svc2.unsubscribe();
@@ -209,7 +209,7 @@ module shuttle_demo_requester;
       if (call.closed() != 1) $error("requester: revoke() must also close the call");
       call.publication().wait_done();
       if (call.publication().revoked() != 1) $error("requester: the target must settle revoked");
-      call.wait_all(each, weave_us(1));
+      call.wait_for(1, each, weave_us(1));
       if (each.size() != 0) $error("requester: a revoked call must not receive replies");
       $display("[rpc] Call::revoke() closed the call and revoked the frame");
       stk_svc.unsubscribe();

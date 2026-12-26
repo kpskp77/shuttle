@@ -158,7 +158,7 @@ module shuttle_tests_requester;
     check(call.publication().finished() == 1 && call.publication().subscriber_count() == 1,
           "svrq.rev_slow_finished");
     check(call.publication().first_error() == "", "svrq.rev_slow_no_failure");
-    call.wait_all(all, weave_us(1));
+    call.wait_for(1, all, weave_us(1));
     check(all.size() == 0, "svrq.rev_slow_no_reply");
 
     // (2) parked at a C++ blocking point: that wait is cancelled, so the responder returns long before the
@@ -177,7 +177,7 @@ module shuttle_tests_requester;
     check(gt.gate.done() == 0, "svrq.rev_gate_still_in_flight");
     check(call.publication().revoked() == 1, "svrq.rev_gate_counted");
     check(call.publication().first_error() == "", "svrq.rev_gate_no_failure");
-    call.wait_all(all, weave_us(1));
+    call.wait_for(1, all, weave_us(1));
     check(all.size() == 0, "svrq.rev_gate_no_reply");
     gt.gate.wait_done();            // the held frame still completes normally
     check(gt.gate.revoked() == 0, "svrq.rev_gate_not_revoked");
@@ -286,7 +286,7 @@ module shuttle_tests_requester;
     call.publication().wait_done();
     check(call.publication().revoked() == 1, "svrq.crev_counted");
     check(call.publication().first_error() == "", "svrq.crev_no_failure");
-    call.wait_all(all, weave_us(1));
+    call.wait_for(1, all, weave_us(1));
     check(all.size() == 0, "svrq.crev_no_reply");
     check(call.revoke() == 0, "svrq.crev_idempotent");
     check(cl.hook_count == 1, "svrq.crev_hook_once");
@@ -304,7 +304,7 @@ module shuttle_tests_requester;
     call.publication().wait_done();
     check(call.publication().revoked() == 1, "svrq.crev_slow_counted");
     check(call.publication().first_error() == "", "svrq.crev_slow_no_failure");
-    call.wait_all(all, weave_us(1));
+    call.wait_for(1, all, weave_us(1));
     check(all.size() == 0, "svrq.crev_slow_no_reply");
   endtask
 
@@ -378,7 +378,7 @@ module shuttle_tests_requester;
     check(call != null, "svrq.send_serial_call");
     if (call != null) begin
       check(call.queued() == 0, "svrq.serial_not_inline");
-      call.wait_all(all, weave_us(1));
+      call.wait_for(1, all, weave_us(1));
       check(all.size() == 1, "svrq.serial_reply_count");
       if (all.size() == 1) check(all[0].data == 42, "svrq.serial_reply_value");
     end
@@ -392,7 +392,7 @@ module shuttle_tests_requester;
     check(call != null, "svrq.block_call");
     if (call != null) begin
       check(call.queued() == 0, "svrq.block_not_inline");
-      call.wait_all(all, weave_us(1));
+      call.wait_for(1, all, weave_us(1));
       check(all.size() == 1, "svrq.block_reply_count");
       if (all.size() == 1) check(all[0].data == 21 + 1000, "svrq.block_reply_value");
       check(weave_now() == t0 + weave_ns(1), "svrq.block_suspended");  // the responder slept 1ns
@@ -448,7 +448,7 @@ module shuttle_tests_requester;
     call   = rq.send_serial(req);
     check(call != null, "rqsv.send_call");
     if (call != null) begin
-      call.wait_all(all, 10_000_000);  // 10ms
+      call.wait_for(1, all, 10_000_000);  // 10ms
       check(all.size() == 1, "rqsv.reply_count");
       if (all.size() == 1) check(all[0].data == 42, "rqsv.reply_value");
       check(rq.stale_responses() == 0, "rqsv.no_stale");
@@ -471,7 +471,7 @@ module shuttle_tests_requester;
     call   = rq.send_ordered(req);
     check(call != null, "svrq.conc_call");
     if (call != null) begin
-      call.wait_all(all, weave_us(1));
+      call.wait_for(1, all, weave_us(1));
       check(all.size() == 1, "svrq.conc_reply_count");
       if (all.size() == 1) check(all[0].data == 42, "svrq.conc_reply_value");
     end
@@ -492,7 +492,7 @@ module shuttle_tests_requester;
     call   = rq.send_unordered(req);
     check(call != null, "svrq.unord_call");
     if (call != null) begin
-      call.wait_all(all, weave_us(1));
+      call.wait_for(1, all, weave_us(1));
       check(all.size() == 1, "svrq.unord_reply_count");
       if (all.size() == 1) check(all[0].data == 42, "svrq.unord_reply_value");
     end
@@ -520,6 +520,82 @@ module shuttle_tests_requester;
       // asking for a second reply times out (the deadline bounds the whole wait) without hanging
       call.wait_for(1, out2, weave_us(1));
       check(out2.size() == 0, "svrq.wf_second_timeout");
+    end
+  endtask
+
+  // ── try_recv(): nonblocking take of the oldest queued reply; empty and closed calls have none ──
+  task automatic case_sv_try_recv();
+    automatic SvRqDouble                           hdl = new ("sv.rq.try.resp");
+    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.try.req", hdl,
+                                                                              XRqReq::type_tag);
+    automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.try.req", "sv.rq.try.resp");
+    automatic XRqReq                               req = new ();
+    automatic XRqResp                              reply;
+    automatic shuttle_call #(XRqResp)              call;
+
+    check(rq.valid() && svc != null, "svrq.try_valid");
+    req.op = 21;
+    call   = rq.send_now(req);
+    check(call != null && call.queued() == 1, "svrq.try_inline_reply");
+    if (call != null) begin
+      check(call.try_recv(reply) == 1, "svrq.try_taken");
+      if (reply != null) check(reply.data == 42, "svrq.try_value");
+      check(call.try_recv(reply) == 0, "svrq.try_empty");
+    end
+
+    call = rq.send_now(req);
+    check(call != null && call.queued() == 1, "svrq.try_second_queued");
+    if (call != null) begin
+      call.close();
+      check(call.try_recv(reply) == 0, "svrq.try_closed_empty");
+    end
+  endtask
+
+  // ── untimed wait_for(n): waits until n replies arrive or close returns what was collected ──
+  task automatic case_sv_wait_for_untimed();
+    automatic SvRqDelay                            delay = new ("sv.rq.wfu.resp");
+    automatic shuttle_subscription                 dsvc = shuttle_subscribe("sv.rq.wfu.req", delay,
+                                                                             XRqReq::type_tag);
+    automatic shuttle_requester #(XRqReq, XRqResp) rq = new ("sv.rq.wfu.req", "sv.rq.wfu.resp");
+    automatic SvRqDouble                           nb = new ("sv.rq.wfu.nb.resp");
+    automatic shuttle_subscription                 nsvc = shuttle_subscribe_nb("sv.rq.wfu.nb.req",
+                                                                             nb, XRqReq::type_tag);
+    automatic shuttle_requester #(XRqReq, XRqResp) nrq = new ("sv.rq.wfu.nb.req",
+                                                            "sv.rq.wfu.nb.resp");
+    automatic XRqReq                               req = new ();
+    automatic XRqResp                              all[$];
+    automatic XRqResp                              partial[$];
+    automatic shuttle_call #(XRqResp)              call;
+    automatic shuttle_call #(XRqResp)              pending;
+    automatic bit                                  waiter_done = 0;
+
+    check(rq.valid() && dsvc != null, "svrq.wfu_valid");
+    check(nrq.valid() && nsvc != null, "svrq.wfu_nb_valid");
+    req.op = 21;
+    call   = rq.send_serial(req);
+    check(call != null, "svrq.wfu_call");
+    if (call != null) begin
+      call.wait_for(1, all);
+      check(all.size() == 1, "svrq.wfu_reply_count");
+      if (all.size() == 1) check(all[0].data == 21 + 1000, "svrq.wfu_reply_value");
+    end
+
+    pending = nrq.send_now(req);
+    check(pending != null && pending.queued() == 1, "svrq.wfu_nb_queued");
+    if (pending != null) begin
+      fork
+        begin
+          pending.wait_for(2, partial);
+          waiter_done = 1;
+        end
+      join_none
+      #(1ns);
+      check(waiter_done == 0, "svrq.wfu_blocked_for_second");
+      pending.close();
+      for (int i = 0; i < 100 && !waiter_done; i++) #(1ns);
+      check(waiter_done == 1, "svrq.wfu_close_woke");
+      check(partial.size() == 1, "svrq.wfu_partial_collected");
+      if (partial.size() == 1) check(partial[0].data == 42, "svrq.wfu_partial_value");
     end
   endtask
 

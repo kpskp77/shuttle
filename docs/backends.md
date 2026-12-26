@@ -377,7 +377,7 @@ carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time`
 do that job: it crosses a scope boundary as a bare tick count in the **caller's** timeunit, so a
 `timeunit 1ns` testbench passing `1_000_000` to this `timeunit 1ps` package asked for 1 ms, and
 the deadline then mixed two units. Every shifted bound — `shuttle_mailbox #(T, C)::recv` / `shuttle_mailbox_bytes::recv`,
-`shuttle_call::recv` / `wait_for` / `wait_all` — is therefore
+`shuttle_call::recv` / `wait_for` — is therefore
 `longint timeout_fs`, 0 meaning wait forever; a `#delay` in SV code keeps its own unit suffix.
 
 The two wakeup carriers (a mailbox queue, one call's reply slot) are

@@ -24,8 +24,8 @@
 // Concurrency model: exactly one process runs at a time and suspends only at
 // in-weave blocking points, so a reply published by a nonblocking responder is
 // delivered inside the send_* call itself (queued() is already 1 when send_* returns).
-// recv / wait_for / wait_all never suspend when a reply is already queued, and a
-// reply already delivered is never lost to a deadline.
+// recv / wait_for never suspend when a reply is already queued, try_recv never
+// waits, and a reply already delivered is never lost to a deadline.
 //
 // Responder side: there is no responder interface class or serve factory. Register a
 // plain shuttle_sink / shuttle_sink_nb / shuttle_cleanup_sink on the request topic and
@@ -74,8 +74,9 @@ class shuttle_call #(type TResp);
     return corr_id_;
   endfunction
 
-  // The request frame: subscriber_count() (what wait_all() asks), done() and
-  // wait_done() live here. Null until the request publish succeeded.
+  // The request frame: subscriber_count() (every target subscriber, not the
+  // reply count), done() and wait_done() live here. Null until the request
+  // publish succeeded.
   function shuttle_publication publication();
     return pub_;
   endfunction
@@ -130,6 +131,14 @@ class shuttle_call #(type TResp);
     end
   endtask
 
+  // Non-blocking form: take the oldest queued reply; 0 when none is queued
+  // or the call is closed.
+  function bit try_recv(output TResp msg);
+    if (items.size() == 0) return 0;
+    msg = take_();
+    return 1;
+  endfunction
+
   // Next reply. ok == 0 means the deadline passed or the call was closed
   // (SV has no TimeoutError to throw); timeout_fs == 0 waits forever.
   task automatic recv(output bit ok, output TResp msg, input longint timeout_fs = 0);
@@ -143,7 +152,8 @@ class shuttle_call #(type TResp);
   endtask
 
   // Up to n replies before one deadline: the whole wait is bounded, not each
-  // reply — same contract as Call::wait_for on the C++ side.
+  // reply — same contract as Call::wait_for on the C++ side; timeout_fs == 0
+  // waits forever.
   task automatic wait_for(input int n, output TResp out[$], input longint timeout_fs = 0);
     bit     ok;
     bit     has_deadline;
@@ -156,16 +166,6 @@ class shuttle_call #(type TResp);
       if (!ok) break;
       out.push_back(take_());
     end
-  endtask
-
-  // Every target is expected to answer exactly once (the request/response
-  // convention), so the count is the request frame's target set, fixed when it
-  // was published — a responder that never answers shows up as a timeout here,
-  // not as an endless wait.
-  task automatic wait_all(output TResp out[$], input longint timeout_fs = 0);
-    int expected;
-    expected = (pub_ != null) ? pub_.subscriber_count() : 0;
-    wait_for(expected, out, timeout_fs);
   endtask
 
   // Revoke the request frame and stop accepting replies: the composition a
