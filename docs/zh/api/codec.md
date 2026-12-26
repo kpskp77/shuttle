@@ -1,4 +1,4 @@
-# 编解码与二进制布局 {#codec}
+# 编解码 {#codec}
 
 **C++ 头文件：** `<shuttle/codec.hpp>` · **SV 源码：** `sv/shuttle/codec.svh`、`sv/shuttle/reflect.svh`、`sv/shuttle/packer.svh`
 

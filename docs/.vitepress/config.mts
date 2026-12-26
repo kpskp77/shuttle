@@ -37,7 +37,7 @@ const apiZh = [
   { text: '触发器', link: '/zh/api/triggers' },
   { text: 'Mailbox', link: '/zh/api/mailbox' },
   { text: '请求与应答', link: '/zh/api/requester' },
-  { text: '编解码与二进制布局', link: '/zh/api/codec' },
+  { text: '编解码', link: '/zh/api/codec' },
   {
     text: '语言索引',
     items: [
