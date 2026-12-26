@@ -222,7 +222,7 @@ endclass
 
 C++ 的 `Writer` 用 `u8`、`u16`、`u32`、`u64` 和 `raw` 按大端追加，`take` 取出已经累积的缓冲，之后 writer 可以继续复用。`reserve`、`size`、`buf` 只负责缓冲管理，codec 正确编码并不依赖它们。`Reader` 可以从字节 vector 或者指针加长度构造，用对应的方法消费字节流，并用 `eof`、`remaining` 检查游标。它不拥有输入存储，调用方必须在每次读取期间保持这段内存有效。每次读取先检查剩余长度再推进游标；检查失败抛 `DecodeError("shuttle: decode out of bounds (byte stream too short)")`，游标留在原处。这两种类型都不会挂起；`encode` 碰到协议长度上限时抛 `PublishError`。
 
-## 对象引用（仅 SystemVerilog） {#object-references}
+## 对象引用（SystemVerilog） {#object-references}
 
 引用是一类字段编解码，不是第二条消息通路：引用帧携带 4 字节大端 `u32` id，和反射 `logic [31:0]` 字段一样，id 表只存在于持有对象的一侧。`shuttle_codec_ref #(T)` 的用法与 `shuttle_codec_u8` 相同。句柄类照常写反射三段块，块里只放一个入口 `` `shuttle_this(shuttle_codec_ref #(T)) ``。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个类句柄，不经过成员名：
 
@@ -268,7 +268,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 表、编码和解析都留在 `sv/shuttle/codec.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求方、mailbox 和订阅代码里都没有引用专用分支。
 
-## 枚举（仅 SystemVerilog） {#enums}
+## 枚举（SystemVerilog） {#enums}
 
 `shuttle_codec_enum #(E)` 是枚举类型 `E` 的通用字段编解码器。直接把特化写进 `shuttle_field`：
 
@@ -298,10 +298,6 @@ class Batch;
   `shuttle_reflect_end
 endclass
 ```
-
-## Payload 辅助（仅 SystemVerilog）
-
-`shuttle_frame_bytes_(output byte b[])` 是唯一的 payload 拉取辅助函数：它查询当前分发上下文的 payload 长度，分配 `b = new [n]` 并填入内容。它只能在 `shuttle_sink::shuttle_invoke` / `shuttle_sink_nb::shuttle_invoke_nb` 函数体内使用（依据同一时刻只有一个活动进程的约定），不能从任意 SV 进程里调用。带类型消息类改用 `shuttle_packer #(T, C)::unpack(payload)`，默认 `C = T`。
 
 ## 示例
 

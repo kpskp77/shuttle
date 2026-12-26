@@ -353,7 +353,7 @@ advancing and throws `DecodeError("shuttle: decode out of bounds (byte stream to
 failure without advancing the cursor. Neither type suspends; an `encode` that hits a protocol
 length limit throws `PublishError`.
 
-## Object references (SystemVerilog only)
+## Object references (SystemVerilog)
 
 A reference is a field codec, not a separate messaging path: a reference frame carries a 4-byte
 big-endian `u32` id, exactly like a reflected `logic [31:0]` field, and the id table is internal
@@ -471,13 +471,6 @@ class Batch;
   `shuttle_reflect_end
 endclass
 ```
-
-## Payload helper (SystemVerilog)
-
-`shuttle_frame_bytes_(output byte b[])` is the only payload-pull helper: it queries the current
-dispatch context's payload length, allocates `b = new [n]`, and fills it. It is usable only inside
-a `shuttle_sink::shuttle_invoke` / `shuttle_sink_nb::shuttle_invoke_nb` body (the single-active-process invariant),
-not from an arbitrary SV process. Typed message classes use `shuttle_packer #(T)::unpack(payload)` instead.
 
 ## Example
 
