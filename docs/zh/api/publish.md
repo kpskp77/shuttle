@@ -81,7 +81,7 @@ SV 句柄被垃圾回收时不会自动退订，必须显式调用 `unsubscribe(
 
 两种语言里的 `unsubscribe()` 都立即生效。如果帧已经进入快照、回调还没开始，那么这个订阅者按 `retired` 结算：它计入 `dropped`，不计入 `delivered`，也不产生 `Failure`。已经在运行的回调照常结束，除非帧另外被撤销。删除订阅不会把更早的帧从快照里移除。
 
-pattern 的语法、通配匹配和类型绑定规则见[Topic 和类型标签](../concepts.md#topic-和类型标签)。pattern 畸形时，注册在创建任何订阅者或类型绑定之前就会被拒绝。`shuttle_subscriber #(T)` 从 `T` 解析类型标签；原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤。SV 公开入口不接收独立的类型标签参数，空类型标签在 DPI 边界被拒绝。
+pattern 的语法、通配匹配和类型绑定规则见[Topic 和类型标签](../concepts.md#topic-和类型标签)。pattern 畸形时，注册在创建任何订阅者或类型绑定之前就会被拒绝。两种语言的带类型订阅都按值类型参数化：`subscribe<T, C>` 和 `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup` 都从 `T` 解析类型标签。原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤。用户侧入口不接受空类型标签；DPI 边界会拒绝空标签。
 
 ### 回调与 payload
 
@@ -123,7 +123,7 @@ endclass
 
 反方向也有对应的错误：带类型订阅者收到 `raw_ops` 帧时抛出 `PublishError`，文本为 `shuttle: frame of topic ... was not materialized as a C++ object (type unbound)`。
 
-SV 没有闭包。要让两种行为各自有入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次，得到两个句柄、两个入口。broker 从不替 SV 接收方重新解释 payload 字节，所以原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤，任意类型标签的帧都会到达；接收多种类型时，按 `meta.type_tag` 选择解码分支（见[类型标签](typetag.md)），而 `shuttle_subscriber #(T)` 把过滤条件绑定到 `T` 的类型标签。解包可以用 `shuttle_packer #(T)::unpack(payload)`；显式指定编解码器时写成 `shuttle_packer #(T, C)::unpack(payload)`。也可以直接处理字节。在分发函数内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从其他 SV 进程里调用。
+SV 没有闭包。要让两种行为各自有入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次，得到两个句柄、两个入口。broker 交给 SV sink 的始终是原始 `payload` 字节和 `meta`，不会解码成对象。`shuttle_subscriber #(T)` 按 `T` 选择过滤条件，回调仍须自己解包。原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤，任意类型标签的帧都会到达；接收多种类型时，按 `meta.type_tag` 选择解码分支（见[类型标签](typetag.md)）。解包可以用 `shuttle_packer #(T)::unpack(payload)`；显式指定编解码器时写成 `shuttle_packer #(T, C)::unpack(payload)`。也可以直接处理字节。在分发函数内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从其他 SV 进程里调用。
 
 ### 清理钩子
 
@@ -222,7 +222,7 @@ endclass
 
 :::
 
-`Publisher<T, C>` 和 `shuttle_publisher #(T, C)` 把具体 topic 绑定到值类型 `T` 和编解码器类型 `C`，用来发布该类型的帧。C++ 的 `C` 默认是 `Codec<T>`。内置、反射或自定义的编解码器都能直接生效；类型有可用编解码器时，不用写第二个参数，帧就能发给 SV 或字节订阅者。没有可用编解码器的类型仍可在 C++ 内完成带类型投递。要换一种编码方式，就把另一个编解码器写进 `C`，例如 `Publisher<std::int32_t, Little32>`。SV 的 `C` 默认是 `T`：反射类自带编解码器，原生标量则显式写 `shuttle_publisher #(int, shuttle_codec_i32)`。类型标签不由 codec 决定：C++ 用 `TypeTag<T>`，SV 用 `shuttle_type_tag #(T)::get()` 从 `T` 解析。注册表给内置标量固定名字，反射类自动登记类型标签，未登记的类型按 `$typename(T)` 解析（见[类型标签](typetag.md)）。解析出的类型标签不会为空。发布者除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造时通过 broker 校验具体 topic 名称：名称非空、不含通配符、没有空段。校验通过后，topic 绑定到类型标签。topic 已经绑定到其他类型标签时构造失败。SV 侧构造失败会留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic。对同一个 topic 再构造一个发布者也合法：它复用已有绑定，同一 topic 的所有发布者共享序列号和串行链。
+`Publisher<T, C>` 和 `shuttle_publisher #(T, C)` 把具体 topic 绑定到值类型 `T` 和编解码器类型 `C`，用来发布该类型的帧。C++ 的 `C` 默认是 `Codec<T>`。内置、反射或自定义的编解码器都能直接生效；类型有可用编解码器时，不用写第二个参数，帧就能发给 SV 或字节订阅者。没有可用编解码器的类型仍可在 C++ 内完成带类型投递。要换一种编码方式，就把另一个编解码器写进 `C`，例如 `Publisher<std::int32_t, Little32>`。SV 的 `C` 默认是 `T`：反射类自带编解码器，原生标量则显式写 `shuttle_publisher #(int, shuttle_codec_i32)`。类型标签属于值类型 `T`：C++ 用 `TypeTag<T>` 解析，SV 用 `shuttle_type_tag #(T)::get()` 解析。注册表给内置标量固定名字，反射类自动登记类型标签，未登记的类型按 `$typename(T)` 解析（见[类型标签](typetag.md)）。解析出的类型标签不会为空。发布者除了 topic 名称之外不持有 broker 状态；类型绑定和计数器都放在 broker 里。构造时通过 broker 校验具体 topic 名称：名称非空、不含通配符、没有空段。校验通过后，topic 绑定到类型标签。topic 已经绑定到其他类型标签时构造失败。SV 侧构造失败会留下无效句柄：`valid()` 返回假，`last_error()` 给出原因，发布方法返回 `null`。每个副本都指向同一个 topic。对同一个 topic 再构造一个发布者也合法：它复用已有绑定，同一 topic 的所有发布者共享序列号和串行链。
 
 `publish_*` 按值接收 `T msg`，再在帧里保存一份 `const T`。右值先移入参数，再移入帧；左值则被复制。订阅者收到的是帧内的 `const T&`；如果回调结束后还要使用，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定或序列号。
 

@@ -443,17 +443,19 @@ is what `subscribe_bytes` and the SV raw byte entries register. It is internal, 
 user-facing entry point lets a caller spell it empty. The wildcard still has its own spelling,
 `"*"` (the same `*` topic patterns use), at the DPI boundary: `svdpi` translates `"*"` to the empty
 filter — `subscription_tag` accepts `"*"`, refuses `""`, and `publication_tag` refuses both (a frame
-names one type). Typed SV subscriptions use `shuttle_subscriber #(T)`, which resolves the tag from
-`T`; raw byte subscriptions register through `shuttle_subscribe_bytes*` with `"*"`. Handles that are
-parameterized by `T` (`shuttle_publisher`, `shuttle_mailbox`, `shuttle_requester`,
-`shuttle_subscriber`) take no tag argument; they resolve it through the registry factory
-`shuttle_type_tag #(T)::get()`, keyed by `$typename(T)`. The registry gives built-in scalars the
-canonical C++ names, reflection registers a class's `type_tag`, and an enum or hand-written type
-registers with `` `shuttle_register_type ``. A type can hold only one tag: a conflicting
-registration is fatal, so every handle for `T` agrees without each call site repeating a spelling.
-A lookup of an unregistered type resolves to `$typename(T)`, so SV-internal delivery works
-without registering every type; register a portable tag when the type crosses the C++ boundary.
-The resolved tag is never `""`. An empty tag would
+names one type). Every entry parameterized by a value type resolves the tag from that type rather
+than a tag argument: C++ uses `TypeTag<T>`; on the SV side `shuttle_publisher #(T, C)` and
+`shuttle_mailbox #(T, C)` resolve `T`, `shuttle_subscriber #(T)` resolves `T`, and
+`shuttle_requester #(TReq, TResp, CReq, CResp)` resolves `TReq` for its requests and `TResp` for
+its response subscription, all through the registry factory `shuttle_type_tag #(T)::get()`, keyed
+by `$typename(T)`. Codec parameters `C`, `CReq` and `CResp` do not affect the tag. The raw byte
+entries `shuttle_subscribe_bytes*` send
+`"*"` instead. The registry gives built-in scalars the canonical C++ names, reflection registers a
+class's `type_tag`, and an enum or hand-written type registers with `` `shuttle_register_type ``.
+A type can hold only one tag: a conflicting registration is fatal, so every entry for `T` agrees
+without each call site repeating a spelling. A lookup of an unregistered type resolves to
+`$typename(T)`, so SV-internal delivery works without registering every type; register a portable
+tag when the type crosses the C++ boundary. The resolved tag is never `""`. An empty tag would
 make "the tag was forgotten" and "every type is wanted" the same expression, and nothing
 downstream could tell them apart: external payloads are never reinterpreted, so the mistake would
 surface as a mis-decoded payload inside the SV callback, far from the call site that made it.

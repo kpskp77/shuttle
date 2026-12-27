@@ -56,7 +56,7 @@ C++ 的 `Codec<T>` 是整类型的定制点。特化要提供 `available = true`
 
 C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`。内存分配失败照常抛 `std::bad_alloc`。`decode<T>(bytes)` 先默认构造 `T`，再从偏移 0 的游标解码，最后要求游标停在末尾；有多余字节就抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`。`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。
 
-类型标签属于值类型：C++ 入口从 `T` 解析它；SV 的 `shuttle_subscriber #(T)` 和各个句柄同样经 `shuttle_type_tag #(T)::get()` 解析，原始字节入口 `shuttle_subscribe_bytes*` 没有类型过滤。完整规则见[类型标签](typetag.md)。
+按值类型参数化的入口都从对应的值类型解析类型标签：C++ 经 `TypeTag<T>`，SV 经 `shuttle_type_tag #(T)::get()`。原始字节入口没有类型过滤。完整规则见[类型标签](typetag.md)。
 
 SV 侧的反射消息类遵循宏生成的编解码约定：可选的 `type_tag`、静态 `encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_codec_u8` … `shuttle_codec_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_codec_i32)`。
 
@@ -71,7 +71,7 @@ shuttle_publisher #(e8_t, e8_codec) pub = new("demo.enum");
 e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
 ```
 
-`shuttle_publisher`、`shuttle_requester`、`shuttle_mailbox` 和 `shuttle_packer` 使用同一个编解码器类型。句柄和订阅怎样取得类型标签，见[类型标签](typetag.md)。
+`shuttle_publisher #(T, C)`、`shuttle_requester #(TReq, TResp, CReq, CResp)`、`shuttle_mailbox #(T, C)` 和 `shuttle_packer #(T, C)` 使用同一个编解码器类型。带类型的入口怎样取得类型标签，见[类型标签](typetag.md)。
 
 ## 反射宏
 
@@ -210,7 +210,7 @@ shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样�
 
 引用队列使用 `shuttle_codec_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`encode` 和 `decode` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_codec_ref #(T)` 提供：
 
-- 类型标签就是普通反射宏给出的类名，这里是 `"FObj"`，反射宏运行时会登记它。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C)`、`shuttle_mailbox #(T, C)::new(topic, ...)`、`shuttle_subscriber #(T)::sub*(pattern, sink)` 或 `shuttle_subscribe_bytes*(pattern, sink)`、`shuttle_requester #(TReq, TResp, CReq, CResp)` / 应答发布者的 `reply`。句柄用 `shuttle_type_tag #(T)::get()` 从 `T` 解析类型标签；`shuttle_subscriber #(T)` 也这样解析，`shuttle_subscribe_bytes*` 则没有类型过滤。跨语言 topic 两边用同一个拼写。引用类自带 `encode` / `decode`，所以 `C` 默认取 `T`；需要换一种编码方式时，再显式给出编解码器。
+- 类型标签就是普通反射宏给出的类名，这里是 `"FObj"`，反射宏运行时会登记它。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C)`、`shuttle_mailbox #(T, C)::new(topic, ...)`、`shuttle_subscriber #(T)::sub*(pattern, sink)` 或 `shuttle_subscribe_bytes*(pattern, sink)`、`shuttle_requester #(TReq, TResp, CReq, CResp)` / 应答发布者的 `reply`。SV 入口从值类型参数经 `shuttle_type_tag #(T)::get()` 解析类型标签，不从实参接收；请求方的请求用 `TReq`、应答订阅用 `TResp`，编解码器参数不决定标签。原始字节入口没有类型过滤。跨语言 topic 两边用同一个拼写。引用类自带 `encode` / `decode`，所以 `C` 默认取 `T`；需要换一种编码方式时，再显式给出编解码器。
 - sink 拿到原始 `byte payload[]`，调用 `shuttle_packer #(T)::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，mailbox item 里存的就是 `T` 值（或对象句柄），读取方不需要再解。
 - 需要处理多个类型标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用原始字节入口注册，把每个类型标签的原始字节排进队列。有类型的 mailbox 在类型上只接收一种类型标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、mailbox 或订阅入口。
 - 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起放在字段里。

@@ -49,7 +49,7 @@ module that follows one.
 
 The SV message class must mirror the C++ struct: same fields, same order, same `type_tag`, packed
 with `{>>{...}}`. The reflection macro registers that `type_tag` in the SV type tag registry, so
-the publisher, mailbox and requester handles resolve it from the class and cannot drift.
+the publisher, mailbox, requester and subscriber entries resolve it from the class and cannot drift.
 [Recipes](recipes.md#cross-the-language-boundary) shows the pair.
 
 ## Run under the simulator

@@ -106,10 +106,11 @@ and every bullet is checkable against a diff on its own.
 
 **Public surface**
 
-- An empty `filter_tag` matches every tag, but no user-facing entry accepts one: SV spells the
-  wildcard `"*"` on the subscription side, every `shuttle_c_*` tag argument rejects `""`, a
-  publication rejects both, and an omitted type tag defaults to `$typename(T)`, never `""`. Only
-  the `subscribe_bytes` overloads / `mailbox_bytes` reach an empty filter from C++.
+- An empty `filter_tag` matches every tag, but no user-facing entry accepts one: raw byte entries
+  have no type filter (SV spelling on the wire is `"*"`), every `shuttle_c_*` tag argument rejects
+  `""`, a publication rejects both, and on the SV side a value-type entry resolves the tag from `T`,
+  falling back to `$typename(T)`, never `""`. Only `subscribe_bytes` / `mailbox_bytes` and the SV
+  raw byte entries reach an empty filter.
 - Wildcards appear in subscription patterns only; validate names and patterns before building any
   state, and leave read-only queries unvalidated.
   `§Wildcards belong to subscription patterns only`

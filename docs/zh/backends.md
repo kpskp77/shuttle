@@ -100,7 +100,7 @@ meta 字段以独立 DPI 实参跨边界，不打包成字节，所以 C++ 日�
 | 族 | 常量 |
 | --- | --- |
 | 订阅入口（`shuttle_c_subscribe_` 的 `caps`） | `SHUTTLE_CAP_BLOCKING = 1`、`SHUTTLE_CAP_NONBLOCKING = 2`——一次注册恰好是其一；其余值拒绝，`has_cleanup` 也只能与 blocking 入口搭配。 |
-| 类型标签（`type_tag`） | 两个方向都必填。`"*"` 是通配，只在订阅侧接受，转成内部的空 filter；`""` 处处拒绝，发布侧连 `"*"` 也拒绝。带类型 SV 订阅（`shuttle_subscriber #(T)`）以及 SV 的 publisher、mailbox、requester 句柄用 `shuttle_type_tag #(T)::get()` 从 `T` 解析；原始字节入口 `shuttle_subscribe_bytes*` 发送 `"*"`。 |
+| 类型标签（`type_tag`） | 两个方向都必填。`"*"` 是通配，只在订阅侧接受，转成内部的空 filter；`""` 处处拒绝，发布侧连 `"*"` 也拒绝。SV 侧用户入口从值类型参数解析类型标签，经 `shuttle_type_tag #(T)::get()` 查表：`shuttle_publisher #(T, C)` 和 `shuttle_mailbox #(T, C)` 用 `T`，`shuttle_subscriber #(T)` 用 `T`，`shuttle_requester #(TReq, TResp, CReq, CResp)` 的请求用 `TReq`、应答订阅用 `TResp`；编解码器参数不影响标签。原始字节入口 `shuttle_subscribe_bytes*` 发送 `"*"`。 |
 | `publish_now` 策略（`now_policy`） | `SHUTTLE_NOW_REJECT = 0`、`SHUTTLE_NOW_SKIP = 1`、`SHUTTLE_NOW_DEFER = 2`（默认：其余值按 defer 处理）。 |
 | 触发种类（`trig_kind`） | `SHUTTLE_TRIG_NONE = 0`、`SHUTTLE_TRIG_DELAY = 1`（`trig_arg` = 飞秒）、`SHUTTLE_TRIG_EDGE = 2`（`trig_name` = `weave_edge` 名，`trig_arg` = 等待几次触发，0 表示一次——只有 `after_edge` 用它）、`SHUTTLE_TRIG_SV = 3`（`trig_arg` = SV 侧触发对象的注册表 id，在它第一次发布时分配，`trig_name` 为空——条件本身就是 SV 里的对象，等待也在 SV 里执行，见《SV 侧触发条件》）。 |
 | 等待状态（`shuttle_c_wait_pub_` 的 `status`） | `SHUTTLE_WAIT_OK = 0`、`SHUTTLE_WAIT_TIMEOUT = 1`、`SHUTTLE_WAIT_FAILED = 2`（订阅者失败或内部错误）、`SHUTTLE_WAIT_CANCELLED = 3`（该帧被撤销、等待被取消，不是失败）。 |

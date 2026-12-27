@@ -35,7 +35,7 @@ struct shuttle::TypeTag<BusId> {
 };
 ```
 
-C++ 入口（`Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>` 和 `mailbox<T, C>`）都从 `T` 解析类型标签。`subscribe_bytes` 和 `mailbox_bytes` 没有类型过滤，也没有类型标签。
+C++ 入口从值类型参数解析每个类型标签：`Publisher<T, C>`、`subscribe<T, C>` 和 `mailbox<T, C>` 用 `T`；`Requester<TReq, TResp, CReq, CResp>` 和 `serve<TReq, TResp, CReq, CResp>` 的请求用 `TReq`、应答用 `TResp`。编解码器参数不影响标签。`subscribe_bytes` 和 `mailbox_bytes` 没有类型过滤，也没有类型标签。
 
 ## SystemVerilog 类型标签 {#sv-type-tags}
 
@@ -66,7 +66,7 @@ endclass
 
 反射消息类声明 `localparam string type_tag = "<类名>"`，并在 `shuttle_reflect_begin` 里自动登记。枚举和不走反射的手写类型可以在 module 或 package 作用域用 `` `shuttle_register_type(T, "Tag") `` 登记可移植标签，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；标签为空会终止运行，已登记的类型换一个标签也会终止运行。
 
-未登记的类型回退到 `$typename(T)`。这个回退足够 SV 内部投递使用；要让同一个类型在 C++ 侧也对上，必须登记可移植类型标签。`shuttle_publisher`、`shuttle_mailbox` 和 `shuttle_requester` 句柄从 `T` 解析类型标签，不接收独立的类型标签参数；`shuttle_subscriber #(T)` 对带类型 SV 订阅也做同样的解析，原始字节入口 `shuttle_subscribe_bytes*` 没有类型过滤。sink 只接收原始 payload 字节和元数据，无法从中推导类型标签。
+未登记的类型回退到 `$typename(T)`。这个回退足够 SV 内部投递使用；要让同一个类型在 C++ 侧也对上，必须登记可移植类型标签。SV 用户入口从值类型参数解析类型标签，不从实参接收。`shuttle_publisher #(T, C)` 和 `shuttle_mailbox #(T, C)` 取 `T` 的标签，`shuttle_subscriber #(T)` 解析同一个标签，`shuttle_requester #(TReq, TResp, CReq, CResp)` 的请求用 `TReq`、应答订阅用 `TResp`。编解码器参数 `C`、`CReq`、`CResp` 不影响标签。原始字节入口 `shuttle_subscribe_bytes*` 没有类型过滤。订阅的类型参数只决定过滤条件，不改变回调收到的载荷：`shuttle_subscriber #(T)` 的 sink 仍然接收原始 payload 字节和元数据。
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
@@ -89,7 +89,7 @@ string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 |---|---|---|
 | 注册的类型标签为空 | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
 | 同一类型登记成另一个类型标签 | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
-| 经 DPI 传入空的订阅类型标签 | — | 返回 `null` 并记 error；SV 公开入口不传独立标签，原始字节入口发送 `"*"` |
+| 经 DPI 传入空的订阅类型标签 | — | 返回 `null` 并记 error；用户侧 SV 入口不会产生空标签，原始字节入口发送 `"*"` |
 | 发布使用空类型标签或 `"*"` | — | 在 DPI 边界被拒绝 |
 
 ## 相关页面

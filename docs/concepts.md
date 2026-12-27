@@ -79,10 +79,10 @@ matches every type tag. A byte subscriber receives the frame's encoded bytes rat
 C++ object, so a typed publication reaching it requires `T` to have a codec. A
 type without a codec still delivers to typed C++ subscribers, but a wildcard
 byte subscription requires every matched typed publisher's type to have a
-codec. Cross-language delivery requires both sides to agree on the type tag string. On the SV side
-that string comes from a registry: built-in scalars have canonical names, reflected classes
-register their `type_tag` automatically, and other types register with
-`` `shuttle_register_type ``. Handles derive the type tag from `T`; a conflicting registration is fatal,
+codec. Cross-language delivery requires both sides to agree on the type tag string. Every entry
+parameterized by a value type derives the type tag from that value type; in SV that string comes from a registry:
+built-in scalars have canonical names, reflected classes register their `type_tag` automatically,
+and other types register with `` `shuttle_register_type ``. A conflicting registration is fatal,
 so one type cannot acquire two spellings, and an unregistered type falls back to `$typename(T)`.
 Cross-language delivery needs a portable type tag, supplied by reflection or `` `shuttle_register_type ``.
 

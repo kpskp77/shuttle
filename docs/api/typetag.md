@@ -43,9 +43,11 @@ struct shuttle::TypeTag<BusId> {
 };
 ```
 
-C++ entries (`Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq, CResp>`,
-`serve<TReq, TResp, CReq, CResp>` and `mailbox<T, C>`) resolve the type tag from `T`. `subscribe_bytes`
-and `mailbox_bytes` have no type filter and no type tag.
+C++ entries resolve each type tag from its value-type parameter: `Publisher<T, C>`,
+`subscribe<T, C>` and `mailbox<T, C>` use `T`; `Requester<TReq, TResp, CReq, CResp>` and
+`serve<TReq, TResp, CReq, CResp>` use `TReq` for requests and `TResp` for responses. Codec
+parameters do not affect the tag. `subscribe_bytes` and `mailbox_bytes` have no type filter and no
+type tag.
 
 ## SystemVerilog type tags {#sv-type-tags}
 
@@ -82,10 +84,14 @@ simple identifier. Registering the same type with the same tag again is allowed.
 and a different tag for an already registered type is fatal.
 
 An unregistered type falls back to `$typename(T)`. That fallback is enough for SV-internal delivery;
-registering a portable type tag is what lets the same type match the C++ side. `shuttle_publisher`, `shuttle_mailbox` and `shuttle_requester` handles resolve the type tag from `T`
-and take no separate tag argument. `shuttle_subscriber #(T)` resolves it the same way for typed SV
-subscriptions; the raw byte entries `shuttle_subscribe_bytes*` have no type filter. The sink
-receives raw payload bytes and metadata, so the tag cannot be inferred from it.
+registering a portable type tag is what lets the same type match the C++ side. Every SV entry
+resolves its tag from a value-type parameter instead of receiving one: `shuttle_publisher #(T, C)`
+and `shuttle_mailbox #(T, C)` take the tag of `T`, `shuttle_subscriber #(T)` resolves the same tag,
+and `shuttle_requester #(TReq, TResp, CReq, CResp)` uses `TReq` for its requests and `TResp` for its
+response subscription. The codec parameters `C`, `CReq` and `CResp` do not affect the tag. The raw
+byte entries `shuttle_subscribe_bytes*` have no type filter. Typing a subscription sets its filter,
+not its callback payload: a `shuttle_subscriber #(T)` sink still receives raw payload bytes and
+metadata.
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
@@ -115,7 +121,7 @@ the decoder arm from `meta.type_tag`; see [Frame metadata](publish.md#frame-meta
 |---|---|---|
 | registry registration with an empty tag | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
 | registry registration with a different tag for the same type | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
-| empty subscription type tag sent through the DPI | — | returns `null`, logs an error; no public SV entry sends one and raw byte entries send `"*"` |
+| empty type tag on a subscription DPI call | — | returns `null`, logs an error; no user-facing SV entry can supply one (raw byte entries send `"*"`) |
 | publication with an empty or `"*"` type tag | — | rejected at the DPI boundary |
 
 ## Related

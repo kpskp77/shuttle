@@ -101,9 +101,10 @@ is revoked separately. Removing a subscription does not remove earlier frames fr
 
 Pattern syntax, wildcard matching, and type binding are covered under
 [Topic and type tag](../concepts.md#topic-and-type-tag). A malformed pattern is rejected before any
-subscriber or type binding is created. `shuttle_subscriber #(T)` resolves the type tag from `T`;
-the raw byte entries `shuttle_subscribe_bytes*` carry no type filter. No public SV entry passes an
-explicit type tag, and an empty tag is rejected at the DPI boundary.
+subscriber or type binding is created. Typed subscriptions are parameterized by their value type in both languages:
+`subscribe<T, C>` and `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup` resolve the type
+tag from `T`. The raw byte entries `shuttle_subscribe_bytes*` carry no type filter. No user-facing
+entry accepts an empty type tag; the DPI boundary rejects one.
 
 ### Callbacks and payloads
 
@@ -179,10 +180,11 @@ simulation time, and runs on the background chain; a nonblocking callback implem
 `function void shuttle_invoke_nb(payload, meta)`, must not consume time, and is also invoked inline by
 `publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
 both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
-handles, two entries). The broker never reinterprets payload bytes for an SV sink, so the raw byte entries
-`shuttle_subscribe_bytes*` have no type filter and receive frames of every type tag; a receiver that
-accepts several tags selects the decoder arm from `meta.type_tag` (see [Type tags](typetag.md)),
-while `shuttle_subscriber #(T)` binds the filter to the type tag of `T`. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
+handles, two entries). The broker hands an SV sink raw payload bytes and `meta`, never a decoded
+object: a typed subscription (`shuttle_subscriber #(T)`) sets the filter from `T`, while the
+callback still decodes the bytes itself. The raw byte entries `shuttle_subscribe_bytes*` have no
+type filter and receive frames of every type tag; a receiver that accepts several tags selects the
+decoder arm from `meta.type_tag` (see [Type tags](typetag.md)). Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
 or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
 pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
 under the single-active-process invariant, never from an arbitrary SV process.
@@ -319,8 +321,8 @@ with a built-in, reflected or custom codec reaches SV or byte subscribers withou
 while a type without one still delivers typed frames within C++. Pass another codec type as `C` to
 select a different byte layout, for example `Publisher<std::int32_t, Little32>`. In SV `C` defaults to `T`, so a reflected message class carries its
 own codec and a native
-scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_codec_i32)`. The type tag is
-separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
+scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_codec_i32)`. The type tag
+belongs to the value type `T`: C++ resolves it through `TypeTag<T>`, SV through
 `shuttle_type_tag #(T)::get()`, whose registry gives built-in scalars canonical names and
 receives reflected class type tags automatically, falling back to `$typename(T)` for an unregistered
 type (see [Type tags](typetag.md)). The resolved type tag is never empty. It owns no broker state beyond the topic name; the binding and counters live
