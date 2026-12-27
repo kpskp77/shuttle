@@ -19,7 +19,8 @@ the `svdpi` backend carries frames across the language boundary. The behavior ru
   policies, and closing.
 - [Request and response](requester.md) — `Requester` / `shuttle_requester`, `RequestHandle` / `shuttle_request_handle`,
   responders, correlation and cancellation.
-- [Codec and binary layout](codec.md) — shared type mapping, binary layout, reflection macros, custom
+- [Type tags](typetag.md) — logical type identity, `TypeTag<T>`, SV type tag registry and registration.
+- [Codecs, reflection and binary layout](codec.md) — shared type mapping, binary layout, reflection macros, custom
   codecs and object references.
 
 Each page documents the behavior of its symbols: where they may be called from, whether they

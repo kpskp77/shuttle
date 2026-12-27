@@ -1,8 +1,5 @@
 # Publishing and subscribing {#publishing-and-subscribing}
 
-**C++ headers:** `<shuttle/publication.hpp>`, `<shuttle/subscription.hpp>`, `<shuttle/publisher.hpp>`, `<shuttle/meta.hpp>`, `<shuttle/broker.hpp>` ·
-**SV package:** `shuttle_pkg` (`shuttle_publisher`, `shuttle_publication`, `shuttle_subscription`, `shuttle_meta`)
-
 The publishing surface has three handles and one read-only query namespace: a publisher creates
 frames, a publication tracks one frame to completion, a subscription owns one registration, and
 C++ `shuttle::broker` reports per-topic snapshots. Both languages share the same rules; the
@@ -176,7 +173,8 @@ simulation time, and runs on the background chain; a nonblocking callback implem
 `publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
 both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
 handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` wildcard
-type tag receives frames of every type tag. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
+type tag receives frames of every type tag; a receiver that accepts several tags selects the decoder
+arm from `meta.type_tag` (see [Type tags](typetag.md)). Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
 or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
 pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
 under the single-active-process invariant, never from an arbitrary SV process.
@@ -316,7 +314,7 @@ scalar names one explicitly, for example `shuttle_publisher #(int, shuttle_codec
 separate from the codec: C++ takes it from `TypeTag<T>`; SV resolves it from `T` through
 `shuttle_type_tag #(T)::get()`, whose registry gives built-in scalars canonical names and
 receives reflected class type tags automatically, falling back to `$typename(T)` for an unregistered
-type (see [Codec](codec.md)). The resolved type tag is never empty. It owns no broker state beyond the topic name; the binding and counters live
+type (see [Type tags](typetag.md)). The resolved type tag is never empty. It owns no broker state beyond the topic name; the binding and counters live
 in the broker. Construction validates the topic as a concrete name (non-empty, no wildcard, no
 empty segment) through the broker's type declaration and binds it to the type tag. A topic already
 bound to another type tag fails. On the SV side failed construction leaves an invalid handle:

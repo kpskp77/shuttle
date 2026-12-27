@@ -8,7 +8,7 @@ whole surface, or one header directly. The headers are layered `types` → `exce
 The topic pages together reference every public C++ symbol: signature, scheduling and cancellation
 contract, failure modes and counters. Each page also shows the matching SystemVerilog declarations.
 The type mapping and binary layout shared with SV are in
-[Codec and binary layout](codec.md).
+[Codecs, reflection and binary layout](codec.md); type identity is in [Type tags](typetag.md).
 
 ## Headers
 
@@ -24,7 +24,7 @@ The type mapping and binary layout shared with SV are in
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`, `Mailbox<T>`, `MailboxItem<T>`, `mailbox`, `mailbox_bytes` | [Mailbox](mailbox.md) |
 | `<shuttle/requester.hpp>` | `Requester<TReq, TResp, CReq, CResp>`, `RequestHandle<TResp>`, `serve` (blocking / nonblocking / cleanup overloads) | [Request and response](requester.md) |
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`, `broker::topics()`, `broker::topic_info()` | [Introspection](publish.md#introspection) |
-| `<shuttle/codec.hpp>` | `Writer`, `Reader`, `Codec<T>`, `FieldsCodec<T>`, `VectorCodec<T, C>`, `ArrayCodec<T, N, C>`, `has_codec_v`, `encode` / `decode`, `TypeTag<T>`, `type_tag_of`, `SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`, `SHUTTLE_REFLECT`, `SHUTTLE_REFLECT_DERIVED` | [Codec](codec.md) |
+| `<shuttle/codec.hpp>` | `Writer`, `Reader`, `Codec<T>`, `FieldsCodec<T>`, `VectorCodec<T, C>`, `ArrayCodec<T, N, C>`, `has_codec_v`, `encode` / `decode`, `TypeTag<T>`, `type_tag_of`, `SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`, `SHUTTLE_REFLECT`, `SHUTTLE_REFLECT_DERIVED` | [Type tags](typetag.md), [Codecs, reflection and binary layout](codec.md) |
 | `<shuttle/exception.hpp>` | `ShuttleError`, `PublishError`, `CapabilityError`, `TypeMismatchError`, `TopicPatternError`, `DecodeError`, `MailboxClosed`, `MailboxOverflowError` | [Exceptions](cpp.md#exceptions) |
 | `<shuttle/detail/interface.hpp>` | Internal interfaces used by the public templates; not part of the user API | — |
 | `<shuttle/detail/trace.hpp>` | The simlog module loggers | — |

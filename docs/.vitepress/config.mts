@@ -22,7 +22,8 @@ const apiEn = [
   { text: 'Triggers', link: '/api/triggers' },
   { text: 'Mailbox', link: '/api/mailbox' },
   { text: 'Request and response', link: '/api/requester' },
-  { text: 'Codec and binary layout', link: '/api/codec' },
+  { text: 'Type tags', link: '/api/typetag' },
+  { text: 'Codecs, reflection and binary layout', link: '/api/codec' },
   {
     text: 'Language maps',
     items: [
@@ -37,7 +38,8 @@ const apiZh = [
   { text: '触发器', link: '/zh/api/triggers' },
   { text: 'Mailbox', link: '/zh/api/mailbox' },
   { text: '请求与应答', link: '/zh/api/requester' },
-  { text: '编解码', link: '/zh/api/codec' },
+  { text: '类型标签', link: '/zh/api/typetag' },
+  { text: '编解码、反射与二进制布局', link: '/zh/api/codec' },
   {
     text: '语言索引',
     items: [

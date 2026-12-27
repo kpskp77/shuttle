@@ -1,84 +1,37 @@
-# Codec and binary layout
-
-**C++ header:** `<shuttle/codec.hpp>` · **SV source:** `sv/shuttle/codec.svh`, `sv/shuttle/reflect.svh`, `sv/shuttle/packer.svh`
+# Codecs, reflection and binary layout
 
 C++ and SystemVerilog use one binary layout for every encoded value: frames that cross the language
 boundary, payloads read by byte subscribers, and values stored in mailboxes. A type is encoded
 through a codec type that is separate from the value type: a reflected struct or class lists its
 fields in declaration order and names a codec per field; a custom whole-object codec wraps that
 field list or replaces it. The C++ and SV spellings of the same concept are shown side by side
-below.
+below. The logical type identity is separate from the encoding; see [Type tags](typetag.md).
 
-## Type mapping
+## Built-in type mapping {#built-in-type-mapping}
 
-| C++ type | SV field codec | SV formal type | Binary layout |
+| C++ type | C++ default codec | SV type | SV default codec |
 |---|---|---|---|
-| `std::uint8_t` / `std::uint16_t` / `std::uint32_t` / `std::uint64_t` | `shuttle_codec_u8` / `shuttle_codec_u16` / `shuttle_codec_u32` / `shuttle_codec_u64` | `byte` / `shortint unsigned` / `int unsigned` / `longint unsigned` | 1 / 2 / 4 / 8 bytes, big-endian unsigned |
-| `std::int8_t` / `std::int16_t` / `std::int32_t` / `std::int64_t` | `shuttle_codec_i8` / `shuttle_codec_i16` / `shuttle_codec_i32` / `shuttle_codec_i64` | `byte` / `shortint` / `int` / `longint` | 1 / 2 / 4 / 8 bytes, big-endian two's complement |
-| `bool` | `shuttle_codec_bool` | `bit` | one byte, `0` or `1` |
-| `float` | `shuttle_codec_f32` | `shortreal` | IEEE-754 32-bit bit pattern, big-endian |
-| `double` | `shuttle_codec_f64` | `real` | IEEE-754 64-bit bit pattern, big-endian |
-| `std::string` | `shuttle_codec_string` | `string` | big-endian `u32` byte count followed by the bytes |
-| `std::vector<T>` | `shuttle_codec_vec #(E, C)` (element type and element codec), or a preset such as `shuttle_codec_vec_u32` / `shuttle_codec_vec_string` / `shuttle_codec_vec_enum #(E)` | typed queue `T x[$]` of the matching element | big-endian `u32` element count followed by the encoded elements |
-| `std::array<T, N>` | no built-in SV codec; write a custom codec | — | `N` elements inline, no length prefix |
-| enum | `shuttle_codec_enum #(E)` | the enum's base type | width of the underlying type |
-| reflected struct / class | reflected class | reflected class | fields in declaration order, inline, no length prefix |
+| `std::uint8_t` / `std::uint16_t` / `std::uint32_t` / `std::uint64_t` | `Codec<std::uint8_t>` / `Codec<std::uint16_t>` / `Codec<std::uint32_t>` / `Codec<std::uint64_t>` | `byte` / `shortint unsigned` / `int unsigned` / `longint unsigned` | `shuttle_codec_u8` / `shuttle_codec_u16` / `shuttle_codec_u32` / `shuttle_codec_u64` |
+| `std::int8_t` / `std::int16_t` / `std::int32_t` / `std::int64_t` | `Codec<std::int8_t>` / `Codec<std::int16_t>` / `Codec<std::int32_t>` / `Codec<std::int64_t>` | `byte` / `shortint` / `int` / `longint` | `shuttle_codec_i8` / `shuttle_codec_i16` / `shuttle_codec_i32` / `shuttle_codec_i64` |
+| `bool` | `Codec<bool>` | `bit` | `shuttle_codec_bool` |
+| `float` | `Codec<float>` | `shortreal` | `shuttle_codec_f32` |
+| `double` | `Codec<double>` | `real` | `shuttle_codec_f64` |
+| `std::string` | `Codec<std::string>` | `string` | `shuttle_codec_string` |
+| `std::vector<T>` | `Codec<std::vector<T>>` (preset of `VectorCodec<T, Codec<T>>`) | typed queue `T x[$]` of the matching element | `shuttle_codec_vec #(E, C)` (element type and element codec), or a preset such as `shuttle_codec_vec_u32` / `shuttle_codec_vec_string` / `shuttle_codec_vec_enum #(E)` |
+| `std::array<T, N>` | `Codec<std::array<T, N>>` (preset of `ArrayCodec<T, N, Codec<T>>`) | — | no built-in SV codec; write a custom codec |
+| enum | `Codec<E>` | the enum's base type | `shuttle_codec_enum #(E)` |
+| reflected struct / class | `Codec<T>` (delegates to `FieldsCodec<T>`) | reflected class | reflected class |
 
-Any 1/2/4/8-byte C++ integral type maps to the codec of that width; the fixed-width types in the
-table are the portable spelling for cross-language messages. SV codec formals are carriers: a
-field may use any assignment-compatible type of the same width (for example `logic [31:0]` with
-`shuttle_codec_u32`), and the codec decides the encoding.
-
-Built-in codecs and hand-written codecs use the same interface:
-
-::: code-group
-
-```cpp [C++ field codec]
-struct MyCodec {
-  static constexpr bool available = true;
-  static void encode(Writer& w, const T& v);
-  static T decode(Reader& r);
-};
-```
-
-```systemverilog [SystemVerilog field codec]
-class my_codec;
-  static function void encode(ref byte q[$], input T v);
-  static function void decode(const ref byte b[], ref int pos, output T v);
-endclass
-```
-
-:::
-
-A field may override the default codec with its own codec type; a generic container codec (C++
-`VectorCodec` / `ArrayCodec`, SV `shuttle_codec_vec`) takes a custom element codec; and a reflected type
-exposes its generated field-list codec (`FieldsCodec<T>` in C++, `encode` / `decode` in SV) so a
-hand-written whole-object codec can wrap it.
+All byte layouts use big-endian byte order. C++ picks the codec from the field type, so the C++
+codec column is the `Codec<...>` that the field type selects and is normally left implicit; SV
+names the codec on each field entry. Any 1/2/4/8-byte C++ integral type maps to the codec of that
+width; the fixed-width types in the table are the portable spelling for cross-language messages.
+SV codec formals are carriers: a field may use any assignment-compatible type of the same width
+(for example `logic [31:0]` with `shuttle_codec_u32`), and the codec decides the encoding.
 
 SV also has the object-reference field codec `shuttle_codec_ref #(T)`: it writes a 4-byte big-endian
 `u32` id into the frame and resolves the id on the SV side; a reference queue uses
 `shuttle_codec_vec_ref #(T)`. They have no C++ counterpart; see [Object references](#object-references).
-
-## Binary layout rules
-
-- Fields encode in declaration order, with no field names, tags or padding.
-- Integers are big-endian by width; signed values are two's complement; `bool` is one byte `0`/`1`.
-- `float` / `double` use the IEEE-754 bit pattern, big-endian.
-- A string is a big-endian `u32` byte count followed by its bytes; a vector is a big-endian `u32`
-  element count followed by its encoded elements.
-- `std::array<T, N>` writes `N` elements inline without a length prefix.
-- Enums encode by their underlying width; nested reflected values expand recursively inline without
-  a length prefix.
-- Inheritance lays out the base subobject first, then the derived fields; a chain composes as
-  `Base` → `Derived` → `Leaf`.
-- A reflected type tag is the stringified struct or class name and is not part of the payload bytes.
-  Both sides must use the same spelling.
-- Each side must declare fields in the same order with matching codecs and widths. C++ supports at
-  most 64 fields in `SHUTTLE_REFLECT`; the SV macro has no arity cap, but a cross-language message
-  is limited by the C++ side.
-- The SV base width of an enum must match the C++ `std::underlying_type_t<T>` width.
-  `shuttle_codec_enum #(E)` supports 8-, 16-, 32- and 64-bit base types.
-- SV reflection macros pack with `{>>{...}}` (declaration order), never `{<<{...}}`.
 
 ## Whole-type codecs
 
@@ -98,14 +51,6 @@ std::vector<std::byte> encode(const T& v);
 
 template <typename T>
 T decode(const std::vector<std::byte>& bytes);
-
-template <typename T>
-struct TypeTag {
-  static std::string get();
-};
-
-template <typename T>
-std::string type_tag_of();
 
 ```
 
@@ -142,28 +87,10 @@ larger than the remaining bytes, an unknown enum value with no valid representat
 malformed nested message throw `DecodeError`. For `std::string`, a declared length greater than
 `remaining()` throws `DecodeError("shuttle: string length exceeds remaining bytes")`.
 
-The type tag is independent of the codec and comes only from `TypeTag<T>`. C++
-`type_tag_of<T>()` returns `TypeTag<T>::get()`: the built-in canonical names are `"i8"`, `"u8"`,
-… `"i64"`, `"u64"`, `"f32"`, `"f64"`, `"bool"` and `"string"`; every other type defaults to
-`typeid(T).name()`. `SHUTTLE_REFLECT` / `SHUTTLE_REFLECT_DERIVED` specialize `TypeTag<T>` to the
-stringified struct name, which is the portable spelling and does not depend on which codec is
-selected. A type without reflection still works on pure-C++ topics through its `typeid` spelling,
-but that spelling is compiler-dependent and must not be used across a language boundary; a
-`TypeTag<T>` specialization supplies a portable identity without writing a codec.
-
-On the SV side `shuttle_type_tag #(T)::get()` performs the same lookup over a registry keyed by
-`$typename(T)`. The registry pre-registers the native scalar spellings under the canonical C++
-names (`byte` → `"i8"`, `byte unsigned` → `"u8"`, …, `bit` → `"bool"`, `string` → `"string"`;
-`integer` also maps to `"i32"`). A reflected message class registers its `type_tag` (the
-stringified class name) automatically in `shuttle_reflect_begin`. An enum or a hand-written type
-outside reflection can register a portable type tag with `` `shuttle_register_type(T, "Tag") `` at
-module or package scope, where `T` is a simple identifier. Registering the same type twice with the
-same type tag is allowed; a conflicting type tag is fatal. A lookup of an unregistered type returns `""` from the
-registry, and `get()` falls back to `$typename(T)`, which is enough for SV-internal delivery;
-register a portable type tag when the same type must match the C++ side. Publisher,
-mailbox and requester handles resolve the type tag from `T`, so they cannot be given a conflicting
-spelling; SV subscriptions still pass the type tag as an explicit string because a sink is not
-parameterized by the value type, and `"*"` selects every type.
+The type tag is independent of the codec: changing `C` changes the bytes, never the logical type
+identity, and a type with no codec still has a type tag. C++ entries resolve it from `T`; on the SV
+side handles do the same through `shuttle_type_tag #(T)::get()`, while subscriptions pass the tag
+string explicitly. See [Type tags](typetag.md).
 
 On the SV side a reflected message class follows the codec-class convention generated by the
 reflection macros: an optional `type_tag`, static `encode` and `decode`, plus the internal
@@ -182,23 +109,19 @@ decodes a native value with an explicit codec; `UartTx tx = shuttle_packer #(Uar
 uses the reflected class codec. The packer never sees the type tag.
 
 A generic SV codec such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` or `shuttle_codec_ref #(T)` also
-has no `type_tag`. Pass it as `C`; the payload type resolves to its registry type tag if it is a built-in
-scalar or a reflected class, and otherwise to `$typename(T)`. Register a portable type tag separately
-when the enum or hand-written type also crosses the C++ boundary. For an enum:
+has no `type_tag`. Pass it as `C`; the type tag comes from the value type, not from the codec (see
+[Type tags](typetag.md)). For an enum:
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
-`shuttle_register_type(e8_t, "e8_t")
 typedef shuttle_codec_enum #(e8_t) e8_codec;
 shuttle_publisher #(e8_t, e8_codec) pub = new("demo.enum");
 e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
 ```
 
-SV publisher, mailbox and requester handles resolve the type tag for `T` through
-`shuttle_type_tag #(T)::get()`; they have no `TAG` template argument. A subscriber's type tag
-argument is the type tag string itself, and `"*"` selects every type. The resolved type tag is never
-empty, and `"*"` is rejected on a publication. The same codec type is used by
-`shuttle_publisher`, `shuttle_requester`, `shuttle_mailbox` and `shuttle_packer`.
+`shuttle_publisher`, `shuttle_requester`, `shuttle_mailbox` and `shuttle_packer` use the same codec
+type. The codec never determines the resolved type tag; see [Type tags](typetag.md) for how handles
+and subscriptions obtain it.
 
 ## Reflection macros
 
@@ -227,7 +150,8 @@ empty, and `"*"` is rejected on a publication. The same codec type is used by
 The C++ three-piece form `SHUTTLE_REFLECT_BEGIN(Type)` / field entries / `SHUTTLE_REFLECT_END(Type)`
 must appear at global scope after the complete definition of `Type`. It generates
 `FieldsCodec<Type>`, a reusable field-list codec with `available = true`, `encode`, `decode_into`
-and `decode`, and specializes `TypeTag<Type>` to the stringified type name; when
+and `decode`, and specializes `TypeTag<Type>` to the stringified type name (see
+[Type tags](typetag.md)); when
 `FieldsCodec<Type>` is available it also makes the ordinary `Codec<Type>` surface available unless
 the user supplies an explicit `Codec<Type>` specialization.
 Field entries are evaluated in declaration order and encode with the writer/reader passed through
@@ -255,7 +179,7 @@ shown above. Its entries:
   `encode(ref byte q[$], input <type> v)` and
   `decode(const ref byte b[], ref int pos, output <type> v)` surface. Built-in scalar and vector
   codecs, their formal types and their C++ counterparts are in the shared
-  [type mapping](#type-mapping).
+  [built-in type mapping](#built-in-type-mapping).
 - **Vectors** take a typed queue (`int unsigned samples[$]` with `shuttle_codec_vec_u32`); the field
   declaration must match the element type exactly. The generic form is
   `shuttle_codec_vec #(ElementType, ElementCodec)`: write `shuttle_codec_vec #(Inner, Inner)` for a custom
@@ -519,5 +443,6 @@ endclass
 
 ## Related
 
+- [Type tags](typetag.md) — logical type identity, `TypeTag<T>` and the SV type tag registry.
 - [C++ reference](cpp.md) — headers and the C++ error model.
 - [SystemVerilog reference](sv.md) — package units and SV conventions.

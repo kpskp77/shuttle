@@ -1,0 +1,99 @@
+# 类型标签 {#typetag}
+
+**类型标签**是消息类型的逻辑标识，形式是一个字符串。broker 用它在 topic 上绑定类型，并把同一个字符串写进每帧的元数据。每个 topic 只绑定一个类型标签；带类型订阅按它过滤；跨语言投递时，C++ 和 SystemVerilog 必须给出同一个字符串。类型标签和[编解码器](codec.md)分开：编解码器决定值怎样变成字节，类型标签决定 topic 和订阅指向哪个值类型。
+
+## C++ 类型标签 {#cpp-type-tags}
+
+```cpp
+template <typename T, typename Enable = void>
+struct TypeTag {
+  static std::string get();
+};
+
+template <typename T>
+std::string type_tag_of();
+```
+
+`type_tag_of<T>()` 返回 `TypeTag<T>::get()`。内置特化给出固定名字：
+
+| C++ 类型 | 类型标签 |
+|---|---|
+| `std::int8_t` / `std::int16_t` / `std::int32_t` / `std::int64_t` | `"i8"` / `"i16"` / `"i32"` / `"i64"` |
+| `std::uint8_t` / `std::uint16_t` / `std::uint32_t` / `std::uint64_t` | `"u8"` / `"u16"` / `"u32"` / `"u64"` |
+| `float` / `double` | `"f32"` / `"f64"` |
+| `bool` | `"bool"` |
+| `std::string` | `"string"` |
+
+其他整数类型按宽度和有无符号映射到上表对应的名字，跨语言时应使用固定宽度类型。其余类型默认取 `typeid(T).name()`。
+
+`SHUTTLE_REFLECT` 和 `SHUTTLE_REFLECT_DERIVED` 把 `TypeTag<T>` 特化成类型名的字符串形式。这个拼写可移植，和选中哪个编解码器无关。没有反射的类型在纯 C++ topic 上仍可凭 `typeid` 拼写工作，但该拼写依赖编译器，不能用于跨语言边界。需要可移植名字时，特化 `TypeTag<T>`，不必另写编解码器：
+
+```cpp
+template <>
+struct shuttle::TypeTag<BusId> {
+  static std::string get() { return "BusId"; }
+};
+```
+
+C++ 入口（`Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>` 和 `mailbox<T, C>`）都从 `T` 解析类型标签，编解码器参数 `C` 从不改变它。`subscribe_bytes` 和 `mailbox_bytes` 没有类型过滤，也没有类型标签。
+
+## SystemVerilog 类型标签 {#sv-type-tags}
+
+```systemverilog
+class shuttle_type_tag #(type T = int);
+  static function automatic string get();
+endclass
+
+`shuttle_register_type(T, "Tag")
+```
+
+`shuttle_type_tag #(T)::get()` 查询一张以 `$typename(T)` 为键的注册表。内置标量已经按 C++ 的固定名字登记：
+
+| SV 类型 | 类型标签 |
+|---|---|
+| `byte` | `"i8"` |
+| `byte unsigned` | `"u8"` |
+| `shortint` | `"i16"` |
+| `shortint unsigned` | `"u16"` |
+| `int`、`integer` | `"i32"` |
+| `int unsigned` | `"u32"` |
+| `longint` | `"i64"` |
+| `longint unsigned` | `"u64"` |
+| `shortreal` | `"f32"` |
+| `real` | `"f64"` |
+| `bit` | `"bool"` |
+| `string` | `"string"` |
+
+反射消息类声明 `localparam string type_tag = "<类名>"`，并在 `shuttle_reflect_begin` 里自动登记。枚举和不走反射的手写类型可以在 module 或 package 作用域用 `` `shuttle_register_type(T, "Tag") `` 登记可移植标签，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；标签为空会终止运行，已登记的类型换一个标签也会终止运行。
+
+查询未登记的类型时，注册表返回 `""`，`get()` 再回退到 `$typename(T)`。这个回退足够 SV 内部投递使用；要让同一个类型在 C++ 侧也对上，必须登记可移植类型标签。`shuttle_publisher`、`shuttle_mailbox` 和 `shuttle_requester` 句柄从 `T` 解析类型标签，不接收独立的类型标签参数。SV 订阅仍要显式传入类型标签字符串，因为 sink 不按值类型参数化；`"*"` 表示匹配所有类型。
+
+```systemverilog
+typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
+`shuttle_register_type(e8_t, "e8_t")
+
+string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
+```
+
+通用 SV 编解码器 `shuttle_codec_enum #(E)`、`shuttle_codec_vec #(E, C)` 和 `shuttle_codec_ref #(T)` 不携带 `type_tag`。类型标签属于值类型，所以枚举或手写类型若要跨 C++ 边界，除了编解码器，还要用 `shuttle_register_type` 登记标签。
+
+## 类型标签与编解码器 {#type-tags-and-codecs}
+
+类型标签与字节布局相互独立。换 `C` 只改变字节，不改变逻辑类型标识；没有可用编解码器的类型也仍有类型标签。这类类型可以在 C++ 带类型订阅上工作，投递给 SV 或字节订阅者时则报 `PublishError`。类型标签随帧元数据传送（`Meta::type_tag`），不进入 payload 字节，`shuttle_packer` 也看不到它。
+
+接收多种类型标签的接收方用一个无类型 SV sink，订阅 `"*"`，再按 `meta.type_tag` 选择解码分支。帧元数据见[帧元数据](publish.md#frame-metadata)，字节布局见[编解码、反射与二进制布局](codec.md)。
+
+## 失败 {#failures}
+
+| 条件 | C++ | SystemVerilog |
+|---|---|---|
+| 注册的类型标签为空 | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
+| 同一类型登记成另一个类型标签 | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
+| 订阅注册的类型标签为空 | — | 返回 `null` 并记 error；空类型标签不会被当成通配符 |
+| 发布使用空类型标签或 `"*"` | — | 在 DPI 边界被拒绝 |
+
+## 相关页面
+
+- [编解码、反射与二进制布局](codec.md)：二进制布局、反射宏和编解码器。
+- [发布与订阅](publish.md)：topic 绑定、帧元数据和订阅。
+- [概念](../concepts.md#topic-和类型标签)：topic 和类型标签的规则。
