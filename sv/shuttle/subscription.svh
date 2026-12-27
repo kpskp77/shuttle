@@ -154,28 +154,37 @@ endclass
 
 // ── Subscription entry points ──────────────────────────────────────────
 // ── Subscription: the entry is decided by *which function is called* ───
-// One-to-one with C++ subscribe(pattern, fn) / subscribe(pattern, nb(fn)):
-//   shuttle_subscribe    → register the blocking entry (export task, may consume simulation time)
-//   shuttle_subscribe_nb → register the nonblocking entry (export function,
-//                            zero delay, enforced by the compiler)
+// One-to-one with C++ subscribe<T>(pattern, fn) / subscribe<T>(pattern, nb(fn)):
+//   shuttle_subscriber #(T)::sub              → blocking entry (export task, may
+//                                                consume simulation time)
+//   shuttle_subscriber #(T)::sub_nb           → nonblocking entry (export
+//                                                function, zero delay, enforced
+//                                                by the compiler)
+//   shuttle_subscriber #(T)::sub_with_cleanup → blocking entry plus a cleanup
+//                                                hook (no nonblocking variant)
+// The type tag is resolved internally from T through shuttle_type_tag #(T)::get();
+// the callback itself receives bytes + meta and still decodes via shuttle_packer.
+// This matches the C++ shape where T selects the type filter and removes the
+// possibility of passing a tag that disagrees with the payload type at the call
+// site. The tag is never empty; an unregistered T falls back to $typename(T).
 // To get both entries on one object, register twice (two subscribers, two
-// callbacks per frame). The type_tag is a required argument of every entry
-// point — whether a registration is type-filtered is a decision at the call
-// site, never a parameter someone forgot — and an empty tag is rejected (the
-// error line below: no subscriber, no silent wildcard). A concrete type_tag
-// on a concrete topic binds that topic eagerly through the DPI declaration
-// entry, and a mismatch with its binding is reported on the C++ side. A
-// wildcard pattern only carries the tag for per-frame type filtering. "*" is
-// the wildcard: the registration then matches every frame under the pattern
-// whatever its tag, which is the SV counterpart of C++ subscribe_bytes (an SV
-// sink receives bytes anyway, so the broker never reinterprets its payload).
-// For "two behaviors behind the same entry", create two objects — SV has no
-// closures, which is equivalent to two lambdas on the C++ side.
+// callbacks per frame). The entry is the same rule as C++ subscribe(pattern, fn)
+// vs subscribe(pattern, nb(fn)): two objects for two behaviors behind the same
+// entry — SV has no closures, which is equivalent to two lambdas on the C++ side.
+//
+// Raw byte entries mirror C++ subscribe_bytes: they pass the wildcard tag "*"
+// and match every frame under the pattern whatever its tag, with no type-filter
+// argument at all. An SV sink receives bytes anyway, so the broker never
+// reinterprets its payload; when the receiver expects a specific frame type it
+// selects the decoding arm on meta.type_tag. The three shapes are:
+//   shuttle_subscribe_bytes                → blocking entry
+//   shuttle_subscribe_bytes_nb             → nonblocking entry
+//   shuttle_subscribe_bytes_with_cleanup   → blocking entry plus cleanup hook
 // The entry is no longer inferred from "which interface classes the class
 // implements": the old implementation's $cast probing was exactly the root
 // cause of subscriber_count and `publish_now` behavior diverging between C++
 // and SV for the same configuration.
-// Internal: shared implementation of the two public registration functions
+// Internal: shared implementation of the public registration functions
 // (VCS 2018.09 rejects local functions inside packages, so this is not
 // declared local; the naming convention marks it internal)
 function automatic shuttle_subscription shuttle_register_(string pattern, shuttle_sink s,
@@ -201,26 +210,49 @@ function automatic shuttle_subscription shuttle_register_(string pattern, shuttl
   return sub;
 endfunction
 
-// blocking entry (SV: export task): ≙ C++ subscribe(pattern, fn)
-function automatic shuttle_subscription shuttle_subscribe(string pattern, shuttle_sink cb,
-                                                          string type_tag);
-  return shuttle_register_(pattern, cb, null, type_tag, SHUTTLE_CAP_BLOCKING);
+// Typed registration entries: the type tag comes from T.
+class shuttle_subscriber #(type T = int);
+  // blocking entry (SV: export task): ≙ C++ subscribe<T>(pattern, fn)
+  static function automatic shuttle_subscription sub(string pattern, shuttle_sink cb);
+    return shuttle_register_(pattern, cb, null, shuttle_type_tag #(T)::get(),
+                             SHUTTLE_CAP_BLOCKING);
+  endfunction
+
+  // nonblocking entry (SV: export function): ≙ C++ subscribe<T>(pattern, nb(fn))
+  static function automatic shuttle_subscription sub_nb(string pattern, shuttle_sink_nb cb);
+    return shuttle_register_(pattern, null, cb, shuttle_type_tag #(T)::get(),
+                             SHUTTLE_CAP_NONBLOCKING);
+  endfunction
+
+  // blocking entry with a cleanup hook: ≙ C++ subscribe<T>(pattern, fn,
+  // on_cleanup). Every target is revocable; this overload only registers where the
+  // cleanup runs, and only a blocking entry can carry a hook (why: see
+  // docs/architecture.md, "Revocation is a decision taken while the frame is in
+  // flight") — there is no nonblocking variant.
+  static function automatic shuttle_subscription sub_with_cleanup(
+      string pattern, shuttle_cleanup_sink cb);
+    return shuttle_register_(pattern, cb, null, shuttle_type_tag #(T)::get(),
+                             SHUTTLE_CAP_BLOCKING, cb);
+  endfunction
+endclass
+
+// Raw byte entries: no type filter, match every tag under the pattern.
+// blocking entry (SV: export task): ≙ C++ subscribe_bytes(pattern, fn)
+function automatic shuttle_subscription shuttle_subscribe_bytes(string pattern, shuttle_sink cb);
+  return shuttle_register_(pattern, cb, null, "*", SHUTTLE_CAP_BLOCKING);
 endfunction
 
-// nonblocking entry (SV: export function): ≙ C++ subscribe(pattern, nb(fn))
-function automatic shuttle_subscription shuttle_subscribe_nb(string pattern, shuttle_sink_nb cb,
-                                                             string type_tag);
-  return shuttle_register_(pattern, null, cb, type_tag, SHUTTLE_CAP_NONBLOCKING);
+// nonblocking entry (SV: export function): ≙ C++ subscribe_bytes(pattern, nb(fn))
+function automatic shuttle_subscription shuttle_subscribe_bytes_nb(string pattern,
+                                                                   shuttle_sink_nb cb);
+  return shuttle_register_(pattern, null, cb, "*", SHUTTLE_CAP_NONBLOCKING);
 endfunction
 
-// blocking entry with a cleanup hook: ≙ C++ subscribe(pattern, fn,
-// on_cleanup). Every target is revocable; this overload only registers where the
-// cleanup runs, and only a blocking entry can carry a hook (why: see
-// docs/architecture.md, "Revocation is a decision taken while the frame is in
-// flight") — there is no nonblocking variant.
-function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
-    string pattern, shuttle_cleanup_sink cb, string type_tag);
-  return shuttle_register_(pattern, cb, null, type_tag, SHUTTLE_CAP_BLOCKING, cb);
+// blocking entry with a cleanup hook: ≙ C++ subscribe_bytes(pattern, fn,
+// on_cleanup)
+function automatic shuttle_subscription shuttle_subscribe_bytes_with_cleanup(
+    string pattern, shuttle_cleanup_sink cb);
+  return shuttle_register_(pattern, cb, null, "*", SHUTTLE_CAP_BLOCKING, cb);
 endfunction
 
 `endif  // SHUTTLE_SUBSCRIPTION_SVH

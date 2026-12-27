@@ -3,7 +3,7 @@
 
 // ── Mailbox: a subscription with a queue (mirror of shuttle::Mailbox<T>) ──
 // "Wait for the next frame" instead of "let a callback handle each frame".
-// A mailbox **is one subscriber**: it registers through shuttle_subscribe_nb
+// A mailbox **is one subscriber**: it registers through shuttle_subscriber #(T)::sub_nb
 // (nonblocking entry — pushing into the queue never blocks), so it joins the
 // target set, counts in shuttle_publication::subscriber_count() and honours
 // wildcard patterns exactly like any other subscription.
@@ -20,11 +20,12 @@
 //
 // Typed and raw twins of the C++ pair: shuttle_mailbox #(T, C) is Mailbox<T>
 // — C is the byte codec (defaults to T) and the broker type identity comes from
-// shuttle_type_tag #(T)::get(); it registers with that tag and decodes through
+// shuttle_type_tag #(T)::get(); it registers through shuttle_subscriber #(T) and decodes through
 // shuttle_packer #(T, C) inside the nonblocking callback, so try_recv / recv
 // hand back a shuttle_mailbox_item #(T) whose value is already the T
 // (MailboxItem<T> on the C++ side).
-// shuttle_mailbox_bytes is mailbox_bytes: it registers with "*" and keeps the
+// shuttle_mailbox_bytes is mailbox_bytes: it registers through the raw byte entry
+// (shuttle_subscribe_bytes_nb) and keeps the
 // encoded payload bytes for wildcard readers or types without an SV counterpart.
 
 typedef byte shuttle_bytes_t[];
@@ -186,7 +187,7 @@ class shuttle_mailbox #(type T, type C = T);
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
     sink_ = new(capacity, overflow, pattern);
-    sub_  = shuttle_subscribe_nb(pattern, sink_, shuttle_type_tag #(T)::get());
+    sub_  = shuttle_subscriber #(T)::sub_nb(pattern, sink_);
   endfunction
 
   function bit valid();
@@ -232,7 +233,7 @@ class shuttle_mailbox_bytes;
   function new(string pattern, int capacity = 0,
                int overflow = SHUTTLE_OVERFLOW_DROP_OLDEST);
     sink_ = new(capacity, overflow, pattern);
-    sub_  = shuttle_subscribe_nb(pattern, sink_, "*");
+    sub_  = shuttle_subscribe_bytes_nb(pattern, sink_);
   endfunction
 
   function bit valid();

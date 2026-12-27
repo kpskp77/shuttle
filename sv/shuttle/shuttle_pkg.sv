@@ -27,9 +27,9 @@
 //
 // Callback entry model (matches the registration-entry rule on the C++ side):
 //   shuttle_sink    — blocking entry (export task, may consume simulation time),
-//                     registered via shuttle_subscribe
+//                     registered via shuttle_subscriber #(T)::sub
 //   shuttle_sink_nb — nonblocking entry (export function, zero delay),
-//                     registered via shuttle_subscribe_nb
+//                     registered via shuttle_subscriber #(T)::sub_nb
 //   One subscriber class may implement both (multiple interface-class
 //   implementations, zero intrusion into existing code); which entry is used
 //   is then decided by which registration function is called — for both,

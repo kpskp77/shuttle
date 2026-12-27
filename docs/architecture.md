@@ -32,7 +32,7 @@ Consequences that are used everywhere below:
 ```
 ┌───────────────────────────────────────── user code ──────────────────────────────────────────┐
 │  C++: Publisher<T,C>  subscribe<T,C>  Publication  Subscription  Trigger                    │
-│  SV : shuttle_publisher #(T,C)  shuttle_subscribe  sink(_nb)  handle                         │
+│  SV : shuttle_publisher #(T,C)  shuttle_subscriber #(T)  sink(_nb)  handle                    │
 └───────────────────────┬───────────────────────────────────────────────────┬──────────────────┘
                         │ include/shuttle/*.hpp                             │ sv/shuttle/shuttle_pkg.sv
 ┌───────────────────────▼──────────────────────┐         ┌──────────────────▼──────────────────┐
@@ -87,8 +87,9 @@ per-subscriber / per-topic counters for the terminal states. `unordered` skips t
 ### One registration = one subscriber = one entry
 
 The entry a subscriber is invoked through is decided by the function called at registration: C++
-`subscribe(fn)` / SV `shuttle_subscribe` = blocking entry; C++ `subscribe(nb(fn))` / SV
-`shuttle_subscribe_nb` = nonblocking entry; `serve(...)` follows the same split. There is no
+`subscribe(fn)` / SV `shuttle_subscriber #(T)::sub` = blocking entry; C++ `subscribe(nb(fn))` / SV
+`sub_nb` (and `shuttle_subscribe_bytes` / `shuttle_subscribe_bytes_nb` for raw bytes) = nonblocking
+entry; `serve(...)` follows the same split. There is no
 runtime entry parameter anywhere in the public API, and a class is never probed (e.g. with
 `$cast` against interface classes) to auto-register both entries.
 
@@ -325,7 +326,7 @@ that runs later would race the very code it is supposed to repair.
 
 The hook is a property of the registration, not of the frame: it is passed at subscribe time
 (`subscribe<T, C>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)`,
-`shuttle_subscribe_with_cleanup`), which makes
+`shuttle_subscriber #(T)::sub_with_cleanup` or `shuttle_subscribe_bytes_with_cleanup`), which makes
 it statically known, one-shot, and visible in the subscriber's type. Every target of a frame is
 revocable whether or not its registration carries a hook; the hook decides only *where* the cleanup
 of a revoked frame runs. Consequently it is invoked *only* for targets that are `active` at
@@ -350,9 +351,10 @@ handler, on_cleanup)` reuses `serve`'s body and goes through the three-argument 
 overload, because a C++ responder is a plain callable and may block. A nonblocking handler with
 `on_cleanup` is rejected by a deleted overload. SV has no
 responder interfaces or `serve` factory: a callback registers an ordinary `shuttle_sink` /
-`shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscribe_with_cleanup` when it
-needs a hook) and answers inside it with `shuttle_publisher #(TResp, CResp)::reply`, which echoes
-`corr_id`. The hook travels through the same `shuttle_subscribe_with_cleanup` call that creates
+`shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscriber #(T)::sub_with_cleanup`
+when it needs a hook; raw bytes use the `shuttle_subscribe_bytes*` entries) and answers inside it
+with `shuttle_publisher #(TResp, CResp)::reply`, which echoes
+`corr_id`. The hook travels through the same `sub_with_cleanup` call that creates
 the registration, and no adapter picks a shape or decides *when* a service has finished.
 
 An export task cannot be unwound from C++ either: it is the C++ caller's frame, and C++ does not
@@ -437,14 +439,14 @@ The last line of defense in the typed callback adapter: a `raw_ops` frame (unbou
 bytes) hitting a typed subscriber throws `PublishError` instead of bit-casting `vector<byte>` to `T`.
 
 An empty `Subscriber::filter_tag` is not type-disjoint: it matches every tag under the name, which
-is what `subscribe_bytes` and the SV byte sinks register. It is
-internal, though — no user-facing
-entry point lets a caller spell it empty. The wildcard has a spelling of its own, `"*"` (the same
-`*` topic patterns use), and `svdpi` translates it to the empty filter: `subscription_tag` accepts
-`"*"`, refuses `""`, and `publication_tag` refuses both (a frame names one type). The tag is a
-required argument of the SV subscription entry points: a sink is not parameterized by the value
-type. Handles that are parameterized by `T` (`shuttle_publisher`, `shuttle_mailbox`,
-`shuttle_requester`) take no tag argument; they resolve it through the registry factory
+is what `subscribe_bytes` and the SV raw byte entries register. It is internal, though — no
+user-facing entry point lets a caller spell it empty. The wildcard still has its own spelling,
+`"*"` (the same `*` topic patterns use), at the DPI boundary: `svdpi` translates `"*"` to the empty
+filter — `subscription_tag` accepts `"*"`, refuses `""`, and `publication_tag` refuses both (a frame
+names one type). Typed SV subscriptions use `shuttle_subscriber #(T)`, which resolves the tag from
+`T`; raw byte subscriptions register through `shuttle_subscribe_bytes*` with `"*"`. Handles that are
+parameterized by `T` (`shuttle_publisher`, `shuttle_mailbox`, `shuttle_requester`,
+`shuttle_subscriber`) take no tag argument; they resolve it through the registry factory
 `shuttle_type_tag #(T)::get()`, keyed by `$typename(T)`. The registry gives built-in scalars the
 canonical C++ names, reflection registers a class's `type_tag`, and an enum or hand-written type
 registers with `` `shuttle_register_type ``. A type can hold only one tag: a conflicting
@@ -591,8 +593,8 @@ frames reach blocking entries there per the publisher's own policy.
 `TResp fn(req, meta)` lets the return type decide the shape. SV keeps no responder interface or
 `serve` factory: register `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` on the request
 topic and call `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` inside the callback. The registration
-call picks the entry (`shuttle_subscribe`, `shuttle_subscribe_nb` or
-`shuttle_subscribe_with_cleanup`), so one registration still means one entry. The callback decodes
+call picks the entry (`shuttle_subscriber #(T)::sub`, `sub_nb` or `sub_with_cleanup`, or the
+corresponding `shuttle_subscribe_bytes*` form), so one registration still means one entry. The callback decodes
 the request payload itself, which leaves one object free to answer more than one response type
 instead of being tied to one by a responder interface.
 
@@ -675,7 +677,8 @@ publisher's stack inside `publish_now`, where blocking would deadlock the publis
 delivered to this subscriber") are two different ledgers; `reject` reuses the normal `Failure`
 channel rather than inventing a new one. Closing is idempotent (unsubscribe + wake waiters), and
 the queue stays readable after `close()`. The SV mailbox (`shuttle_pkg::shuttle_mailbox`) is pure
-SV over `shuttle_subscribe_nb` and weave's SV-only notification (`weave_notify`: `notify()` /
+SV over `shuttle_subscriber #(T)::sub_nb` (raw bytes via `shuttle_subscribe_bytes_nb`) and weave's
+SV-only notification (`weave_notify`: `notify()` /
 `wait_notify()` / `wait_notify_for()`) — no new DPI entries; SV has no exceptions, so only
 `drop_oldest` / `drop_newest` exist there, and every bound is femtoseconds (see the *SV waits and
 SV time* section of [backends.md](backends.md)). It mirrors the C++ pair: `shuttle_mailbox #(T, C)`
@@ -683,7 +686,7 @@ registers with `shuttle_type_tag #(T)::get()`, decodes each frame with
 `shuttle_packer #(T, C)::unpack` inside its
 nonblocking delivery callback, and hands back `shuttle_mailbox_item #(T)` (`T value` +
 `shuttle_meta`), the SV mirror
-of `MailboxItem<T>`; `shuttle_mailbox_bytes` registers with `"*"` and queues raw payload bytes as
+of `MailboxItem<T>`; `shuttle_mailbox_bytes` uses the raw byte entries and queues raw payload bytes as
 a default `shuttle_mailbox_item`. Decoding belongs to the mailbox, so a reflected class handle
 arrives at the reader already decoded.
 
@@ -862,11 +865,11 @@ and the tag is the macro's default class name.
 
 Nothing downstream of the codec learns about references. The generated surface is the ordinary
 message-class and field-codec surface, so `FObj` is a payload type for `shuttle_publisher #(FObj)`,
-`shuttle_requester #(FObj, Rsp)`, `shuttle_mailbox #(FObj)`, the `shuttle_subscribe*` entries and
+`shuttle_requester #(FObj, Rsp)`, `shuttle_mailbox #(FObj)`, the `shuttle_subscriber #(T)` entries and
 `shuttle_field(obj, FObj)`; the framework has no reference branch
 and no external ref wrapper. A sink gets the raw `byte payload[]` and calls `shuttle_packer #(T, C)::unpack(payload)`;
-a typed mailbox decodes inside its delivery callback, while `shuttle_mailbox_bytes` under `"*"`
-queues raw bytes. A receiver that handles several tags selects the arm on `meta.type_tag`. There is no `shuttle_ref_publisher`,
+a typed mailbox decodes inside its delivery callback, while `shuttle_mailbox_bytes` through the raw
+byte entries queues raw bytes. A receiver that handles several tags selects the arm on `meta.type_tag`. There is no `shuttle_ref_publisher`,
 `shuttle_ref_subscription`, `shuttle_ref_mailbox` or `shuttle_ref_sink` family. A null handle logs
 an error and encodes id 0; decoding id 0 yields null.
 

@@ -31,7 +31,7 @@ module shuttle_tests_fatal_sv_batch;
     automatic XMsg                    m    = new();
     automatic shuttle_subscription    sub;
     sink.pub = pub;
-    sub = shuttle_subscribe("fatal.sv.batch", sink, "XMsg");
+    sub = shuttle_subscriber #(XMsg)::sub("fatal.sv.batch", sink);
     m.addr = 32'hB1;
     m.data = 32'h0;
     pub.publish_serial(m).wait_done();

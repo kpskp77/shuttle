@@ -137,7 +137,7 @@ package shuttle_tests_fixtures;
     `shuttle_reflect_end
   endclass
 
-  // ── Implements both entries: shuttle_subscribe registers the blocking entry, shuttle_subscribe_nb the
+  // ── Implements both entries: shuttle_subscriber #(T)::sub registers the blocking entry, sub_nb registers the
   //    nonblocking entry (isomorphic to C++ subscribe(fn) / subscribe(nb(fn))) ─────────
   class Rec implements shuttle_sink, shuttle_sink_nb;
     int     blk_count = 0;

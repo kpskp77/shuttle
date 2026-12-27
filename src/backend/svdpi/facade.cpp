@@ -63,7 +63,8 @@ Publication track_pub(Publication pub) {
   return pub;
 }
 
-// SV's registration selector (1 = `shuttle_subscribe`, 2 = `shuttle_subscribe_nb`) →
+// SV's registration selector (1 = `shuttle_subscriber #(T)::sub`, 2 =
+// `shuttle_subscriber #(T)::sub_nb`) →
 // Capability. Precisely one of the two: never a set of bits, and never "none" —
 // the entry is a property of the registering call, not of the runtime
 // (the one-registration-one-entry rule in AGENTS.md). nullopt = a value the
@@ -148,8 +149,9 @@ int pub_id(const Publication& p) {
 int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, bool has_cleanup) {
   try {
     Broker& b = Broker::get();
-    // One registration = one entry: caps must be exactly 1 (`shuttle_subscribe`) or 2
-    // (`shuttle_subscribe_nb`). Any other value is undefined — otherwise `now`
+    // One registration = one entry: caps must be exactly 1
+    // (`shuttle_subscriber #(T)::sub`) or 2 (`shuttle_subscriber #(T)::sub_nb`). Any other
+    // value is undefined — otherwise `now`
     // and `serial`/`ordered`/`unordered` would take different entries for the same
     // subscriber, violating the one-registration-one-entry rule; rejected
     // outright.

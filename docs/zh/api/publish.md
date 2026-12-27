@@ -1,6 +1,6 @@
 # 发布与订阅 {#publishing-and-subscribing}
 
-发布接口包含三个句柄和一个只读查询命名空间：发布者负责创建帧，发布句柄跟踪一帧直到完成，订阅句柄代表一次注册，C++ 的 `shuttle::broker` 提供每个 topic 的快照。两种语言的规则相同，只有声明形式不同。一次注册对应一个订阅者和一个入口，入口由注册调用决定：`subscribe(fn)` 与 `subscribe(nb(fn))`，`shuttle_subscribe` 与 `shuttle_subscribe_nb`，`serve` 与 `nb(handler)`。不要根据类实现了哪些接口或回调体里写了什么来判断入口。
+发布接口包含三个句柄和一个只读查询命名空间：发布者负责创建帧，发布句柄跟踪一帧直到完成，订阅句柄代表一次注册，C++ 的 `shuttle::broker` 提供每个 topic 的快照。两种语言的规则相同，只有声明形式不同。一次注册对应一个订阅者和一个入口，入口由注册调用决定：`subscribe(fn)` 与 `subscribe(nb(fn))`，`shuttle_subscriber #(T)::sub` 与 `sub_nb`（原始字节用 `shuttle_subscribe_bytes` 与 `shuttle_subscribe_bytes_nb`），`serve` 与 `nb(handler)`。不要根据类实现了哪些接口或回调体里写了什么来判断入口。
 
 ## 速览
 
@@ -10,7 +10,7 @@
 | 注册句柄 | `Subscription` | `shuttle_subscription` |
 | 带类型的发布者 | `Publisher<T, C>` | `shuttle_publisher #(T, C)` |
 | 帧元数据 | `Meta` | `shuttle_meta` |
-| 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe_bytes`（各含 blocking / nonblocking / 清理钩子重载） | `shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup` |
+| 订阅（blocking / nonblocking / 清理钩子） | `subscribe`、`subscribe_bytes`（各含 blocking / nonblocking / 清理钩子重载） | `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup`；原始字节 `shuttle_subscribe_bytes` / `_nb` / `_with_cleanup` |
 | 撤销与等待 | `revoke_topic`、`revoke_all`、`wait_topic`、`wait_all`、`quiesce_topic`、`quiesce_all` | `shuttle_revoke_*`、`shuttle_wait_*`、`shuttle_quiesce_*` |
 | 内省 | `shuttle::broker::topics`、`topic_info` | — |
 
@@ -59,12 +59,18 @@ class shuttle_subscription;
   function longint revoked();
 endclass
 
-function automatic shuttle_subscription shuttle_subscribe(
-    string pattern, shuttle_sink cb, string type_tag);
-function automatic shuttle_subscription shuttle_subscribe_nb(
-    string pattern, shuttle_sink_nb cb, string type_tag);
-function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
-    string pattern, shuttle_cleanup_sink cb, string type_tag);
+class shuttle_subscriber #(type T = int);
+  static function shuttle_subscription sub(string pattern, shuttle_sink cb);
+  static function shuttle_subscription sub_nb(string pattern, shuttle_sink_nb cb);
+  static function shuttle_subscription sub_with_cleanup(string pattern, shuttle_cleanup_sink cb);
+endclass
+
+function automatic shuttle_subscription shuttle_subscribe_bytes(
+    string pattern, shuttle_sink cb);
+function automatic shuttle_subscription shuttle_subscribe_bytes_nb(
+    string pattern, shuttle_sink_nb cb);
+function automatic shuttle_subscription shuttle_subscribe_bytes_with_cleanup(
+    string pattern, shuttle_cleanup_sink cb);
 ```
 
 :::
@@ -75,7 +81,7 @@ SV 句柄被垃圾回收时不会自动退订，必须显式调用 `unsubscribe(
 
 两种语言里的 `unsubscribe()` 都立即生效。如果帧已经进入快照、回调还没开始，那么这个订阅者按 `retired` 结算：它计入 `dropped`，不计入 `delivered`，也不产生 `Failure`。已经在运行的回调照常结束，除非帧另外被撤销。删除订阅不会把更早的帧从快照里移除。
 
-pattern 的语法、通配匹配和类型绑定规则见[Topic 和类型标签](../concepts.md#topic-和类型标签)。pattern 畸形时，注册在创建任何订阅者或类型绑定之前就会被拒绝。SV 的每个注册入口都必须给出 `type_tag`：匹配所有类型时写 `"*"`，空类型标签在 DPI 边界被拒绝。
+pattern 的语法、通配匹配和类型绑定规则见[Topic 和类型标签](../concepts.md#topic-和类型标签)。pattern 畸形时，注册在创建任何订阅者或类型绑定之前就会被拒绝。`shuttle_subscriber #(T)` 从 `T` 解析类型标签；原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤。SV 公开入口不接收独立的类型标签参数，空类型标签在 DPI 边界被拒绝。
 
 ### 回调与 payload
 
@@ -117,11 +123,11 @@ endclass
 
 反方向也有对应的错误：带类型订阅者收到 `raw_ops` 帧时抛出 `PublishError`，文本为 `shuttle: frame of topic ... was not materialized as a C++ object (type unbound)`。
 
-SV 没有闭包。要让两种行为各自有入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次，得到两个句柄、两个入口。broker 从不替 SV 接收方重新解释 payload 字节，所以用通配类型标签 `"*"` 订阅时，能收到任意类型标签的帧。接收多种类型时，按 `meta.type_tag` 选择解码分支（见[类型标签](typetag.md)）。解包可以用 `shuttle_packer #(T)::unpack(payload)`；显式指定编解码器时写成 `shuttle_packer #(T, C)::unpack(payload)`。也可以直接处理字节。在分发函数内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从其他 SV 进程里调用。
+SV 没有闭包。要让两种行为各自有入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次，得到两个句柄、两个入口。broker 从不替 SV 接收方重新解释 payload 字节，所以原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤，任意类型标签的帧都会到达；接收多种类型时，按 `meta.type_tag` 选择解码分支（见[类型标签](typetag.md)），而 `shuttle_subscriber #(T)` 把过滤条件绑定到 `T` 的类型标签。解包可以用 `shuttle_packer #(T)::unpack(payload)`；显式指定编解码器时写成 `shuttle_packer #(T, C)::unpack(payload)`。也可以直接处理字节。在分发函数内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从其他 SV 进程里调用。
 
 ### 清理钩子
 
-`subscribe<T, C>(pattern, cb, on_cleanup)`、`subscribe_bytes(pattern, cb, on_cleanup)` 和 `shuttle_subscribe_with_cleanup` 注册 blocking 入口，并附带清理钩子。同时传入 `nb(cb)` 和 `on_cleanup` 时，会匹配到 `= delete` 的重载，调用被拒绝。钩子属于这次注册本身；**如果一帧以该订阅者为目标，并且该目标在撤销时仍然活跃，钩子就运行一次。**钩子在执行撤销的进程里同步运行；之后回调任务才会在下一个 weave 内阻塞点被取消。钩子收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调看到的一致，带类型帧先编码，原始帧原样传入；SV 钩子收到原始 payload 字节和元数据，只在本次调用期间有效。钩子不能阻塞，必须幂等，并释放回调获取的资源。钩子只支持 blocking 入口，没有 nonblocking 变体。SV 钩子返回 `int`：0 表示成功，非 0 都是清理失败，为以后分配错误码预留空间。
+`subscribe<T, C>(pattern, cb, on_cleanup)`、`subscribe_bytes(pattern, cb, on_cleanup)`、`shuttle_subscriber #(T)::sub_with_cleanup` 和 `shuttle_subscribe_bytes_with_cleanup` 注册 blocking 入口，并附带清理钩子。同时传入 `nb(cb)` 和 `on_cleanup` 时，会匹配到 `= delete` 的重载，调用被拒绝。钩子属于这次注册本身；**如果一帧以该订阅者为目标，并且该目标在撤销时仍然活跃，钩子就运行一次。**钩子在执行撤销的进程里同步运行；之后回调任务才会在下一个 weave 内阻塞点被取消。钩子收到的 payload 和元数据与回调一致：带类型钩子与回调一样收到 `(const T&, const Meta&)`；字节钩子收到 `(const std::vector<std::byte>&, const Meta&)`，字节串与回调看到的一致，带类型帧先编码，原始帧原样传入；SV 钩子收到原始 payload 字节和元数据，只在本次调用期间有效。钩子不能阻塞，必须幂等，并释放回调获取的资源。钩子只支持 blocking 入口，没有 nonblocking 变体。SV 钩子返回 `int`：0 表示成功，非 0 都是清理失败，为以后分配错误码预留空间。
 
 钩子先于取消运行，所以执行时回调可能还在运行，也可能还持有自己的资源。取消只有在回调走到 weave 内阻塞点时才打断它；`weave::shield` 区段和 weave 外阻塞区段都不会因取消而中断，而是运行到结束。钩子管理的状态要和回调仍在使用的状态分开。钩子抛出异常（C++），或者 SV 钩子返回非 0，都记为该目标的 `Failure`，目标按 `failed` 结算。撤销不取决于目标有没有钩子：没有钩子的目标同样会被撤销，只是没有清理要运行；钩子只决定清理在哪里运行。nonblocking 目标没有 weave 内阻塞点，正在运行的回调不会被取消打断：启动前已被撤销的目标不会运行，活动期间被撤销的目标仍然结算为 `revoked`。
 
@@ -425,7 +431,7 @@ C++ 用异常报告错误；SV 没有异常。SV 中返回句柄的构造函数�
 | 操作 | 条件 | C++ | SystemVerilog |
 |---|---|---|---|
 | 注册 | pattern 畸形：空、空段、内嵌通配符、`>` 不在末尾 | 创建状态前抛 `TopicPatternError` | 返回 `null` 并记 error |
-| 注册 | 类型标签为空 | — | 返回 `null` 并记 error；空类型标签不会被当成通配符 |
+| 注册 | 经 DPI 传入空的订阅类型标签 | — | 返回 `null` 并记 error；SV 公开入口不传独立标签，原始字节入口发送 `"*"` |
 | 具体 topic 上的带类型订阅 | topic 已经绑定到其他类型标签 | `TypeMismatchError` | 返回 `null`，由 C++ 侧记 error |
 | 回调注册 | 签名不匹配 | 编译期 `static_assert` | — |
 | `wait`、`result` | C++ 句柄无效 | `std::logic_error` | — |
@@ -507,8 +513,8 @@ class TxSink implements shuttle_sink;
   endtask
 endclass
 
-shuttle_subscription s1 = shuttle_subscribe("uart0.tx", new TxSink(), UartTx::type_tag);
-if (s1 == null) $fatal(1, "shuttle_subscribe failed");
+shuttle_subscription s1 = shuttle_subscriber #(UartTx)::sub("uart0.tx", new TxSink());
+if (s1 == null) $fatal(1, "shuttle_subscriber sub failed");
 
 shuttle_publisher #(UartTx) pub = new ("uart0.tx");
 shuttle_publication h0 = pub.publish_now(tx);       // SHUTTLE_NOW_DEFER default

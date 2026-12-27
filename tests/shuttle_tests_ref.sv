@@ -134,7 +134,7 @@ module shuttle_tests_ref;
     automatic shuttle_subscription      sub = null;
     automatic FObj                      obj = null;
     automatic shuttle_publication       h = null;
-    sub = shuttle_subscribe("ref.mutate", watch, FObj::type_tag);
+    sub = shuttle_subscriber #(FObj)::sub("ref.mutate", watch);
     check(sub != null, "ref.mutate_subscribed");
     obj = new (1, "");
     h   = pub.publish_serial(obj);
@@ -176,8 +176,8 @@ module shuttle_tests_ref;
     automatic shuttle_subscription      nb_sub = null;
     automatic FObj                      obj = null;
     automatic shuttle_publication       h = null;
-    blocking_sub = shuttle_subscribe("ref.callbacks", blocking_watch, FObj::type_tag);
-    nb_sub = shuttle_subscribe_nb("ref.callbacks", nb_watch, FObj::type_tag);
+    blocking_sub = shuttle_subscriber #(FObj)::sub("ref.callbacks", blocking_watch);
+    nb_sub = shuttle_subscriber #(FObj)::sub_nb("ref.callbacks", nb_watch);
     check(blocking_sub != null && nb_sub != null, "ref.callbacks_subscribed");
     obj = new (5, "five");
     // publish_now reaches nonblocking entries only; SKIP (not the default DEFER, which would
@@ -268,8 +268,8 @@ module shuttle_tests_ref;
     automatic shuttle_subscription       ssub = null;
     automatic shuttle_publication        h = null;
     // The same sink object, two registrations: whichever tag the frame carries picks the arm.
-    fsub = shuttle_subscribe_nb("ref.multi.f", multi, FObj::type_tag);
-    ssub = shuttle_subscribe_nb("ref.multi.s", multi, SObj::type_tag);
+    fsub = shuttle_subscriber #(FObj)::sub_nb("ref.multi.f", multi);
+    ssub = shuttle_subscriber #(SObj)::sub_nb("ref.multi.s", multi);
     check(fsub != null && ssub != null, "ref.multi_subscribed");
     h = fpub.publish_serial(fobj);
     if (h != null) h.wait_done();
@@ -366,8 +366,7 @@ module shuttle_tests_ref;
 
   task automatic case_ref_requester();
     automatic FObjResponder                       hdl = new ("ref.rq.resp");
-    automatic shuttle_subscription                svc = shuttle_subscribe_nb("ref.rq.req", hdl,
-                                                                              AskObj::type_tag);
+    automatic shuttle_subscription                svc = shuttle_subscriber #(AskObj)::sub_nb("ref.rq.req", hdl);
     automatic shuttle_requester #(AskObj, RspVal) rq = new ("ref.rq.req", "ref.rq.resp");
     automatic FObj                                obj = new (41, "forty-one");
     automatic AskObj                              req = new ();
@@ -421,7 +420,7 @@ module shuttle_tests_ref;
     automatic FObj                       obj = new (23, "twenty-three");
     automatic shuttle_publication        h = null;
     automatic longint                    started = weave_now();
-    sub = shuttle_subscribe("ref.blocking", slow, FObj::type_tag);
+    sub = shuttle_subscriber #(FObj)::sub("ref.blocking", slow);
     check(sub != null, "ref.blocking_subscribed");
     h = pub.publish_serial(obj);
     if (h != null) h.wait_done();
@@ -441,7 +440,7 @@ module shuttle_tests_ref;
     automatic FObj                       obj2 = new (32, "thirty-two");
     automatic shuttle_publication        h = null;
     automatic shuttle_publication        later = null;
-    sub = shuttle_subscribe_with_cleanup("ref.revoke", sink, FObj::type_tag);
+    sub = shuttle_subscriber #(FObj)::sub_with_cleanup("ref.revoke", sink);
     check(sub != null, "ref.rev_subscribed");
     h = pub.publish_serial(obj);
     for (int i = 0; i < 10_000 && sink.n == 0; i++) #(1ns);  // let the callback enter

@@ -21,7 +21,7 @@ subscribes the request pattern and publishes the handler’s answer through `pub
 |---|---|---|
 | Request side | `Requester<TReq, TResp, CReq, CResp>` | `shuttle_requester #(TReq, TResp, CReq, CResp)` |
 | Outstanding request | `RequestHandle<TResp>` | `shuttle_request_handle #(TResp)` |
-| Responder registration | `serve` (blocking / nonblocking / cleanup) | `shuttle_subscribe` / `shuttle_subscribe_nb` / `shuttle_subscribe_with_cleanup` |
+| Responder registration | `serve` (blocking / nonblocking / cleanup) | `shuttle_subscriber #(TReq)::sub` / `sub_nb` / `sub_with_cleanup` (raw bytes: `shuttle_subscribe_bytes*`) |
 | Response publish | built into `serve` | `shuttle_publisher #(TResp, CResp)::reply` |
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
 | Receiving | `recv`, `try_recv`, `wait_for` | `recv`, `try_recv`, `wait_for` |
@@ -254,7 +254,7 @@ Subscription serve(std::string req_pattern, std::string resp_topic,
 
 ```systemverilog [SystemVerilog]
 // A responder is an ordinary subscription callback plus a publisher:
-//   shuttle_subscribe / shuttle_subscribe_nb / shuttle_subscribe_with_cleanup
+//   shuttle_subscriber #(TReq)::sub / sub_nb / sub_with_cleanup
 //   shuttle_publisher #(TResp, CResp)::reply(resp, meta)
 ```
 
@@ -278,15 +278,16 @@ failure).
 
 In SystemVerilog there is no responder interface class or `serve` factory. A responder is an
 ordinary subscription callback: register a `shuttle_sink`, `shuttle_sink_nb` or
-`shuttle_cleanup_sink` on the request topic with `shuttle_subscribe`, `shuttle_subscribe_nb` or
-`shuttle_subscribe_with_cleanup`, decode the request with
+`shuttle_cleanup_sink` on the request topic with `shuttle_subscriber #(TReq)::sub`, `sub_nb` or
+`sub_with_cleanup` (raw bytes use `shuttle_subscribe_bytes*`), decode the request with
 `shuttle_packer #(TReq, CReq)::unpack(payload)`, and answer with
 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`. Both codec parameters default to
 their value types, so a reflected message class needs neither written out. The subscription filter
-is the request type tag: `shuttle_type_tag #(TReq)::get()`, or `TReq::type_tag` for a
+is the type tag of `TReq`, resolved by `shuttle_subscriber #(TReq)` through
+`shuttle_type_tag #(TReq)::get()`; a `TReq::type_tag` declaration already registers it for a
 cross-language responder. The sink owns the response publisher; the callback
-implements no responder interface. `shuttle_subscribe` registers the blocking entry (`task
-shuttle_invoke`), which may consume simulation time and runs on the background chain. `shuttle_subscribe_nb`
+implements no responder interface. `sub` registers the blocking entry (`task
+shuttle_invoke`), which may consume simulation time and runs on the background chain. `sub_nb`
 registers the nonblocking entry (`function void shuttle_invoke_nb`), invoked inline on the caller’s stack,
 including inside `send_now`; it must not reach a blocking point. One registration is one entry;
 register the same object twice if it needs both blocking and nonblocking entries.
@@ -319,7 +320,7 @@ and a response computed after revocation is not delivered as a reply because the
 terminal state is authoritative. Handler exceptions follow normal delivery failure rules: in C++
 they become that request target’s `Failure` and are not thrown to the requester; SV has no
 exceptions, and callback or publish failures are reported through the ordinary subscription and
-publisher paths. `serve` / `shuttle_subscribe` never waits for request completion or manages `RequestHandle`
+publisher paths. `serve` / `shuttle_subscriber #(TReq)::sub` never waits for request completion or manages `RequestHandle`
 objects; requesters own their request handles. Failures of response delivery are logged or recorded on the
 internal response frame, while the request target settles normally unless the handler throws (C++)
 or is revoked.
@@ -329,7 +330,8 @@ or is revoked.
 A responder's cleanup hook is the ordinary subscription cleanup hook: it is attached to the blocking
 registration and settles the target the same way. Its timing, constraints and the settlement of a
 failing hook are described under [Cleanup hook](publish.md#cleanup-hook). C++ `serve` with an
-`on_cleanup` argument and SV `shuttle_subscribe_with_cleanup` attach it. C++
+`on_cleanup` argument and SV `shuttle_subscriber #(TReq)::sub_with_cleanup` or
+`shuttle_subscribe_bytes_with_cleanup` attach it. C++
 receives `on_cleanup(const TReq&, const Meta&)`; SV
 `shuttle_cleanup_sink::shuttle_cleanup(payload, meta)` receives the raw request payload and metadata
 and decodes it itself when it needs the typed request.
@@ -360,7 +362,7 @@ C++ reports these errors with exceptions; SV leaves a requester or request handl
 | `serve` | empty or identical topics | `std::invalid_argument` | hand-written responder chooses distinct names |
 | `serve` | malformed pattern/topic; type conflict | `TopicPatternError` / `TypeMismatchError` | subscription/publisher path logs |
 | `serve` / responder callback | handler throws | request target `failed`, recorded on the request handle’s publication; no throw to requester | SV has no exceptions; failures recorded through publisher/subscription paths |
-| `serve` cleanup overload / `shuttle_subscribe_with_cleanup` | hook fails on revocation (C++ throws; SV returns nonzero) | target `failed`; recorded as `Failure` | target `failed`; recorded as `Failure` |
+| `serve` cleanup overload / `shuttle_subscriber #(TReq)::sub_with_cleanup` | hook fails on revocation (C++ throws; SV returns nonzero) | target `failed`; recorded as `Failure` | target `failed`; recorded as `Failure` |
 
 ## Example
 
@@ -405,9 +407,8 @@ class Doubler implements shuttle_sink;
   endtask
 endclass
 
-shuttle_subscription svc = shuttle_subscribe("sv.rq.req", new Doubler("sv.rq.resp"),
-                                             XRqReq::type_tag);
-if (svc == null) $fatal(1, "shuttle_subscribe failed");
+shuttle_subscription svc = shuttle_subscriber #(XRqReq)::sub("sv.rq.req", new Doubler("sv.rq.resp"));
+if (svc == null) $fatal(1, "shuttle_subscriber sub failed");
 
 shuttle_requester #(XRqReq, XRqResp) rq =
     new("sv.rq.req", "sv.rq.resp");
@@ -421,12 +422,12 @@ if (handle != null) begin
 end
 
 // A nonblocking responder implements shuttle_sink_nb and registers with
-// shuttle_subscribe_nb; a cleanup responder implements shuttle_cleanup_sink and
-// registers with shuttle_subscribe_with_cleanup.
-shuttle_subscription svc_nb = shuttle_subscribe_nb(
-    "sv.rq2.req", new FastDoubler("sv.rq2.resp"), XRqReq::type_tag);
-shuttle_subscription svc_clean = shuttle_subscribe_with_cleanup(
-    "sv.rq3.req", new CleanDoubler("sv.rq3.resp"), XRqReq::type_tag);
+// shuttle_subscriber #(XRqReq)::sub_nb; a cleanup responder implements
+// shuttle_cleanup_sink and registers with shuttle_subscriber #(XRqReq)::sub_with_cleanup.
+shuttle_subscription svc_nb = shuttle_subscriber #(XRqReq)::sub_nb(
+    "sv.rq2.req", new FastDoubler("sv.rq2.resp"));
+shuttle_subscription svc_clean = shuttle_subscriber #(XRqReq)::sub_with_cleanup(
+    "sv.rq3.req", new CleanDoubler("sv.rq3.resp"));
 ```
 
 :::

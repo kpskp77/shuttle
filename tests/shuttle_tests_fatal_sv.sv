@@ -36,7 +36,7 @@ module shuttle_tests_fatal_sv;
     automatic XMsg                    m    = new();
     automatic shuttle_subscription    sub;
     sink.pub = pub;
-    sub = shuttle_subscribe("fatal.sv.selfwait", sink, "XMsg");
+    sub = shuttle_subscriber #(XMsg)::sub("fatal.sv.selfwait", sink);
     m.addr = 32'hD1;
     m.data = 32'h0;
     pub.publish_serial(m).wait_done();

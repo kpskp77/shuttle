@@ -12,9 +12,9 @@ module shuttle_demo_publish;
   import shuttle_demo_msgs::*;
 
   // ── Subscriber: multiple interface-class implementations, no single-inheritance slot spent ────────────────────
-  // implements shuttle_sink     → blocking entry (export task), registered via shuttle_subscribe:
+  // implements shuttle_sink     → blocking entry (export task), registered via shuttle_subscriber #(T)::sub:
   //                              invoked by the delivery units of `serial`/`ordered`/`unordered` and the defer section of `publish_now`;
-  // implements shuttle_sink_nb  → nonblocking entry (export function), registered via shuttle_subscribe_nb:
+  // implements shuttle_sink_nb  → nonblocking entry (export function), registered via shuttle_subscriber #(T)::sub_nb:
   //                              invoked synchronously on the publisher's stack by `publish_now`, and also by `serial`/`ordered`/`unordered`.
   // To have both entries, register twice (isomorphic to C++ subscribe(fn) + subscribe(nb(fn))).
   class Monitor implements shuttle_sink, shuttle_sink_nb;
@@ -48,8 +48,8 @@ module shuttle_demo_publish;
 
     mon = new();
     // The type_tag is validated against the topic's type binding at subscribe time; if a C++ Publisher<UartTx> has already bound it, they must match
-    sub    = shuttle_subscribe   ("uart0.tx", mon, UartTx::type_tag);
-    sub_nb = shuttle_subscribe_nb("uart0.tx", mon, UartTx::type_tag);
+    sub    = shuttle_subscriber #(UartTx)::sub("uart0.tx", mon);
+    sub_nb = shuttle_subscriber #(UartTx)::sub_nb("uart0.tx", mon);
 
     // ── `publish_now`: synchronous callbacks on the publisher's stack; the publishing process never suspends ───────────────────
     // The registration with a nonblocking entry is invoked synchronously (shuttle_invoke_nb); the one with a blocking entry is handled per policy —

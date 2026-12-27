@@ -37,7 +37,7 @@ module shuttle_demo_namespace;
   // The assertions run silently — a wrong field fails the demo through $error, like everywhere else.
   task automatic run();
     automatic CfgRec                crec = new();
-    automatic shuttle_subscription  csub = shuttle_subscribe("cfg.ns.uart", crec, UartCfg::type_tag);
+    automatic shuttle_subscription  csub = shuttle_subscriber #(UartCfg)::sub("cfg.ns.uart", crec);
     automatic shuttle_publisher #(UartTx) ready_pub = new("cfg.ns.uart.ready");
     automatic UartTx               ready_m = new();
     // Republish the ready frame until the config arrives; bounded so a broken handshake fails

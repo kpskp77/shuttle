@@ -4,9 +4,9 @@ The publishing surface has three handles and one read-only query namespace: a pu
 frames, a publication tracks one frame to completion, a subscription owns one registration, and
 C++ `shuttle::broker` reports per-topic snapshots. Both languages share the same rules; the
 declarations differ. One registration = one subscriber = one entry, fixed by the registering call:
-`subscribe(fn)` vs `subscribe(nb(fn))`, `shuttle_subscribe` vs `shuttle_subscribe_nb`, bare `serve`
-vs `nb(handler)`. Do not infer the entry from which interfaces a class implements or from the
-callback's body.
+`subscribe(fn)` vs `subscribe(nb(fn))`, `shuttle_subscriber #(T)::sub` vs `sub_nb` (or
+`shuttle_subscribe_bytes` vs `shuttle_subscribe_bytes_nb`), bare `serve` vs `nb(handler)`. Do not
+infer the entry from which interfaces a class implements or from the callback's body.
 
 ## At a glance
 
@@ -16,7 +16,7 @@ callback's body.
 | Registration handle | `Subscription` | `shuttle_subscription` |
 | Typed publisher | `Publisher<T, C>` | `shuttle_publisher #(T, C)` |
 | Frame metadata | `Meta` | `shuttle_meta` |
-| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe_bytes` (blocking / nonblocking / cleanup overloads) | `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup` |
+| Subscribe (blocking / nonblocking / cleanup) | `subscribe`, `subscribe_bytes` (blocking / nonblocking / cleanup overloads) | `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup`; raw bytes `shuttle_subscribe_bytes` / `_nb` / `_with_cleanup` |
 | Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
 | Introspection | `shuttle::broker::topics`, `topic_info` | — |
 
@@ -65,12 +65,18 @@ class shuttle_subscription;
   function longint revoked();
 endclass
 
-function automatic shuttle_subscription shuttle_subscribe(
-    string pattern, shuttle_sink cb, string type_tag);
-function automatic shuttle_subscription shuttle_subscribe_nb(
-    string pattern, shuttle_sink_nb cb, string type_tag);
-function automatic shuttle_subscription shuttle_subscribe_with_cleanup(
-    string pattern, shuttle_cleanup_sink cb, string type_tag);
+class shuttle_subscriber #(type T = int);
+  static function shuttle_subscription sub(string pattern, shuttle_sink cb);
+  static function shuttle_subscription sub_nb(string pattern, shuttle_sink_nb cb);
+  static function shuttle_subscription sub_with_cleanup(string pattern, shuttle_cleanup_sink cb);
+endclass
+
+function automatic shuttle_subscription shuttle_subscribe_bytes(
+    string pattern, shuttle_sink cb);
+function automatic shuttle_subscription shuttle_subscribe_bytes_nb(
+    string pattern, shuttle_sink_nb cb);
+function automatic shuttle_subscription shuttle_subscribe_bytes_with_cleanup(
+    string pattern, shuttle_cleanup_sink cb);
 ```
 
 :::
@@ -95,8 +101,9 @@ is revoked separately. Removing a subscription does not remove earlier frames fr
 
 Pattern syntax, wildcard matching, and type binding are covered under
 [Topic and type tag](../concepts.md#topic-and-type-tag). A malformed pattern is rejected before any
-subscriber or type binding is created, and every SV registration entry requires `type_tag`: `"*"`
-is the wildcard type tag, while an empty type tag is rejected at the DPI boundary.
+subscriber or type binding is created. `shuttle_subscriber #(T)` resolves the type tag from `T`;
+the raw byte entries `shuttle_subscribe_bytes*` carry no type filter. No public SV entry passes an
+explicit type tag, and an empty tag is rejected at the DPI boundary.
 
 ### Callbacks and payloads
 
@@ -172,9 +179,10 @@ simulation time, and runs on the background chain; a nonblocking callback implem
 `function void shuttle_invoke_nb(payload, meta)`, must not consume time, and is also invoked inline by
 `publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
 both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
-handles, two entries). The broker never reinterprets payload bytes for an SV sink, so a `"*"` wildcard
-type tag receives frames of every type tag; a receiver that accepts several tags selects the decoder
-arm from `meta.type_tag` (see [Type tags](typetag.md)). Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
+handles, two entries). The broker never reinterprets payload bytes for an SV sink, so the raw byte entries
+`shuttle_subscribe_bytes*` have no type filter and receive frames of every type tag; a receiver that
+accepts several tags selects the decoder arm from `meta.type_tag` (see [Type tags](typetag.md)),
+while `shuttle_subscriber #(T)` binds the filter to the type tag of `T`. Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
 or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
 pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
 under the single-active-process invariant, never from an arbitrary SV process.
@@ -182,7 +190,8 @@ under the single-active-process invariant, never from an arbitrary SV process.
 ### Cleanup hook
 
 The three-argument overloads `subscribe<T, C>(pattern, cb, on_cleanup)`,
-`subscribe_bytes(pattern, cb, on_cleanup)`, and `shuttle_subscribe_with_cleanup` register a blocking
+`subscribe_bytes(pattern, cb, on_cleanup)`, `shuttle_subscriber #(T)::sub_with_cleanup`, and
+`shuttle_subscribe_bytes_with_cleanup` register a blocking
 entry plus a cleanup hook. Passing `nb(cb)` together with `on_cleanup` is rejected by a `deleted`
 overload. **The hook belongs to the registration and runs once when a frame targeting this subscriber
 is revoked while the target is active**. It runs in the revoking process, synchronously, before the
@@ -786,8 +795,8 @@ class TxSink implements shuttle_sink;
   endtask
 endclass
 
-shuttle_subscription s1 = shuttle_subscribe("uart0.tx", new TxSink(), UartTx::type_tag);
-if (s1 == null) $fatal(1, "shuttle_subscribe failed");
+shuttle_subscription s1 = shuttle_subscriber #(UartTx)::sub("uart0.tx", new TxSink());
+if (s1 == null) $fatal(1, "shuttle_subscriber sub failed");
 
 shuttle_publisher #(UartTx) pub = new ("uart0.tx");
 shuttle_publication h0 = pub.publish_now(tx);       // SHUTTLE_NOW_DEFER default

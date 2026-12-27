@@ -173,7 +173,7 @@ so the two sides cannot drift.
 | Family | Constants |
 | --- | --- |
 | Subscription entries (`caps` of `shuttle_c_subscribe_`) | `SHUTTLE_CAP_BLOCKING = 1`, `SHUTTLE_CAP_NONBLOCKING = 2` — a registration is exactly one of them; any other value is rejected, and `has_cleanup` is accepted only with the blocking entry. |
-| Type tag (`type_tag`) | Required in both directions. `"*"` is the wildcard and is accepted only on a subscription, where it becomes the empty internal filter; `""` is rejected everywhere, and `"*"` is rejected on a publish. SV subscriptions pass the tag string; SV publisher, mailbox and requester handles resolve it from `T` through `shuttle_type_tag #(T)::get()`. |
+| Type tag (`type_tag`) | Required in both directions. `"*"` is the wildcard and is accepted only on a subscription, where it becomes the empty internal filter; `""` is rejected everywhere, and `"*"` is rejected on a publish. Typed SV subscriptions (`shuttle_subscriber #(T)`) and SV publisher, mailbox and requester handles resolve it from `T` through `shuttle_type_tag #(T)::get()`; the raw byte entries `shuttle_subscribe_bytes*` send `"*"`. |
 | `publish_now` policy (`now_policy`) | `SHUTTLE_NOW_REJECT = 0`, `SHUTTLE_NOW_SKIP = 1`, `SHUTTLE_NOW_DEFER = 2` (default: anything else falls back to defer). |
 | Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_EDGE = 2` (`trig_name` = a `weave_edge` name, `trig_arg` = how many fires to wait for, 0 meaning one — `after_edge` only), `SHUTTLE_TRIG_SV = 3` (`trig_arg` = the registry id of the SV-side trigger object, allocated at its first publish; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
 | Wait status (`status` of `shuttle_c_wait_pub_`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error), `SHUTTLE_WAIT_CANCELLED = 3` (the frame was revoked and the wait was cancelled; not a failure). |
@@ -269,10 +269,11 @@ integers:
   implementing `shuttle_sink_nb`, the nonblocking entry). One object may
   implement both interfaces, but only registering twice makes both entries
   live — one registration is one entry, matching the C++ rule.
-  The registration call picks the entry: `shuttle_subscribe` registers a
-  `shuttle_sink`, `shuttle_subscribe_nb` a `shuttle_sink_nb`, and
-  `shuttle_subscribe_with_cleanup` a `shuttle_cleanup_sink` (also recorded in
-  `sinks_cleanup_`). A responder is an ordinary sink that owns a
+  The registration call picks the entry: `shuttle_subscriber #(T)::sub` registers a
+  `shuttle_sink`, `sub_nb` a `shuttle_sink_nb`, and `sub_with_cleanup` a
+  `shuttle_cleanup_sink` (also recorded in `sinks_cleanup_`). The raw byte entries
+  `shuttle_subscribe_bytes` / `_nb` / `_with_cleanup` follow the same split with no type
+  filter. A responder is an ordinary sink that owns a
   `shuttle_publisher` and answers with `reply`; the registry has no
   responder-specific adapter or entry.
 - `sv_sid` ownership is SV-side: the registry allocates it, passes it to C++
@@ -294,7 +295,7 @@ integers:
   `shuttle.sub`, preserving visibility of genuine defects.
 - Registrations with a cleanup hook are a third, independent array:
   `shuttle_cleanup_sink extends shuttle_sink`, and
-  `shuttle_subscribe_with_cleanup` registers the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
+  `shuttle_subscriber #(T)::sub_with_cleanup` and `shuttle_subscribe_bytes_with_cleanup` register the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
   `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
   not of every subscriber, and adding a `shuttle_cleanup` method to `shuttle_sink` would
   force every existing sink to implement a body it never needs. Being revocable is

@@ -25,7 +25,7 @@ module shuttle_demo_nested;
   // nested field fails the demo through $error, like everywhere else.
   task automatic run();
     automatic BurstRec              brec = new();
-    automatic shuttle_subscription  bsub = shuttle_subscribe("uart0.burst", brec, UartBurst::type_tag);
+    automatic shuttle_subscription  bsub = shuttle_subscriber #(UartBurst)::sub("uart0.burst", brec);
     automatic shuttle_publisher #(UartTx) ready_pub = new("uart0.burst.ready");
     automatic UartTx               ready_m = new();
     // Republish the ready frame until the burst arrives; bounded so a broken handshake fails

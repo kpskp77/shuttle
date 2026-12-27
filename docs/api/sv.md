@@ -26,7 +26,7 @@ package's timeunit/timeprecision is `1ps/1ps`; time values still cross as femtos
 
 | Unit | Public surface | Reference |
 | --- | --- | --- |
-| Publishing and subscribing | `shuttle_publisher #(T, C)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_subscribe`, `shuttle_subscribe_nb`, `shuttle_subscribe_with_cleanup`, `shuttle_meta` | [Publishing and subscribing](publish.md) |
+| Publishing and subscribing | `shuttle_publisher #(T, C)`, `shuttle_publication`, `shuttle_subscription`, `shuttle_subscriber #(T)`, `shuttle_subscribe_bytes` / `_nb` / `_with_cleanup`, `shuttle_sink`, `shuttle_sink_nb`, `shuttle_cleanup_sink`, `shuttle_meta` | [Publishing and subscribing](publish.md) |
 | Triggers | `shuttle_trigger`, `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`, `weave_edge` (from `weave_pkg`) | [SystemVerilog triggers](triggers.md#sv-triggers) |
 | Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
 | Type tag | `shuttle_type_tag #(T)::get()`, `` `shuttle_register_type(T, "Tag") `` | [Type tags](typetag.md) |

@@ -53,7 +53,7 @@ module shuttle_tests_xlang;
   // ── Cross-language round trip: C++ side in tests/shuttle_tests_xlang.cpp ────────────────────
   task automatic case_xlang();
     automatic Rec                 rec       = new();
-    automatic shuttle_subscription         sub       = shuttle_subscribe("xlang.cpp2sv", rec, "XMsg");
+    automatic shuttle_subscription         sub       = shuttle_subscriber #(XMsg)::sub("xlang.cpp2sv", rec);
     automatic shuttle_publisher #(XMsg) ready_pub = new("xlang.sv_ready");
     automatic shuttle_publisher #(XMsg) to_cpp    = new("xlang.sv2cpp");
     automatic XMsg                m         = new();
@@ -128,7 +128,7 @@ module shuttle_tests_xlang;
     automatic shuttle_subscription         sub;
 
     sink.nested = new("xlang.mixed.mon");
-    sub         = shuttle_subscribe("xlang.mixed.tx", sink, "XMsg");
+    sub         = shuttle_subscriber #(XMsg)::sub("xlang.mixed.tx", sink);
     check(sub != null, "xlang.mixed.sink_registered");
 
     // rendezvous with C++ case6 (the sink and the nested publisher above are ready, and the C++
@@ -161,7 +161,7 @@ module shuttle_tests_xlang;
   // always has its target.
   task automatic case_xlang_nested();
     automatic NestRec               rec       = new();
-    automatic shuttle_subscription           sub       = shuttle_subscribe("xlang.nest.cpp2sv", rec, "XTrack");
+    automatic shuttle_subscription           sub       = shuttle_subscriber #(XTrack)::sub("xlang.nest.cpp2sv", rec);
     automatic shuttle_publisher #(XTrack) ready_pub = new("xlang.nest.ready");
     automatic shuttle_publisher #(XTrack) to_cpp    = new("xlang.nest.sv2cpp");
     automatic XTrack                m         = new();
@@ -210,7 +210,7 @@ module shuttle_tests_xlang;
   // back proves the SV pack order is what Codec<XChain> expects.
   task automatic case_xlang_inherit();
     automatic InhRec               rec       = new();
-    automatic shuttle_subscription          sub       = shuttle_subscribe("xlang.inherit.cpp2sv", rec, "XChain");
+    automatic shuttle_subscription          sub       = shuttle_subscriber #(XChain)::sub("xlang.inherit.cpp2sv", rec);
     automatic shuttle_publisher #(XChain) ready_pub = new("xlang.inherit.ready");
     automatic shuttle_publisher #(XChain) to_cpp    = new("xlang.inherit.sv2cpp");
     automatic XChain               m         = new();
@@ -259,7 +259,7 @@ module shuttle_tests_xlang;
   // no SV class can declare; the subscriber would then simply never be a target.
   task automatic case_xlang_namespace();
     automatic NsRec                rec       = new();
-    automatic shuttle_subscription          sub       = shuttle_subscribe("xlang.ns.cpp2sv", rec, "XNsMsg");
+    automatic shuttle_subscription          sub       = shuttle_subscriber #(XNsMsg)::sub("xlang.ns.cpp2sv", rec);
     automatic shuttle_publisher #(XNsMsg) ready_pub = new("xlang.ns.ready");
     automatic shuttle_publisher #(XNsMsg) to_cpp    = new("xlang.ns.sv2cpp");
     automatic XNsMsg               m         = new();
@@ -318,7 +318,7 @@ module shuttle_tests_xlang;
 
   task automatic case_xlang_raw();
     automatic RawRec               rec  = new();
-    automatic shuttle_subscription           sub  = shuttle_subscribe("xlang.raw.tx", rec, "XRawMsg");
+    automatic shuttle_subscription           sub  = shuttle_subscriber #(XRawMsg)::sub("xlang.raw.tx", rec);
     automatic shuttle_publisher #(XRawMsg) pub  = new("xlang.raw.tx");
     automatic XRawMsg              m    = new();
     automatic shuttle_publication        first, second;
@@ -384,8 +384,8 @@ module shuttle_tests_xlang;
     sink_b.delay_ns = 50;
     sink_a.answer   = new("xlang.rev.answer");
     sink_b.answer   = new("xlang.rev.answer");
-    sub_a           = shuttle_subscribe("xlang.rev.a", sink_a, "XMsg");
-    sub_b           = shuttle_subscribe("xlang.rev.b", sink_b, "XMsg");
+    sub_a           = shuttle_subscriber #(XMsg)::sub("xlang.rev.a", sink_a);
+    sub_b           = shuttle_subscriber #(XMsg)::sub("xlang.rev.b", sink_b);
     check(sub_a != null && sub_b != null, "xlang.revoke.subs_registered");
 
     xlang_barrier("case12");

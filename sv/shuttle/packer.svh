@@ -13,7 +13,7 @@
 // T is the value type, C the byte codec (defaults to T for a reflected message
 // class, which exposes static decode itself). The tag is a property of the
 // broker type identity, not of the codec: pass it separately to
-// shuttle_publisher / shuttle_subscribe / shuttle_mailbox / shuttle_requester
+// shuttle_publisher / shuttle_subscriber / shuttle_mailbox / shuttle_requester
 // (or to the C++ side as TypeTag<T>); unpack never sees it. The decoder fills a
 // default-constructed T, so a class T is allocated by decode; the caller
 // receives the handle.

@@ -25,7 +25,7 @@ module shuttle_demo_inherit;
   // field names never appear in the derived class, only `shuttle_base.
   task automatic run();
     automatic TagRec               trec = new();
-    automatic shuttle_subscription tsub = shuttle_subscribe("uart0.tag", trec, UartTagged::type_tag);
+    automatic shuttle_subscription tsub = shuttle_subscriber #(UartTagged)::sub("uart0.tag", trec);
     automatic shuttle_publisher #(UartTx) ready_pub = new("uart0.tag.ready");
     automatic UartTx               ready_m = new();
     for (int i = 0; i < 5000 && trec.count < 1; i++) begin

@@ -74,8 +74,8 @@ SV raw-byte subscription has no type tag. A first publish to a topic still unbou
 (for example a raw-byte publication) binds it with that frame's type tag. A
 publisher fixes both the concrete topic and its type tag. A subscription fixes
 its type tag and may use a concrete topic or wildcard pattern; a raw-byte
-subscription (`subscribe_bytes`, SV `"*"`) has no type filter and matches
-every type tag. A byte subscriber receives the frame's encoded bytes rather than the
+subscription (`subscribe_bytes` on C++, `shuttle_subscribe_bytes*` on SV) has no type filter and
+matches every type tag. A byte subscriber receives the frame's encoded bytes rather than the
 C++ object, so a typed publication reaching it requires `T` to have a codec. A
 type without a codec still delivers to typed C++ subscribers, but a wildcard
 byte subscription requires every matched typed publisher's type to have a
@@ -131,8 +131,11 @@ exactly one **entry**, fixed at the registering call — never a runtime flag:
 
 | Entry | C++ registration | SV registration | May consume simulation time |
 |---|---|---|---|
-| blocking | `subscribe<T, C>(pattern, cb)` | `shuttle_subscribe(pattern, sink, tag)` | yes |
-| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscribe_nb(pattern, sink_nb, tag)` | no (zero-delay) |
+| blocking | `subscribe<T, C>(pattern, cb)` | `shuttle_subscriber #(T)::sub(pattern, sink)` | yes |
+| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscriber #(T)::sub_nb(pattern, sink_nb)` | no (zero-delay) |
+
+For SV raw-byte registrations use `shuttle_subscribe_bytes` and `shuttle_subscribe_bytes_nb`; they
+have no type filter.
 
 The entry decides *where* the callback may run:
 
@@ -280,7 +283,8 @@ target still settles `revoked`.
 
 The cleanup hook is part of a subscription registration: you supply it when registering the
 subscriber (`subscribe<T, C>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)` on
-the C++ side, `shuttle_cleanup_sink` / `shuttle_subscribe_with_cleanup` on the SV side), and it applies to every
+the C++ side, `shuttle_cleanup_sink` / `shuttle_subscriber #(T)::sub_with_cleanup` or
+`shuttle_subscribe_bytes_with_cleanup` on the SV side), and it applies to every
 frame that subscriber receives. It runs once when a frame targeting that subscriber is revoked while the target is active,
 in the revoking process and before the cancellation is issued. It must not block and must be
 idempotent. The revoked callback may still be running when the hook executes — cancellation only

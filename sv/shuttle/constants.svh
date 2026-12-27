@@ -5,8 +5,8 @@
 // Subscription entries (caps argument of shuttle_c_subscribe_): one
 // registration can only ever be one of them (the same object registered
 // twice = two subscribers — only then can both values be in play)
-localparam int SHUTTLE_CAP_BLOCKING    = 1;  // blocking entry: shuttle_subscribe
-localparam int SHUTTLE_CAP_NONBLOCKING = 2;  // nonblocking entry: shuttle_subscribe_nb
+localparam int SHUTTLE_CAP_BLOCKING    = 1;  // blocking entry: shuttle_subscriber #(T)::sub
+localparam int SHUTTLE_CAP_NONBLOCKING = 2;  // nonblocking entry: shuttle_subscriber #(T)::sub_nb
 // Policy for publish_now meeting blocking-entry subscribers (now_policy argument)
 localparam int SHUTTLE_NOW_REJECT = 0;  // error (deliver to no subscriber at all)
 localparam int SHUTTLE_NOW_SKIP   = 1;  // skip these subscribers: not in subscriber_count(), only in skipped()

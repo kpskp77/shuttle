@@ -93,8 +93,7 @@ module shuttle_demo_requester;
 
   task automatic run();
     automatic UartEcho                             hdl = new ("uart0.rpc.resp");
-    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("uart0.rpc.req", hdl,
-                                                                              UartTx::type_tag);
+    automatic shuttle_subscription                 svc = shuttle_subscriber #(UartTx)::sub_nb("uart0.rpc.req", hdl);
     automatic shuttle_requester #(UartTx, UartTx) rq   = new ("uart0.rpc.req", "uart0.rpc.resp");
     automatic UartTx                              each[$];
     automatic shuttle_request_handle #(UartTx)              call;
@@ -127,9 +126,7 @@ module shuttle_demo_requester;
     // the handle waits for it instead of finding it queued
     begin
       automatic UartSlowEcho                        slow_h = new ("uart0.rpc.slow.resp");
-      automatic shuttle_subscription                slow = shuttle_subscribe("uart0.rpc.slow.req",
-                                                                                 slow_h,
-                                                                                 UartTx::type_tag);
+      automatic shuttle_subscription                slow = shuttle_subscriber #(UartTx)::sub("uart0.rpc.slow.req", slow_h);
       automatic shuttle_requester #(UartTx, UartTx) srq = new ("uart0.rpc.slow.req",
                                                               "uart0.rpc.slow.resp");
       if (slow == null) $error("responder: slow subscription failed");
@@ -148,10 +145,8 @@ module shuttle_demo_requester;
     begin
       automatic UartEcho             hdl2 = new ("uart0.rpc.conc.resp");
       automatic UartEcho             hdl3 = new ("uart0.rpc.conc.resp");
-      automatic shuttle_subscription svc2 = shuttle_subscribe_nb("uart0.rpc.conc.req", hdl2,
-                                                                 UartTx::type_tag);
-      automatic shuttle_subscription svc3 = shuttle_subscribe_nb("uart0.rpc.conc.req", hdl3,
-                                                                 UartTx::type_tag);
+      automatic shuttle_subscription svc2 = shuttle_subscriber #(UartTx)::sub_nb("uart0.rpc.conc.req", hdl2);
+      automatic shuttle_subscription svc3 = shuttle_subscriber #(UartTx)::sub_nb("uart0.rpc.conc.req", hdl3);
       automatic shuttle_requester #(UartTx, UartTx) crq = new ("uart0.rpc.conc.req",
                                                               "uart0.rpc.conc.resp");
       call = crq.send_ordered(tx);
@@ -166,10 +161,8 @@ module shuttle_demo_requester;
     begin
       automatic UartEcho             hdl2 = new ("uart0.rpc.unord.resp");
       automatic UartEcho             hdl3 = new ("uart0.rpc.unord.resp");
-      automatic shuttle_subscription svc2 = shuttle_subscribe_nb("uart0.rpc.unord.req", hdl2,
-                                                                 UartTx::type_tag);
-      automatic shuttle_subscription svc3 = shuttle_subscribe_nb("uart0.rpc.unord.req", hdl3,
-                                                                 UartTx::type_tag);
+      automatic shuttle_subscription svc2 = shuttle_subscriber #(UartTx)::sub_nb("uart0.rpc.unord.req", hdl2);
+      automatic shuttle_subscription svc3 = shuttle_subscriber #(UartTx)::sub_nb("uart0.rpc.unord.req", hdl3);
       automatic shuttle_requester #(UartTx, UartTx) urq = new ("uart0.rpc.unord.req",
                                                               "uart0.rpc.unord.resp");
       call = urq.send_unordered(tx);
@@ -198,8 +191,7 @@ module shuttle_demo_requester;
     // and shuttle_publisher::reply withholds the answer it computes afterwards.
     begin
       automatic UartStuck            stk = new ("uart0.rpc.stuck.resp");
-      automatic shuttle_subscription stk_svc = shuttle_subscribe("uart0.rpc.stuck.req", stk,
-                                                                 UartTx::type_tag);
+      automatic shuttle_subscription stk_svc = shuttle_subscriber #(UartTx)::sub("uart0.rpc.stuck.req", stk);
       automatic shuttle_requester #(UartTx, UartTx) stk_rq = new ("uart0.rpc.stuck.req",
                                                                  "uart0.rpc.stuck.resp");
       call = stk_rq.send_serial(tx);
@@ -215,13 +207,12 @@ module shuttle_demo_requester;
       stk_svc.unsubscribe();
     end
 
-    // ── shuttle_subscribe_with_cleanup: release resources when the request is revoked ──
+    // ── shuttle_subscriber #(T)::sub_with_cleanup: release resources when the request is revoked ──
     // The cleanup hook runs synchronously in the revoking process, before the handler's
     // cancellation; the cleanup sink decodes the request payload again.
     begin
       automatic UartClean            cln = new ("uart0.rpc.clean.resp");
-      automatic shuttle_subscription cln_svc = shuttle_subscribe_with_cleanup(
-          "uart0.rpc.clean.req", cln, UartTx::type_tag);
+      automatic shuttle_subscription cln_svc = shuttle_subscriber #(UartTx)::sub_with_cleanup("uart0.rpc.clean.req", cln);
       automatic shuttle_requester #(UartTx, UartTx) cln_rq = new ("uart0.rpc.clean.req",
                                                                  "uart0.rpc.clean.resp");
       call = cln_rq.send_serial(tx);

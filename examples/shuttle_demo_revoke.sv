@@ -5,7 +5,7 @@
 // Compile order: weave_pkg.sv → sv/shuttle/shuttle_pkg.sv → shuttle_demo_msgs.sv → this file.
 // Counterpart of the C++ revocation surface in shuttle_demo_revoke.cpp. The verbs are the same:
 //   · shuttle_publication::revoke()      — one frame, from the handle publish_serial returned;
-//   · shuttle_subscribe_with_cleanup()   — a blocking entry plus a cleanup hook the broker runs
+//   · shuttle_subscriber #(T)::sub_with_cleanup() — a blocking entry plus a cleanup hook the broker runs
 //                                          synchronously inside the revoking process;
 //   · shuttle_revoke_topic(pattern) / shuttle_revoke_all()
 //                                        — batch forms over the in-flight set, returning how many
@@ -61,8 +61,7 @@ module shuttle_demo_revoke;
     // ── One frame: revoke() + cleanup hook ───────────────────────────────────────────────
     begin
       automatic CleanupWatch             rec = new();
-      automatic shuttle_subscription     sub = shuttle_subscribe_with_cleanup("rev.demo.active",
-                                                                               rec, "UartTx");
+      automatic shuttle_subscription     sub = shuttle_subscriber #(UartTx)::sub_with_cleanup("rev.demo.active", rec);
       automatic shuttle_publisher #(UartTx) pub = new("rev.demo.active");
       automatic shuttle_publication      h;
       m.addr = 32'hABC; m.data = 32'hDEF;
@@ -87,9 +86,9 @@ module shuttle_demo_revoke;
       automatic Watch             ra = new();
       automatic Watch             rb = new();
       automatic Watch             rc = new();
-      automatic shuttle_subscription     sa = shuttle_subscribe("rev.demo.batch.a", ra, "UartTx");
-      automatic shuttle_subscription     sb = shuttle_subscribe("rev.demo.batch.b", rb, "UartTx");
-      automatic shuttle_subscription     sc = shuttle_subscribe("rev.demo.other",  rc, "UartTx");
+      automatic shuttle_subscription     sa = shuttle_subscriber #(UartTx)::sub("rev.demo.batch.a", ra);
+      automatic shuttle_subscription     sb = shuttle_subscriber #(UartTx)::sub("rev.demo.batch.b", rb);
+      automatic shuttle_subscription     sc = shuttle_subscriber #(UartTx)::sub("rev.demo.other", rc);
       automatic shuttle_publisher #(UartTx) pa = new("rev.demo.batch.a");
       automatic shuttle_publisher #(UartTx) pb = new("rev.demo.batch.b");
       automatic shuttle_publisher #(UartTx) other = new("rev.demo.other");

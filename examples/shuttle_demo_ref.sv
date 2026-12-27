@@ -105,10 +105,8 @@ module shuttle_demo_ref;
     automatic shuttle_mailbox #(Sample)          box = new ("ref.demo.resp");
     automatic SampleWatch                        watch = new ();
     automatic ReadyWatch                         ready = new ();
-    automatic shuttle_subscription               hit = shuttle_subscribe_nb("ref.demo.req", watch,
-                                                                              Sample::type_tag);
-    automatic shuttle_subscription               hello = shuttle_subscribe_nb("ref.demo.ready",
-                                                                              ready, "Sample");
+    automatic shuttle_subscription               hit = shuttle_subscriber #(Sample)::sub_nb("ref.demo.req", watch);
+    automatic shuttle_subscription               hello = shuttle_subscriber #(Sample)::sub_nb("ref.demo.ready", ready);
     automatic Sample                             obj = new (3);
     automatic Sample                             got = null;
     automatic shuttle_mailbox_item #(Sample)     item;
@@ -140,8 +138,7 @@ module shuttle_demo_ref;
     // is nonblocking, so the answer is already queued when send_now returns.
     begin
       automatic SampleEcho                                   echo_h = new ("ref.demo.answer");
-      automatic shuttle_subscription                         svc    = shuttle_subscribe_nb(
-          "ref.demo.ask", echo_h, SampleAsk::type_tag);
+      automatic shuttle_subscription                         svc    = shuttle_subscriber #(SampleAsk)::sub_nb("ref.demo.ask", echo_h);
       automatic shuttle_requester #(SampleAsk, SampleAnswer) rq     = new ("ref.demo.ask",
           "ref.demo.answer");
       automatic SampleAsk                 ask    = new ();

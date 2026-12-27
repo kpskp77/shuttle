@@ -19,8 +19,8 @@ module shuttle_tests_broker;
   // This is C++ subscribe(fn) + subscribe(nb(fn)): two subscribers, two different entries.
   task automatic case_dual_registration();
     automatic Rec                 rec  = new();
-    automatic shuttle_subscription         st   = shuttle_subscribe   ("sv.t.dual", rec, "XMsg");  // blocking entry
-    automatic shuttle_subscription         snb  = shuttle_subscribe_nb("sv.t.dual", rec, "XMsg");  // nonblocking entry
+    automatic shuttle_subscription         st   = shuttle_subscriber #(XMsg)::sub("sv.t.dual", rec);  // blocking entry
+    automatic shuttle_subscription         snb  = shuttle_subscriber #(XMsg)::sub_nb("sv.t.dual", rec);  // nonblocking entry
     automatic shuttle_publisher #(XMsg) pub  = new("sv.t.dual");
     automatic XMsg                m    = new();
     automatic shuttle_publication      h;
@@ -55,8 +55,8 @@ module shuttle_tests_broker;
   task automatic case_retired();
     automatic Rec                 a   = new();
     automatic Rec                 b   = new();
-    automatic shuttle_subscription         sa  = shuttle_subscribe("sv.t.retired", a, "XMsg");
-    automatic shuttle_subscription         sb  = shuttle_subscribe("sv.t.retired", b, "XMsg");
+    automatic shuttle_subscription         sa  = shuttle_subscriber #(XMsg)::sub("sv.t.retired", a);
+    automatic shuttle_subscription         sb  = shuttle_subscriber #(XMsg)::sub("sv.t.retired", b);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.retired");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -82,8 +82,8 @@ module shuttle_tests_broker;
   task automatic case_bind_conflict();
     automatic Rec                 rec   = new();
     automatic Rec                 other = new();
-    automatic shuttle_subscription         subx  = shuttle_subscribe_nb("sv.t.late", rec, "XMsg");
-    automatic shuttle_subscription         suby  = shuttle_subscribe_nb("sv.t.late2", other, "YMsg");
+    automatic shuttle_subscription         subx  = shuttle_subscriber #(XMsg)::sub_nb("sv.t.late", rec);
+    automatic shuttle_subscription         suby  = shuttle_subscriber #(YMsg)::sub_nb("sv.t.late2", other);
     automatic shuttle_publisher #(XMsg) pubx  = new("sv.t.late");
     automatic shuttle_publisher #(YMsg) puby  = new("sv.t.late2");
     automatic XMsg                mx    = new();
@@ -194,7 +194,7 @@ module shuttle_tests_broker;
 
   task automatic case_unsubscribe();
     automatic Rec                 rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.unsub", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_nb("sv.t.unsub", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.unsub");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;

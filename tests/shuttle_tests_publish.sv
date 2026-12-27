@@ -51,8 +51,8 @@ module shuttle_tests_publish;
   // ── `publish_now`: synchronous callback inside the publisher process, never suspends ───────────────────────────
   task automatic case_now_sync();
     automatic Rec                 rec = new();
-    // `now` only delivers to nonblocking entries → register via shuttle_subscribe_nb
-    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.now", rec, "XMsg");
+    // `now` only delivers to nonblocking entries → register via shuttle_subscriber #(T)::sub_nb
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_nb("sv.t.now", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.now");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -70,7 +70,7 @@ module shuttle_tests_publish;
   // ── `publish_now`: blocking-entry subscribers → reject errors / skip skips (the default is defer) ─────
   task automatic case_now_blocking();
     automatic BlkRec              rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe("sv.t.nowblk", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub("sv.t.nowblk", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.nowblk");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -89,7 +89,7 @@ module shuttle_tests_publish;
   // ── `publish_serial`: background single-process, in-order callbacks, per-topic FIFO ──────────────────────────
   task automatic case_publish_serial();
     automatic Rec                 rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe("sv.t.seq", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub("sv.t.seq", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.seq");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -112,8 +112,8 @@ module shuttle_tests_publish;
   task automatic case_publish_ordered();
     automatic Rec                 a   = new();
     automatic Rec                 b   = new();
-    automatic shuttle_subscription         sa  = shuttle_subscribe("sv.t.par", a, "XMsg");
-    automatic shuttle_subscription         sb  = shuttle_subscribe("sv.t.par", b, "XMsg");
+    automatic shuttle_subscription         sa  = shuttle_subscriber #(XMsg)::sub("sv.t.par", a);
+    automatic shuttle_subscription         sb  = shuttle_subscriber #(XMsg)::sub("sv.t.par", b);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.par");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -133,7 +133,7 @@ module shuttle_tests_publish;
   //    has only this one entry, and delivery uses it) ──
   task automatic case_nb_in_background();
     automatic NbRec               rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.nbbg", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_nb("sv.t.nbbg", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.nbbg");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -151,7 +151,7 @@ module shuttle_tests_publish;
   // ── Multiple publishers on one topic: both deliver, seq is globally monotonic within the topic ─────────────
   task automatic case_multi_pub();
     automatic Rec                 rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.multi", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_nb("sv.t.multi", rec);
     automatic shuttle_publisher #(XMsg) pa  = new("sv.t.multi");
     automatic shuttle_publisher #(XMsg) pb  = new("sv.t.multi");
     automatic XMsg                m   = new();
@@ -171,7 +171,7 @@ module shuttle_tests_publish;
   // ── Snapshot semantics of `publish_serial`: subscribers added after the publish call do not join this frame ───────────────────
   task automatic case_snapshot();
     automatic Rec                 first = new();
-    automatic shuttle_subscription         s1    = shuttle_subscribe("sv.t.snap", first, "XMsg");
+    automatic shuttle_subscription         s1    = shuttle_subscriber #(XMsg)::sub("sv.t.snap", first);
     automatic shuttle_publisher #(XMsg) pub   = new("sv.t.snap");
     automatic XMsg                m     = new();
     automatic shuttle_publication      h;
@@ -181,7 +181,7 @@ module shuttle_tests_publish;
     m.data = 0;
     h = pub.publish_serial(m, shuttle_trigger::after_delay(100_000_000));  // starts after 100ns
     late = new();
-    s2   = shuttle_subscribe("sv.t.snap", late, "XMsg");  // a new subscriber registered before the trigger fires
+    s2   = shuttle_subscriber #(XMsg)::sub("sv.t.snap", late);  // a new subscriber registered before the trigger fires
     h.wait_done();
     check(first.blk_count == 1, "snapshot.first_received");
     check(late.blk_count == 0, "snapshot.late_sub_not_target");
@@ -218,7 +218,7 @@ module shuttle_tests_publish;
   // ── Revocation of a frame that has not started: no callback runs, the target is counted revoked ──
   task automatic case_revoke_queued();
     automatic Rec                 rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe("sv.t.rev.queued", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub("sv.t.rev.queued", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.queued");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h1, h2, h3;
@@ -254,7 +254,7 @@ module shuttle_tests_publish;
   //    pending trigger never held the topic chain ─────────────────────────────────────────
   task automatic case_revoke_trigger_pending();
     automatic Rec                 rec = new();
-    automatic shuttle_subscription sub = shuttle_subscribe("sv.t.rev.trig", rec, "XMsg");
+    automatic shuttle_subscription sub = shuttle_subscriber #(XMsg)::sub("sv.t.rev.trig", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.trig");
     automatic XMsg m = new();
     automatic shuttle_publication h, plain;
@@ -289,7 +289,7 @@ module shuttle_tests_publish;
   // ── Revocation of a finished frame is a no-op ─────────────────────────────────────────
   task automatic case_revoke_done();
     automatic Rec                 rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe("sv.t.rev.done", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub("sv.t.rev.done", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.done");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -308,8 +308,7 @@ module shuttle_tests_publish;
   //    counted revoked rather than delivered ──────────────────────────────────────────────────
   task automatic case_revoke_active();
     automatic CleanupRec              rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_with_cleanup(
-        "sv.t.rev.active", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_with_cleanup("sv.t.rev.active", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.active");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h, later;
@@ -354,8 +353,7 @@ module shuttle_tests_publish;
 
   task automatic case_revoke_cleanup_failure();
     automatic FailingCleanupRec        rec = new();
-    automatic shuttle_subscription     sub = shuttle_subscribe_with_cleanup(
-        "sv.t.rev.hookfail", rec, "XMsg");
+    automatic shuttle_subscription     sub = shuttle_subscriber #(XMsg)::sub_with_cleanup("sv.t.rev.hookfail", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.hookfail");
     automatic XMsg                     m   = new();
     automatic shuttle_publication      h;
@@ -377,9 +375,9 @@ module shuttle_tests_publish;
     automatic Rec                 ra = new();
     automatic Rec                 rb = new();
     automatic Rec                 rc = new();
-    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.rev.batch.a", ra, "XMsg");
-    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.rev.batch.b", rb, "XMsg");
-    automatic shuttle_subscription         sc = shuttle_subscribe("sv.t.rev.other", rc, "XMsg");
+    automatic shuttle_subscription         sa = shuttle_subscriber #(XMsg)::sub("sv.t.rev.batch.a", ra);
+    automatic shuttle_subscription         sb = shuttle_subscriber #(XMsg)::sub("sv.t.rev.batch.b", rb);
+    automatic shuttle_subscription         sc = shuttle_subscriber #(XMsg)::sub("sv.t.rev.other", rc);
     automatic shuttle_publisher #(XMsg) pa = new("sv.t.rev.batch.a");
     automatic shuttle_publisher #(XMsg) pb = new("sv.t.rev.batch.b");
     automatic shuttle_publisher #(XMsg) other = new("sv.t.rev.other");
@@ -405,8 +403,7 @@ module shuttle_tests_publish;
   //    background frame ─────────────────────────────────────────────────────────────────
   task automatic case_revoke_now_defer();
     automatic CleanupRec              rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_with_cleanup(
-        "sv.t.rev.now", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_with_cleanup("sv.t.rev.now", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.rev.now");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -445,8 +442,8 @@ module shuttle_tests_publish;
     automatic XMsg                  m   = new();
     automatic shuttle_publication       h;
     ra.topic = "sv.t.rev.selfnow";
-    sa       = shuttle_subscribe_nb("sv.t.rev.selfnow", ra, "XMsg");
-    sb       = shuttle_subscribe_nb("sv.t.rev.selfnow", rb, "XMsg");
+    sa       = shuttle_subscriber #(XMsg)::sub_nb("sv.t.rev.selfnow", ra);
+    sb       = shuttle_subscriber #(XMsg)::sub_nb("sv.t.rev.selfnow", rb);
     m.addr   = 32'h5A;
     h        = pub.publish_now(m);
     check(ra.swept == 1, "rev_now_self.own_frame_found");
@@ -488,8 +485,8 @@ module shuttle_tests_publish;
     automatic XMsg                  m   = new();
     automatic shuttle_publication       h, later;
     ra.topic = "sv.t.rev.selfbg";
-    sa       = shuttle_subscribe_with_cleanup("sv.t.rev.selfbg", ra, "XMsg");
-    sb       = shuttle_subscribe("sv.t.rev.selfbg", rb, "XMsg");
+    sa       = shuttle_subscriber #(XMsg)::sub_with_cleanup("sv.t.rev.selfbg", ra);
+    sb       = shuttle_subscriber #(XMsg)::sub("sv.t.rev.selfbg", rb);
     m.addr   = 32'h33;
     h        = pub.publish_serial(m);
     h.wait_done();
@@ -514,8 +511,8 @@ module shuttle_tests_publish;
   task automatic case_revoke_all();
     automatic Rec                 ra = new();
     automatic Rec                 rb = new();
-    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.rev.all.a", ra, "XMsg");
-    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.rev.all.b", rb, "XMsg");
+    automatic shuttle_subscription         sa = shuttle_subscriber #(XMsg)::sub("sv.t.rev.all.a", ra);
+    automatic shuttle_subscription         sb = shuttle_subscriber #(XMsg)::sub("sv.t.rev.all.b", rb);
     automatic shuttle_publisher #(XMsg) pa = new("sv.t.rev.all.a");
     automatic shuttle_publisher #(XMsg) pb = new("sv.t.rev.all.b");
     automatic XMsg                m   = new();
@@ -537,8 +534,8 @@ module shuttle_tests_publish;
   task automatic case_wait_topic();
     automatic Rec                 ra = new();
     automatic Rec                 rb = new();
-    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.wait.a", ra, "XMsg");
-    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.wait.b", rb, "XMsg");
+    automatic shuttle_subscription         sa = shuttle_subscriber #(XMsg)::sub("sv.t.wait.a", ra);
+    automatic shuttle_subscription         sb = shuttle_subscriber #(XMsg)::sub("sv.t.wait.b", rb);
     automatic shuttle_publisher #(XMsg) pa = new("sv.t.wait.a");
     automatic shuttle_publisher #(XMsg) pb = new("sv.t.wait.b");
     automatic XMsg                m   = new();
@@ -557,8 +554,8 @@ module shuttle_tests_publish;
   task automatic case_wait_all();
     automatic Rec                 ra = new();
     automatic Rec                 rb = new();
-    automatic shuttle_subscription         sa = shuttle_subscribe("sv.t.wait.all.a", ra, "XMsg");
-    automatic shuttle_subscription         sb = shuttle_subscribe("sv.t.wait.all.b", rb, "XMsg");
+    automatic shuttle_subscription         sa = shuttle_subscriber #(XMsg)::sub("sv.t.wait.all.a", ra);
+    automatic shuttle_subscription         sb = shuttle_subscriber #(XMsg)::sub("sv.t.wait.all.b", rb);
     automatic shuttle_publisher #(XMsg) pa = new("sv.t.wait.all.a");
     automatic shuttle_publisher #(XMsg) pb = new("sv.t.wait.all.b");
     automatic XMsg                m   = new();
@@ -575,8 +572,8 @@ module shuttle_tests_publish;
   task automatic case_quiesce();
     automatic DelayRec            ra = new(5ns);
     automatic DelayRec            rb = new(20ns);
-    automatic shuttle_subscription         sa = shuttle_subscribe("sv.q.a", ra, "XMsg");
-    automatic shuttle_subscription         sb = shuttle_subscribe("sv.q.b", rb, "XMsg");
+    automatic shuttle_subscription         sa = shuttle_subscriber #(XMsg)::sub("sv.q.a", ra);
+    automatic shuttle_subscription         sb = shuttle_subscriber #(XMsg)::sub("sv.q.b", rb);
     automatic shuttle_publisher #(XMsg) pa = new("sv.q.a");
     automatic shuttle_publisher #(XMsg) pb = new("sv.q.b");
     automatic XMsg                m   = new();
@@ -611,7 +608,7 @@ module shuttle_tests_publish;
 
   task automatic case_reply();
     automatic CorrRec               rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.reply", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_nb("sv.t.reply", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.reply");
     automatic XMsg                m   = new();
     automatic shuttle_meta        req = new("sv.t.reply", "XMsg", 1, 0, 42);
@@ -636,7 +633,7 @@ module shuttle_tests_publish;
 
   task automatic case_stamp();
     automatic TimeRec               rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe_nb("sv.t.stamp", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub_nb("sv.t.stamp", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.t.stamp");
     automatic XMsg                m   = new();
     automatic shuttle_publication      h;
@@ -650,7 +647,7 @@ module shuttle_tests_publish;
   // ── publish_unordered: independent tasks, no chain, trigger gates each unit ──
   task automatic case_publish_unordered();
     automatic DelayRec                     rec = new(5ns);
-    automatic shuttle_subscription         sub = shuttle_subscribe("sv.u.chain", rec, "XMsg");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(XMsg)::sub("sv.u.chain", rec);
     automatic shuttle_publisher #(XMsg) pub = new("sv.u.chain");
     automatic XMsg                m   = new();
     automatic shuttle_publication      hu, hs;

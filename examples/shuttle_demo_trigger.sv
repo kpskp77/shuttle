@@ -50,7 +50,7 @@ module shuttle_demo_trigger;
   task automatic run();
     automatic shuttle_publisher #(UartTx) pub = new("soc.alarm.sv");
     automatic AlarmWatch                  rec = new();
-    automatic shuttle_subscription         sub = shuttle_subscribe("soc.alarm.sv", rec, "UartTx");
+    automatic shuttle_subscription         sub = shuttle_subscriber #(UartTx)::sub("soc.alarm.sv", rec);
     automatic UartTx                       m   = new();
     automatic shuttle_publication          h;
 

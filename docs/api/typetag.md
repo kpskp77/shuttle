@@ -2,9 +2,7 @@
 
 A **type tag** is the logical identity of a message type: a string the broker binds to a topic and
 carries in every frame's metadata. A topic binds one type tag, typed subscriptions filter by it, and
-C++ and SystemVerilog agree on the same string for cross-language delivery. The type tag is separate
-from the [codec](codec.md): the codec decides how a value becomes bytes, while the type tag decides
-which value type a topic and a subscription refer to.
+C++ and SystemVerilog agree on the same string for cross-language delivery.
 
 ## C++ type tags {#cpp-type-tags}
 
@@ -28,14 +26,15 @@ std::string type_tag_of();
 | `bool` | `"bool"` |
 | `std::string` | `"string"` |
 
-Any other integral type maps by its width and signedness to the matching name above, so the fixed-width
-types are the portable spelling. Every other type defaults to `typeid(T).name()`.
+Any integral type except `bool` maps by its width and signedness to the matching name above, including
+`int`, `long`, `short` and their unsigned forms. The fixed-width types in the table are the portable
+spelling: when a platform has 32-bit `int` and 64-bit `long`, `int` maps to `"i32"` and `long` to
+`"i64"`; a 32-bit `long` maps to `"i32"`. Every other type defaults to `typeid(T).name()`.
 
 `SHUTTLE_REFLECT` and `SHUTTLE_REFLECT_DERIVED` specialize `TypeTag<T>` to the stringified type name;
-that spelling is portable and does not depend on the selected codec. A type without reflection still
+that spelling is portable. A type without reflection still
 works on pure-C++ topics through its `typeid` spelling, but that spelling is compiler-dependent and
-must not cross a language boundary. Specialize `TypeTag<T>` to supply a portable identity without
-writing a codec:
+must not cross a language boundary. Specialize `TypeTag<T>` to supply a portable identity:
 
 ```cpp
 template <>
@@ -45,9 +44,8 @@ struct shuttle::TypeTag<BusId> {
 ```
 
 C++ entries (`Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq, CResp>`,
-`serve<TReq, TResp, CReq, CResp>` and `mailbox<T, C>`) resolve the type tag from `T`; the codec
-parameter `C` never changes it. `subscribe_bytes` and `mailbox_bytes` have no type filter and no type
-tag.
+`serve<TReq, TResp, CReq, CResp>` and `mailbox<T, C>`) resolve the type tag from `T`. `subscribe_bytes`
+and `mailbox_bytes` have no type filter and no type tag.
 
 ## SystemVerilog type tags {#sv-type-tags}
 
@@ -83,12 +81,11 @@ a portable tag with `` `shuttle_register_type(T, "Tag") `` at module or package 
 simple identifier. Registering the same type with the same tag again is allowed. An empty tag is fatal,
 and a different tag for an already registered type is fatal.
 
-A lookup of an unregistered type returns `""` from the registry, and `get()` falls back to
-`$typename(T)`. That fallback is enough for SV-internal delivery; registering a portable type tag is
-what lets the same type match the C++ side. `shuttle_publisher`, `shuttle_mailbox` and
-`shuttle_requester` handles resolve the type tag from `T` and take no separate tag argument. SV
-subscriptions still pass the type tag string explicitly because a sink is not parameterized by the
-value type, and `"*"` selects every type.
+An unregistered type falls back to `$typename(T)`. That fallback is enough for SV-internal delivery;
+registering a portable type tag is what lets the same type match the C++ side. `shuttle_publisher`, `shuttle_mailbox` and `shuttle_requester` handles resolve the type tag from `T`
+and take no separate tag argument. `shuttle_subscriber #(T)` resolves it the same way for typed SV
+subscriptions; the raw byte entries `shuttle_subscribe_bytes*` have no type filter. The sink
+receives raw payload bytes and metadata, so the tag cannot be inferred from it.
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
@@ -97,19 +94,18 @@ typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
 string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 ```
 
-A generic SV codec such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` or
-`shuttle_codec_ref #(T)` carries no `type_tag`. The tag belongs to the value type, so an enum or
-hand-written type that crosses the C++ boundary needs `shuttle_register_type` in addition to its
-codec.
+Generic SV codecs such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` and
+`shuttle_codec_ref #(T)` carry no `type_tag`. An enum or hand-written type that crosses the C++
+boundary needs `shuttle_register_type`.
 
-## Type tags and codecs {#type-tags-and-codecs}
+## Type tags in frames {#type-tags-in-frames}
 
-The type tag is independent of the byte layout. Changing `C` changes the bytes but never the logical
-type identity, and a type without an available codec still has a type tag: it works on typed C++
-subscriptions, while delivery to an SV or byte subscriber fails with `PublishError`. The tag travels
-in frame metadata (`Meta::type_tag`), never in payload bytes, and `shuttle_packer` never sees it.
+The tag travels in frame metadata (`Meta::type_tag`), never in payload bytes, and `shuttle_packer`
+never sees it. A type with no available codec can still be published and consumed by typed C++
+subscribers, while delivery to an SV or byte subscriber fails with `PublishError`.
 
-A receiver that accepts multiple type tags uses one untyped SV sink subscribed with `"*"` and selects
+A receiver that accepts multiple type tags uses one untyped SV sink subscribed through the raw byte
+entries (`shuttle_subscribe_bytes`, or `shuttle_subscribe_bytes_nb`) and selects
 the decoder arm from `meta.type_tag`; see [Frame metadata](publish.md#frame-metadata) and
 [Codecs, reflection and binary layout](codec.md).
 
@@ -119,7 +115,7 @@ the decoder arm from `meta.type_tag`; see [Frame metadata](publish.md#frame-meta
 |---|---|---|
 | registry registration with an empty tag | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
 | registry registration with a different tag for the same type | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
-| subscription registration with an empty type tag | — | returns `null`, logs an error; no silent wildcard |
+| empty subscription type tag sent through the DPI | — | returns `null`, logs an error; no public SV entry sends one and raw byte entries send `"*"` |
 | publication with an empty or `"*"` type tag | — | rejected at the DPI boundary |
 
 ## Related

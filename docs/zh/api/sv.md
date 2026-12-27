@@ -14,7 +14,7 @@ SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败
 
 | 单元 | 公开内容 | 参考 |
 | --- | --- | --- |
-| 发布与订阅 | `shuttle_publisher #(T, C)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_subscribe`、`shuttle_subscribe_nb`、`shuttle_subscribe_with_cleanup`、`shuttle_meta` | [发布与订阅](publish.md) |
+| 发布与订阅 | `shuttle_publisher #(T, C)`、`shuttle_publication`、`shuttle_subscription`、`shuttle_subscriber #(T)`、`shuttle_subscribe_bytes` / `_nb` / `_with_cleanup`、`shuttle_sink`、`shuttle_sink_nb`、`shuttle_cleanup_sink`、`shuttle_meta` | [发布与订阅](publish.md) |
 | 延迟触发 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [SystemVerilog 触发器](triggers.md#sv-triggers) |
 | Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
 | 类型标签 | `shuttle_type_tag #(T)::get()`、`` `shuttle_register_type(T, "Tag") `` | [类型标签](typetag.md) |

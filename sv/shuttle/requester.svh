@@ -238,7 +238,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
     treq_tag_   = shuttle_type_tag #(TReq)::get();
     tresp_tag_  = shuttle_type_tag #(TResp)::get();
     sink = new (this);
-    sub  = shuttle_subscribe_nb(resp_topic_, sink, tresp_tag_);
+    sub  = shuttle_subscriber #(TResp)::sub_nb(resp_topic_, sink);
     if (sub == null) begin
       error_ = shuttle_c_last_error_();
       trace_requester_().debug($sformatf("requester failed (response topic '%s'): %s", resp_topic_,

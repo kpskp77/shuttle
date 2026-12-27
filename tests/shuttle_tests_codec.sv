@@ -245,8 +245,7 @@ module shuttle_tests_codec;
 
   task automatic case_native_codec();
     automatic NativeIntSink                      rec = new();
-    automatic shuttle_subscription               sub = shuttle_subscribe_nb(
-        "sv.t.native.int", rec, "i32");
+    automatic shuttle_subscription               sub = shuttle_subscriber #(int)::sub_nb("sv.t.native.int", rec);
     automatic shuttle_publisher #(int, shuttle_codec_i32) pub = new("sv.t.native.int");
     automatic byte q[$];
     automatic byte b[];
@@ -282,8 +281,7 @@ module shuttle_tests_codec;
 
   task automatic case_enum_whole_codec();
     automatic BindingSink                        rec = new();
-    automatic shuttle_subscription               sub = shuttle_subscribe_nb(
-        "sv.t.enum.e8", rec, "e8_t");
+    automatic shuttle_subscription               sub = shuttle_subscriber #(e8_t)::sub_nb("sv.t.enum.e8", rec);
     automatic shuttle_publisher #(e8_t, e8_codec) pub = new("sv.t.enum.e8");
     automatic byte q[$];
     automatic byte b[];
@@ -324,7 +322,7 @@ module shuttle_tests_codec;
     automatic e16_t v = E16_B;
 
     tag = shuttle_type_tag #(e16_t)::get();
-    sub = shuttle_subscribe_nb("sv.t.unregistered.e16", rec, tag);
+    sub = shuttle_subscriber #(e16_t)::sub_nb("sv.t.unregistered.e16", rec);
     check(shuttle_type_tag_registry_::lookup_($typename(e16_t)) == "",
           "unregistered_tag.lookup_empty");
     check(tag == $typename(e16_t), "unregistered_tag.fallback");
@@ -339,8 +337,7 @@ module shuttle_tests_codec;
   // spelling, the same tag a C++ publisher sends.
   task automatic case_default_tag();
     automatic NativeIntSink                      rec = new();
-    automatic shuttle_subscription               sub = shuttle_subscribe_nb(
-        "sv.t.default.tag", rec, "i32");
+    automatic shuttle_subscription               sub = shuttle_subscriber #(int)::sub_nb("sv.t.default.tag", rec);
     automatic shuttle_publisher #(int, shuttle_codec_i32) pub = new("sv.t.default.tag");
     automatic shuttle_publication h;
 

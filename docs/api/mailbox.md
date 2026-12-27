@@ -14,7 +14,7 @@ broker state; because the internal entry is nonblocking, `publish_now` also fill
 synchronously on the publisher's stack. C++ provides the `Mailbox<T>` class and two factory
 functions, `mailbox<T, C>()` and `mailbox_bytes()`. SystemVerilog provides the
 `shuttle_mailbox #(T, C)` and `shuttle_mailbox_bytes` classes, implemented as pure-SV queues over
-`shuttle_subscribe_nb` (no DPI mailbox entry).
+`shuttle_subscriber #(T)::sub_nb` and `shuttle_subscribe_bytes_nb` (no DPI mailbox entry).
 
 ## At a glance
 
@@ -125,9 +125,9 @@ as `C` to select a different byte layout; it never changes the type tag. The sub
 tag is `type_tag_of<T>()`. `mailbox_bytes` registers a raw-byte nonblocking subscriber with an
 empty type tag (matching every type tag). Both validate the pattern through subscription
 registration; `TopicPatternError` propagates. In SV the constructor registers through
-`shuttle_subscribe_nb`: `shuttle_mailbox #(T, C)` uses `shuttle_type_tag #(T)::get()` as its type
-tag and decodes with `shuttle_packer #(T, C)`, while `shuttle_mailbox_bytes` uses `"*"` to match
-every type tag.
+`shuttle_subscriber #(T)::sub_nb` or `shuttle_subscribe_bytes_nb`: `shuttle_mailbox #(T, C)` resolves
+its type tag from `T` and decodes with `shuttle_packer #(T, C)`, while `shuttle_mailbox_bytes` has no
+type filter and matches every type tag.
 Pattern or type failures leave the SV mailbox unusable; DPI logs the reason.
 
 `capacity == 0` is unbounded. With `capacity > 0`:

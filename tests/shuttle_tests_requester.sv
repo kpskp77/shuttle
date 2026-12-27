@@ -123,18 +123,15 @@ module shuttle_tests_requester;
   //    C++ blocking point is released early (SHUTTLE_WAIT_CANCELLED) and the framework withholds its answer ─────────
   task automatic case_sv_responder_revoked();
     automatic SvRqSlow                             slow  = new ("sv.rq.rev.slow.resp");
-    automatic shuttle_subscription                 slow_sub = shuttle_subscribe(
-        "sv.rq.rev.slow.req", slow, XRqReq::type_tag);
+    automatic shuttle_subscription                 slow_sub = shuttle_subscriber #(XRqReq)::sub("sv.rq.rev.slow.req", slow);
     automatic shuttle_requester #(XRqReq, XRqResp) slow_rq = new ("sv.rq.rev.slow.req",
                                                                   "sv.rq.rev.slow.resp");
     automatic SvRqGate                             gt    = new ("sv.rq.rev.gate.resp");
-    automatic shuttle_subscription                 gt_sub = shuttle_subscribe(
-        "sv.rq.rev.gate.req", gt, XRqReq::type_tag);
+    automatic shuttle_subscription                 gt_sub = shuttle_subscriber #(XRqReq)::sub("sv.rq.rev.gate.req", gt);
     automatic shuttle_requester #(XRqReq, XRqResp) gt_rq = new ("sv.rq.rev.gate.req",
                                                                 "sv.rq.rev.gate.resp");
     automatic SvHold                               hold = new ();
-    automatic shuttle_subscription                 hsub = shuttle_subscribe("sv.rq.rev.hold", hold,
-                                                                            "XMsg");
+    automatic shuttle_subscription                 hsub = shuttle_subscriber #(XMsg)::sub("sv.rq.rev.hold", hold);
     automatic shuttle_publisher #(XMsg)            hpub = new ("sv.rq.rev.hold");
     automatic XMsg                                 hm   = new ();
     automatic XRqReq                               req  = new ();
@@ -183,7 +180,7 @@ module shuttle_tests_requester;
     check(gt.gate.revoked() == 0, "svrq.rev_gate_not_revoked");
   endtask
 
-  // ── A cleanup sink: the registration carries a cleanup hook (`shuttle_subscribe_with_cleanup`).
+  // ── A cleanup sink: the registration carries a cleanup hook (`shuttle_subscriber #(T)::sub_with_cleanup`).
   //    The hook runs in the revoking process with the raw payload before the callback's own wait is
   //    cancelled, so cleanup decodes the request again — the SV twin of C++ serve(..., on_cleanup)
   class SvRqClean implements shuttle_cleanup_sink;
@@ -247,17 +244,15 @@ module shuttle_tests_requester;
   task automatic case_sv_call_revoke();
     automatic SvRqClean cl = new ("sv.rq.call.rev.resp");
 
-    automatic shuttle_subscription cl_sub = shuttle_subscribe_with_cleanup(
-        "sv.rq.call.rev.req", cl, XRqReq::type_tag);
+    automatic shuttle_subscription cl_sub = shuttle_subscriber #(XRqReq)::sub_with_cleanup("sv.rq.call.rev.req", cl);
     automatic shuttle_requester #(XRqReq, XRqResp) cl_rq = new ("sv.rq.call.rev.req",
                                                                 "sv.rq.call.rev.resp");
     automatic SvRqCleanSlow slow = new ("sv.rq.call.slow.resp");
-    automatic shuttle_subscription slow_sub = shuttle_subscribe_with_cleanup(
-        "sv.rq.call.slow.req", slow, XRqReq::type_tag);
+    automatic shuttle_subscription slow_sub = shuttle_subscriber #(XRqReq)::sub_with_cleanup("sv.rq.call.slow.req", slow);
     automatic shuttle_requester #(XRqReq, XRqResp) slow_rq = new ("sv.rq.call.slow.req",
                                                                   "sv.rq.call.slow.resp");
     automatic SvHold               hold = new ();
-    automatic shuttle_subscription hsub = shuttle_subscribe("sv.rq.call.rev.hold", hold, "XMsg");
+    automatic shuttle_subscription hsub = shuttle_subscriber #(XMsg)::sub("sv.rq.call.rev.hold", hold);
     automatic shuttle_publisher #(XMsg) hpub = new ("sv.rq.call.rev.hold");
     automatic XMsg                  hm   = new ();
     automatic XRqReq                req  = new ();
@@ -316,8 +311,7 @@ module shuttle_tests_requester;
   // SV case list carries no timing meaning.
   task automatic case_rq_xlang();
     automatic SvRqPlusOne                    hdl = new ("rq.xlang.resp");
-    automatic shuttle_subscription           svc = shuttle_subscribe("rq.xlang.req", hdl,
-                                                                     XRqReq::type_tag);
+    automatic shuttle_subscription           svc = shuttle_subscriber #(XRqReq)::sub("rq.xlang.req", hdl);
     automatic shuttle_publisher #(XMsg) ready = new("rq.xlang.ready");
     automatic XMsg                note  = new();
     automatic shuttle_publication hready;
@@ -335,8 +329,7 @@ module shuttle_tests_requester;
   //    handle, and the reply is routed back by that id ────────────────────────────────
   task automatic case_sv_requester();
     automatic SvRqDouble                           hdl = new ("sv.rq.resp");
-    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.req", hdl,
-                                                                              XRqReq::type_tag);
+    automatic shuttle_subscription                 svc = shuttle_subscriber #(XRqReq)::sub_nb("sv.rq.req", hdl);
     automatic shuttle_requester #(XRqReq, XRqResp) rq   = new ("sv.rq.req", "sv.rq.resp");
     automatic XRqReq                               req  = new();
     automatic XRqResp                              resp;
@@ -385,7 +378,7 @@ module shuttle_tests_requester;
 
     // blocking entry: the responder waits 1ns before answering, so the reply is produced on the
     // background chain, not on this stack, and the handle parks at a blocking point on its own event
-    slow_sub = shuttle_subscribe("sv.rq.block.req", slow, XRqReq::type_tag);
+    slow_sub = shuttle_subscriber #(XRqReq)::sub("sv.rq.block.req", slow);
     check(slow_sub != null && brq.valid(), "svrq.block_valid");
     t0   = weave_now();
     call = brq.send_serial(req);
@@ -459,8 +452,7 @@ module shuttle_tests_requester;
   // ── send_ordered: the SV twin of RequestHandle via publish_ordered ──────────
   task automatic case_sv_send_ordered();
     automatic SvRqDouble                           hdl = new ("sv.rq.conc.resp");
-    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.conc.req", hdl,
-                                                                              XRqReq::type_tag);
+    automatic shuttle_subscription                 svc = shuttle_subscriber #(XRqReq)::sub_nb("sv.rq.conc.req", hdl);
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.conc.req", "sv.rq.conc.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              all[$];
@@ -480,8 +472,7 @@ module shuttle_tests_requester;
   // ── send_unordered: one independent task per responder, no chain ──
   task automatic case_sv_send_unordered();
     automatic SvRqDouble                           hdl = new ("sv.rq.unord.resp");
-    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.unord.req", hdl,
-                                                                              XRqReq::type_tag);
+    automatic shuttle_subscription                 svc = shuttle_subscriber #(XRqReq)::sub_nb("sv.rq.unord.req", hdl);
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.unord.req", "sv.rq.unord.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              all[$];
@@ -501,8 +492,7 @@ module shuttle_tests_requester;
   // ── wait_for(n): collect up to n replies, the whole wait bounded by one deadline ───
   task automatic case_sv_wait_for();
     automatic SvRqDouble                           hdl = new ("sv.rq.wf.resp");
-    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.wf.req", hdl,
-                                                                              XRqReq::type_tag);
+    automatic shuttle_subscription                 svc = shuttle_subscriber #(XRqReq)::sub_nb("sv.rq.wf.req", hdl);
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.wf.req", "sv.rq.wf.resp");
     automatic XRqReq                               req = new();
     automatic XRqResp                              out1[$];
@@ -526,8 +516,7 @@ module shuttle_tests_requester;
   // ── try_recv(): nonblocking take of the oldest queued reply; empty and closed handles have none ──
   task automatic case_sv_try_recv();
     automatic SvRqDouble                           hdl = new ("sv.rq.try.resp");
-    automatic shuttle_subscription                 svc = shuttle_subscribe_nb("sv.rq.try.req", hdl,
-                                                                              XRqReq::type_tag);
+    automatic shuttle_subscription                 svc = shuttle_subscriber #(XRqReq)::sub_nb("sv.rq.try.req", hdl);
     automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.try.req", "sv.rq.try.resp");
     automatic XRqReq                               req = new ();
     automatic XRqResp                              reply;
@@ -554,12 +543,10 @@ module shuttle_tests_requester;
   // ── untimed wait_for(n): waits until n replies arrive or close returns what was collected ──
   task automatic case_sv_wait_for_untimed();
     automatic SvRqDelay                            delay = new ("sv.rq.wfu.resp");
-    automatic shuttle_subscription                 dsvc = shuttle_subscribe("sv.rq.wfu.req", delay,
-                                                                             XRqReq::type_tag);
+    automatic shuttle_subscription                 dsvc = shuttle_subscriber #(XRqReq)::sub("sv.rq.wfu.req", delay);
     automatic shuttle_requester #(XRqReq, XRqResp) rq = new ("sv.rq.wfu.req", "sv.rq.wfu.resp");
     automatic SvRqDouble                           nb = new ("sv.rq.wfu.nb.resp");
-    automatic shuttle_subscription                 nsvc = shuttle_subscribe_nb("sv.rq.wfu.nb.req",
-                                                                             nb, XRqReq::type_tag);
+    automatic shuttle_subscription                 nsvc = shuttle_subscriber #(XRqReq)::sub_nb("sv.rq.wfu.nb.req", nb);
     automatic shuttle_requester #(XRqReq, XRqResp) nrq = new ("sv.rq.wfu.nb.req",
                                                             "sv.rq.wfu.nb.resp");
     automatic XRqReq                               req = new ();
@@ -615,8 +602,7 @@ module shuttle_tests_requester;
 
   task automatic case_sv_requester_native();
     automatic SvNativeIntResp resp = new ("sv.rq.native.resp");
-    automatic shuttle_subscription svc = shuttle_subscribe_nb(
-        "sv.rq.native.req", resp, "i32");
+    automatic shuttle_subscription svc = shuttle_subscriber #(int)::sub_nb("sv.rq.native.req", resp);
     automatic shuttle_requester #(int, int, shuttle_codec_i32, shuttle_codec_i32) rq = new (
         "sv.rq.native.req", "sv.rq.native.resp");
     automatic shuttle_request_handle #(int) call;
