@@ -1,8 +1,5 @@
 # Mailbox
 
-**C++ header:** `<shuttle/mailbox.hpp>` ·
-**SV package:** `shuttle_pkg` (`shuttle_mailbox`, `shuttle_mailbox_bytes`, `shuttle_mailbox_item`)
-
 A mailbox is a subscriber with a queue, used to separate frame arrival from frame processing.
 Matching frames still arrive through an ordinary subscriber: its nonblocking entry only pushes
 each frame into the queue, and targeting, wildcard matching and subscription counters behave like

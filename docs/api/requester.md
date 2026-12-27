@@ -1,8 +1,5 @@
 # Request and response
 
-**C++ header:** `<shuttle/requester.hpp>` ·
-**SV package:** `shuttle_pkg` (`shuttle_requester`, `shuttle_request_handle`, `shuttle_publisher`, `shuttle_subscribe_with_cleanup`)
-
 `Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` is the
 requester’s half of request/response; `RequestHandle<TResp>` / `shuttle_request_handle #(TResp)` is one outstanding
 request. C++ codec parameters on the requester and on `serve` default to `Codec<TReq>` /

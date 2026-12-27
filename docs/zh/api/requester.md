@@ -1,8 +1,5 @@
 # 请求与应答 {#request-and-response}
 
-**C++ 头文件：** `<shuttle/requester.hpp>` ·
-**SV package：** `shuttle_pkg`（`shuttle_requester`、`shuttle_request_handle`、`shuttle_publisher`、`shuttle_subscribe_with_cleanup`）
-
 `Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`RequestHandle<TResp>` / `shuttle_request_handle #(TResp)` 表示一次未完成请求的句柄。C++ 的请求方和 `serve` 的编解码器参数都默认取 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定类型标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由应答；应答方订阅请求 pattern，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数返回的应答，同时回显 `corr_id`。
 
 ## 速览
