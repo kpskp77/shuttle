@@ -11,7 +11,7 @@ shuttle 在 C++ 和 SystemVerilog 两侧提供同一组消息原语。绝大多�
 - [Mailbox](mailbox.md)：用于接收帧的排队订阅、容量与溢出策略、关闭。
 - [请求与应答](requester.md)：`Requester` / `shuttle_requester`、`RequestHandle` / `shuttle_request_handle`、应答方、关联 id 与取消。
 - [类型标签](typetag.md)：逻辑类型标识、`TypeTag<T>`、SV 类型标签注册表和登记方式。
-- [编解码、反射与二进制布局](codec.md)：共用的类型映射、二进制布局、反射宏、自定义编解码器和对象引用。
+- [编解码、反射与二进制布局](codec.md)：内置编解码器、二进制布局、反射宏、自定义编解码器和对象引用。
 
 每个主题页说明符号的行为：调用位置、是否到达阻塞点、取消和撤销能否到达、失败如何报告，以及失败后计数器怎么读。示例说明预期用法。
 

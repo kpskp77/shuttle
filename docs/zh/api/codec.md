@@ -2,7 +2,7 @@
 
 C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节订阅者读到的 payload、mailbox 里存的值，都按这套规则编码。每个类型都通过一个编解码器编码，编解码器与值类型分开：编解码器本身也是一个类型，负责把值写成字节、再从字节还原值。反射结构体或反射类按声明顺序列出字段，并给每个字段指定编解码器；手写的整对象编解码器可以包住这份字段列表，也可以完全替换它。同一概念在两种语言里的写法并列如下。消息类型标识见[类型标签](typetag.md)。
 
-## 内置类型映射 {#built-in-type-mapping}
+## 内置编解码器 {#built-in-codecs}
 
 | C++ 类型 | C++ 默认编解码器 | SV 类型 | SV 默认编解码器 |
 |---|---|---|---|
@@ -20,6 +20,83 @@ C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节�
 所有二进制布局都使用大端字节序。C++ 按字段类型选编解码器，所以表中的 C++ 默认编解码器就是该类型选中的 `Codec<...>`，写代码时通常不写出来；SV 则在每个字段条目里显式写出编解码器。C++ 任意 1/2/4/8 字节整数都按宽度映射到对应的 `Codec<T>`。跨语言消息应使用表中的固定宽度类型，避免依赖平台上的 `int`、`long` 宽度。SV 编解码器的形参只是载体：字段可以声明成同宽度、赋值兼容的任意类型，例如用 `logic [31:0]` 配 `shuttle_codec_u32`，具体编码由编解码器决定。
 
 SV 还有对象引用字段编解码器 `shuttle_codec_ref #(T)`：它把 4 字节大端 `u32` id 写进帧，再在 SV 侧解析回对象；引用队列使用 `shuttle_codec_vec_ref #(T)`。它们没有 C++ 对应物，用法见[对象引用](#object-references)。
+
+### 对象引用（SystemVerilog） {#object-references}
+
+引用是一类字段编解码，不是第二条消息通路：引用帧携带 4 字节大端 `u32` id，和反射 `logic [31:0]` 字段一样，id 表只存在于持有对象的一侧。`shuttle_codec_ref #(T)` 的用法与 `shuttle_codec_u8` 相同。句柄类照常写反射三段块，块里只放一个入口 `` `shuttle_this(shuttle_codec_ref #(T)) ``。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个类句柄，不经过成员名：
+
+```systemverilog
+class FObj;
+  int unsigned hist[$];      // 编码装不下的状态
+  `shuttle_reflect_begin(FObj)
+    `shuttle_this(shuttle_codec_ref #(FObj))
+  `shuttle_reflect_end
+endclass
+
+shuttle_publisher #(FObj) pub = new ("demo.obj");
+shuttle_mailbox #(FObj) box = new ("demo.obj");
+FObj obj = new ();
+pub.publish_serial(obj);
+
+// sink：FObj got = shuttle_packer #(FObj)::unpack(payload);
+// 有类型的 mailbox 读取方：item.value 已经是解出的 FObj。
+shuttle_mailbox_item #(FObj) item;
+if (box.try_recv(item)) begin
+  FObj got = item.value;
+end
+
+// 反射值消息里的字段：
+class AskObj;
+  FObj         obj;          // 编码里 4 字节
+  logic [31:0] mode;
+  `shuttle_reflect_begin(AskObj)
+    `shuttle_field(obj, FObj)
+    `shuttle_field(mode, shuttle_codec_u32)
+  `shuttle_reflect_end
+endclass
+shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
+```
+
+引用队列使用 `shuttle_codec_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`encode` 和 `decode` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_codec_ref #(T)` 提供：
+
+- 类型标签就是普通反射宏给出的类名，这里是 `"FObj"`，反射宏运行时会登记它。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C)`、`shuttle_mailbox #(T, C)::new(topic, ...)`、`shuttle_subscriber #(T)::sub*(pattern, sink)` 或 `shuttle_subscribe_bytes*(pattern, sink)`、`shuttle_requester #(TReq, TResp, CReq, CResp)` / 应答发布者的 `reply`。SV 入口从值类型参数经 `shuttle_type_tag #(T)::get()` 解析类型标签，不从实参接收；请求方的请求用 `TReq`、应答订阅用 `TResp`，编解码器参数不决定标签。原始字节入口没有类型过滤。跨语言 topic 两边用同一个拼写。引用类自带 `encode` / `decode`，所以 `C` 默认取 `T`；需要换一种编码方式时，再显式给出编解码器。
+- sink 拿到原始 `byte payload[]`，调用 `shuttle_packer #(T)::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，mailbox item 里存的就是 `T` 值（或对象句柄），读取方不需要再解。
+- 需要处理多个类型标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用原始字节入口注册，把每个类型标签的原始字节排进队列。有类型的 mailbox 在类型上只接收一种类型标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、mailbox 或订阅入口。
+- 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起放在字段里。
+- `shuttle_codec_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧都不再需要解出该对象后再调用。解码已释放的 id 时得到 `null`，并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_codec_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
+
+表、编码和解析都留在 `sv/shuttle/codec.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求方、mailbox 和订阅代码里都没有引用专用分支。
+
+### 枚举（SystemVerilog） {#enums}
+
+`shuttle_codec_enum #(E)` 是枚举类型 `E` 的通用字段编解码器。直接把特化写进 `shuttle_field`：
+
+```systemverilog
+typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
+
+class Cmd;
+  mode_t mode;
+  `shuttle_reflect_begin(Cmd)
+    `shuttle_field(mode, shuttle_codec_enum #(mode_t))
+  `shuttle_reflect_end
+endclass
+```
+
+同一个特化要用多次时，typedef 只是省写。
+
+编解码器用 `$bits(E)` 取宽度，按大端写出枚举的原始位模式，所以 8、16、32、64 位基类型都能用，负值也保留补码字节。基类型宽度不在这四档时会触发
+`$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")`。解码用 `E'(bits)` 转回枚举，不检查结果是不是已声明的枚举成员。跨语言消息里，SV 枚举的基类型宽度必须和 C++ `std::underlying_type_t<T>` 一致。
+
+枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`）。它先写大端 `u32` 元素个数，再经 `shuttle_codec_enum #(E)` 逐个写出元素，字节布局与 C++ 的 `std::vector<Enum>` 相同：
+
+```systemverilog
+class Batch;
+  mode_t modes[$];
+  `shuttle_reflect_begin(Batch)
+    `shuttle_field(modes, shuttle_codec_vec_enum #(mode_t))
+  `shuttle_reflect_end
+endclass
+```
 
 ## 整类型编解码
 
@@ -109,7 +186,7 @@ C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT
 
 SV 的反射块写在类体内，生成上面列出的消息类约定。块内各条目如下：
 
-- `` `shuttle_field(field, codec) `` 指定一个编解码类，它暴露统一接口 `encode(ref byte q[$], input <type> v)` 和 `decode(const ref byte b[], ref int pos, output <type> v)`。内置标量和 vector 编解码器、它们的形参类型以及对应的 C++ 类型见共享的[内置类型映射](#built-in-type-mapping)。
+- `` `shuttle_field(field, codec) `` 指定一个编解码类，它暴露统一接口 `encode(ref byte q[$], input <type> v)` 和 `decode(const ref byte b[], ref int pos, output <type> v)`。内置标量和 vector 编解码器、它们的形参类型以及对应的 C++ 类型见共享的[内置编解码器](#built-in-codecs)。
 - **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_codec_vec_u32`）；字段声明必须和元素类型完全一致。通用形式是 `shuttle_codec_vec #(ElementType, ElementCodec)`：自定义类只要提供标准编解码接口，就写 `shuttle_codec_vec #(Inner, Inner)`；也可以传入自定义元素编解码器。`shuttle_codec_vec_u8` … `shuttle_codec_vec_string` 这些别名是通用编解码器的 typedef 预设；引用队列使用 `shuttle_codec_vec_ref #(T)`（即 `shuttle_codec_vec #(T, shuttle_codec_ref #(T))` 的预设）。
 - **枚举** 直接把 `shuttle_codec_enum #(E)` 当成编解码器名；枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`），详见[枚举](#enums)。
 - **`` `shuttle_base(Base) ``** 把直接基类子对象当作一个整体，经基类生成的 `encode` / `decode` 编解码；继承链可以组合。基类本身也必须用反射宏。
@@ -171,83 +248,6 @@ endclass
 只用于单个字段或容器元素时，C++ 的编解码器可以是只提供静态字段编解码接口的小类，不必特化 `Codec<T>`。
 
 C++ 的 `Writer` 用 `u8`、`u16`、`u32`、`u64` 和 `raw` 按大端追加，`take` 取出已经累积的缓冲，之后 writer 可以继续复用。`reserve`、`size`、`buf` 只负责缓冲管理，codec 正确编码并不依赖它们。`Reader` 可以从字节 vector 或者指针加长度构造，用对应的方法消费字节流，并用 `eof`、`remaining` 检查游标。它不拥有输入存储，调用方必须在每次读取期间保持这段内存有效。每次读取先检查剩余长度再推进游标；检查失败抛 `DecodeError("shuttle: decode out of bounds (byte stream too short)")`，游标留在原处。这两种类型都不会挂起；`encode` 碰到协议长度上限时抛 `PublishError`。
-
-## 对象引用（SystemVerilog） {#object-references}
-
-引用是一类字段编解码，不是第二条消息通路：引用帧携带 4 字节大端 `u32` id，和反射 `logic [31:0]` 字段一样，id 表只存在于持有对象的一侧。`shuttle_codec_ref #(T)` 的用法与 `shuttle_codec_u8` 相同。句柄类照常写反射三段块，块里只放一个入口 `` `shuttle_this(shuttle_codec_ref #(T)) ``。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个类句柄，不经过成员名：
-
-```systemverilog
-class FObj;
-  int unsigned hist[$];      // 编码装不下的状态
-  `shuttle_reflect_begin(FObj)
-    `shuttle_this(shuttle_codec_ref #(FObj))
-  `shuttle_reflect_end
-endclass
-
-shuttle_publisher #(FObj) pub = new ("demo.obj");
-shuttle_mailbox #(FObj) box = new ("demo.obj");
-FObj obj = new ();
-pub.publish_serial(obj);
-
-// sink：FObj got = shuttle_packer #(FObj)::unpack(payload);
-// 有类型的 mailbox 读取方：item.value 已经是解出的 FObj。
-shuttle_mailbox_item #(FObj) item;
-if (box.try_recv(item)) begin
-  FObj got = item.value;
-end
-
-// 反射值消息里的字段：
-class AskObj;
-  FObj         obj;          // 编码里 4 字节
-  logic [31:0] mode;
-  `shuttle_reflect_begin(AskObj)
-    `shuttle_field(obj, FObj)
-    `shuttle_field(mode, shuttle_codec_u32)
-  `shuttle_reflect_end
-endclass
-shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
-```
-
-引用队列使用 `shuttle_codec_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`encode` 和 `decode` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_codec_ref #(T)` 提供：
-
-- 类型标签就是普通反射宏给出的类名，这里是 `"FObj"`，反射宏运行时会登记它。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C)`、`shuttle_mailbox #(T, C)::new(topic, ...)`、`shuttle_subscriber #(T)::sub*(pattern, sink)` 或 `shuttle_subscribe_bytes*(pattern, sink)`、`shuttle_requester #(TReq, TResp, CReq, CResp)` / 应答发布者的 `reply`。SV 入口从值类型参数经 `shuttle_type_tag #(T)::get()` 解析类型标签，不从实参接收；请求方的请求用 `TReq`、应答订阅用 `TResp`，编解码器参数不决定标签。原始字节入口没有类型过滤。跨语言 topic 两边用同一个拼写。引用类自带 `encode` / `decode`，所以 `C` 默认取 `T`；需要换一种编码方式时，再显式给出编解码器。
-- sink 拿到原始 `byte payload[]`，调用 `shuttle_packer #(T)::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，mailbox item 里存的就是 `T` 值（或对象句柄），读取方不需要再解。
-- 需要处理多个类型标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用原始字节入口注册，把每个类型标签的原始字节排进队列。有类型的 mailbox 在类型上只接收一种类型标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、mailbox 或订阅入口。
-- 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起放在字段里。
-- `shuttle_codec_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧都不再需要解出该对象后再调用。解码已释放的 id 时得到 `null`，并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_codec_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
-
-表、编码和解析都留在 `sv/shuttle/codec.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求方、mailbox 和订阅代码里都没有引用专用分支。
-
-## 枚举（SystemVerilog） {#enums}
-
-`shuttle_codec_enum #(E)` 是枚举类型 `E` 的通用字段编解码器。直接把特化写进 `shuttle_field`：
-
-```systemverilog
-typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
-
-class Cmd;
-  mode_t mode;
-  `shuttle_reflect_begin(Cmd)
-    `shuttle_field(mode, shuttle_codec_enum #(mode_t))
-  `shuttle_reflect_end
-endclass
-```
-
-同一个特化要用多次时，typedef 只是省写。
-
-编解码器用 `$bits(E)` 取宽度，按大端写出枚举的原始位模式，所以 8、16、32、64 位基类型都能用，负值也保留补码字节。基类型宽度不在这四档时会触发
-`$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")`。解码用 `E'(bits)` 转回枚举，不检查结果是不是已声明的枚举成员。跨语言消息里，SV 枚举的基类型宽度必须和 C++ `std::underlying_type_t<T>` 一致。
-
-枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`）。它先写大端 `u32` 元素个数，再经 `shuttle_codec_enum #(E)` 逐个写出元素，字节布局与 C++ 的 `std::vector<Enum>` 相同：
-
-```systemverilog
-class Batch;
-  mode_t modes[$];
-  `shuttle_reflect_begin(Batch)
-    `shuttle_field(modes, shuttle_codec_vec_enum #(mode_t))
-  `shuttle_reflect_end
-endclass
-```
 
 ## 示例
 

@@ -7,7 +7,7 @@ fields in declaration order and names a codec per field; a custom whole-object c
 field list or replaces it. The C++ and SV spellings of the same concept are shown side by side
 below. Message type identity is defined in [Type tags](typetag.md).
 
-## Built-in type mapping {#built-in-type-mapping}
+## Built-in codecs {#built-in-codecs}
 
 | C++ type | C++ default codec | SV type | SV default codec |
 |---|---|---|---|
@@ -32,6 +32,126 @@ SV codec formals are carriers: a field may use any assignment-compatible type of
 SV also has the object-reference field codec `shuttle_codec_ref #(T)`: it writes a 4-byte big-endian
 `u32` id into the frame and resolves the id on the SV side; a reference queue uses
 `shuttle_codec_vec_ref #(T)`. They have no C++ counterpart; see [Object references](#object-references).
+
+### Object references (SystemVerilog) {#object-references}
+
+A reference is a field codec, not a separate messaging path: a reference frame carries a 4-byte
+big-endian `u32` id, exactly like a reflected `logic [31:0]` field, and the id table is internal
+to the owning side. `shuttle_codec_ref #(T)` is used like `shuttle_codec_u8`; a handle class uses the ordinary
+reflection block and hands the whole handle to its only codec entry with
+`` `shuttle_this(shuttle_codec_ref #(T)) ``. `shuttle_this(k)` is the whole-object counterpart of
+`` `shuttle_base(T) ``: the codec receives the class handle instead of a member:
+
+```systemverilog
+class FObj;
+  int unsigned hist[$];      // state an encoding cannot carry
+  `shuttle_reflect_begin(FObj)
+    `shuttle_this(shuttle_codec_ref #(FObj))
+  `shuttle_reflect_end
+endclass
+
+shuttle_publisher #(FObj) pub = new ("demo.obj");
+shuttle_mailbox #(FObj) box = new ("demo.obj");
+FObj obj = new ();
+pub.publish_serial(obj);
+
+// sink: FObj got = shuttle_packer #(FObj)::unpack(payload);
+// typed mailbox reader: item.value is already the decoded FObj.
+shuttle_mailbox_item #(FObj) item;
+if (box.try_recv(item)) begin
+  FObj got = item.value;
+end
+
+// field inside a reflected value message:
+class AskObj;
+  FObj         obj;          // 4 bytes in the encoding
+  logic [31:0] mode;
+  `shuttle_reflect_begin(AskObj)
+    `shuttle_field(obj, FObj)
+    `shuttle_field(mode, shuttle_codec_u32)
+  `shuttle_reflect_end
+endclass
+shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchanged
+```
+
+The class has the ordinary `type_tag`, `encode` and `decode` surface; decode a payload with
+`shuttle_packer #(FObj)::unpack(payload)`.
+A queue of handles uses `shuttle_codec_vec_ref #(T)`: each element is the ordinary 4-byte id, and a
+null element is written as id 0. `shuttle_codec_ref #(T)` provides the two lifetime verbs,
+`static function void free(T obj)` and `static function void clear()`:
+
+- The type tag is the ordinary reflection type tag, the class name `"FObj"` here, registered when the
+  reflection macro runs. `T` is used with the standard entries exactly as any other message
+  type: `shuttle_publisher #(T, C)`, `shuttle_mailbox #(T, C)::new(topic, ...)`,
+  `shuttle_subscriber #(T)::sub*(pattern, sink)` or `shuttle_subscribe_bytes*(pattern, sink)`, and
+  `shuttle_requester #(TReq, TResp, CReq, CResp)` / a response publisher's `reply`. Every SV entry
+  resolves its tag from its value-type parameter through `shuttle_type_tag #(T)::get()` rather than
+  from a tag argument; the requester uses `TReq` for requests and `TResp` for its response
+  subscription, and codec parameters do not set the tag. Raw byte entries have no type filter. The same tag spelling is
+  used on both sides of a cross-language topic. The reference class exposes `encode` / `decode`, so `C`
+  defaults to `T`; pass a different codec type to replace the byte layout.
+- A sink receives raw `byte payload[]` and calls `shuttle_packer #(T)::unpack(payload)`; a
+  cleanup hook gets the same payload and decodes it there. A typed mailbox decodes inside its
+  nonblocking delivery callback, so its item already holds the `T` value (or handle) and the
+  reader does not unpack.
+- Multi-type receivers use one untyped sink and select the decoder arm on `meta.type_tag`; a raw
+  `shuttle_mailbox_bytes` uses the raw byte entries and queues raw bytes of every type tag. A typed
+  mailbox is bound to one type tag by construction. There is no typed reference sink family and no reference
+  publisher/mailbox/subscription flavour.
+- A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
+  no typedef is needed. Request/response uses the ordinary `shuttle_requester`, a plain sink and
+  `shuttle_publisher::reply`, and may carry handles next to data this way.
+- `shuttle_codec_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight frame
+  still needs to decode that object. A frame whose id was freed resolves to `null` and logs
+  an error when decoded (never a silent alias); encoding `null` logs an error and writes id `0`,
+  which decodes back to `null`. `shuttle_codec_ref #(T)::clear()` drops every binding for `T`. There is
+  no `alloc`, id→object lookup, id-table access or lookup DPI entry. `free` is named so because
+  VCS 2018.09 reserves `release`.
+
+The table, the encoding and the resolution stay in `sv/shuttle/codec.svh`; the broker never learns
+about references, so name ∩ type targeting, triggers, ordering and cross-language routing behave
+exactly as for a value frame. Codec generation is the same reflection mechanism as
+the value form, so there is no reference-specific branch in the publisher, requester, mailbox or
+subscription code.
+
+### Enums (SystemVerilog) {#enums}
+
+`shuttle_codec_enum #(E)` is the generic field codec for an enum type `E`. Pass the specialization
+directly to `shuttle_field`:
+
+```systemverilog
+typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
+
+class Cmd;
+  mode_t mode;
+  `shuttle_reflect_begin(Cmd)
+    `shuttle_field(mode, shuttle_codec_enum #(mode_t))
+  `shuttle_reflect_end
+endclass
+```
+
+A typedef is only a convenience when the same specialization is reused.
+
+The codec reads the width from `$bits(E)` and encodes the enum's raw bits big-endian, so 8-,
+16-, 32- and 64-bit base types work and negative enum values keep their two's-complement bytes.
+A base width outside that set is rejected with
+`$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")`. Decoding casts bits
+back with `E'(bits)` and does not validate that the result is a declared enum member. For
+cross-language messages, the SV enum base width must match the C++ `std::underlying_type_t<T>`
+width.
+
+An enum queue uses `shuttle_codec_vec_enum #(E)` (equivalently `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`).
+It writes a big-endian `u32` element count followed by each element encoded through
+`shuttle_codec_enum #(E)`, matching C++ `std::vector<Enum>`:
+
+```systemverilog
+class Batch;
+  mode_t modes[$];
+  `shuttle_reflect_begin(Batch)
+    `shuttle_field(modes, shuttle_codec_vec_enum #(mode_t))
+  `shuttle_reflect_end
+endclass
+```
 
 ## Whole-type codecs
 
@@ -178,7 +298,7 @@ shown above. Its entries:
   `encode(ref byte q[$], input <type> v)` and
   `decode(const ref byte b[], ref int pos, output <type> v)` surface. Built-in scalar and vector
   codecs, their formal types and their C++ counterparts are in the shared
-  [built-in type mapping](#built-in-type-mapping).
+  [built-in codecs](#built-in-codecs).
 - **Vectors** take a typed queue (`int unsigned samples[$]` with `shuttle_codec_vec_u32`); the field
   declaration must match the element type exactly. The generic form is
   `shuttle_codec_vec #(ElementType, ElementCodec)`: write `shuttle_codec_vec #(Inner, Inner)` for a custom
@@ -275,126 +395,6 @@ so the caller must keep it alive for every read. Each read checks the remaining 
 advancing and throws `DecodeError("shuttle: decode out of bounds (byte stream too short)")` on
 failure without advancing the cursor. Neither type suspends; an `encode` that hits a protocol
 length limit throws `PublishError`.
-
-## Object references (SystemVerilog)
-
-A reference is a field codec, not a separate messaging path: a reference frame carries a 4-byte
-big-endian `u32` id, exactly like a reflected `logic [31:0]` field, and the id table is internal
-to the owning side. `shuttle_codec_ref #(T)` is used like `shuttle_codec_u8`; a handle class uses the ordinary
-reflection block and hands the whole handle to its only codec entry with
-`` `shuttle_this(shuttle_codec_ref #(T)) ``. `shuttle_this(k)` is the whole-object counterpart of
-`` `shuttle_base(T) ``: the codec receives the class handle instead of a member:
-
-```systemverilog
-class FObj;
-  int unsigned hist[$];      // state an encoding cannot carry
-  `shuttle_reflect_begin(FObj)
-    `shuttle_this(shuttle_codec_ref #(FObj))
-  `shuttle_reflect_end
-endclass
-
-shuttle_publisher #(FObj) pub = new ("demo.obj");
-shuttle_mailbox #(FObj) box = new ("demo.obj");
-FObj obj = new ();
-pub.publish_serial(obj);
-
-// sink: FObj got = shuttle_packer #(FObj)::unpack(payload);
-// typed mailbox reader: item.value is already the decoded FObj.
-shuttle_mailbox_item #(FObj) item;
-if (box.try_recv(item)) begin
-  FObj got = item.value;
-end
-
-// field inside a reflected value message:
-class AskObj;
-  FObj         obj;          // 4 bytes in the encoding
-  logic [31:0] mode;
-  `shuttle_reflect_begin(AskObj)
-    `shuttle_field(obj, FObj)
-    `shuttle_field(mode, shuttle_codec_u32)
-  `shuttle_reflect_end
-endclass
-shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchanged
-```
-
-The class has the ordinary `type_tag`, `encode` and `decode` surface; decode a payload with
-`shuttle_packer #(FObj)::unpack(payload)`.
-A queue of handles uses `shuttle_codec_vec_ref #(T)`: each element is the ordinary 4-byte id, and a
-null element is written as id 0. `shuttle_codec_ref #(T)` provides the two lifetime verbs,
-`static function void free(T obj)` and `static function void clear()`:
-
-- The type tag is the ordinary reflection type tag, the class name `"FObj"` here, registered when the
-  reflection macro runs. `T` is used with the standard entries exactly as any other message
-  type: `shuttle_publisher #(T, C)`, `shuttle_mailbox #(T, C)::new(topic, ...)`,
-  `shuttle_subscriber #(T)::sub*(pattern, sink)` or `shuttle_subscribe_bytes*(pattern, sink)`, and
-  `shuttle_requester #(TReq, TResp, CReq, CResp)` / a response publisher's `reply`. Every SV entry
-  resolves its tag from its value-type parameter through `shuttle_type_tag #(T)::get()` rather than
-  from a tag argument; the requester uses `TReq` for requests and `TResp` for its response
-  subscription, and codec parameters do not set the tag. Raw byte entries have no type filter. The same tag spelling is
-  used on both sides of a cross-language topic. The reference class exposes `encode` / `decode`, so `C`
-  defaults to `T`; pass a different codec type to replace the byte layout.
-- A sink receives raw `byte payload[]` and calls `shuttle_packer #(T)::unpack(payload)`; a
-  cleanup hook gets the same payload and decodes it there. A typed mailbox decodes inside its
-  nonblocking delivery callback, so its item already holds the `T` value (or handle) and the
-  reader does not unpack.
-- Multi-type receivers use one untyped sink and select the decoder arm on `meta.type_tag`; a raw
-  `shuttle_mailbox_bytes` uses the raw byte entries and queues raw bytes of every type tag. A typed
-  mailbox is bound to one type tag by construction. There is no typed reference sink family and no reference
-  publisher/mailbox/subscription flavour.
-- A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
-  no typedef is needed. Request/response uses the ordinary `shuttle_requester`, a plain sink and
-  `shuttle_publisher::reply`, and may carry handles next to data this way.
-- `shuttle_codec_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight frame
-  still needs to decode that object. A frame whose id was freed resolves to `null` and logs
-  an error when decoded (never a silent alias); encoding `null` logs an error and writes id `0`,
-  which decodes back to `null`. `shuttle_codec_ref #(T)::clear()` drops every binding for `T`. There is
-  no `alloc`, id→object lookup, id-table access or lookup DPI entry. `free` is named so because
-  VCS 2018.09 reserves `release`.
-
-The table, the encoding and the resolution stay in `sv/shuttle/codec.svh`; the broker never learns
-about references, so name ∩ type targeting, triggers, ordering and cross-language routing behave
-exactly as for a value frame. Codec generation is the same reflection mechanism as
-the value form, so there is no reference-specific branch in the publisher, requester, mailbox or
-subscription code.
-
-## Enums (SystemVerilog)
-
-`shuttle_codec_enum #(E)` is the generic field codec for an enum type `E`. Pass the specialization
-directly to `shuttle_field`:
-
-```systemverilog
-typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
-
-class Cmd;
-  mode_t mode;
-  `shuttle_reflect_begin(Cmd)
-    `shuttle_field(mode, shuttle_codec_enum #(mode_t))
-  `shuttle_reflect_end
-endclass
-```
-
-A typedef is only a convenience when the same specialization is reused.
-
-The codec reads the width from `$bits(E)` and encodes the enum's raw bits big-endian, so 8-,
-16-, 32- and 64-bit base types work and negative enum values keep their two's-complement bytes.
-A base width outside that set is rejected with
-`$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")`. Decoding casts bits
-back with `E'(bits)` and does not validate that the result is a declared enum member. For
-cross-language messages, the SV enum base width must match the C++ `std::underlying_type_t<T>`
-width.
-
-An enum queue uses `shuttle_codec_vec_enum #(E)` (equivalently `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`).
-It writes a big-endian `u32` element count followed by each element encoded through
-`shuttle_codec_enum #(E)`, matching C++ `std::vector<Enum>`:
-
-```systemverilog
-class Batch;
-  mode_t modes[$];
-  `shuttle_reflect_begin(Batch)
-    `shuttle_field(modes, shuttle_codec_vec_enum #(mode_t))
-  `shuttle_reflect_end
-endclass
-```
 
 ## Example
 
