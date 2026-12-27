@@ -4,6 +4,7 @@
 // under zh/, so each sidebar spells the same list once per language. A dead cross-reference fails
 // the build, which is what makes `just docs-build` the link check for the whole site.
 import { defineConfig } from 'vitepress'
+import { withMermaid } from 'vitepress-plugin-mermaid'
 
 const repo = 'https://github.com/kpskp77/shuttle'
 
@@ -112,7 +113,7 @@ const zhSidebar = [
   },
 ]
 
-export default defineConfig({
+export default withMermaid(defineConfig({
   title: 'shuttle',
   description: 'Typed publish-subscribe delivery for EDA simulation, in C++ and SystemVerilog',
   // A project Pages site is served from /shuttle/; local dev and preview serve from /.
@@ -172,4 +173,5 @@ export default defineConfig({
     socialLinks: [{ icon: 'github', link: repo }],
     search: { provider: 'local' },
   },
-})
+
+}))

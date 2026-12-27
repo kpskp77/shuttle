@@ -10,33 +10,35 @@
 
 ## 边界与契约
 
-```text
-┌────────────────────────── user code ───────────────────────────┐
-│ C++: Publisher  subscribe  Publication  Subscription  Trigger  │
-│ SV : shuttle_publisher  shuttle_subscriber  sink(_nb)  handle  │
-└──────────────┬─────────────────────────────────┬───────────────┘
-               │                                 │
-               ▼                                 ▼
-┌────── broker core ───────┐     ┌── sv/shuttle/shuttle_pkg.sv ──┐
-│ topics/wildcards/binding │     │ registry / sub / handle       │
-│ four publish schedules   │◄DPI►│ trigger / event / publisher   │
-│ C++ API: src/*.cpp       │     │ frame pull + {>>{}} packing   │
-└──────────────┬───────────┘     └───────────────────────────────┘
-               │
-               │ facade: detail::backend (src/backend/backend.hpp)
-               ├─────────────────────────────────┐
-               │                                 │
-               ▼                                 ▼
-┌─────── backend/svdpi/ ───────┐  ┌────── backend/systemc/ ──────┐
-│ bridge + DPI face            │  │ no SV bridge                 │
-│ FrameContext + scope         │  │ dispatch* throws             │
-└──────────────┬───────────────┘  └──────────────┬───────────────┘
-               │                                 │
-               └────────────────┬────────────────┘
-                                ▼
-┌──────────────────── weave (both backends) ─────────────────────┐
-│ task/event/port; concurrency, single-active-process contract   │
-└────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph user["user code"]
+    direction LR
+    cpp["C++: Publisher · subscribe · Publication · Subscription · Trigger"]
+    svapi["SV: shuttle_publisher · shuttle_subscriber · sink(_nb) · handle"]
+  end
+
+  subgraph core["broker core (src/broker/)"]
+    broker["topics · wildcards · type binding<br/>four publish schedulings<br/>C++ API and handles (src/*.cpp)"]
+  end
+
+  subgraph svpkg["sv/shuttle/shuttle_pkg.sv"]
+    sv["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull + binary packing"]
+  end
+
+  facade["facade: detail::backend<br/>src/backend/backend.hpp"]
+  svdpi["backend/svdpi<br/>bridge + DPI face<br/>FrameContext + scope"]
+  systemc["backend/systemc<br/>no SV bridge<br/>dispatch* throws"]
+  weave["weave (both backends)<br/>task / event / port<br/>single-active-process concurrency"]
+
+  cpp --> broker
+  svapi --> sv
+  broker <-->|DPI| sv
+  broker --> facade
+  facade --> svdpi
+  facade --> systemc
+  svdpi --> weave
+  systemc --> weave
 ```
 
 - broker 核心不认识 DPI，也不认识 SystemC，只通过 `src/backend/backend.hpp` 里七个入口的 `detail::backend` 门面接触外部。时间不放在门面里：时间戳和超时计算都直接读 `weave::now()`。
