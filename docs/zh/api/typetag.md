@@ -75,8 +75,6 @@ typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
 string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 ```
 
-通用 SV 编解码器 `shuttle_codec_enum #(E)`、`shuttle_codec_vec #(E, C)` 和 `shuttle_codec_ref #(T)` 不携带 `type_tag`。枚举或手写类型若要跨 C++ 边界，仍需用 `shuttle_register_type` 登记标签。
-
 ## 帧中的类型标签 {#type-tags-in-frames}
 
 类型标签随帧元数据传送（`Meta::type_tag`），不进入 payload 字节，`shuttle_packer` 也看不到它。没有可用编解码器的类型仍可由带类型的 C++ 订阅接收，投递给 SV 或字节订阅者时则报 `PublishError`。

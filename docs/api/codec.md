@@ -107,9 +107,9 @@ defaulting to `T` for a reflected class. `int v = shuttle_packer #(int, shuttle_
 decodes a native value with an explicit codec; `UartTx tx = shuttle_packer #(UartTx)::unpack(b);`
 uses the reflected class codec. The packer never sees the type tag.
 
-Generic SV codecs such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` and
-`shuttle_codec_ref #(T)` carry no `type_tag`. Pass them as `C`; an enum or hand-written type needs
-`shuttle_register_type` (see [Type tags](typetag.md)). For an enum:
+Pass generic codecs such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` and
+`shuttle_codec_ref #(T)` as `C`; an enum or hand-written type that crosses the C++ boundary
+needs `shuttle_register_type` (see [Type tags](typetag.md)). For an enum:
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;

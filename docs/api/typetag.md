@@ -100,10 +100,6 @@ typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
 string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 ```
 
-Generic SV codecs such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` and
-`shuttle_codec_ref #(T)` carry no `type_tag`. An enum or hand-written type that crosses the C++
-boundary needs `shuttle_register_type`.
-
 ## Type tags in frames {#type-tags-in-frames}
 
 The tag travels in frame metadata (`Meta::type_tag`), never in payload bytes, and `shuttle_packer`

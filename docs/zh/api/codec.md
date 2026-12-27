@@ -62,7 +62,7 @@ SV 侧的反射消息类遵循宏生成的编解码约定：可选的 `type_tag`
 
 SV 的反射类不再生成 `unpack`。要把 payload 字节还原成值，统一写 `shuttle_packer #(T, C)::unpack`：`T` 是值类型，`C` 是编解码器类型；反射类省略 `C` 时默认取 `T`。`int v = shuttle_packer #(int, shuttle_codec_i32)::unpack(b);` 用显式编解码器解原生值，`UartTx tx = shuttle_packer #(UartTx)::unpack(b);` 用反射类自带的编解码器。packer 看不到类型标签。
 
-通用 SV 编解码器 `shuttle_codec_enum #(E)`、`shuttle_codec_vec #(E, C)` 和 `shuttle_codec_ref #(T)` 也没有 `type_tag`。把它们当作 `C` 传入；枚举或手写类型需要用 `shuttle_register_type` 登记标签（见[类型标签](typetag.md)）。枚举的写法是：
+通用 SV 编解码器 `shuttle_codec_enum #(E)`、`shuttle_codec_vec #(E, C)` 和 `shuttle_codec_ref #(T)` 直接作为 `C` 传入；跨 C++ 边界的枚举或手写类型需要用 `shuttle_register_type` 登记标签（见[类型标签](typetag.md)）。枚举的写法是：
 
 ```systemverilog
 typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
