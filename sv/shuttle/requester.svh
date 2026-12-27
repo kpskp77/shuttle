@@ -206,7 +206,6 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
   local string                    req_topic_;
   local string                    resp_topic_;
   local string                    treq_tag_;
-  local string                    tresp_tag_;
   local shuttle_publisher #(TReq, CReq) pub_;
   local shuttle_request_handle #(TResp)     handles_[int unsigned];
   local longint                   stale_;
@@ -235,8 +234,7 @@ class shuttle_requester #(type TReq, type TResp, type CReq = TReq, type CResp = 
                                         req_topic));
       return;
     end
-    treq_tag_   = shuttle_type_tag #(TReq)::get();
-    tresp_tag_  = shuttle_type_tag #(TResp)::get();
+    treq_tag_ = shuttle_type_tag #(TReq)::get();
     sink = new (this);
     sub  = shuttle_subscriber #(TResp)::sub_nb(resp_topic_, sink);
     if (sub == null) begin
