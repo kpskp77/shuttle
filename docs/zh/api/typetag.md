@@ -79,7 +79,7 @@ string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 
 类型标签随帧元数据传送（`Meta::type_tag`），不进入 payload 字节，`shuttle_packer` 也看不到它。没有可用编解码器的类型仍可由带类型的 C++ 订阅接收，投递给 SV 或字节订阅者时则报 `PublishError`。
 
-接收多种类型标签的接收方用一个无类型 SV sink，通过原始字节入口（`shuttle_subscribe_bytes` 或 `shuttle_subscribe_bytes_nb`）注册，再按 `meta.type_tag` 选择解码分支。帧元数据见[帧元数据](publish.md#frame-metadata)，字节布局见[编解码、反射与二进制布局](codec.md)。
+接收多种类型标签时，两种语言都用原始字节入口：C++ 用 `subscribe_bytes`，SV 用一个无类型 sink 并通过 `shuttle_subscribe_bytes` 或 `shuttle_subscribe_bytes_nb` 注册；收到帧后按 `meta.type_tag` 选择解码分支。帧元数据见[帧元数据](publish.md#frame-metadata)，字节布局见[编解码、反射与二进制布局](codec.md)。
 
 ## 失败 {#failures}
 

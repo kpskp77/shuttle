@@ -103,7 +103,7 @@ Pattern syntax, wildcard matching, and type binding are covered under
 [Topic and type tag](../concepts.md#topic-and-type-tag). A malformed pattern is rejected before any
 subscriber or type binding is created. Typed subscriptions are parameterized by their value type in both languages:
 `subscribe<T, C>` and `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup` resolve the type
-tag from `T`. The raw byte entries `shuttle_subscribe_bytes*` carry no type filter. No user-facing
+tag from `T`. The raw byte entries `subscribe_bytes` and `shuttle_subscribe_bytes*` carry no type filter. No user-facing
 entry accepts an empty type tag; the DPI boundary rejects one.
 
 ### Callbacks and payloads
@@ -155,7 +155,9 @@ compile time or at run time. If a nonblocking callback reaches a blocking point 
 
 `subscribe_bytes` takes `cb(const std::vector<std::byte>&, const Meta&)` and passes the frame's
 encoded bytes; it never reinterprets them as `T`. `ByteCallback` is the stored form of a raw-byte
-callback. A byte subscriber sees the frame's encoded view: delivering a typed frame to it (or to
+callback. The entry carries no type filter, so it receives frames of every type tag; a receiver
+that accepts several tags selects the decoder arm from `meta.type_tag`. A byte subscriber sees the
+frame's encoded view: delivering a typed frame to it (or to
 an SV subscriber) requires the publisher type to have a codec. A type without a codec still
 delivers directly to typed C++ subscribers, but delivery to a matching byte or SV subscriber throws
 `PublishError` ("shuttle: type of topic ... is not encodable; cannot deliver to SV/byte

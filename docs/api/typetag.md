@@ -106,9 +106,10 @@ The tag travels in frame metadata (`Meta::type_tag`), never in payload bytes, an
 never sees it. A type with no available codec can still be published and consumed by typed C++
 subscribers, while delivery to an SV or byte subscriber fails with `PublishError`.
 
-A receiver that accepts multiple type tags uses one untyped SV sink subscribed through the raw byte
-entries (`shuttle_subscribe_bytes`, or `shuttle_subscribe_bytes_nb`) and selects
-the decoder arm from `meta.type_tag`; see [Frame metadata](publish.md#frame-metadata) and
+A receiver that accepts multiple type tags uses a raw byte entry: C++ `subscribe_bytes` with a
+`cb(const std::vector<std::byte>&, const Meta&)` callback, or an untyped SV sink registered through
+`shuttle_subscribe_bytes` or `shuttle_subscribe_bytes_nb`; it selects the decoder arm from
+`meta.type_tag`. See [Frame metadata](publish.md#frame-metadata) and
 [Codecs, reflection and binary layout](codec.md).
 
 ## Failures {#failures}

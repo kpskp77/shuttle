@@ -81,7 +81,7 @@ SV 句柄被垃圾回收时不会自动退订，必须显式调用 `unsubscribe(
 
 两种语言里的 `unsubscribe()` 都立即生效。如果帧已经进入快照、回调还没开始，那么这个订阅者按 `retired` 结算：它计入 `dropped`，不计入 `delivered`，也不产生 `Failure`。已经在运行的回调照常结束，除非帧另外被撤销。删除订阅不会把更早的帧从快照里移除。
 
-pattern 的语法、通配匹配和类型绑定规则见[Topic 和类型标签](../concepts.md#topic-和类型标签)。pattern 畸形时，注册在创建任何订阅者或类型绑定之前就会被拒绝。两种语言的带类型订阅都按值类型参数化：`subscribe<T, C>` 和 `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup` 都从 `T` 解析类型标签。原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤。用户侧入口不接受空类型标签；DPI 边界会拒绝空标签。
+pattern 的语法、通配匹配和类型绑定规则见[Topic 和类型标签](../concepts.md#topic-和类型标签)。pattern 畸形时，注册在创建任何订阅者或类型绑定之前就会被拒绝。两种语言的带类型订阅都按值类型参数化：`subscribe<T, C>` 和 `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup` 都从 `T` 解析类型标签。原始字节入口 `subscribe_bytes` 和 `shuttle_subscribe_bytes*` 不做类型过滤。用户侧入口不接受空类型标签；DPI 边界会拒绝空标签。
 
 ### 回调与 payload
 
@@ -117,7 +117,7 @@ endclass
 
 `subscribe<T, C>` 要求回调签名为 `cb(const T&, const Meta&)`，调用时传入帧内的 `const T&` 和 `const Meta&`。`C` 默认是 `Codec<T>`，只决定从字节流还原 `T` 时使用哪个编解码器。类型有可用编解码器时，SV 或原始字节发布的帧会自动按它解码；没有可用编解码器的类型仍能接收 C++ 带类型帧。要换一种编码方式，就把另一个编解码器写进 `C`。blocking 回调可以消耗仿真时间，由后台投递任务调用；帧被撤销时，它会在 weave 内阻塞点收到取消。nonblocking 回调不能消耗仿真时间，也不能进入阻塞点。它既可以由后台投递任务调用，也可以在发布方自己的调用栈上运行，但只限 `publish_now` 的同步段。`nb(cb)` 保留同样的回调签名，把注册入口定为 nonblocking；`nb(f)` / `NonBlocking<F>` 让重载决议选中该入口，因为 `NonBlocking<F>` 重载比无约束的 `F&&` 更特化。“不阻塞”的承诺既不在编译期检查，也不在运行期检查。nonblocking 回调在 `publish_now` 内进入阻塞点时，发布方自己的进程就会挂起，这违反了契约。
 
-`subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，不会按 `T` 重新解释这些字节。`ByteCallback` 是原始字节回调的存储形态。字节订阅者看到的是帧的编码视图；要把带类型帧投递给字节订阅者或 SV 订阅者，发布类型必须有编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍能直接收到；匹配到的字节订阅者或 SV 订阅者则会遇到 `PublishError`，文本为 `shuttle: type of topic ... is not encodable; cannot deliver to SV/byte subscribers`。该目标记为 `Failure` 并计入 `failed`，回调不执行。因此通配字节订阅要求匹配范围内每个带类型发布者的类型都有编解码器。
+`subscribe_bytes` 接受 `cb(const std::vector<std::byte>&, const Meta&)`，传入帧的编码字节，不会按 `T` 重新解释这些字节。`ByteCallback` 是原始字节回调的存储形态。这个入口不做类型过滤，任意类型标签的帧都会到达；接收多种类型时，按 `meta.type_tag` 选择解码分支。字节订阅者看到的是帧的编码视图；要把带类型帧投递给字节订阅者或 SV 订阅者，发布类型必须有编解码器。类型没有编解码器时，带类型的 C++ 订阅者仍能直接收到；匹配到的字节订阅者或 SV 订阅者则会遇到 `PublishError`，文本为 `shuttle: type of topic ... is not encodable; cannot deliver to SV/byte subscribers`。该目标记为 `Failure` 并计入 `failed`，回调不执行。因此通配字节订阅要求匹配范围内每个带类型发布者的类型都有编解码器。
 
 `publish_now` 的同步段只调用 nonblocking 入口。如果 nonblocking 字节订阅者在这里遇到不可编码的类型，先记录失败，同步段结束时再把异常重抛给发布方。blocking 目标不在同步段里：默认策略 `NowPolicy::defer` 把它们交给后台链，`publish_now` 本身不会因此抛出异常，失败会通过 `Publication::result()` 到达调用方。`publish_serial` / `publish_ordered` / `publish_unordered` 同样把失败记录在 `Publication` 上。`NowPolicy::skip` 先跳过 blocking 目标，不会尝试编码。
 
