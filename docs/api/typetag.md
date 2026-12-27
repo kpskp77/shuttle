@@ -116,10 +116,13 @@ A receiver that accepts multiple type tags uses a raw byte entry: C++ `subscribe
 
 | Condition | C++ | SystemVerilog |
 |---|---|---|
-| registry registration with an empty tag | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
-| registry registration with a different tag for the same type | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
+| `shuttle_register_type` registration with an empty tag | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
+| registering the same type again with a different tag | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
 | empty type tag on a subscription DPI call | — | returns `null`, logs an error; no user-facing SV entry can supply one (raw byte entries send `"*"`) |
-| publication with an empty or `"*"` type tag | — | rejected at the DPI boundary |
+| empty or `"*"` type tag on a publication DPI call | — | rejected at the DPI boundary |
+
+All four checks exist only on the SV side. C++ has no tag registry and no DPI boundary, and C++
+entries do not validate the string returned by `TypeTag<T>::get()`.
 
 ## Related
 

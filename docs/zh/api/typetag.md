@@ -85,10 +85,12 @@ string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 
 | 条件 | C++ | SystemVerilog |
 |---|---|---|
-| 注册的类型标签为空 | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
-| 同一类型登记成另一个类型标签 | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
-| 经 DPI 传入空的订阅类型标签 | — | 返回 `null` 并记 error；用户侧 SV 入口不会产生空标签，原始字节入口发送 `"*"` |
-| 发布使用空类型标签或 `"*"` | — | 在 DPI 边界被拒绝 |
+| `shuttle_register_type` 登记空标签 | — | `$fatal(1, "shuttle: type tag for %s must not be empty", ...)` |
+| 同一类型用不同标签再次登记 | — | `$fatal(1, "shuttle: type tag conflict for %s: '%s' vs '%s'", ...)` |
+| 经 DPI 传入空的订阅类型标签 | — | 返回 `null` 并记 error；用户侧 SV 入口不会传入空标签，原始字节入口发送 `"*"` |
+| 经 DPI 发布时类型标签为空或为 `"*"` | — | 在 DPI 边界被拒绝 |
+
+这四项检查都只存在于 SV 侧。C++ 没有标签注册表，也没有 DPI 边界；C++ 入口不校验 `TypeTag<T>::get()` 返回的字符串。
 
 ## 相关页面
 
