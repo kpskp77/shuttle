@@ -17,33 +17,32 @@ state needs no locks and all background work is weave tasks.
 ## Boundaries and contracts
 
 ```text
-┌───────────────────────────────────────── user code ──────────────────────────────────────────┐
-│  C++: Publisher<T,C>  subscribe<T,C>  Publication  Subscription  Trigger                     │
-│  SV : shuttle_publisher #(T,C)  shuttle_subscriber #(T)  sink(_nb)  handle                   │
-└───────────────────────┬──────────────────────────────────────────────────┬───────────────────┘
-                        │                                                  │
-                        ▼                                                  ▼
-┌────────── broker core (src/broker/) ──────────┐       ┌───── sv/shuttle/shuttle_pkg.sv ──────┐
-│  Topic table / wildcards / type binding       │       │  registry / sub / handle             │
-│  four publish schedulings / bindings          │<─DPI─>│  trigger / event / publisher         │
-│  C++ API and handles: src/*.cpp               │       │  frame pull + {>>{}} packing         │
-│                                               │       │                                      │
-└──────────────┬───────────────────────────┬────┘       └──────────────────────────────────────┘
-               │                           │
-               backend-agnostic facade: detail::backend (src/backend/backend.hpp)
-               │                           │
-               ▼                           ▼
-    ┌─── backend/svdpi/ ───┐    ┌── backend/systemc/ ──┐
-    │ bridge + DPI face    │    │  no SV bridge:       │
-    │ FrameContext+scope   │    │ dispatch* throws     │
-    └──────────┬───────────┘    └──────────┬───────────┘
-               │                           │
-               └─────────────┬─────────────┘
-                             │
-                             ▼
-┌──────────────────────────────────────────────────────────────────────────────────────────────┐
-│  weave (task/event/port; both backends)  ← concurrency, single-active-process contract       │
-└──────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────── user code ───────────────────────────┐
+│ C++: Publisher  subscribe  Publication  Subscription  Trigger  │
+│ SV : shuttle_publisher  shuttle_subscriber  sink(_nb)  handle  │
+└──────────────┬─────────────────────────────────┬───────────────┘
+               │                                 │
+               ▼                                 ▼
+┌────── broker core ───────┐     ┌── sv/shuttle/shuttle_pkg.sv ──┐
+│ topics/wildcards/binding │     │ registry / sub / handle       │
+│ four publish schedules   │◄DPI►│ trigger / event / publisher   │
+│ C++ API: src/*.cpp       │     │ frame pull + {>>{}} packing   │
+└──────────────┬───────────┘     └───────────────────────────────┘
+               │
+               │ facade: detail::backend (src/backend/backend.hpp)
+               ├─────────────────────────────────┐
+               │                                 │
+               ▼                                 ▼
+┌─────── backend/svdpi/ ───────┐  ┌────── backend/systemc/ ──────┐
+│ bridge + DPI face            │  │ no SV bridge                 │
+│ FrameContext + scope         │  │ dispatch* throws             │
+└──────────────┬───────────────┘  └──────────────┬───────────────┘
+               │                                 │
+               └────────────────┬────────────────┘
+                                ▼
+┌──────────────────── weave (both backends) ─────────────────────┐
+│ task/event/port; concurrency, single-active-process contract   │
+└────────────────────────────────────────────────────────────────┘
 ```
 
 - The broker core knows nothing about DPI or SystemC; it reaches the outside only through the
