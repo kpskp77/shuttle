@@ -131,7 +131,7 @@ for how typed entries obtain their type tags.
 #define SHUTTLE_FIELD(field)
 #define SHUTTLE_FIELD_AS(field, MyCodec)
 #define SHUTTLE_BASE(BaseType)
-#define SHUTTLE_REFLECT_END(Type)
+#define SHUTTLE_REFLECT_END
 
 #define SHUTTLE_REFLECT(Type, ...)
 #define SHUTTLE_REFLECT_DERIVED(Type, BaseType, ...)
@@ -146,7 +146,7 @@ for how typed entries obtain their type tags.
 
 :::
 
-The C++ three-piece form `SHUTTLE_REFLECT_BEGIN(Type)` / field entries / `SHUTTLE_REFLECT_END(Type)`
+The C++ three-piece form `SHUTTLE_REFLECT_BEGIN(Type)` / field entries / `SHUTTLE_REFLECT_END`
 must appear at global scope after the complete definition of `Type`. It generates
 `FieldsCodec<Type>`, a reusable field-list codec with `available = true`, `encode`, `decode_into`
 and `decode`, and specializes `TypeTag<Type>` to the stringified type name (see

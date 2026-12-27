@@ -654,7 +654,7 @@ std::string type_tag_of() {
       (void)in;                                                                                   \
       (void)out;
 
-#define SHUTTLE_REFLECT_END(Type)                             \
+#define SHUTTLE_REFLECT_END                                   \
   }                                                           \
   static void encode(::shuttle::Writer& w, const Self& obj) { \
     _fields_<true>(&w, nullptr, &obj, nullptr);               \
@@ -684,10 +684,10 @@ std::string type_tag_of() {
 #define SHUTTLE_REFLECT(Type, ...)                                         \
   SHUTTLE_REFLECT_BEGIN(Type)                                              \
   SHUTTLE_DETAIL_FOR_EACH(SHUTTLE_DETAIL_FIELD_DEFAULT, Type, __VA_ARGS__) \
-  SHUTTLE_REFLECT_END(Type)
+  SHUTTLE_REFLECT_END
 
 #define SHUTTLE_REFLECT_DERIVED(Type, BaseType, ...)                       \
   SHUTTLE_REFLECT_BEGIN(Type)                                              \
   SHUTTLE_BASE(BaseType)                                                   \
   SHUTTLE_DETAIL_FOR_EACH(SHUTTLE_DETAIL_FIELD_DEFAULT, Type, __VA_ARGS__) \
-  SHUTTLE_REFLECT_END(Type)
+  SHUTTLE_REFLECT_END

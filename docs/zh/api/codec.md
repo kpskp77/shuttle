@@ -82,7 +82,7 @@ e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
 #define SHUTTLE_FIELD(field)
 #define SHUTTLE_FIELD_AS(field, MyCodec)
 #define SHUTTLE_BASE(BaseType)
-#define SHUTTLE_REFLECT_END(Type)
+#define SHUTTLE_REFLECT_END
 
 #define SHUTTLE_REFLECT(Type, ...)
 #define SHUTTLE_REFLECT_DERIVED(Type, BaseType, ...)
@@ -97,7 +97,7 @@ e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
 
 :::
 
-C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT_END(Type)` 写在 `Type` 完整定义之后的全局作用域。它生成可复用的字段列表编解码器 `FieldsCodec<Type>`，其中包含 `available = true`、`encode`、`decode_into` 和 `decode`，并把 `TypeTag<Type>` 特化成类型名的字符串形式（见[类型标签](typetag.md)）；当 `FieldsCodec<Type>` 可用时，普通的 `Codec<Type>` 接口也随之可用，除非用户另外提供显式的 `Codec<Type>` 特化。字段条目按声明顺序求值，由生成函数传入的 writer / reader 负责编解码。最多支持 64 个字段。
+C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT_END` 写在 `Type` 完整定义之后的全局作用域。它生成可复用的字段列表编解码器 `FieldsCodec<Type>`，其中包含 `available = true`、`encode`、`decode_into` 和 `decode`，并把 `TypeTag<Type>` 特化成类型名的字符串形式（见[类型标签](typetag.md)）；当 `FieldsCodec<Type>` 可用时，普通的 `Codec<Type>` 接口也随之可用，除非用户另外提供显式的 `Codec<Type>` 特化。字段条目按声明顺序求值，由生成函数传入的 writer / reader 负责编解码。最多支持 64 个字段。
 
 - `SHUTTLE_FIELD(field)` 使用 `Codec<std::decay_t<decltype(field)>>`。
 - `SHUTTLE_FIELD_AS(field, MyCodec)` 改用 `MyCodec`；它可以是一个自定义字段编解码类，也可以是模板特化，例如 `shuttle::VectorCodec<std::uint16_t, MyCodec>`。

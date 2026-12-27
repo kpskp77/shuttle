@@ -137,7 +137,7 @@ SHUTTLE_FIELD(plain)
 SHUTTLE_FIELD_AS(swapped, Little16)
 SHUTTLE_FIELD_AS(vec, shuttle::VectorCodec<std::uint16_t, Little16>)
 SHUTTLE_FIELD_AS(arr, shuttle::ArrayCodec<std::uint16_t, 2, Little16>)
-SHUTTLE_REFLECT_END(UnifiedFields)
+SHUTTLE_REFLECT_END
 
 // A whole-object custom codec that wraps the reflection-generated FieldsCodec.
 struct CustomWhole {
@@ -147,7 +147,7 @@ struct CustomWhole {
 SHUTTLE_REFLECT_BEGIN(CustomWhole)
 SHUTTLE_FIELD(id)
 SHUTTLE_FIELD(v)
-SHUTTLE_REFLECT_END(CustomWhole)
+SHUTTLE_REFLECT_END
 
 namespace shuttle {
 template <>
@@ -178,7 +178,7 @@ struct UnifiedDerived : UnifiedBase {
 SHUTTLE_REFLECT_BEGIN(UnifiedDerived)
 SHUTTLE_BASE(UnifiedBase)
 SHUTTLE_FIELD(tail)
-SHUTTLE_REFLECT_END(UnifiedDerived)
+SHUTTLE_REFLECT_END
 
 // A type with no codec (used by the static-capability probe)
 struct NotReflected {
