@@ -10,7 +10,7 @@
 
 ## 边界与契约
 
-```
+```text
 ┌───────────────────────────────────────── user code ──────────────────────────────────────────┐
 │  C++: Publisher<T,C>  subscribe<T,C>  Publication  Subscription  Trigger                     │
 │  SV : shuttle_publisher #(T,C)  shuttle_subscriber #(T)  sink(_nb)  handle                   │

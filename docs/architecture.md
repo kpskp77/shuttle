@@ -16,7 +16,7 @@ state needs no locks and all background work is weave tasks.
 
 ## Boundaries and contracts
 
-```
+```text
 ┌───────────────────────────────────────── user code ──────────────────────────────────────────┐
 │  C++: Publisher<T,C>  subscribe<T,C>  Publication  Subscription  Trigger                     │
 │  SV : shuttle_publisher #(T,C)  shuttle_subscriber #(T)  sink(_nb)  handle                   │
