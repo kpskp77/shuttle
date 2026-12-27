@@ -80,7 +80,7 @@ C++ 句柄的 `C` 默认是 `Codec<T>`。类型自带内置、反射或自定义
 | [C++ 头文件](docs/zh/api/cpp.md) | 头文件层次与异常体系 |
 | [SystemVerilog package](docs/zh/api/sv.md) | 包内单元与约定 |
 | [架构](docs/zh/architecture.md) | 实现为什么长成这样 |
-| [后端](docs/zh/backends.md) | DPI 协议与后端边界 |
+| [后端](docs/zh/backends.md) | 后端端口契约与 svdpi、systemc 两种实现 |
 | [定位](docs/zh/positioning.md) | shuttle 不提供什么，会撞上哪些限制 |
 | [新增后端](docs/zh/contributing/backends.md) | 新后端要满足的移植契约 |
 

@@ -92,7 +92,7 @@ The docs are a VitePress site under [`docs/`](docs/).
 | [C++ headers](docs/api/cpp.md) | header layering and exception hierarchy |
 | [SystemVerilog package](docs/api/sv.md) | package units and conventions |
 | [Architecture](docs/architecture.md) | why the implementation is shaped this way |
-| [Backends](docs/backends.md) | DPI protocol and backend boundary |
+| [Backends](docs/backends.md) | backend port contract and the svdpi / systemc implementations |
 | [Positioning](docs/positioning.md) | what shuttle does not provide, and the limits you will hit |
 | [Adding a backend](docs/contributing/backends.md) | the port contract for a new backend |
 

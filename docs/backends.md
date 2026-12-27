@@ -1,511 +1,83 @@
-# Backends and the DPI boundary
+# Backends
 
-## Backend selection is switching directories, not macros
+A backend is the part of Shuttle that runs the external subscriber channel for a simulation
+environment. It implements the port in `src/backend/backend.hpp`: seven functions plus
+`FrameScope`. That port is the whole boundary between broker and backend. The broker chooses
+targets, serial chains, delivery policy, waits, revocation and terminal accounting; the backend
+only delivers a selected frame to an external callback and reports the two facts the broker cannot
+observe from its side — a target that left before delivery, and the revoked flag of the frame in
+flight.
 
-`xmake.lua` selects the backend by enumerating a directory, and nothing else:
+Shuttle ships two implementations. `svdpi` has an external subscriber channel and carries
+callbacks into SystemVerilog. `systemc` has no external subscriber channel: pure C++ behaves
+identically, and the port's delivery entries are contract stubs. The DPI symbols, SV package,
+payload transfer, scope handling and registry behind `svdpi` are its private implementation.
+They are not the backend interface and must not leak into `backend.hpp` or another backend.
 
-- The `backend` option (`svdpi` by default, `systemc` the only other value)
-  picks exactly one directory: `add_files("src/*.cpp")` +
-  `add_files("src/broker/*.cpp")` + `add_files("src/backend/<backend>/**.cpp")`.
-  Core and backend are enumerated separately so no recursive rule ever compiles
-  both backends into one library.
-- There are no `SHUTTLE_BACKEND_*` macros and no `#if` around a backend TU:
-  the two backend directories never include each other and cannot see each
-  other's symbols. Switching backend = switching directory, so every entry of
-  the backend contract must have a definition in whichever directory is
-  compiled (see "Adding a backend").
-- The `weave` dependency is required with
-  `configs = { shared = true, backend = get_config("backend") }`, so shuttle and
-  weave always build against the same backend. The floor is weave 0.1.0, the first
-  release under the current numbering (renumbered from the earlier 1.x line without
-  a code change) and the one that carries `weave::fatal`, which the self-wait
-  diagnosis reports through; svdpi additionally requires the `svdpi` package,
-  systemc the `systemc` package (both shared).
-- What each build compiles: `src/*.cpp` (publication, subscription,
-  introspection, exception, trigger — backend-agnostic translation units) plus
-  `src/broker/*.cpp` (routing, dispatch, model) plus one backend directory.
-  Under svdpi that directory is `facade.cpp` + `bridge.cpp` + `dpi.cpp`; under
-  systemc it is a single `bridge.cpp`, and `facade.cpp`, `dpi.cpp`, and
-  `sv/shuttle/shuttle_pkg.sv` do not participate in the build at all.
+## The port contract
 
-Running the svdpi backend against a real simulator goes through
-`tests/run-eda.sh`, the only VCS runner. Four phony xmake targets drive it —
-`shuttle_examples_svdpi_vcs`, `shuttle_tests_svdpi_vcs`, and the fatal pair
-`shuttle_tests_fatal_cpp_vcs` / `shuttle_tests_fatal_sv_vcs` — each passing its SV files
-positionally (compile order as given) and its pass marker through `SHUTTLE_PASS_MARKER`; the fatal
-pair passes `--expect-fatal --expect <text>` instead of a marker. `SHUTTLE_SV_TB` is only the
-fallback testbench when no SV file is passed, and `SHUTTLE_SV_PKG` overrides the package for
-compatibility probing. The script locates
-vcs via `VCS_HOME`/`PATH`, compiles
-`simlog_pkg.sv` + `weave_pkg.sv` + `sv/shuttle/shuttle_pkg.sv` + the testbench files, runs simv with the
-payload library through `-sv_root`/`-sv_lib`, and judges pass by the output marker plus
-the absence of `Error-[` / `^Error` / `][error]` lines; without vcs on `PATH` it prints
-`[svdpi-test] skipped` and exits 0. simv is always launched through
-`xmake run`, because xmake's prepared runtime search path is what lets simv find
-`libshuttle.so` → `libweave.so` and their simlog/spdlog dependencies.
-
-### Trace instrumentation: where the lines surface
-
-The diagnostics contract — the `shuttle.*` logger tree, the level conventions, `SIMLOG_LEVEL` —
-lives in [architecture.md](architecture.md). What remains here is where the lines physically go,
-and what the SV half costs.
-
-Under svdpi the ban on `printf` is a host-process property: the simulator mirrors only its own
-output stream into `simv -l`, a DPI library's own `printf` never reaches it, and simlog's svdpi
-sink writes exactly that stream. The svdpi build's sink prints through the simulator's output
-routine (`simv -l sim.log`); the systemc build's goes to stdout.
-
-The SV half carries one cost the C++ half does not: SystemVerilog has no variadic functions, so a
-line's text is built at the call site with `$sformatf` and is therefore formatted even when the
-level filters it out. The sites stay on the interesting paths and the formats stay short. Two
-consequences for a hand-written simulator command line:
-
-- `../simlog/sv/simlog_pkg.sv` must be compiled before `sv/shuttle/shuttle_pkg.sv` (the package imports
-  `simlog_pkg::simlog_logger`), exactly like `weave_pkg.sv` — `tests/run-eda.sh` lists all three.
-- Add `-timescale=1ps/1ps`. Neither `weave_pkg.sv` nor `simlog_pkg.sv` carries a `timescale`, and vcs
-  rejects a `timescale`-bearing module that follows a unit without one (`ITSFM`, "has `timescale but
-  previous module(s)/package(s) do not"). `-timescale` supplies the default for units that have
-  none and leaves the testbench's own directives alone.
-
-## The svdpi backend
-
-The svdpi backend is the only build with an external subscriber channel. It
-consists of four pieces with strictly separated concerns:
-
-| File | Concern |
+| Entry | Contract |
 | --- | --- |
-| `src/backend/svdpi/dpi.cpp` | The DPI-C surface: `shuttle_c_*` imports (called by the simulator) and the SV export prototypes. Only DPI type translation and error reporting; no broker state. |
-| `src/backend/svdpi/facade.cpp` | The external facade: `ext_*` (byte-frame publish, external-subscription registration) and `pub_*` (per-`pub_id` queries/waits). Broker orchestration only; no DPI knowledge. |
-| `src/backend/svdpi/bridge.cpp` | The `detail::backend` implementation: `available` / `dispatch` / `dispatch_nb` / `revoke` / `note_retired_delivery` / `take_retired_delivery` / `frame_revoked`, `FrameScope`, plus the frame-pull channel. |
-| `src/backend/svdpi/svdpi_internal.hpp` | Private header of the directory: `SvScopeGuard`, `FrameContext`, `g_frame`, the boundary codes, and the `ext_*`/`pub_*` declarations. |
-| `sv/shuttle/shuttle_pkg.sv` | The SV-side package: the DPI import/export declarations, the constants, the subscription registry, and the user API (`shuttle_publisher`, `shuttle_requester`, `shuttle_request_handle`, `shuttle_subscription`, `shuttle_publication`, `shuttle_trigger`, the `shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class` macros (each writes an interface wrapper holding the vif, whose `after(n)` returns the generated `_<CLASS>_trigger_`, a `shuttle_trigger` subclass carrying the count), `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes` / `shuttle_mailbox_item #(T)`, the reflection macros, and the `shuttle_codec_ref #(T)` handle codec). |
+| `available()` | Whether this build has an external (SV) subscriber channel. |
+| `dispatch(...)` | Blocking delivery for `serial` / `ordered` / `unordered`, called in a task context: run the external callback for the selected frame. `handle` is a backend-side number allocated at registration; the broker stores it and passes it back without interpreting it. The meta fields are forwarded verbatim so `Meta` is identical in both languages. |
+| `dispatch_nb(...)` | Delivery for `publish_now`, called in the publisher's process context; must not reach a blocking point. |
+| `revoke(...)` | Run the cleanup hook of a delivery that is still in flight. The broker calls it synchronously from the revoking process, never from the cancelled one; it must not block and must tolerate a delivery that has already left. Returns 0 on success; a nonzero status is recorded as a `Failure` and settles the target `failed`. |
+| `note_retired_delivery()` / `take_retired_delivery()` | The in-flight unsubscribe channel: the backend raises the flag when a dispatch finds its target already unsubscribed; the broker collects it after the call and records the delivery as retired. |
+| `FrameScope(const bool* revoked)` / `frame_revoked()` | The broker installs the frame's revoked flag around `dispatch` / `dispatch_nb`; the backend exposes it through `frame_revoked()`. The scope is keyed by delivery task (`weave::current_task()`), not by process: parked deliveries resume out of order, so each task must read its own frame. Scopes nest within one task and restore the outer one on return. The SV reply path reads it to withhold an answer; it never settles a target — the broker settles from its own slot. |
 
-Declarations and definitions are split along "who calls whom": SV calls into
-`dpi.cpp`, which calls `facade.cpp` as `shuttle::detail::*`; the broker calls
-`bridge.cpp` through the seven-entry contract in `src/backend/backend.hpp`;
-`bridge.cpp` calls back into SV through the `shuttle_sv_*` exports declared in
-`sv/shuttle/shuttle_pkg.sv`.
+Simulation time is not part of the contract. The broker reads `weave::now()` directly, so no
+backend can disagree about what time it is. The same goes for routing, type matching, chains,
+`publish_now` policy, waits, revocation decisions and completion counters: the backend sees one
+selected external delivery, never the policy behind it.
 
-### Payloads cross as SV→C++ copies and a C++→SV reverse pull
+## The two implementations
 
-The two directions use deliberately asymmetric mechanisms:
-
-| Direction | Entry | How the payload crosses |
+|  | svdpi | systemc |
 | --- | --- | --- |
-| SV → C++ | `shuttle_c_publish_now_` / `_serial` / `_ordered` / `_unordered` (import functions) | `byte payload[]` open array; C++ copies it in one `memcpy` through `svGetArrayPtr` into a `std::vector<std::byte>` (`read_payload` in dpi.cpp), falling back to per-element `svGetArrElemPtr1` when the layout is not canonical. |
-| C++ → SV | `shuttle_sv_dispatch_` (export task) / `shuttle_sv_dispatch_nb_` (export function) | Not through arguments. C++ parks the frame's byte stream in the process-level global `g_frame` (via the RAII `FrameContext`) before calling the export; SV pulls it inside the export body with `shuttle_c_frame_len_()` (allocate this many bytes) + `shuttle_c_frame_payload_(b)` (fill them), so the payload crosses in one DPI call per frame and the C++ side copies it with a single `memcpy`. |
+| External channel | SV callbacks across DPI | none |
+| `available()` | `true` | `false` |
+| `dispatch` / `dispatch_nb` / `revoke` | implemented by `bridge.cpp`, forwarded into the SV package | throw `std::logic_error` |
+| Retired feedback | the SV registry reports a target removed before dispatch | `take_retired_delivery()` is always false; `note_retired_delivery()` is a no-op |
+| `FrameScope` / `frame_revoked()` | active for the delivery task | `frame_revoked()` is always false; construction and destruction are no-ops |
 
-The reverse pull exists because VCS 2018.09's `svdpi.h` has no `svCreateArray`,
-so C++ cannot construct an open array to pass by value; passing the payload as
-an argument would also tie its lifetime to the caller's stack frame. The array
-the pull fills is therefore SV-owned: `shuttle_c_frame_payload_` takes the
-`byte payload[]` the SV side just allocated and writes it through
-`svGetArrayPtr` (a `memcpy`), falling back to `svGetArrElemPtr1` per element
-when the simulator reports a non-contiguous layout — both inside one crossing,
-never one crossing per word. A plain
-global is safe for exactly one reason: the single-active-process contract from
-[AGENTS.md](https://github.com/kpskp77/shuttle/blob/main/AGENTS.md) ("Invariants that must hold", invariant 1) —
-while an export body runs, no other simulation process can run C++-side code,
-so nothing can overwrite `g_frame` mid-pull. `FrameContext` is a save/restore
-stack (hold the previous pointer, restore on destruction), which is what makes
-nested dispatches — a subscriber that publishes to another SV subscriber
-synchronously — safe.
+In `src/backend/svdpi/`, only `bridge.cpp` implements the port. `facade.cpp` orchestrates the
+external calls on the broker side, `dpi.cpp` holds the DPI-C surface, `svdpi_internal.hpp` carries
+directory-private declarations, and the SV half lives in `sv/shuttle/shuttle_pkg.sv`. How a
+payload crosses, how scopes are fixed and how an integer handle maps to an SV object all stay
+inside that directory. A future backend with an external channel can use a completely different
+transport; the broker and `backend.hpp` do not change.
 
-`shuttle_frame_bytes_` returns the bytes through an `output byte b[]` parameter
-rather than as a function result because VCS does not accept unpacked arrays as
-function return types. `frame_len` / `frame_payload` are svdpi-only entries:
-they are declared in `svdpi_internal.hpp`, not in `backend/backend.hpp`, so
-only code inside an export body can reach them.
+`src/backend/systemc/bridge.cpp` provides the contract stubs. `dispatch`, `dispatch_nb` and
+`revoke` throw `std::logic_error` because a correct configuration never reaches them, while a
+missing definition would only fail at link time. The systemc build compiles neither the svdpi
+directory nor `sv/shuttle/shuttle_pkg.sv`. Pure C++ publish, subscribe, waits and counters are
+identical under both builds because those paths belong to the broker, not to a backend.
 
-### The DPI surface
+## Selecting a backend at build time
 
-Imports — provided by libshuttle.so (dpi.cpp), called from SV
-(`sv/shuttle/shuttle_pkg.sv`). All are `context` imports.
+The `xmake.lua` option `backend` defaults to `svdpi`; the other value is `systemc`. It selects
+exactly one directory, `src/backend/<backend>/**.cpp`. Core sources are enumerated separately, so
+no rule ever compiles both backends into one library. There is no `SHUTTLE_BACKEND_*` macro and no
+conditional compilation in a backend translation unit; the two backend directories never include
+each other and cannot see each other's symbols. `weave` and `simlog` are required with the same
+`backend` configuration as shared libraries, so shuttle and its dependencies always use the same
+simulation backend.
 
-| Symbol | Kind | Signature | Purpose |
-| --- | --- | --- | --- |
-| `shuttle_c_publish_now_` | function | `(string topic, string type_tag, byte payload[], int now_policy, int unsigned corr_id = 0) → int` | Synchronous publish; returns this frame's `pub_id` (>0) or 0 on failure (see `shuttle_c_last_error_`). The nonblocking part has finished before it returns. |
-| `shuttle_c_publish_serial_` | function | `(string topic, string type_tag, byte payload[], int trig_kind, longint trig_arg, string trig_name, int unsigned corr_id = 0) → int` | Background publish on the topic's serial chain; returns `pub_id` or 0. |
-| `shuttle_c_publish_ordered_` | function | same as `_serial` | Background publish, one task per subscriber; returns `pub_id` or 0. |
-| `shuttle_c_publish_unordered_` | function | same as `_serial` | Background publish, one independent task per target with no chain; returns `pub_id` or 0. |
-| `shuttle_c_declare_topic_` | function | `(string topic, string type_tag) → int` | Binds a concrete topic to its type tag without publishing; 0 on success, 1 on failure (reason in `shuttle_c_last_error_`). Used eagerly by `shuttle_publisher` construction; concrete-topic typed SV subscriptions bind inside `shuttle_c_subscribe_`. |
-| `shuttle_c_wait_pub_` | task | `(int pub_id, longint timeout_fs, output int status)` | Blocks the calling SV process until the publication completes, the deadline passes, the wait is cancelled, or the wait fails; `status` is a `SHUTTLE_WAIT_*` code. `timeout_fs <= 0` means wait forever. A cancellation (`SHUTTLE_WAIT_CANCELLED`) is a revocation of the frame the caller is working on, not a failure: the entry re-raises the cancellation on the calling task, so the rest of the SV callback is interrupted at its next in-weave blocking point. |
-| `shuttle_c_pub_done_` | function | `(int pub_id) → int` | Nonzero when the publication has reached a terminal state. |
-| `shuttle_c_pub_stat_` | function | `(int pub_id, int kind) → int` | Publication counter query; `kind` 0–5 = target / finished / skipped-by-policy / deferred / retired / revoked; unknown `pub_id` returns −1. |
-| `shuttle_c_pub_revoke_` | function | `(int pub_id) → int` | Requests revocation of this publication: 1 = accepted, 0 = already terminal or already revoking, −1 = unknown `pub_id`. Nonblocking: it runs the cleanup hooks, cancels the running delivery, settles the targets that will never start, and returns; completion still needs `shuttle_c_wait_pub_` / `done()`. |
-| `shuttle_c_pub_revoking_` | function | `(int pub_id) → int` | Nonzero when a revocation was accepted for this publication (latched, independent of the outcome counters). |
-| `shuttle_c_revoke_topic_` | function | `(string pattern) → int` | Revokes every in-flight publication whose concrete `topic_name` matches the NATS pattern; returns how many this call moved into revoking (0 for a second call). |
-| `shuttle_c_revoke_all_` | function | `() → int` | Same for every in-flight publication. |
-| `shuttle_c_wait_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | Waits for the snapshot of in-flight publications whose concrete `topic_name` matches the NATS pattern; `timeout_fs <= 0` means forever. `status` is a `SHUTTLE_WAIT_*` code. The snapshot is taken before the first blocking point, so later publishes are not waited for; a revoked frame still counts as finished. It is fatal to call this from a delivery whose own frame matches the pattern. |
-| `shuttle_c_wait_all_` | task | `(longint timeout_fs, output int status)` | Waits for every in-flight publication in the same snapshot; same status and fatal rule. From inside any delivery callback the snapshot includes the frame being delivered, so the call is always fatal there. |
-| `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | Waits until no in-flight publication whose concrete `topic_name` matches the NATS pattern remains. Not a snapshot: every pass re-reads the active set, so frames published while the task is parked are included. `timeout_fs <= 0` means forever; otherwise a deadline with a matching frame still active returns `SHUTTLE_WAIT_TIMEOUT`. It is fatal to call this from a delivery whose own frame matches the pattern. |
-| `shuttle_c_quiesce_all_` | task | `(longint timeout_fs, output int status)` | Same for every in-flight publication. From inside any delivery callback the current frame is always active, so the call is always fatal there. |
-| `shuttle_c_subscribe_` | function | `(string pattern, int caps, string type_tag, int sv_sid, int has_cleanup) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `has_cleanup` nonzero adds a cleanup hook through `shuttle_sink_with_cleanup` and is accepted only with the blocking entry; `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success, 1 on failure (reason in `shuttle_c_last_error_`). |
-| `shuttle_c_pub_error_` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
-| `shuttle_c_sub_retired_` | function | `(int sv_sid)` | Called back by the SV registry when a dispatch finds its target already unsubscribed; lets C++ record that delivery as retired instead of delivered. |
-| `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). SV `shuttle_publisher::reply` reads it before publishing to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
-| `shuttle_c_unsubscribe_` | function | `(int sv_sid)` | Removes the external subscriber with this handle. |
-| `shuttle_c_sub_stat_` | function | `(int sv_sid, int kind) → int` | Subscription counter query; `kind` 0–2 = received / dropped / revoked; unknown `sv_sid` returns −1. Counters stay readable after unsubscribe. |
-| `shuttle_c_take_corr_id_` | function | `() → int` | Allocates the next request/response correlation id from the counter `shuttle::Requester` uses; never 0. Kept C++-side so an SV requester and a C++ requester cannot mint the same id for two requests on one response topic. |
-| `shuttle_c_last_error_` | function | `() → string` | The most recent error message on this process (the error channel for every entry that reports failure as a return code). |
-| `shuttle_c_frame_len_` | function | `() → int` | Frame-pull protocol: byte length of the frame parked in `g_frame`. |
-| `shuttle_c_frame_payload_` | function | `(output byte payload[])` | Frame-pull protocol: copies the parked frame into the array the SV side allocated (one `memcpy` when the handle is contiguous, per-element accessors otherwise). |
-
-Exports — provided by `sv/shuttle/shuttle_pkg.sv`, called back by the C++ broker
-(prototypes in bridge.cpp):
-
-| Symbol | Kind | Signature | Purpose |
-| --- | --- | --- | --- |
-| `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry_` to the subscriber's `shuttle_sink::shuttle_invoke`. |
-| `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, calls `shuttle_sink_nb::shuttle_invoke_nb`. |
-| `shuttle_sv_revoke_` | function | same arguments → `int` | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_sink_with_cleanup::shuttle_cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. Returns 0 on success and nonzero on cleanup failure. |
-| `shuttle_sv_trigger_wait_` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
-
-The meta fields cross as separate DPI arguments, not as packed bytes, so C++
-logs and SV `$display` can align on `(topic_name, topic_seq)` directly.
-
-### Protocol constants and the frame meta
-
-The numeric values are part of the protocol: SV spells them as `localparam`s
-and C++ compares against the same numbers (via `code_of(...)` on the C++ enums),
-so the two sides cannot drift.
-
-| Family | Constants |
-| --- | --- |
-| Subscription entries (`caps` of `shuttle_c_subscribe_`) | `SHUTTLE_CAP_BLOCKING = 1`, `SHUTTLE_CAP_NONBLOCKING = 2` — a registration is exactly one of them; any other value is rejected, and `has_cleanup` is accepted only with the blocking entry. |
-| Type tag (`type_tag`) | Required in both directions. `"*"` is the wildcard and is accepted only on a subscription, where it becomes the empty internal filter; `""` is rejected everywhere, and `"*"` is rejected on a publish. On the SV side user entries resolve it from their value-type parameters through `shuttle_type_tag #(T)::get()`: `shuttle_publisher #(T, C)` and `shuttle_mailbox #(T, C)` use `T`, `shuttle_subscriber #(T)` uses `T`, and `shuttle_requester #(TReq, TResp, CReq, CResp)` uses `TReq` for requests and `TResp` for its response subscription; codec parameters do not affect the tag. The raw byte entries `shuttle_subscribe_bytes*` send `"*"`. |
-| `publish_now` policy (`now_policy`) | `SHUTTLE_NOW_REJECT = 0`, `SHUTTLE_NOW_SKIP = 1`, `SHUTTLE_NOW_DEFER = 2` (default: anything else falls back to defer). |
-| Trigger kinds (`trig_kind`) | `SHUTTLE_TRIG_NONE = 0`, `SHUTTLE_TRIG_DELAY = 1` (`trig_arg` = femtoseconds), `SHUTTLE_TRIG_EDGE = 2` (`trig_name` = a `weave_edge` name, `trig_arg` = how many fires to wait for, 0 meaning one — `after_edge` only), `SHUTTLE_TRIG_SV = 3` (`trig_arg` = the registry id of the SV-side trigger object, allocated at its first publish; `trig_name` empty — the condition is an object in SV and the wait runs there, see *An SV-side trigger condition*). |
-| Wait status (`status` of `shuttle_c_wait_pub_`) | `SHUTTLE_WAIT_OK = 0`, `SHUTTLE_WAIT_TIMEOUT = 1`, `SHUTTLE_WAIT_FAILED = 2` (subscriber failure or internal error), `SHUTTLE_WAIT_CANCELLED = 3` (the frame was revoked and the wait was cancelled; not a failure). |
-| Mailbox overflow | `SHUTTLE_OVERFLOW_DROP_OLDEST = 0`, `SHUTTLE_OVERFLOW_DROP_NEWEST = 1` (no `reject` on the SV side). |
-| Publication lifecycle (`pub_state`) | 0 = running, 1 = done, 2 = done with failures; −1 = unknown `pub_id` (`kUnknownPub`). |
-| Publication counters (`shuttle_c_pub_stat_`) | 0 = target, 1 = finished, 2 = skipped-by-policy, 3 = deferred, 4 = retired, 5 = revoked. |
-| Subscription counters (`shuttle_c_sub_stat_`) | 0 = received, 1 = dropped, 2 = revoked. |
-
-The frame meta (`shuttle::Meta` / `shuttle_meta`) has five fields in the same
-logical content on both sides: `topic_name`, `type_tag`, `topic_seq`,
-`corr_id`, `stamp`. Only `corr_id` is written by the publisher (0 =
-uncorrelated); the broker fills the rest, and `stamp` comes from
-`weave::now()`, not from the backend. On the C++ side the field is a
-`weave::time_point`; the boundary converts it to the femtosecond count that SV
-spells `longint`.
-
-### Payload byte layout
-
-It is defined by `include/shuttle/codec.hpp`, mirrored by the SV message-class
-convention in the `sv/shuttle/shuttle_pkg.sv` header:
-
-- Fields are encoded in declaration order — no field names, no padding, no
-  alignment; nested structs expand recursively.
-- Integers and floats are big-endian (floats as the IEEE-754 bit pattern);
-  enums encode as their underlying integer type, so the SV base type must have
-  the same width.
-- `std::string` and `std::vector<T>` carry a 32-bit big-endian length prefix
-  followed by the elements in order; `std::array` has no prefix.
-- SV packing must use the streaming operator `{>>{...}}`: declaration order,
-  each field most-significant-byte-first — exactly the C++ `Writer` layout.
-  `{<<{...}}` reverses the entire bit stream and is never compatible. A string
-  field streams as `{>>{32'(s.len()), s}}` to match the length prefix.
-
-Decoding is bounds-checked per integer (`Reader::take` throws `DecodeError`),
-and length-prefixed decoders validate the declared length against the bytes
-actually remaining before allocating, so a corrupt length cannot trigger a huge
-pre-allocation.
-
-### Scope fixing is needed only for our own package-level exports
-
-Measured on VCS 2018.09: after an SV process has called an import that returns
-`string` (such as `shuttle_c_last_error_`), subsequent calls to package-level
-exports from that same process fail with `Error-[DPI-DXFNF]` — the import call
-changed the current `svScope`, making the export invisible. `SvScopeGuard`
-(`svdpi_internal.hpp`) therefore switches to the scope cached by package name
-(`scope_for`, one entry, no locking needed under the single-active-process
-contract) before each of our exports and restores the caller's scope on exit.
-
-The consequences:
-
-- `dispatch`, `dispatch_nb`, `revoke` and `wait_sv_trigger` (bridge.cpp) construct a
-  `SvScopeGuard` around the export call — every entry that calls back into SV carries it, so the
-  export resolves in `shuttle_pkg` whatever scope the broker was running in.
-- The publish imports may indirectly drive weave (creating tasks, entering blocking points),
-  yet need no scope switch of their own: weave's DPI backend wraps
-  every one of its own imports in its scope guard, so its exports resolve in
-  whatever scope the caller happens to be in. Shuttle therefore never calls
-  weave's exports directly and never switches scope for `weave_pkg`; the early
-  `WeaveScopeGuard` / `SHUTTLE_WEAVE_SV_PACKAGE` approach was deleted precisely
-  because importing weave's exports from dpi.cpp would bypass weave's own
-  guard and re-couple shuttle to weave's package layout.
-- Entries that never call an export need no guard: `shuttle_c_take_corr_id_`,
-  and the read-only queries (`shuttle_c_pub_done_` / `_pub_stat` / `_pub_error`,
-  `shuttle_c_sub_stat_`, and the frame-pull pair, which only runs inside an export body already under
-  a guard).
-- The package name itself can be overridden with `-DSHUTTLE_SV_PACKAGE=`; only
-  shuttle's own package needs it.
-
-### publish_now's synchronous segment can only touch nonblocking entries
-
-DPI forbids an export **task** inside an import **function** call chain
-(`Error-[DPI-INCDIC]`). Because the publish imports are functions, the
-synchronous segment of `publish_now` can only invoke entries that are
-themselves functions — the nonblocking ones (`shuttle_sv_dispatch_nb_`). This is
-enforced structurally, not by a delivery-time parameter: `Broker::start_now`
-partitions the target set by each registration's capability before the
-synchronous loop, so blocking-entry targets never enter it. Under the `defer`
-policy those targets reach `shuttle_sv_dispatch_` later, from a background weave
-task, where the import call chain no longer exists; under `skip` they are
-counted and not delivered; under `reject` the frame is refused before anything
-is built. The same constraint is why `shuttle_sv_dispatch_nb_` is a function:
-the compiler then enforces zero-delay on the SV side.
-
-### The SV registry turns static export names into integer-handle dispatch
-
-DPI export names are static — there can be no "one export function per
-subscriber" — so the SV side holds a registry and the C++ side holds only
-integers:
-
-- `shuttle_registry_` maps an integer id (`sv_sid`, allocated from 1 upward) to
-  the callback object, in one of two associative arrays: `sinks_` (objects
-  implementing `shuttle_sink`, the blocking entry) and `sinks_nb_` (objects
-  implementing `shuttle_sink_nb`, the nonblocking entry). One object may
-  implement both interfaces, but only registering twice makes both entries
-  live — one registration is one entry, matching the C++ rule.
-  The registration call picks the entry: `shuttle_subscriber #(T)::sub` registers a
-  `shuttle_sink`, `sub_nb` a `shuttle_sink_nb`, and `sub_with_cleanup` a
-  `shuttle_sink_with_cleanup` (also recorded in `sinks_cleanup_`). The raw byte entries
-  `shuttle_subscribe_bytes` / `_nb` / `_with_cleanup` follow the same split with no type
-  filter. A responder is an ordinary sink that owns a
-  `shuttle_publisher` and answers with `reply`; the registry has no
-  responder-specific adapter or entry.
-- `sv_sid` ownership is SV-side: the registry allocates it, passes it to C++
-  as the opaque `handle` of `shuttle_c_subscribe_`, and C++ returns it verbatim
-  at dispatch time. The registry keeps no reverse mapping; the broker retains
-  the external subscriber state in `Broker::external_subs` keyed by `sv_sid`,
-  so `shuttle_subscription` can query counters even after `unsubscribe()`. That
-  table grows monotonically like `pubs`. `pub_id` ownership is the mirror
-  image: C++ allocates it at publish time and SV stores it in
-  `shuttle_publication`.
-- Dispatch is two hops: the export (`shuttle_sv_dispatch_` / `_nb`) pulls the
-  payload and builds the `shuttle_meta`, then `shuttle_registry_::dispatch_` / `dispatch_nb_`
-  routes by id to `shuttle_invoke` / `shuttle_invoke_nb`.
-- Unsubscribe-during-flight: `shuttle_registry_::remove_` deletes the sink and
-  sets `retired_[id]`. A dispatch that arrives after that is dropped silently
-  on the SV side — not an error — but calls `shuttle_c_sub_retired_` so C++
-  records the delivery as retired (a real terminal state) instead of a phantom
-  delivered. An id that was never registered still logs an `error` line on
-  `shuttle.sub`, preserving visibility of genuine defects.
-- Registrations with a cleanup hook are a third, independent array:
-  `shuttle_sink_with_cleanup extends shuttle_sink`, and
-  `shuttle_subscriber #(T)::sub_with_cleanup` and `shuttle_subscribe_bytes_with_cleanup` register the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
-  `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
-  not of every subscriber, and adding a `shuttle_cleanup` method to `shuttle_sink` would
-  force every existing sink to implement a body it never needs. Being revocable is
-  not what the array marks; revocation does not depend on a cleanup hook, and the array says where
-  the cleanup of a revoked frame runs. `shuttle_sv_revoke_` routes by id to
-  `dispatch_cleanup_`, which is silent for an id whose subscriber already left
-  (nothing can be running) and an `error` for an id that was never registered
-  that way (a broker/registry mismatch). `dispatch_cleanup_` returns 0 for a
-  successful hook (or a retired id) and a nonzero status for a hook that fails or
-  is missing; the broker treats a nonzero status as a cleanup failure and records
-  a `Failure` on the target.
-- Revocation cannot be pushed into an SV process the way it is into a C++
-  coroutine: the C++ broker is inside the export call, so it has no continuation
-  to resume. It still reaches SV, through the waits the framework owns:
-  `shuttle_c_wait_pub_` is a synchronization composite wait over an `Event::wait()`
-  leaf wait, and the leaf wait carries a cancellation leg in a task context, so
-  cancelling the delivery unit cancels that wait and the entry answers
-  `SHUTTLE_WAIT_CANCELLED` (see *wait_done parks a plain SV process in an ownerless wait*). A
-  callback in out-of-weave blocking — a plain `#delay`, an `@` on an SV event —
-  has no in-weave blocking point where cancellation can land, and the revocation
-  waits for its return.
-  Either way the terminal state is the broker's decision, not the sink's: the
-  hook (`revoke`) tells the callback *what* to stop for, and `deliver` publishes
-  the frame's revocation flag (`FrameScope`) for the duration of the dispatch,
-  so the target is counted `revoked` and `shuttle_publisher::reply` withholds the answer
-  the callback may still have computed. Nothing in the SV API declares a
-  terminal state.
-- An error-level log line on the SV side never propagates back to C++: an import that the SV
-  code called successfully returns successfully. Interfaces that need a strict
-  error channel must return it explicitly (which is why `shuttle_c_subscribe_`
-  and the publish imports answer with codes, and why `shuttle_publisher::publish_now`
-  stays silent on failure while `publish_serial` / `publish_ordered` / `publish_unordered`
-  log immediately — fire-and-forget async interfaces have no later moment to surface an error).
-
-### wait_done parks a plain SV process in an ownerless wait
-
-`shuttle_publication::wait_done()` needs to park an ordinary `initial`/`always`
-process until a publication completes, and the mechanism is entirely weave's
-public C++ API:
-
-1. `shuttle_c_wait_pub_` asks `pub_state(pub_id)`; an already-terminal
-   publication is answered before any blocking point.
-2. `pub_check_self_blocked(pub_id)` runs before the first blocking point: a frame whose
-   delivery chain is held by the very process waiting for it can never
-   complete, so this ends the run through `weave::fatal` — the diagnosis and the
-   wait graph reach the simulator log, and the wait never returns (an exception
-   would only be catchable and turn the hang into a silent one).
-3. Otherwise it registers a `pub_on_complete` hook that sets a private
-   `weave::Event`, and parks the calling SV process at
-   `Event::wait()` — a synchronization composite wait whose leaf wait weave
-   allows without a task context (an ownerless wait), which is exactly what a
-   plain SV process is.
-4. A positive `timeout_fs` bounds that same `Event::wait()` leaf wait
-   (`Event::wait(weave::duration)`): weave answers `false` when the deadline
-   expired and `true` when the event was set, so there is no deadline task to
-   arm and no loser to cancel, and a flag already set — or set in the same tick
-   — is never missed.
-5. The wait's answer maps to the `SHUTTLE_WAIT_*` status: `false` means the
-   deadline expired (`TIMEOUT`), otherwise `done_with_failures` means `FAILED`
-   (the subscriber failure text comes from `shuttle_c_pub_error_`, an internal
-   error from `shuttle_c_last_error_()`).
-6. The event wait is also where a revocation reaches SV: when the caller is
-   in a task context (an SV callback inside a delivery), `Event::wait()`
-   registers a cancellation leg, so cancelling the delivery unit cancels this wait.
-   The entry catches that `CancelledError`, re-raises the cancellation on the
-   calling task — the SV callback cannot catch a C++ exception, so the re-raise
-   is what interrupts the rest of it at its next in-weave blocking point — and answers
-   `SHUTTLE_WAIT_CANCELLED`.
-
-The completion hook exists because `pub_complete` runs its `on_complete` hooks
-before setting the done event, so a woken waiter never observes an
-intermediate "completed but SV process not yet signalled" state.
-
-### SV waits and SV time are weave's, in femtoseconds
-
-`shuttle_pkg` never reads time from the simulator. Absolute time is `weave_now()`, and a
-duration is built with `weave_ns` / `weave_us` / `weave_ms` / `weave_s` / `weave_ps` /
-`weave_fs`, so both sides of the boundary count femtoseconds — the unit `Meta::stamp` already
-carries and the one `shuttle_c_wait_pub_`'s `timeout_fs` already takes. A `time` argument cannot
-do that job: it crosses a scope boundary as a bare tick count in the **caller's** timeunit, so a
-`timeunit 1ns` testbench passing `1_000_000` to this `timeunit 1ps` package asked for 1 ms, and
-the deadline then mixed two units. Every shifted bound — `shuttle_mailbox #(T, C)::recv` / `shuttle_mailbox_bytes::recv`,
-`shuttle_request_handle::recv` / `wait_for` — is therefore
-`longint timeout_fs`, 0 meaning wait forever; a `#delay` in SV code keeps its own unit suffix.
-
-The two wakeup carriers (a mailbox queue, one request handle's reply slot) are
-`weave_notify`, weave's SystemVerilog-only per-object notification (it has no C++ binding):
-`notify()` from the delivery side, `wait_notify()` or `wait_notify_for(fs, hit)` from the waiter.
-Nothing is latched — a notification with no waiter is gone — and that is what these designs want:
-the queue, or the handle's `closed_` flag, is the state, and the wait loop re-checks it after each
-wake with the deadline compared against `weave_now()`. So `hit` answers "the wait ended early",
-never "a frame arrived": a push and the deadline can land in the same time slot, and the old
-status flag could not tell them apart.
-
-`Mailbox::close()` and `RequestHandle::close()` close the notification. `weave_notify::close()` reaches no
-blocking point — it releases the waiters parked at that moment and destroys the id right there, or
-hands it to the last one out — so both verbs stay nonblocking functions (`RequestHandle::close()` is also
-reached from `revoke()`), and the event is released with the state it woke instead of lingering for the rest of
-the run. The delivery side keeps its own verb: a push or a reply that arrives after the close still
-queues, because `notify()` on a closed notification is a no-op and the queue — not the event — is
-the state.
-
-### An SV-side trigger condition
-
-`SHUTTLE_TRIG_SV` is the one kind whose condition is code the user writes in SV: the publish path
-(`shuttle_trig_scalars_`) puts the object's registry id in `trig_arg`, and `build_trigger` turns it
-into a lambda that calls
-`wait_sv_trigger(id)` — a `SvScopeGuard` plus the export `shuttle_sv_trigger_wait_`, nothing else.
-So the trigger object, the release latch and `fire()` all stay in SV; only an integer crosses.
-
-An interface edge is this kind with the edge as the condition. The `*_watch_class` macro writes two
-classes: an interface wrapper that holds the vif and an `after(n)` that builds triggers, and the
-trigger it returns — a `shuttle_trigger` subclass that registers itself in its constructor
-(`kind_ = SHUTTLE_TRIG_SV`, `arg_ = id_of_`), holds the count, and overrides `wait_ready()` with
-`repeat (count_) @(posedge vif_.clk)`. The count is an argument of `after(n)`, not of the type or of
-`shuttle_trigger`: one wrapper serves every count, and every call is a new trigger with its own
-sticky flag and `fire()`. No shared base class exists for the edge family — the two lines it would
-save per macro (registration, the repeat) are not worth a public type users never name: the
-generated class names its own condition directly. Nothing runs between frames: the edge is waited in
-the delivery process of the frame that needs it, so there is no producer process and no per-edge DPI.
-The cost is the cancellation boundary, and it is real: a revoked frame settles at once and never
-delivers, but the parked wait ends only when the edge (or a `fire()`) arrives. `after_edge(weave_edge)`
-keeps `Edge::wait()` and therefore a cancellable wait — that is why the built-in trigger kinds stay
-on the C++ path.
-
-### VCS 2018.09 constraints
-
-- `small`, `edge` and `bind` are reserved words (Verilog-AMS keywords) and
-  cannot be identifiers; `shuttle_trigger` names its field `edge_name_`
-  accordingly, and error locations often point at the adjacent token.
-  `release` is reserved too, which is why the lifetime verb on an SV
-  `shuttle_trigger` is `drop()`.
-- Methods cannot be overloaded inside a class — a second `after_edge` fails
-  with `Error-[IPD] Identifier previously declared as Function`, which is why the
-  edge form is a factory method on the wrapper (`w.after(n)`) rather than an
-  overload of a static one.
-- A class is a type only once its declaration has been read: naming it in a method
-  declared above it fails with `Error-[SE] Syntax error ... Token 'X_trigger' not
-  recognized as a type`. The watch macros therefore emit `_<CLASS>_trigger_` before the
-  wrapper, and use token pasting (`` `` ``, LRM-2001) for the second name instead of
-  a nested class — not every tool of this vintage accepts one.
-- A class in a package may name an interface type only if the interface is
-  compiled before the package; `virtual IF` members then work there (verified).
-  That is what makes the `*_watch_class` wrappers usable from a package or an
-  agent instead of a module-scope `always`.
-- An inline `new(...)` in an argument list does not parse — `f(new("x"))` fails
-  with `Error-[SE] Syntax error ... token is '('`; allocate first
-  (`weave_edge e = new("clk");`) and pass the handle. The trigger examples
-  therefore always use a named local, never `after_edge(new("clk"))`.
-- The `svdpi.h` of this vintage has no `svCreateArray`, which is what forced
-  the reverse-pull payload protocol; VCS also rejects unpacked arrays as
-  function return types (hence `output byte b[]`) and local functions inside
-  packages (hence `shuttle_register_` is a package function with an
-  internal-marking name).
-- In-package exports work on VCS (verified); if a target simulator rejects
-  them, the two export entries move into a module — the protocol is unchanged.
-- simv's stderr is swallowed inside the docker-shimmed vcs container: debug
-  with `$display` or logs written under the repo's `build/`, not by watching
-  stderr.
-- The container identity-mounts `~/workspace`, so `/tmp` is invisible to the
-  simulator; probe and run directories (e.g. `svdpi_work_*`) live inside the
-  repo, which `tests/run-eda.sh` already arranges.
-- The docker shim resolves shared libraries through the environment xmake
-  prepared; running simv by hand with a self-assembled `LD_LIBRARY_PATH`, or
-  copying/symlinking `libweave`/`libsimlog`/`libspdlog` next to simv, breaks
-  resolution instead of fixing it. `xmake run` is the supported entry.
-
-## The systemc backend is the broker without an external subscriber channel
-
-`src/backend/systemc/bridge.cpp` implements the same seven
-`detail::backend` entries (plus `FrameScope`) as a set of contract stubs:
-
-- `available()` returns `false`: the build has no external subscriber channel.
-- `dispatch` / `dispatch_nb` / `revoke` throw `std::logic_error` — unreachable
-  in a correct configuration, but every entry must have a definition (switching
-  backends is switching directories, not interfaces), and a throw fails fast
-  where a missing definition would only fail at link time.
-- `note_retired_delivery()` is a no-op and `take_retired_delivery()` is
-  constantly `false`: no SV registry exists to report an in-flight unsubscribe.
-  `frame_revoked()` is likewise constantly `false` — no delivery in this build
-  can belong to a revoked frame.
-- `FrameScope` is a pair of no-ops: nothing here needs frame-scoped answer
-  dropping, because nothing here can answer.
-- Simulation time never passes through the backend, and shuttle has no time source of its own:
-  `Meta::stamp` and all timeout arithmetic read `weave::now()` directly
-  (under systemc, weave's own port reads `sc_time_stamp()`), so no backend can
-  disagree about what time it is.
-
-The broker is unaware of which backend it runs on: pure-C++ usage is identical
-under both. The asymmetry that remains is visible only in the build — the
-svdpi directory (and `sv/shuttle/shuttle_pkg.sv`) does not compile under systemc, so
-external-subscriber code paths have no existence there at all.
-
-## Handle identity across the boundary is two one-way allocations
-
-Crossing the DPI boundary never exchanges object references — only integers,
-each allocated on one side and echoed back by the other:
-
-| Handle | Allocated by | Stored by | Returned via |
-| --- | --- | --- | --- |
-| `sv_sid` (subscriber) | `shuttle_registry_::add_` (SV) | broker `Subscriber::handle` (opaque) | `shuttle_sv_dispatch_` / `shuttle_sv_dispatch_nb_` first argument |
-| `pub_id` (publication) | the broker at publish time (`PubState::id`) | `shuttle_publication::pub_id_` (SV) | every `shuttle_c_pub_*` / `shuttle_c_wait_pub_` call |
-
-The only genuinely per-process state on the C++ side of the boundary —
-`g_frame`, the retired-delivery flag, the last-error string — is safe as plain
-globals for the same reason the pull protocol is: the single-active-process
-contract guarantees at most one simulation process is inside C++ bookkeeping
-at any moment, so no locking and no `thread_local` is needed. Chain ownership
-and the self-wait diagnosis built on top of it belong to the broker layer and
-live in architecture.md, not here.
-
-The port contract, the seven entries and the steps for a new backend are in
+A new backend is a new directory implementing the port. The contract in `backend.hpp` stays
+unchanged unless a backend cannot provide delivery through it at all; the steps are in
 [adding a backend](contributing/backends.md).
+
+## Handles and boundary state
+
+Across a backend with an external channel, no object reference is exchanged — only integers, each
+allocated on one side and echoed back by the other:
+
+| Handle | Allocated by | Stored by | Returned through |
+| --- | --- | --- | --- |
+| Subscriber handle | the backend at registration | broker `Subscriber::handle`, opaque | the `handle` argument of `dispatch` / `revoke` |
+| `pub_id` | the broker at publish time | the external publication object | publish, wait and query entries |
+
+Boundary-side process state can be plain globals for a reason that holds for every backend: the
+single-active-process contract guarantees at most one simulation process is inside C++ bookkeeping
+at any moment, so no lock or `thread_local` is needed. Chain ownership and self-wait diagnosis
+belong to the broker layer and live in [architecture.md](architecture.md), not here.
