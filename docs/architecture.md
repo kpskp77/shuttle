@@ -351,7 +351,7 @@ handler, on_cleanup)` reuses `serve`'s body and goes through the three-argument 
 overload, because a C++ responder is a plain callable and may block. A nonblocking handler with
 `on_cleanup` is rejected by a deleted overload. SV has no
 responder interfaces or `serve` factory: a callback registers an ordinary `shuttle_sink` /
-`shuttle_sink_nb` (or a `shuttle_cleanup_sink` through `shuttle_subscriber #(T)::sub_with_cleanup`
+`shuttle_sink_nb` (or a `shuttle_sink_with_cleanup` through `shuttle_subscriber #(T)::sub_with_cleanup`
 when it needs a hook; raw bytes use the `shuttle_subscribe_bytes*` entries) and answers inside it
 with `shuttle_publisher #(TResp, CResp)::reply`, which echoes
 `corr_id`. The hook travels through the same `sub_with_cleanup` call that creates
@@ -593,7 +593,7 @@ frames reach blocking entries there per the publisher's own policy.
 
 `serve` is C++ sugar that owns its subscription and publishes the handler's return value:
 `TResp fn(req, meta)` lets the return type decide the shape. SV keeps no responder interface or
-`serve` factory: register `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink` on the request
+`serve` factory: register `shuttle_sink` / `shuttle_sink_nb` / `shuttle_sink_with_cleanup` on the request
 topic and call `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` inside the callback. The registration
 call picks the entry (`shuttle_subscriber #(T)::sub`, `sub_nb` or `sub_with_cleanup`, or the
 corresponding `shuttle_subscribe_bytes*` form), so one registration still means one entry. The callback decodes

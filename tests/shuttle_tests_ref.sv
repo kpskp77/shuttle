@@ -203,7 +203,7 @@ module shuttle_tests_ref;
   // process and gets the *resolved* handle (the same object shuttle_invoke got), while the callback
   // itself runs on — it is parked in a plain SV delay, which is out-of-weave blocking — and the
   // target is still counted revoked. The broker decides that; the sink declares nothing.
-  class FRevoke implements shuttle_cleanup_sink;
+  class FRevoke implements shuttle_sink_with_cleanup;
     int     n;
     int     hook_n;
     FObj    last;

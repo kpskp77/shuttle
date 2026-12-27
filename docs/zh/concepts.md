@@ -141,7 +141,7 @@ SV 的原始字节注册用 `shuttle_subscribe_bytes` 和 `shuttle_subscribe_byt
 
 关键在撤销被接受的时刻。当时目标还在排队或正在运行，最终都记 `revoked`，不管回调随后正常返回还是观察到取消。只有在撤销被接受前已经结束的目标才记 `delivered`。取消只在一个 weave 内阻塞点打断回调；weave 外阻塞和 `weave::shield` 区段都可能继续运行到结束，但目标仍记 `revoked`。
 
-清理钩子属于订阅注册：注册订阅者时一并提供（C++ 用 `subscribe<T, C>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`，SV 用 `shuttle_cleanup_sink` / `shuttle_subscriber #(T)::sub_with_cleanup` 或 `shuttle_subscribe_bytes_with_cleanup`），它适用于该订阅者收到的每一帧。某个订阅者正是一帧的目标，且帧在它活跃时被撤销，钩子就运行一次；它在执行撤销的进程里同步运行，早于取消发出。钩子不能阻塞，必须幂等。钩子执行时，该目标的回调可能仍在运行：取消要等到下一个 weave 内阻塞点才生效，所以钩子必须允许回调继续使用这一帧。
+清理钩子属于订阅注册：注册订阅者时一并提供（C++ 用 `subscribe<T, C>(pattern, cb, on_cleanup)` 或 `subscribe_bytes(pattern, cb, on_cleanup)`，SV 用 `shuttle_sink_with_cleanup` / `shuttle_subscriber #(T)::sub_with_cleanup` 或 `shuttle_subscribe_bytes_with_cleanup`），它适用于该订阅者收到的每一帧。某个订阅者正是一帧的目标，且帧在它活跃时被撤销，钩子就运行一次；它在执行撤销的进程里同步运行，早于取消发出。钩子不能阻塞，必须幂等。钩子执行时，该目标的回调可能仍在运行：取消要等到下一个 weave 内阻塞点才生效，所以钩子必须允许回调继续使用这一帧。
 
 SV 的清理钩子返回 `int`：0 表示成功，非 0 都是清理失败。清理钩子失败时，该目标记一条 `Failure` 并按 `failed` 结算；撤销本身不会因此取消。
 

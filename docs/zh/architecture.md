@@ -155,7 +155,7 @@ if (prev) pub->blocked_by.push_back(prev);       // 链尾为空 = 之前没有�
 
 只有 blocking 入口能带钩子，理由在取消机制，不在注册面。`Task::cancel` 只在 weave 内阻塞点停下回调，只有存在这种阻塞点，钩子才有意义：它必须在这个点允许抛异常之前执行完。nonblocking 回调没有这种点。取消无法注入；而且它运行的时候，别的协程也不能运行（单活跃进程），撤销要观察到它正在运行，只可能来自位于同一栈上层的回调。`publish_now` 的同步段没有投递单元可取消；确实会调用 nonblocking 入口的 `serial` / `ordered` / `unordered` 单元在那个位置永远不可中断。给它们挂钩子，钩子只可能对着一个还在运行的回调执行，比不挂更糟。因此能力在登记那次调用上就确定下来，一个注册 = 一个入口仍然成立：带钩子的注册就是一个 blocking 注册。
 
-C++ 的应答方沿用同一次注册：`serve<Req, Resp, CReq, CResp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的实现，走 `subscribe` 的三参数重载；C++ 的应答方本来就是普通可调用对象，可以阻塞。nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。SV 没有应答接口，也没有 `serve` 工厂：回调用 `shuttle_subscriber #(TReq)::sub`、`sub_nb` 或 `sub_with_cleanup` 注册普通的 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink`（原始字节用 `shuttle_subscribe_bytes*`），再在回调里调用 `shuttle_publisher #(TResp, CResp)::reply` 应答，由它回显 `corr_id`。钩子就在这次清理钩子注册调用里传入；没有适配器替服务选择形态，也没有适配器替它判断什么时候算应答完成。
+C++ 的应答方沿用同一次注册：`serve<Req, Resp, CReq, CResp>(req_pattern, resp_topic, handler, on_cleanup)` 复用 `serve` 的实现，走 `subscribe` 的三参数重载；C++ 的应答方本来就是普通可调用对象，可以阻塞。nonblocking 处理函数搭配 `on_cleanup` 会被 deleted 重载拒绝。SV 没有应答接口，也没有 `serve` 工厂：回调用 `shuttle_subscriber #(TReq)::sub`、`sub_nb` 或 `sub_with_cleanup` 注册普通的 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_sink_with_cleanup`（原始字节用 `shuttle_subscribe_bytes*`），再在回调里调用 `shuttle_publisher #(TResp, CResp)::reply` 应答，由它回显 `corr_id`。钩子就在这次清理钩子注册调用里传入；没有适配器替服务选择形态，也没有适配器替它判断什么时候算应答完成。
 
 export task 同样没法从 C++ 侧展开：它就在 C++ 调用方的栈上，不返回，C++ 就拿不回控制权。撤销仍然进得去，因为 SV 代码真正睡下去的等待由框架管理。`shuttle_c_wait_pub_` 是同步类组合等待，借 `Event::wait()` 这个叶子等待停住；调用方处在任务上下文时，叶子等待挂上取消通道。取消投递单元会取消那次等待；入口返回 `SHUTTLE_WAIT_CANCELLED`，并把取消重挂到调用任务上，于是 SV 回调的余下部分在它下一个 weave 内阻塞点被中断。处于 weave 外阻塞——普通 `#delay`、等一个 SV event——的回调无法中断，撤销只能等它返回。
 
@@ -252,7 +252,7 @@ if (++pub->finished == pub->target_count && !pub->done_flag) pub_complete(pub);
 
 ### 应答方就是普通订阅
 
-`serve` 是 C++ 的语法糖：它自己持有订阅，发布 handler 的返回值，`TResp fn(req, meta)` 由返回类型决定形态。SV 没有应答接口，也没有 `serve` 工厂：在请求 topic 上用 `shuttle_subscriber #(TReq)::sub`、`sub_nb` 或 `sub_with_cleanup` 注册 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_cleanup_sink`（原始字节用 `shuttle_subscribe_bytes*`），在回调里调用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` 应答。入口由注册调用决定（`sub` / `sub_nb` / `sub_with_cleanup`），所以一次注册仍然只对应一个入口。请求载荷由回调自己解码，同一个 sink 对象因此可以按不同 `TReq` 多次注册，分别应答多种类型，不必被应答接口绑在一种类型上。
+`serve` 是 C++ 的语法糖：它自己持有订阅，发布 handler 的返回值，`TResp fn(req, meta)` 由返回类型决定形态。SV 没有应答接口，也没有 `serve` 工厂：在请求 topic 上用 `shuttle_subscriber #(TReq)::sub`、`sub_nb` 或 `sub_with_cleanup` 注册 `shuttle_sink` / `shuttle_sink_nb` / `shuttle_sink_with_cleanup`（原始字节用 `shuttle_subscribe_bytes*`），在回调里调用 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)` 应答。入口由注册调用决定（`sub` / `sub_nb` / `sub_with_cleanup`），所以一次注册仍然只对应一个入口。请求载荷由回调自己解码，同一个 sink 对象因此可以按不同 `TReq` 多次注册，分别应答多种类型，不必被应答接口绑在一种类型上。
 
 ### 关联号住在帧头，不住在载荷里
 

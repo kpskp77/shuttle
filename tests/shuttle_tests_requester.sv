@@ -183,7 +183,7 @@ module shuttle_tests_requester;
   // ── A cleanup sink: the registration carries a cleanup hook (`shuttle_subscriber #(T)::sub_with_cleanup`).
   //    The hook runs in the revoking process with the raw payload before the callback's own wait is
   //    cancelled, so cleanup decodes the request again — the SV twin of C++ serve(..., on_cleanup)
-  class SvRqClean implements shuttle_cleanup_sink;
+  class SvRqClean implements shuttle_sink_with_cleanup;
     local shuttle_publisher #(XRqResp) pub_;
     shuttle_publication gate;
     int                 entered    = 0;
@@ -215,7 +215,7 @@ module shuttle_tests_requester;
 
   // ── The same hook behind an SV delay: the callback cannot be interrupted at all, and the hook
   //    still runs — it is a pre-cancel side effect, not a report the callback makes ─────────────
-  class SvRqCleanSlow implements shuttle_cleanup_sink;
+  class SvRqCleanSlow implements shuttle_sink_with_cleanup;
     local shuttle_publisher #(XRqResp) pub_;
     int entered    = 0;
     int hook_count = 0;

@@ -71,7 +71,7 @@ module shuttle_demo_requester;
 
   // ── Cleanup sink: like the blocking echo, plus a cleanup hook the broker runs synchronously
   //    inside the revoking process, before the handler is cancelled ──
-  class UartClean implements shuttle_cleanup_sink;
+  class UartClean implements shuttle_sink_with_cleanup;
     local shuttle_publisher #(UartTx) pub_;
     int entered = 0;
     int cleaned = 0;

@@ -388,7 +388,7 @@ void reset_device() {
 SV side, with a cleanup sink:
 
 ```systemverilog
-class JobWatch implements shuttle_cleanup_sink;
+class JobWatch implements shuttle_sink_with_cleanup;
   int started = 0;
   int cleaned = 0;
 

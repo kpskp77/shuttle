@@ -354,7 +354,7 @@ void reset_device() {
 SV 侧用 cleanup sink：
 
 ```systemverilog
-class JobWatch implements shuttle_cleanup_sink;
+class JobWatch implements shuttle_sink_with_cleanup;
   int cleaned = 0;
 
   virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);

@@ -62,7 +62,7 @@ endclass
 class shuttle_subscriber #(type T = int);
   static function shuttle_subscription sub(string pattern, shuttle_sink cb);
   static function shuttle_subscription sub_nb(string pattern, shuttle_sink_nb cb);
-  static function shuttle_subscription sub_with_cleanup(string pattern, shuttle_cleanup_sink cb);
+  static function shuttle_subscription sub_with_cleanup(string pattern, shuttle_sink_with_cleanup cb);
 endclass
 
 function automatic shuttle_subscription shuttle_subscribe_bytes(
@@ -70,7 +70,7 @@ function automatic shuttle_subscription shuttle_subscribe_bytes(
 function automatic shuttle_subscription shuttle_subscribe_bytes_nb(
     string pattern, shuttle_sink_nb cb);
 function automatic shuttle_subscription shuttle_subscribe_bytes_with_cleanup(
-    string pattern, shuttle_cleanup_sink cb);
+    string pattern, shuttle_sink_with_cleanup cb);
 ```
 
 :::
@@ -107,7 +107,7 @@ interface class shuttle_sink_nb;
   pure virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
 endclass
 
-interface class shuttle_cleanup_sink extends shuttle_sink;
+interface class shuttle_sink_with_cleanup extends shuttle_sink;
   // 返回 0 表示成功，非 0 都是清理失败。
   pure virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
 endclass

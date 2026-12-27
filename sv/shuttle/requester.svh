@@ -28,7 +28,7 @@
 // waits, and a reply already delivered is never lost to a deadline.
 //
 // Responder side: there is no responder interface class or serve factory. Register a
-// plain shuttle_sink / shuttle_sink_nb / shuttle_cleanup_sink on the request topic and
+// plain shuttle_sink / shuttle_sink_nb / shuttle_sink_with_cleanup on the request topic and
 // answer inside the callback with shuttle_publisher #(TResp)::reply(resp, meta), which
 // unpacks the request type on the user's side and echoes meta.corr_id into the reply.
 

@@ -192,7 +192,7 @@ module shuttle_tests_publish;
   // on a plain SV delay, where cancellation cannot reach it — and it returns as if nothing had happened.
   // The target is still counted revoked: the broker decides that from the frame's own state, so
   // nothing has to be declared from the sink.
-  class CleanupRec implements shuttle_cleanup_sink;
+  class CleanupRec implements shuttle_sink_with_cleanup;
     int     blk_count  = 0;
     int     hook_count = 0;
     XMsg    last;
@@ -338,7 +338,7 @@ module shuttle_tests_publish;
 
   // ── a cleanup hook returning nonzero is a cleanup failure: the target settles failed,
   //    records a Failure, and is not counted revoked ─────────────────────────────────────
-  class FailingCleanupRec implements shuttle_cleanup_sink;
+  class FailingCleanupRec implements shuttle_sink_with_cleanup;
     int entered    = 0;
     int hook_count = 0;
     virtual task shuttle_invoke(const ref byte payload[], input shuttle_meta meta);
@@ -461,7 +461,7 @@ module shuttle_tests_publish;
   // ── a blocking callback revokes the frame it is delivering: its own cleanup hook runs inside
   //    the revocation, the plain SV delay after it keeps running in out-of-weave blocking yet
   //    the target settles revoked all the same, and the target behind it never starts ──────
-  class SelfRevCleanRec implements shuttle_cleanup_sink;
+  class SelfRevCleanRec implements shuttle_sink_with_cleanup;
     int    count      = 0;
     int    hook_count = 0;
     int    swept      = -1;

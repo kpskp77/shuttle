@@ -29,7 +29,7 @@ endclass
 // implementing this class only says where the cleanup runs. What the target ends
 // up counted as is decided by the broker: a revoked frame's target is revoked
 // whether or not the callback got the cancellation (see shuttle_c_wait_pub_).
-interface class shuttle_cleanup_sink extends shuttle_sink;
+interface class shuttle_sink_with_cleanup extends shuttle_sink;
   // Returns 0 on success; any nonzero value is a cleanup failure and is
   // recorded as the target's Failure (future error codes may be assigned).
   pure virtual function int shuttle_cleanup(const ref byte payload[], input shuttle_meta meta);
@@ -44,7 +44,7 @@ class shuttle_registry_;
   static local shuttle_sink    sinks_[int];
   static local shuttle_sink_nb sinks_nb_[int];
   // Registrations with a cleanup hook only: an id that appears here has one.
-  static local shuttle_cleanup_sink sinks_cleanup_[int];
+  static local shuttle_sink_with_cleanup sinks_cleanup_[int];
   // Unsubscribed ids: the C++ side may still have in-flight deliveries (the
   // subscriber set was snapshotted at publish time); when such a delivery
   // arrives, drop it silently (not an SV-side error) but report it back via
@@ -54,7 +54,7 @@ class shuttle_registry_;
   static local bit             retired_[int];
 
   static function automatic int add_(shuttle_sink s, shuttle_sink_nb snb,
-                                   shuttle_cleanup_sink sc = null);
+                                   shuttle_sink_with_cleanup sc = null);
     int id = next_id_++;
     if (s   != null) sinks_[id]         = s;
     if (snb != null) sinks_nb_[id]      = snb;
@@ -190,7 +190,7 @@ endclass
 function automatic shuttle_subscription shuttle_register_(string pattern, shuttle_sink s,
                                                 shuttle_sink_nb snb, string type_tag,
                                                 int caps,
-                                                shuttle_cleanup_sink sc = null);
+                                                shuttle_sink_with_cleanup sc = null);
   int sid = shuttle_registry_::add_(s, snb, sc);
   automatic shuttle_subscription sub;
   // The SV-local id goes to C++ as sv_sid and comes back verbatim at
@@ -230,7 +230,7 @@ class shuttle_subscriber #(type T = int);
   // docs/architecture.md, "Revocation is a decision taken while the frame is in
   // flight") — there is no nonblocking variant.
   static function automatic shuttle_subscription sub_with_cleanup(
-      string pattern, shuttle_cleanup_sink cb);
+      string pattern, shuttle_sink_with_cleanup cb);
     return shuttle_register_(pattern, cb, null, shuttle_type_tag #(T)::get(),
                              SHUTTLE_CAP_BLOCKING, cb);
   endfunction
@@ -251,7 +251,7 @@ endfunction
 // blocking entry with a cleanup hook: ≙ C++ subscribe_bytes(pattern, fn,
 // on_cleanup)
 function automatic shuttle_subscription shuttle_subscribe_bytes_with_cleanup(
-    string pattern, shuttle_cleanup_sink cb);
+    string pattern, shuttle_sink_with_cleanup cb);
   return shuttle_register_(pattern, cb, null, "*", SHUTTLE_CAP_BLOCKING, cb);
 endfunction
 

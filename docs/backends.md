@@ -140,7 +140,7 @@ Imports — provided by libshuttle.so (dpi.cpp), called from SV
 | `shuttle_c_wait_all_` | task | `(longint timeout_fs, output int status)` | Waits for every in-flight publication in the same snapshot; same status and fatal rule. From inside any delivery callback the snapshot includes the frame being delivered, so the call is always fatal there. |
 | `shuttle_c_quiesce_topic_` | task | `(string pattern, longint timeout_fs, output int status)` | Waits until no in-flight publication whose concrete `topic_name` matches the NATS pattern remains. Not a snapshot: every pass re-reads the active set, so frames published while the task is parked are included. `timeout_fs <= 0` means forever; otherwise a deadline with a matching frame still active returns `SHUTTLE_WAIT_TIMEOUT`. It is fatal to call this from a delivery whose own frame matches the pattern. |
 | `shuttle_c_quiesce_all_` | task | `(longint timeout_fs, output int status)` | Same for every in-flight publication. From inside any delivery callback the current frame is always active, so the call is always fatal there. |
-| `shuttle_c_subscribe_` | function | `(string pattern, int caps, string type_tag, int sv_sid, int has_cleanup) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `has_cleanup` nonzero adds a cleanup hook through `shuttle_cleanup_sink` and is accepted only with the blocking entry; `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success, 1 on failure (reason in `shuttle_c_last_error_`). |
+| `shuttle_c_subscribe_` | function | `(string pattern, int caps, string type_tag, int sv_sid, int has_cleanup) → int` | Registers an external subscriber; `caps` is 1 (`SHUTTLE_CAP_BLOCKING`) or 2 (`SHUTTLE_CAP_NONBLOCKING`); `has_cleanup` nonzero adds a cleanup hook through `shuttle_sink_with_cleanup` and is accepted only with the blocking entry; `sv_sid` is the SV registry id, stored opaquely and returned verbatim at dispatch. Returns 0 on success, 1 on failure (reason in `shuttle_c_last_error_`). |
 | `shuttle_c_pub_error_` | function | `(int pub_id) → string` | Error message of the first failed subscriber (empty = no failure). |
 | `shuttle_c_sub_retired_` | function | `(int sv_sid)` | Called back by the SV registry when a dispatch finds its target already unsubscribed; lets C++ record that delivery as retired instead of delivered. |
 | `shuttle_c_frame_revoked_` | function | `() → int` | Whether the frame of the delivery in progress has been revoked (0 = no, including for any call made outside a delivery). SV `shuttle_publisher::reply` reads it before publishing to withhold an answer to a request nobody waits for any more. It is not a settlement channel: the target's terminal state comes from the slot `Broker::revoke_pub` marked when it accepted the revocation. |
@@ -158,7 +158,7 @@ Exports — provided by `sv/shuttle/shuttle_pkg.sv`, called back by the C++ brok
 | --- | --- | --- | --- |
 | `shuttle_sv_dispatch_` | task | `(int sub_id, string topic_name, string type_tag, longint topic_seq, longint stamp, int unsigned corr_id)` | Blocking entry of a delivery: runs in a background simulation process and may consume simulation time. Pulls the payload via the frame-pull protocol, then dispatches through `shuttle_registry_` to the subscriber's `shuttle_sink::shuttle_invoke`. |
 | `shuttle_sv_dispatch_nb_` | function | same arguments | Nonblocking entry: runs in the publisher's process context, must be zero-delay, calls `shuttle_sink_nb::shuttle_invoke_nb`. |
-| `shuttle_sv_revoke_` | function | same arguments → `int` | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_cleanup_sink::shuttle_cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. Returns 0 on success and nonzero on cleanup failure. |
+| `shuttle_sv_revoke_` | function | same arguments → `int` | Cleanup hook of a revoked delivery: C++ calls it from the revoking process (never from the cancelled one), and it calls `shuttle_sink_with_cleanup::shuttle_cleanup` for exactly the frame the callback received. A function, not a task: the hook must not consume time. Returns 0 on success and nonzero on cleanup failure. |
 | `shuttle_sv_trigger_wait_` | task | `(int trig_id, output int status)` | Wait for an SV-side trigger condition (`SHUTTLE_TRIG_SV`): C++ calls it from the frame's delivery task, the export looks the id up in the SV registry and runs `shuttle_trigger::wait_release()` in that process. `status` 1 = the id was released after the frame was created (a `<trigger>` failure on the frame), which is why the entry is a task with an out-argument and not an exception path. |
 
 The meta fields cross as separate DPI arguments, not as packed bytes, so C++
@@ -271,7 +271,7 @@ integers:
   live — one registration is one entry, matching the C++ rule.
   The registration call picks the entry: `shuttle_subscriber #(T)::sub` registers a
   `shuttle_sink`, `sub_nb` a `shuttle_sink_nb`, and `sub_with_cleanup` a
-  `shuttle_cleanup_sink` (also recorded in `sinks_cleanup_`). The raw byte entries
+  `shuttle_sink_with_cleanup` (also recorded in `sinks_cleanup_`). The raw byte entries
   `shuttle_subscribe_bytes` / `_nb` / `_with_cleanup` follow the same split with no type
   filter. A responder is an ordinary sink that owns a
   `shuttle_publisher` and answers with `reply`; the registry has no
@@ -294,7 +294,7 @@ integers:
   delivered. An id that was never registered still logs an `error` line on
   `shuttle.sub`, preserving visibility of genuine defects.
 - Registrations with a cleanup hook are a third, independent array:
-  `shuttle_cleanup_sink extends shuttle_sink`, and
+  `shuttle_sink_with_cleanup extends shuttle_sink`, and
   `shuttle_subscriber #(T)::sub_with_cleanup` and `shuttle_subscribe_bytes_with_cleanup` register the object in `sinks_` *and* `sinks_cleanup_`. Keeping it out of
   `shuttle_sink` is deliberate — a cleanup hook is a property of the registration,
   not of every subscriber, and adding a `shuttle_cleanup` method to `shuttle_sink` would

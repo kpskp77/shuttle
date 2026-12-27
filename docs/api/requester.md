@@ -278,7 +278,7 @@ failure).
 
 In SystemVerilog there is no responder interface class or `serve` factory. A responder is an
 ordinary subscription callback: register a `shuttle_sink`, `shuttle_sink_nb` or
-`shuttle_cleanup_sink` on the request topic with `shuttle_subscriber #(TReq)::sub`, `sub_nb` or
+`shuttle_sink_with_cleanup` on the request topic with `shuttle_subscriber #(TReq)::sub`, `sub_nb` or
 `sub_with_cleanup` (raw bytes use `shuttle_subscribe_bytes*`), decode the request with
 `shuttle_packer #(TReq, CReq)::unpack(payload)`, and answer with
 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`. Both codec parameters default to
@@ -332,7 +332,7 @@ failing hook are described under [Cleanup hook](publish.md#cleanup-hook). C++ `s
 `on_cleanup` argument and SV `shuttle_subscriber #(TReq)::sub_with_cleanup` or
 `shuttle_subscribe_bytes_with_cleanup` attach it. C++
 receives `on_cleanup(const TReq&, const Meta&)`; SV
-`shuttle_cleanup_sink::shuttle_cleanup(payload, meta)` receives the raw request payload and metadata
+`shuttle_sink_with_cleanup::shuttle_cleanup(payload, meta)` receives the raw request payload and metadata
 and decodes it itself when it needs the typed request.
 
 ## Failures
@@ -422,7 +422,7 @@ end
 
 // A nonblocking responder implements shuttle_sink_nb and registers with
 // shuttle_subscriber #(XRqReq)::sub_nb; a cleanup responder implements
-// shuttle_cleanup_sink and registers with shuttle_subscriber #(XRqReq)::sub_with_cleanup.
+// shuttle_sink_with_cleanup and registers with shuttle_subscriber #(XRqReq)::sub_with_cleanup.
 shuttle_subscription svc_nb = shuttle_subscriber #(XRqReq)::sub_nb(
     "sv.rq2.req", new FastDoubler("sv.rq2.resp"));
 shuttle_subscription svc_clean = shuttle_subscriber #(XRqReq)::sub_with_cleanup(

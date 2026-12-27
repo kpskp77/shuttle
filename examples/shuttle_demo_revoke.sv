@@ -23,7 +23,7 @@ module shuttle_demo_revoke;
   // ── Sink with a cleanup hook: shuttle_invoke() holds the frame, shuttle_cleanup() releases what it acquired ──
   // shuttle_invoke() blocks on a plain SV delay (out-of-weave blocking, where cancellation cannot reach it): the callback returns as if
   // nothing happened, and the target is still counted revoked — nothing is declared from the sink.
-  class CleanupWatch implements shuttle_cleanup_sink;
+  class CleanupWatch implements shuttle_sink_with_cleanup;
     int     blk_count  = 0;
     int     hook_count = 0;
     UartTx  last;

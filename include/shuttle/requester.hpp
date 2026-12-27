@@ -46,7 +46,7 @@
 // ── Scope ───────────────────────────────────────────────────────────────
 // This is C++-side sugar; SV has no responder interface or serve factory. The SV answer
 // path is an ordinary subscription — register a plain `shuttle_sink` / `shuttle_sink_nb` /
-// `shuttle_cleanup_sink` on the request topic and answer inside the callback with
+// `shuttle_sink_with_cleanup` on the request topic and answer inside the callback with
 // `shuttle_publisher::reply(resp, meta)`, which echoes meta.corr_id into the response frame
 // (see docs/backends.md). Request and response topics must differ:
 // a responder publishes the response from inside its request callback, and using the same

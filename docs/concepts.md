@@ -283,7 +283,7 @@ target still settles `revoked`.
 
 The cleanup hook is part of a subscription registration: you supply it when registering the
 subscriber (`subscribe<T, C>(pattern, cb, on_cleanup)` or `subscribe_bytes(pattern, cb, on_cleanup)` on
-the C++ side, `shuttle_cleanup_sink` / `shuttle_subscriber #(T)::sub_with_cleanup` or
+the C++ side, `shuttle_sink_with_cleanup` / `shuttle_subscriber #(T)::sub_with_cleanup` or
 `shuttle_subscribe_bytes_with_cleanup` on the SV side), and it applies to every
 frame that subscriber receives. It runs once when a frame targeting that subscriber is revoked while the target is active,
 in the revoking process and before the cancellation is issued. It must not block and must be
