@@ -129,7 +129,7 @@ built from the same headers.
 include/shuttle/    Public C++ API: shuttle.hpp (umbrella) + one header per subject; detail/ = internal interfaces shared with public templates
 src/                Language- and simulation-backend-agnostic translation units
 src/broker/         Broker internals: model, routing/validation/binding, dispatch scheduling
-src/xlang/       External language boundary (xlang.hpp, Language table, FrameScope in xlang.cpp) + one directory per language (sv/)
+src/xlang/       External language boundary (xlang.hpp, Language table, FrameScope in xlang.cpp, shared broker_facade) + one directory per language (sv/)
 sv/                 sv/shuttle/shuttle_pkg.sv — the SV-side package (after weave_pkg.sv + simlog_pkg.sv)
 examples/           Per-feature demos of the public API, both languages
 tests/              Test suites, one subject file per suite in each language; VCS runner

@@ -16,9 +16,10 @@
 //   broker     type binding, single-target delivery, subscription lifecycle
 //   sub        subscription lifecycle: registration, unsubscription, retired deliveries
 //   dispatch   publish scheduling: units, chain-tail handoffs, completion, failures
-//   pub        the publish entry points and Publication::wait
+//   pub        the publish entry points (C++ and the shared external facade) and
+//              Publication::wait
 //   trigger    after_any races, and (SV) a trigger built from a dead edge
-//   svdpi      the SV external facade (ext_* / pub_*), i.e. the SV side of the same operations
+//   svdpi      the SV DPI surface and its private bridge/registry hooks
 //   mailbox    queue overflow, receive timeouts, close
 //   requester  requests going out, reply demultiplexing, stale replies, closed handles
 //
@@ -71,6 +72,8 @@ inline std::shared_ptr<spdlog::logger> trace_dispatch() {
   return log;
 }
 
+// Publish entry points (C++ and the shared external facade) and
+// Publication::wait.
 inline std::shared_ptr<spdlog::logger> trace_pub() {
   static const auto log = simlog::get("shuttle.pub");
   return log;
@@ -81,8 +84,7 @@ inline std::shared_ptr<spdlog::logger> trace_trigger() {
   return log;
 }
 
-// The SV external interface's DPI facade (ext_* / pub_*): the SV side of the
-// same operations, so a cross-language run can be followed end to end.
+// The SV DPI surface and its private bridge/registry hooks.
 inline std::shared_ptr<spdlog::logger> trace_svdpi() {
   static const auto log = simlog::get("shuttle.svdpi");
   return log;

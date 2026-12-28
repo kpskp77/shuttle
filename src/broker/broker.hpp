@@ -7,8 +7,9 @@
 // are split by responsibility:
 //   broker.cpp    routing, validation, binding, delivery, subscription;
 //   dispatch.cpp  background delivery units, publish_now, completion accounting, waiting.
-// src/xlang/<lang>/facade.cpp may reuse the same entry points; the broker
-// core reaches an external language only through xlang/xlang.hpp.
+// The shared external facade in src/xlang/broker_facade.cpp may reuse the same
+// entry points; the broker core reaches an external language only through
+// xlang/xlang.hpp.
 
 #include <cstddef>
 #include <cstdint>

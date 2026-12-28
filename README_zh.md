@@ -112,7 +112,7 @@ just test-all      # 两个仿真后端的完整测试套件
 include/shuttle/    公开 C++ API：shuttle.hpp（总头）+ 每主题一个头文件；detail/ = 与公开模板共用的内部接口
 src/                与外部语言、仿真后端都无关的翻译单元
 src/broker/         broker 内部：模型、路由/校验/绑定、投递调度
-src/xlang/       外部语言边界（xlang.hpp、Language 表、xlang.cpp 里的 FrameScope）+ 每种语言一个目录（sv/）
+src/xlang/       外部语言边界（xlang.hpp、Language 表、xlang.cpp 里的 FrameScope、共享 broker_facade）+ 每种语言一个目录（sv/）
 sv/                 sv/shuttle/shuttle_pkg.sv——SV 侧包（在 weave_pkg.sv + simlog_pkg.sv 之后编译）
 examples/           公开 API 的分主题示例，两种语言
 tests/              测试套件，每套在每种语言下各有一个主题文件；另有 VCS 运行脚本

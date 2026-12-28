@@ -4,7 +4,7 @@ Shuttle 是一个 C++ broker。它没有自己的仿真后端：仿真内核的�
 
 另一个方向需要 shuttle 自己处理：其他语言要发布、订阅，并且接收 broker 回调。Shuttle 把这段边界称为**外部语言接口**。当前交付的是 DPI 上的 SystemVerilog 接口；以后接入 Python 之类的语言，增加的是另一种外部语言接口，不是另一种后端。多个接口可以同时编进同一个库，并在同一次运行里生效：broker 给每个外部订阅者保存它所属语言的操作表，所以 SV 发布的帧能送到 Python 订阅者，Python 发布的帧也能送到 SV 订阅者，路由规则与其他订阅者相同。接口实现 `src/xlang/xlang.hpp` 里的 `detail::xlang::Language` 表，其中有 `dispatch`、`dispatch_nb` 和 `revoke` 三个入口；另外还有一组所有语言共用的 `FrameScope` / `frame_revoked()`，核心在 `src/xlang/xlang.cpp` 实现这组接口。目标选择、串行链、投递策略、等待、撤销和终态记账都由 broker 决定。接口负责把选中的帧送到外部回调，并向 broker 回报两件它看不到的事：目标在投递前已经退订，以及当前帧是否已被撤销。
 
-各语言私有的实现留在自己的目录：DPI 符号、SV 包、载荷传输、作用域修正以及 `src/xlang/sv/` 背后的 SV 注册表，都不属于端口。它们不能进入 `xlang.hpp`，也不能被其他语言目录看见。
+外部调用的 broker 侧编排也只有一份：字节帧发布、外部订阅生命期、发布查询与等待、撤销都放在 `src/xlang/broker_facade.hpp/.cpp`，不属于任何语言目录。语言目录只保留共享 facade 与自身 FFI 之间的翻译：类型转换、句柄与注册表、载荷传输、作用域修正和错误通道。各语言私有的实现留在自己的目录：DPI 符号、SV 包、载荷传输、作用域修正以及 `src/xlang/sv/` 背后的 SV 注册表，都不属于端口。它们不能进入 `xlang.hpp`，也不能被其他语言目录看见。
 
 ## 端口契约
 
@@ -19,13 +19,13 @@ Shuttle 是一个 C++ broker。它没有自己的仿真后端：仿真内核的�
 
 ## SV 实现
 
-`src/xlang/xlang.cpp` 是端口的共享核心，实现所有语言共用的 `FrameScope` 和 `frame_revoked()`。`src/xlang/sv/` 是 SV 语言实现：`bridge.cpp` 定义 SV 的 `Language` 表并通过 DPI 转发进 SV 包，`facade.cpp` 编排 broker 侧的外部调用，`dpi.cpp` 提供 DPI-C 接口，`sv_internal.hpp` 放目录私有声明，SV 那一半在 `sv/shuttle/shuttle_pkg.sv`。载荷如何跨语言传递、作用域如何修正、整数句柄如何映射到 SV 对象，都由这个目录自己决定。以后新增语言可以换一套完全不同的传输方式，broker 和 `xlang.hpp` 都不受影响。
+`src/xlang/xlang.cpp` 是端口的共享核心，实现所有语言共用的 `FrameScope` 和 `frame_revoked()`；`src/xlang/broker_facade.cpp` 是所有外部调用共用的 broker 侧 facade。`src/xlang/sv/` 只保留 SV 的翻译层：`bridge.cpp` 定义 SV 的 `Language` 表并通过 DPI 转发进 SV 包，`dpi.cpp` 提供 DPI-C 接口和 SV 错误通道，`sv_internal.hpp` 放目录私有声明和 SV 帧拉取通道，SV 那一半在 `sv/shuttle/shuttle_pkg.sv`。载荷如何跨语言传递、作用域如何修正、整数句柄如何映射到 SV 对象，都由这个目录自己决定。以后新增语言沿用共享 facade，只在自己目录实现传输、桥接和 FFI，broker 和 `xlang.hpp` 都不受影响。
 
-只有构建选中某个外部语言接口时，它才参与编译。没有选中任何接口的构建（包括所有 `backend=systemc` 构建）不编译接口源文件，shuttle 也不为它引入语言包依赖；共享端口 `xlang.cpp` 始终参与编译，而程序只能走到自己注册过订阅者的语言表。
+只有构建选中某个外部语言接口时，它才参与编译。没有选中任何接口的构建（包括所有 `backend=systemc` 构建）不编译接口源文件，shuttle 也不为它引入语言包依赖；共享端口 `xlang.cpp` 和共享 facade `broker_facade.cpp` 始终参与编译，而程序只能走到自己注册过订阅者的语言表。
 
 ## 一次运行里的多个语言
 
-broker 在每个外部 `Subscriber` 上保存指向所属 `Language` 表的指针。投递时读取这张表并调用对应入口；路由、快照、链和计数都与语言无关。注册时语言表随句柄一起传入，所以新增语言不需要中央注册表或构建开关：该语言的 facade 注册外部订阅者时把表交给 `Broker::register_sub`。
+broker 在每个外部 `Subscriber` 上保存指向所属 `Language` 表的指针。投递时读取这张表并调用对应入口；路由、快照、链和计数都与语言无关。注册时语言表随句柄一起传入，所以新增语言不需要中央注册表或构建开关：它的桥接层通过共享 facade 注册外部订阅者，facade 再把语言表交给 `Broker::register_sub`。
 
 跨外部语言接口不传对象引用，只传整数。每个整数由一边分配，另一边原样带回：
 

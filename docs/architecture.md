@@ -32,7 +32,7 @@ flowchart TB
     sv["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull + binary packing"]
   end
 
-  facade["port: detail::xlang::Language<br/>src/xlang/xlang.hpp + xlang.cpp"]
+  facade["port: detail::xlang::Language<br/>xlang.hpp + xlang.cpp<br/>shared broker facade"]
   sv["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
   weave["weave (simulation backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process concurrency"]
 
@@ -47,16 +47,19 @@ flowchart TB
 - The broker core knows nothing about DPI, SystemVerilog or SystemC; it reaches another language
   only through the `detail::xlang::Language` table in `src/xlang/xlang.hpp`, stored per
   external subscriber (plus the shared `FrameScope` / `frame_revoked()` in
-  `src/xlang/xlang.cpp`). Shuttle has no simulation backend of its own — weave supplies time,
-  tasks and events, and its `svdpi` / `systemc` backend switch never reaches shuttle. Time is not
-  in the port: all timestamps and timeouts read `weave::now()` directly.
+  `src/xlang/xlang.cpp`). Broker-side orchestration of external calls is shared in
+  `src/xlang/broker_facade.hpp/.cpp`; that facade may see broker internals, while each language
+  directory holds only its bridge, FFI, registry and transport. Shuttle has no simulation backend
+  of its own — weave supplies time, tasks and events, and its `svdpi` / `systemc` backend switch
+  never reaches shuttle. Time is not in the port: all timestamps and timeouts read `weave::now()`
+  directly.
 - External language directories never include each other and there are no `SHUTTLE_BACKEND_*`
   macros. `xmake.lua` has two build selectors: `backend` configures weave and simlog, and
   `xlang` chooses which external language interfaces are compiled (`auto` enables `sv` for
   `backend=svdpi` and nothing for `backend=systemc`; `systemc` always builds no external
   interface). Each external subscriber carries its language table, so several enabled interfaces
-  (SV today, Python later) coexist and exchange frames through broker topics; `sv`'s `facade.cpp`
-  alone also sees broker internals, and a later language follows the same directory arrangement.
+  (SV today, Python later) coexist and exchange frames through broker topics; shared broker-side
+  orchestration stays in one facade instead of being copied into each language directory.
 - `include/shuttle/detail/interface.hpp` declares the entries and codec traits that public templates
   need; it is installed because those templates compile in the user's translation unit.
 - `mailbox.hpp` and `requester.hpp` are header-only components with no broker state: they compose
@@ -479,9 +482,9 @@ broker, dispatch and svdpi loggers are C++-only, and no name is defined twice.
 | `shuttle.broker` | type binding, single-target delivery |
 | `shuttle.sub` | subscription lifecycle from both languages: register, unsubscribe, retired deliveries |
 | `shuttle.dispatch` | scheduling: units, chain handoffs, completion, recorded failures, timed waits |
-| `shuttle.pub` | publish entries and publication wait; SV accepted and rejected publish-now |
+| `shuttle.pub` | publish entries (C++ and the shared external facade) and publication wait; SV accepted and rejected publish-now |
 | `shuttle.trigger` | trigger races; SV trigger built from a dead edge |
-| `shuttle.svdpi` | the external facade, the SV side of the same operations |
+| `shuttle.svdpi` | the SV DPI surface and its private bridge/registry hooks |
 | `shuttle.mailbox` | overflow, receive timeout, close — both languages |
 | `shuttle.requester` | requests, reply demultiplexing, stale replies, closed handles, responders |
 

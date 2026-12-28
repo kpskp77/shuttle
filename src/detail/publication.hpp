@@ -3,8 +3,8 @@
 // Private access to Publication's state (not installed).
 //
 // publication.hpp holds the shared_ptr<detail::PubState> directly; the broker
-// API and the SV external facade need to wrap a PubState into a handle or look up
-// the state behind a handle, so this friend accessor grants both without
+// API and the shared external facade need to wrap a PubState into a handle or
+// look up the state behind a handle, so this friend accessor grants both without
 // exposing the full Broker implementation.
 
 #include <memory>

@@ -4,7 +4,7 @@
 //
 // This header only describes frames, subscribers, topics, and publication
 // state. It contains no Broker operations and depends on no simulation
-// backend or external language. The broker core and the SV external facade
+// backend or external language. The broker core and the shared external facade
 // share these types via broker/broker.hpp.
 
 #include <cstddef>

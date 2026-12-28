@@ -26,7 +26,7 @@ flowchart TB
     sv["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull + binary packing"]
   end
 
-  facade["port: detail::xlang::Language<br/>src/xlang/xlang.hpp + xlang.cpp"]
+  facade["port: detail::xlang::Language<br/>xlang.hpp + xlang.cpp<br/>shared broker facade"]
   sv["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
   weave["weave (simulation backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process concurrency"]
 
@@ -38,8 +38,8 @@ flowchart TB
   sv --> weave
 ```
 
-- broker 核心不认识 DPI、SystemVerilog 或 SystemC。它要接触其他语言，只经过 `src/xlang/xlang.hpp` 里的 `detail::xlang::Language` 表；每个外部订阅者各自保存一张表，所有语言共用 `src/xlang/xlang.cpp` 里的 `FrameScope` / `frame_revoked()`。shuttle 没有自己的仿真后端：时间和任务、事件都由 weave 提供，weave 在 `svdpi` 和 `systemc` 之间的切换不会传到 shuttle。时间不放在端口里：时间戳和超时计算都直接读 `weave::now()`。
-- 各外部语言目录互不包含，也没有 `SHUTTLE_BACKEND_*` 宏。`xmake.lua` 有两个构建选项：`backend` 配置 weave 和 simlog，`xlang` 选择编进库的外部语言接口（`auto` 在 `backend=svdpi` 时启用 `sv`，在 `backend=systemc` 时不启用任何接口；`systemc` 构建始终不编外部接口）。每个外部订阅者带着自己的语言表，所以同一个构建启用的多个接口（当前是 SV，以后可以是 Python）可以同时存在，并通过 broker 的 topic 互相收发帧；目前也只有 `sv` 的 `facade.cpp` 能看见 broker 内部，以后新增语言沿用同样的目录安排。
+- broker 核心不认识 DPI、SystemVerilog 或 SystemC。它要接触其他语言，只经过 `src/xlang/xlang.hpp` 里的 `detail::xlang::Language` 表；每个外部订阅者各自保存一张表，所有语言共用 `src/xlang/xlang.cpp` 里的 `FrameScope` / `frame_revoked()`。外部调用的 broker 侧编排统一由 `src/xlang/broker_facade.hpp/.cpp` 提供；这份 facade 可以看见 broker 内部，语言目录只放桥接、FFI、注册表和传输。shuttle 没有自己的仿真后端：时间和任务、事件都由 weave 提供，weave 在 `svdpi` 和 `systemc` 之间的切换不会传到 shuttle。时间不放在端口里：时间戳和超时计算都直接读 `weave::now()`。
+- 各外部语言目录互不包含，也没有 `SHUTTLE_BACKEND_*` 宏。`xmake.lua` 有两个构建选项：`backend` 配置 weave 和 simlog，`xlang` 选择编进库的外部语言接口（`auto` 在 `backend=svdpi` 时启用 `sv`，在 `backend=systemc` 时不启用任何接口；`systemc` 构建始终不编外部接口）。每个外部订阅者带着自己的语言表，所以同一个构建启用的多个接口（当前是 SV，以后可以是 Python）可以同时存在，并通过 broker 的 topic 互相收发帧；broker 侧编排只有一份共享 facade，不复制进各语言目录。
 - `include/shuttle/detail/interface.hpp` 声明公共模板用到的入口和编解码 trait，随库一起安装，因为这些模板要在用户翻译单元里编译。
 - `mailbox.hpp` 和 `requester.hpp` 是纯头文件组件，不占 broker 状态：它们组合现有的注册原语，状态归自己持有。
 
@@ -201,9 +201,9 @@ C++ 句柄是有所有权的值：发布句柄共享状态所有权，订阅句�
 | `shuttle.broker` | 类型绑定、单目标投递 |
 | `shuttle.sub` | 两种语言合起来的订阅生命期：注册、退订、退休投递 |
 | `shuttle.dispatch` | 调度：投递单元、链交接、完成、记录的失败、定时等待 |
-| `shuttle.pub` | 发布入口和发布等待；SV：被接受和被拒绝的 publish-now |
+| `shuttle.pub` | 发布入口（C++ 与共享外部 facade）和发布等待；SV：被接受和被拒绝的 publish-now |
 | `shuttle.trigger` | 触发对象的竞争；SV：用死边沿构造触发对象 |
-| `shuttle.svdpi` | 外部门面，即同一批操作的 SV 侧 |
+| `shuttle.svdpi` | SV DPI 接口面及其私有桥接/注册表钩子 |
 | `shuttle.mailbox` | 溢出、接收超时、关闭——两种语言都在这里 |
 | `shuttle.requester` | 请求、应答分流、过期应答、已关闭句柄、应答方 |
 

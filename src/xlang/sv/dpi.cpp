@@ -2,9 +2,8 @@
 // definitions in docs/xlang.md).
 //
 // Only "DPI-C type ↔ C++ type" translation and error reporting happen here;
-// no broker state is held. The broker-side external entry facade is `ext_*` /
-// `pub_*` in facade.cpp in the same directory (declared in
-// sv_internal.hpp, invoked as detail::*).
+// no broker state is held. Broker orchestration lives in the shared external
+// facade `xlang/broker_facade.hpp` (implemented in broker_facade.cpp).
 // The `detail::xlang::Language` table (SV dispatch / retired hit / revoke)
 // is in bridge.cpp.
 
@@ -13,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <shuttle/detail/interface.hpp>
 #include <shuttle/publication.hpp>
 #include <shuttle/requester.hpp>
@@ -29,6 +29,7 @@
 
 #include "detail/trigger.hpp"
 #include "sv_internal.hpp"
+#include "xlang/broker_facade.hpp"
 #include "xlang/xlang.hpp"
 
 // Deliberately no `import "DPI-C"` of weave's exports here: a consumer that
@@ -39,13 +40,37 @@
 
 namespace {
 
+using shuttle::detail::Capability;
 using shuttle::detail::code_of;
 using shuttle::detail::kUnknownPub;
+using shuttle::detail::kUnknownSub;
 using shuttle::detail::last_error;
 using shuttle::detail::PubLifecycle;
+using shuttle::detail::PubStatKind;
 using shuttle::detail::set_last_error;
+using shuttle::detail::SubStatKind;
 using shuttle::detail::TrigKind;
 using shuttle::detail::WaitStatus;
+
+// Per-process most-recent error message (data source for shuttle_c_last_error_;
+// the single-active-process guarantee makes locking unnecessary).
+std::string g_last_error;
+
+// SV's registration selector (1 = `shuttle_subscriber #(T)::sub`, 2 =
+// `shuttle_subscriber #(T)::sub_nb`) → Capability. Precisely one of the two:
+// never a set of bits, and never "none" — the entry is a property of the
+// registering call, not of the runtime (the one-registration-one-entry rule in
+// AGENTS.md). nullopt = a value the protocol does not define.
+std::optional<Capability> capability_of(int caps) {
+  switch (caps) {
+    case 1:
+      return Capability::blocking;
+    case 2:
+      return Capability::nonblocking;
+    default:
+      return std::nullopt;
+  }
+}
 
 // Protocol strategy code → NowPolicy. The numeric values are protocol constants
 // (docs/xlang.md pins NowPolicy::reject/skip/defer to SHUTTLE_NOW_* 0/1/2),
@@ -194,6 +219,17 @@ void rearm_cancellation() {
 
 }  // namespace
 
+namespace shuttle::detail {
+
+void set_last_error(std::string msg) {
+  g_last_error = std::move(msg);
+}
+const std::string& last_error() {
+  return g_last_error;
+}
+
+}  // namespace shuttle::detail
+
 extern "C" {
 
 // Called back by the SV registry when it finds during dispatch that the target
@@ -278,16 +314,15 @@ void shuttle_c_wait_pub_(int pub_id, long long timeout_fs, int* status) {
   int sink = 0;
   if (!status) status = &sink;
   try {
-    const int st = shuttle::detail::pub_state(pub_id);
-    if (st == kUnknownPub) {
+    const auto st = shuttle::detail::pub_state(pub_id);
+    if (!st) {
       set_last_error("shuttle: unknown pub_id " + std::to_string(pub_id));
       *status = code_of(WaitStatus::failed);
       return;
     }
-    if (st !=
-        code_of(PubLifecycle::running)) {  // already completed: answer without a blocking point
-      *status = (st == code_of(PubLifecycle::done_with_failures)) ? code_of(WaitStatus::failed)
-                                                                  : code_of(WaitStatus::ok);
+    if (*st != PubLifecycle::running) {  // already completed: answer without a blocking point
+      *status = (*st == PubLifecycle::done_with_failures) ? code_of(WaitStatus::failed)
+                                                          : code_of(WaitStatus::ok);
       return;
     }
     // A frame whose chain is held by the very SV process that waits for it can
@@ -317,9 +352,9 @@ void shuttle_c_wait_pub_(int pub_id, long long timeout_fs, int* status) {
       return;
     }
 
-    const int fin = shuttle::detail::pub_state(pub_id);
-    *status = (fin == code_of(PubLifecycle::done_with_failures)) ? code_of(WaitStatus::failed)
-                                                                 : code_of(WaitStatus::ok);
+    const auto fin = shuttle::detail::pub_state(pub_id);
+    *status = (fin && *fin == PubLifecycle::done_with_failures) ? code_of(WaitStatus::failed)
+                                                                : code_of(WaitStatus::ok);
   } catch (const weave::CancelledError&) {
     // Revoked while waiting elsewhere on this path: not a failure, and the target
     // is settled by the broker, not by anything the SV side says.
@@ -341,7 +376,9 @@ int shuttle_c_pub_done_(int pub_id) {
 // Publication counter query: kind 0=target_count 1=finished 2=skipped-by-policy
 // 3=deferred 4=retired 5=revoked; unknown pub_id returns -1
 int shuttle_c_pub_stat_(int pub_id, int kind) {
-  const long long v = shuttle::detail::pub_stat(pub_id, kind);
+  if (kind < code_of(PubStatKind::target_count) || kind > code_of(PubStatKind::revoked))
+    return kUnknownPub;
+  const long long v = shuttle::detail::pub_stat(pub_id, static_cast<PubStatKind>(kind));
   return v > 2147483647LL ? 2147483647 : static_cast<int>(v);
 }
 
@@ -368,8 +405,14 @@ int shuttle_c_declare_topic_(const char* topic, const char* type_tag) {
 int shuttle_c_subscribe_(const char* topic_pattern, int caps, const char* type_tag, int sv_sid,
                          int has_cleanup) {
   try {
-    return shuttle::detail::ext_sub(topic_pattern ? topic_pattern : "", caps,
-                                    subscription_tag(type_tag), sv_sid, has_cleanup != 0);
+    const std::optional<Capability> entry = capability_of(caps);
+    if (!entry)
+      throw std::invalid_argument(
+          "shuttle: subscription capability must be exactly one bit (blocking=1 / nonblocking=2)");
+    shuttle::detail::ext_sub(shuttle::detail::xlang::sv_language(),
+                             topic_pattern ? topic_pattern : "", *entry, subscription_tag(type_tag),
+                             sv_sid, has_cleanup != 0);
+    return 0;
   } catch (const std::exception& e) {
     set_last_error(e.what());
     return 1;
@@ -380,13 +423,16 @@ int shuttle_c_subscribe_(const char* topic_pattern, int caps, const char* type_t
 }
 
 void shuttle_c_unsubscribe_(int sv_sid) {
-  shuttle::detail::ext_unsub(sv_sid);
+  shuttle::detail::ext_unsub(shuttle::detail::xlang::sv_language(), sv_sid);
 }
 
 // Subscription counter query: kind 0=received 1=dropped 2=revoked; unknown
 // sv_sid returns -1.
 int shuttle_c_sub_stat_(int sv_sid, int kind) {
-  const long long v = shuttle::detail::sub_stat(sv_sid, kind);
+  if (kind < code_of(SubStatKind::received) || kind > code_of(SubStatKind::revoked))
+    return kUnknownSub;
+  const long long v = shuttle::detail::sub_stat(shuttle::detail::xlang::sv_language(), sv_sid,
+                                                static_cast<SubStatKind>(kind));
   return v > 2147483647LL ? 2147483647 : static_cast<int>(v);
 }
 

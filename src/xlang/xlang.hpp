@@ -32,8 +32,8 @@
 // is.
 //
 // Current implementations:
-//   src/xlang/sv/      bridge.cpp (this port) + facade.cpp (broker-side
-//                         `ext_*` / `pub_*` calls) + dpi.cpp (DPI-C surface) +
+//   src/xlang/         broker_facade.hpp/.cpp (shared external→broker facade)
+//   src/xlang/sv/      bridge.cpp (this port) + dpi.cpp (DPI-C surface) +
 //                         sv_internal.hpp (the directory's private header)
 //
 // This header belongs to the external boundary, hence it lives in

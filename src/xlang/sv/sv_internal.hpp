@@ -6,35 +6,23 @@
 // What lives here is "how the SV interface itself is implemented":
 //   - scope fixing for our own package-level exports (SvScopeGuard);
 //   - the C++→SV frame-byte pull channel (FrameContext + frame_len/frame_data);
-//   - declarations of the external facade (`shuttle::detail::ext_*` / `pub_*` /
-//     the event registry / set_last_error; implemented in facade.cpp).
+//   - the SV language table declaration (`sv_language()`) and the SV-side
+//     trigger/retry hooks;
+//   - the SV FFI error channel (`set_last_error` / `last_error`).
 //
-// The SV facade has to orchestrate preflight, envelope construction and
-// target-set snapshots, so this directory sees broker internals
-// (broker/broker.hpp); the broker core still knows the external language only
+// Broker orchestration shared by every external language lives in
+// `xlang/broker_facade.hpp`; this directory keeps only DPI translation and the
+// SV registry bridge. The broker core still knows the external language only
 // through the `xlang/xlang.hpp` narrow port.
 // The protocol definition is docs/xlang.md.
 
 #include <svdpi.h>
 
 #include <cstddef>
-#include <cstdint>
-#include <functional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "xlang/xlang.hpp"
-
-namespace weave {
-class duration;
-}
-
-namespace shuttle {
-class Publication;
-class Trigger;
-enum class NowPolicy;
-}  // namespace shuttle
 
 // The package name can be overridden with -DSHUTTLE_SV_PACKAGE=. Only shuttle's
 // own package needs it: weave's DPI backend fixes the svScope around each of its
@@ -119,7 +107,8 @@ int frame_len();
 const std::byte* frame_data();
 
 // The SV language table (bridge.cpp): dispatch / dispatch_nb / revoke plus the
-// diagnostic name. The facade passes it when registering an SV subscriber.
+// diagnostic name. The shared broker facade records it when registering an SV
+// subscriber.
 const Language& sv_language();
 
 // Called from shuttle_c_sub_retired_ when the SV registry finds an in-flight
@@ -150,9 +139,6 @@ void wait_sv_trigger(int trig_id);
 // registry id instead of a delay/count/name.
 enum class TrigKind : int { none = 0, delay = 1, edge = 2, sv = 3 };
 
-// State of a publication (pub_state); "no such id" is kUnknownPub, not a state.
-enum class PubLifecycle : int { running = 0, done = 1, done_with_failures = 2 };
-
 // Outcome of one blocking wait (shuttle_c_wait_pub_; SHUTTLE_WAIT_*):
 // done -> ok, deadline won -> timeout, failure present or internal error -> failed.
 enum class WaitStatus : int { ok = 0, timeout = 1, failed = 2, cancelled = 3 };
@@ -165,130 +151,13 @@ constexpr int code_of(Code code) noexcept {
   return static_cast<int>(code);
 }
 
-// Answer for "this id is not a publication, or this query makes no sense".
-inline constexpr int kUnknownPub = -1;
-// Answer for "this handle is not an external subscription, or this query makes
-// no sense".
-inline constexpr int kUnknownSub = -1;
-// pub_id of an invalid Publication handle: ids start at 1, so 0 reads as "none".
-inline constexpr int kNoPub = 0;
-// Return codes of the facade entries that answer with a code instead of throwing.
-inline constexpr int kFacadeOk = 0;
-inline constexpr int kFacadeError = 1;
+// ── SV FFI error channel ──────────────────────────────────────────────────
+// Per-process most-recent error message (data source for
+// shuttle_c_last_error_). Every DPI wrapper that reports an error code records
+// its detailed reason here.
 
-// ── External facade (implemented in facade.cpp; namespace stays
-//    shuttle::detail so dpi.cpp can call it as detail::* directly) ────────
-
-// Per-process most-recent error message (data source for shuttle_c_last_error_).
-// Every internal entry point that reports an error code records its detailed
-// reason here.
+// Implementation lives in dpi.cpp.
 void set_last_error(std::string msg);
 const std::string& last_error();
-
-// `ext_*` = actions coming in from an external caller (byte-frame publish,
-// external-subscriber registration; errors propagate as exceptions and are
-// converted by the DPI wrapper layer into set_last_error + a return code).
-// `pub_*` (first parameter is pub_id) = handle queries/waits by publication id.
-//
-// The name parameters are string_views: DPI hands us `const char*`, and the
-// broker copies what it keeps, so there is no reason to materialize a
-// std::string per frame here. `frame` is by value so the raw path can move the
-// caller's buffer into the envelope instead of copying it.
-Publication ext_pub_now(std::string_view topic, std::string_view tag, std::vector<std::byte> frame,
-                        NowPolicy policy, std::uint32_t corr_id);
-Publication ext_pub_serial(std::string_view topic, std::string_view tag,
-                           std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id);
-Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
-                            std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id);
-Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
-                              std::vector<std::byte> frame, Trigger trig, std::uint32_t corr_id);
-
-// Bind a concrete topic to a type tag without naming the C++ or SV type operations:
-// the SV publisher constructor calls this; concrete typed SV subscriptions bind
-// inside ext_sub.
-void ext_declare_topic(std::string_view topic, std::string_view tag);
-
-// Look up the pub_id for a handle (0 for an invalid handle) — the DPI layer
-// uses it to convert a Publication into an int.
-int pub_id(const Publication& p);
-
-// External subscription registration: handle = SV registry id, recorded by the
-// broker as-is and passed back at dispatch time.
-// Returns 0 on success, non-zero on failure (type-binding conflict, etc.).
-// `has_cleanup` marks the registration as carrying an SV-side cleanup hook
-// (`shuttle_sink_with_cleanup::shuttle_cleanup`), reached through xlang::revoke; it is
-// rejected unless the entry is blocking.
-int ext_sub(std::string topic_pattern, int caps, std::string type_tag, int handle,
-            bool has_cleanup = false);
-void ext_unsub(int handle);
-
-// Subscription counter query kinds, mirrored by the protocol codes 0-2 (see
-// docs/xlang.md). The state stays readable after unsubscribe.
-enum class SubStatKind {
-  received = 0,
-  dropped = 1,
-  revoked = 2,
-};
-// Subscription counter query: kind 0=received 1=dropped 2=revoked; unknown
-// sv_sid returns -1.
-long long sub_stat(int handle, int kind);
-
-// Revocation surface: accept the revocation of one frame (1 = accepted,
-// 0 = already done or already revoked, -1 = unknown pub_id), query whether a
-// frame was revoked, and revoke the active set by topic pattern / wholesale.
-int pub_revoke(int pub_id);
-bool pub_revoking(int pub_id);
-std::size_t revoke_topic(std::string_view pattern);
-std::size_t revoke_all();
-
-// Batch completion barriers: the active set is snapshotted at the call. The
-// counted form returns the snapshot size; the timed form answers false when the
-// deadline expires first. Both diagnose a snapshot that contains a frame the
-// calling task is itself delivering (weave::fatal).
-std::size_t wait_topic(std::string_view pattern);
-bool wait_topic(std::string_view pattern, weave::duration timeout);
-std::size_t wait_all();
-bool wait_all(weave::duration timeout);
-
-// Quiescence: wait until no matching active frame remains, including frames
-// published while the caller is parked at a blocking point. The timed form returns false on the
-// deadline; both diagnose a caller-owned frame (weave::fatal).
-void quiesce_topic(std::string_view pattern);
-bool quiesce_topic(std::string_view pattern, weave::duration timeout);
-void quiesce_all();
-bool quiesce_all(weave::duration timeout);
-
-// Publication completion tracking (pub_id assigned at publish time)
-bool pub_done(int pub_id);
-
-// Publication counter query kinds: the values correspond 1:1 to the protocol
-// codes 0-4 (see the constant table in docs/xlang.md, invariant across
-// DPI). The enum lets the compiler check switch exhaustiveness.
-enum class PubStatKind {
-  target_count = 0,
-  finished = 1,
-  skipped = 2,
-  deferred = 3,
-  retired = 4,
-  revoked = 5,
-};
-
-// Publication counter query: kind 0=target_count 1=finished 2=skipped-by-policy
-// 3=deferred 4=retired 5=revoked; unknown pub_id returns -1
-long long pub_stat(int pub_id, int kind);
-std::string pub_error(int pub_id);
-// Publication completion state: 0=in progress 1=completed, no failures
-// 2=completed, with failures -1=unknown pub_id
-int pub_state(int pub_id);
-// Ends the run through weave::fatal when the frame can never start because the
-// task that awaits it is the task that holds its delivery chain. Called by the
-// DPI wait entry before it suspends, so a hung SV process becomes a diagnosed
-// death instead of a dead simulation.
-void pub_check_self_blocked(int pub_id);
-// Register an "on completion" callback (meaningful only while the pub is
-// incomplete; must not block). There must be no blocking point between the
-// pub_state()==0 check and the registration, so no completion event can be
-// missed.
-void pub_on_complete(int pub_id, std::function<void()> fn);
 
 }  // namespace shuttle::detail

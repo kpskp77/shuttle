@@ -164,8 +164,10 @@ and every bullet is checkable against a diff on its own.
   comma-separated names). An enabled language's sources and package dependencies are added only by
   that selection; no `SHUTTLE_BACKEND_*` macros, no cross-language includes. A new external
   language defines one `detail::xlang::Language` table (`dispatch`, `dispatch_nb`, `revoke`)
-  from `src/xlang/xlang.hpp`, registers it on its subscribers, and changes nothing else;
-  `FrameScope` / `frame_revoked()` in `src/xlang/xlang.cpp` are shared.
+  from `src/xlang/xlang.hpp`, registers it on its subscribers, and adds only its private
+  bridge/FFI/registry sources; shared external→broker orchestration stays in
+  `src/xlang/broker_facade.hpp/.cpp`, and `FrameScope` / `frame_revoked()` in
+  `src/xlang/xlang.cpp` are shared.
 
 ## Build and verify (mandatory after changes)
 
@@ -205,7 +207,7 @@ just test-all      # full suites, both simulation backends: tests/*.cpp + tests/
 | New broker state or publish scheduling | `src/broker/` + a chapter in `docs/architecture.md` |
 | New internal data model | `src/broker/model.hpp` only (external-language-independent) |
 | New DPI entry | `src/xlang/sv/dpi.cpp` + `sv/shuttle/dpi.svh` + the tables in `docs/xlang.md` (+ `docs/zh/xlang.md`) |
-| New external language | `src/xlang/<language>/` defining one `detail::xlang::Language` table (`dispatch`, `dispatch_nb`, `revoke`) + its private facade/FFI sources + its entry in the `xlang` selection in `xmake.lua` (sources and packages only when enabled) + a chapter in `docs/xlang.md` and the port contract in `docs/contributing/xlang.md` (+ `docs/zh/`) |
+| New external language | `src/xlang/<language>/` defining one `detail::xlang::Language` table (`dispatch`, `dispatch_nb`, `revoke`) + its private bridge/FFI/registry sources using the shared `src/xlang/broker_facade.hpp/.cpp` facade + its entry in the `xlang` selection in `xmake.lua` (sources and packages only when enabled) + a chapter in `docs/xlang.md` and the port contract in `docs/contributing/xlang.md` (+ `docs/zh/`) |
 | New SV-only API (no DPI) | `sv/shuttle/<name>.svh` + an `` `include `` line in `sv/shuttle/shuttle_pkg.sv` + the API list in `docs/api/index.md` (+ `docs/zh/api/index.md`) |
 | New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) |
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |

@@ -19,9 +19,14 @@ terminal accounting; the interface only delivers a selected frame to an external
 reports the two facts the broker cannot observe from its side — a target that left before delivery,
 and the revoked flag of the frame in flight.
 
-Language-specific details belong to the interface directory: the DPI symbols, the SV package,
-payload transfer, scope handling and the SV registry behind `src/xlang/sv/` are private to it.
-They are not part of the port and must not leak into `xlang.hpp` or another language directory.
+Broker-side orchestration of external calls is shared as well: byte-frame publish,
+external-subscriber lifecycle, publication queries and waits, and revocation live in
+`src/xlang/broker_facade.hpp/.cpp`, outside every language directory. A language directory keeps
+only the translation between that shared facade and its own FFI: type conversion, handles and
+registry, payload transfer, scope handling and its error channel. Language-specific details such
+as the DPI symbols, the SV package, payload transfer, scope handling and the SV registry behind
+`src/xlang/sv/` are private to it. They are not part of the port and must not leak into `xlang.hpp`
+or another language directory.
 
 ## The port contract
 
@@ -40,25 +45,28 @@ counters: the interface sees one selected external delivery, never the policy be
 ## The SV implementation
 
 `src/xlang/xlang.cpp` is the shared core half of the port: it implements `FrameScope` and
-`frame_revoked()` for all languages. In `src/xlang/sv/`, `bridge.cpp` defines the SV `Language`
-table and forwards into the SV package, `facade.cpp` orchestrates the external calls on the broker
-side, `dpi.cpp` holds the DPI-C surface, `sv_internal.hpp` carries directory-private declarations,
-and the SV half lives in `sv/shuttle/shuttle_pkg.sv`. How a payload crosses, how scopes are fixed
-and how an integer handle maps to an SV object all stay inside that directory. A future language
-can use a completely different transport; the broker and `xlang.hpp` do not change.
+`frame_revoked()` for all languages, and `src/xlang/broker_facade.cpp` is the shared broker-side
+facade for all external calls. In `src/xlang/sv/`, `bridge.cpp` defines the SV `Language` table
+and forwards into the SV package, `dpi.cpp` holds the DPI-C surface and the SV error channel,
+`sv_internal.hpp` carries directory-private declarations and the SV frame-pull channel, and the
+SV half lives in `sv/shuttle/shuttle_pkg.sv`. How a payload crosses, how scopes are fixed and how
+an integer handle maps to an SV object all stay inside that directory. A future language reuses
+the shared facade and keeps only its own transport, bridge and FFI; the broker and `xlang.hpp` do
+not change.
 
 An external interface is compiled only when the build selects it. A build with no interface
 selected — including every `backend=systemc` build — adds no interface sources and poses no
-language-package requirement of its own; the shared port in `xlang.cpp` is always compiled, and a program can only
-reach a language table it registered a subscriber through.
+language-package requirement of its own; the shared port in `xlang.cpp` and the shared facade in
+`broker_facade.cpp` are always compiled, and a program can only reach a language table it
+registered a subscriber through.
 
 ## Several languages in one run
 
 The broker stores a pointer to the owning `Language` table in each external `Subscriber`. A
 delivery reads that table and calls its entry; routing, snapshots, chains and counters stay
 language-neutral. Registration passes the table together with the handle's language, so a new
-language needs no central registration list or build switch: its facade hands the table to
-`Broker::register_sub` when it registers an external subscriber.
+language needs no central registration list or build switch: its bridge hands the table to the
+shared facade, which passes it to `Broker::register_sub` when registering an external subscriber.
 
 Across external languages, no object reference is exchanged — only integers, each allocated on one
 side and echoed back by the other:
