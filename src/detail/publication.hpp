@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <shuttle/publication.hpp>
+#include <shuttle/trigger.hpp>
 #include <utility>
 
 #include "broker/model.hpp"
@@ -23,5 +24,15 @@ struct PublicationAccess {
     return publication.pub_;
   }
 };
+
+// Complete one publication once its envelope exists: snapshot the target set
+// (name ∩ type) and start the requested delivery flavor. Shared by the typed
+// entry points in publication.cpp and the external byte-frame entries in
+// src/xlang/broker_facade.cpp so target selection and start dispatch live in
+// exactly one place.
+Publication start_envelope_now(std::shared_ptr<const Envelope> env, NowPolicy policy);
+Publication start_envelope_serial(std::shared_ptr<const Envelope> env, Trigger trig);
+Publication start_envelope_ordered(std::shared_ptr<const Envelope> env, Trigger trig);
+Publication start_envelope_unordered(std::shared_ptr<const Envelope> env, Trigger trig);
 
 }  // namespace shuttle::detail

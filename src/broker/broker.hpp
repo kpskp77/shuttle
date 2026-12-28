@@ -162,7 +162,7 @@ public:
                                            EnvelopeCallback on_cleanup = {},
                                            bool has_cleanup = false,
                                            const xlang::Language* language = nullptr);
-  void remove_sub(const std::shared_ptr<Subscriber>& sub);
+  void remove_sub(const std::shared_ptr<Subscriber>& sub, bool mark_removed = true);
 };
 
 // Timeout race used by Publication::wait(timeout).

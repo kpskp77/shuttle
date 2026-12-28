@@ -367,30 +367,8 @@ std::shared_ptr<const Envelope> Broker::make_envelope_bytes(std::string_view top
                                                             std::string_view tag,
                                                             std::vector<std::byte> bytes,
                                                             std::uint32_t corr_id) {
-  check_topic_name(topic);
+  bind_topic_tag(topic, tag);
   Topic& t = topic_for(topic);
-  if (!t.binding) {
-    // If a matching C++ typed subscriber already exists, use its type to
-    // materialize; otherwise keep the frame a pure byte stream.
-    check_bind_compat(topic, tag);
-    t.binding = Binding{std::string(tag), &raw_ops};
-    for (const auto& sub : subs) {
-      if (sub->kind != SubKind::typed || !sub->ops || !sub->ops->decode) continue;
-      if (!type_matches(*sub, tag)) continue;
-      const bool hit =
-          sub->literal ? std::string_view(sub->pattern) == topic : match(sub->pattern, topic);
-      if (!hit) continue;
-      t.binding->ops = sub->ops;
-      break;
-    }
-    trace_broker()->debug("topic '{}' bound to type {}{}", topic, tag,
-                          t.binding->ops == &raw_ops ? " (raw byte stream)"
-                                                     : " (materialized from a subscriber type)");
-  } else if (t.binding->tag != tag) {
-    throw TypeMismatchError(std::string("shuttle: topic ") + std::string(topic) +
-                            " is already bound to type " + t.binding->tag +
-                            " but this publication declares " + std::string(tag));
-  }
   if (t.binding->ops == &raw_ops) {
     // The caller hands the frame over by value: move its buffer into the
     // immutable payload instead of copying it a second time.
@@ -441,10 +419,11 @@ std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind ki
   return sub;
 }
 
-void Broker::remove_sub(const std::shared_ptr<Subscriber>& sub) {
-  // Flag first, then unlink: deliveries already snapshotted see `removed`
-  // and are recorded as retired instead of entering the callback.
-  sub->removed = true;
+void Broker::remove_sub(const std::shared_ptr<Subscriber>& sub, bool mark_removed) {
+  // C++ handles retire in-flight deliveries through `removed`; an external
+  // interface retires them through its own registry, so it unlinks with
+  // mark_removed=false.
+  if (mark_removed) sub->removed = true;
   trace_sub()->debug("subscriber removed: {} pattern=\"{}\" (received={} dropped={})",
                      describe(sub), sub->pattern, sub->received, sub->dropped());
   subs.erase(std::remove(subs.begin(), subs.end(), sub), subs.end());

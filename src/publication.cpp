@@ -54,6 +54,33 @@ void topic_declare(const std::string& topic, const TypeOps* ops) {
   // same type.
 }
 
+Publication start_envelope_now(std::shared_ptr<const Envelope> env, NowPolicy policy) {
+  Broker& b = Broker::get();
+  auto targets = b.match_subs(env->meta.topic_name, env->meta.type_tag);
+  return PublicationAccess::make(b.start_now(std::move(env), std::move(targets), policy));
+}
+
+Publication start_envelope_serial(std::shared_ptr<const Envelope> env, Trigger trig) {
+  Broker& b = Broker::get();
+  auto targets = b.match_subs(env->meta.topic_name, env->meta.type_tag);
+  return PublicationAccess::make(
+      b.start_serial(std::move(env), std::move(targets), std::move(trig)));
+}
+
+Publication start_envelope_ordered(std::shared_ptr<const Envelope> env, Trigger trig) {
+  Broker& b = Broker::get();
+  auto targets = b.match_subs(env->meta.topic_name, env->meta.type_tag);
+  return PublicationAccess::make(
+      b.start_ordered(std::move(env), std::move(targets), std::move(trig)));
+}
+
+Publication start_envelope_unordered(std::shared_ptr<const Envelope> env, Trigger trig) {
+  Broker& b = Broker::get();
+  auto targets = b.match_subs(env->meta.topic_name, env->meta.type_tag);
+  return PublicationAccess::make(
+      b.start_unordered(std::move(env), std::move(targets), std::move(trig)));
+}
+
 Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, const TypeOps* ops,
                     NowPolicy policy, std::uint32_t corr_id) {
   Broker& b = Broker::get();
@@ -61,8 +88,7 @@ Publication pub_now(const std::string& topic, std::shared_ptr<const void> msg, c
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
   trace_pub()->trace("publish_now '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return PublicationAccess::make(b.start_now(std::move(env), std::move(targets), policy));
+  return start_envelope_now(std::move(env), policy);
 }
 
 Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg,
@@ -71,9 +97,7 @@ Publication pub_serial(const std::string& topic, std::shared_ptr<const void> msg
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
   trace_pub()->trace("publish_serial '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return PublicationAccess::make(
-      b.start_serial(std::move(env), std::move(targets), std::move(trig)));
+  return start_envelope_serial(std::move(env), std::move(trig));
 }
 
 Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> msg,
@@ -82,9 +106,7 @@ Publication pub_ordered(const std::string& topic, std::shared_ptr<const void> ms
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
   trace_pub()->trace("publish_ordered '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return PublicationAccess::make(
-      b.start_ordered(std::move(env), std::move(targets), std::move(trig)));
+  return start_envelope_ordered(std::move(env), std::move(trig));
 }
 
 Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> msg,
@@ -93,9 +115,7 @@ Publication pub_unordered(const std::string& topic, std::shared_ptr<const void> 
   auto env = b.make_envelope(topic, std::move(msg), ops, corr_id);
   trace_pub()->trace("publish_unordered '{}' type={} seq={} corr={}", topic, env->meta.type_tag,
                      env->meta.topic_seq, corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return PublicationAccess::make(
-      b.start_unordered(std::move(env), std::move(targets), std::move(trig)));
+  return start_envelope_unordered(std::move(env), std::move(trig));
 }
 
 }  // namespace shuttle::detail

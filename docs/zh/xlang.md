@@ -4,7 +4,7 @@ Shuttle 是一个 C++ broker。它没有自己的仿真后端：仿真内核的�
 
 另一个方向需要 shuttle 自己处理：其他语言要发布、订阅，并且接收 broker 回调。Shuttle 把这段边界称为**外部语言接口**。当前交付的是 DPI 上的 SystemVerilog 接口；以后接入 Python 之类的语言，增加的是另一种外部语言接口，不是另一种后端。多个接口可以同时编进同一个库，并在同一次运行里生效：broker 给每个外部订阅者保存它所属语言的操作表，所以 SV 发布的帧能送到 Python 订阅者，Python 发布的帧也能送到 SV 订阅者，路由规则与其他订阅者相同。接口实现 `src/xlang/xlang.hpp` 里的 `detail::xlang::Language` 表，其中有 `dispatch`、`dispatch_nb` 和 `revoke` 三个入口；另外还有一组所有语言共用的 `FrameScope` / `frame_revoked()`，核心在 `src/xlang/xlang.cpp` 实现这组接口。目标选择、串行链、投递策略、等待、撤销和终态记账都由 broker 决定。接口负责把选中的帧送到外部回调，并向 broker 回报两件它看不到的事：目标在投递前已经退订，以及当前帧是否已被撤销。
 
-外部调用的 broker 侧编排也只有一份：字节帧发布、外部订阅生命期、发布查询与等待、撤销都放在 `src/xlang/broker_facade.hpp/.cpp`，不属于任何语言目录。语言目录只保留共享 facade 与自身 FFI 之间的翻译：类型转换、句柄与注册表、载荷传输、作用域修正和错误通道。各语言私有的实现留在自己的目录：DPI 符号、SV 包、载荷传输、作用域修正以及 `src/xlang/sv/` 背后的 SV 注册表，都不属于端口。它们不能进入 `xlang.hpp`，也不能被其他语言目录看见。
+外部调用的 broker 侧编排也只有一份：公开 API 里没有对应入口的部分——字节帧发布、外部订阅生命期、按 `pub_id` 查询、完成跟踪和撤销——放在 `src/xlang/broker_facade.hpp/.cpp`，不属于任何语言目录。已有公开入口的操作（批量等待、静止等待、批量撤销）由适配层直接经 `<shuttle/publication.hpp>` 调用。语言目录只保留共享 facade 与自身 FFI 之间的翻译：类型转换、句柄与注册表、载荷传输、作用域修正和错误通道。各语言私有的实现留在自己的目录：DPI 符号、SV 包、载荷传输、作用域修正以及 `src/xlang/sv/` 背后的 SV 注册表，都不属于端口。它们不能进入 `xlang.hpp`，也不能被其他语言目录看见。
 
 ## 端口契约
 

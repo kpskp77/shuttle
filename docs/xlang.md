@@ -19,9 +19,11 @@ terminal accounting; the interface only delivers a selected frame to an external
 reports the two facts the broker cannot observe from its side — a target that left before delivery,
 and the revoked flag of the frame in flight.
 
-Broker-side orchestration of external calls is shared as well: byte-frame publish,
-external-subscriber lifecycle, publication queries and waits, and revocation live in
-`src/xlang/broker_facade.hpp/.cpp`, outside every language directory. A language directory keeps
+Broker-side orchestration of external calls is shared as well: the entries without a public C++
+API — byte-frame publish, external-subscriber lifecycle, per-`pub_id` queries, completion tracking
+and revocation — live in `src/xlang/broker_facade.hpp/.cpp`, outside every language directory.
+Operations that already have a public entry point (batch waits, quiescence, bulk revocation) are
+called directly from the adapter through `<shuttle/publication.hpp>`. A language directory keeps
 only the translation between that shared facade and its own FFI: type conversion, handles and
 registry, payload transfer, scope handling and its error channel. Language-specific details such
 as the DPI symbols, the SV package, payload transfer, scope handling and the SV registry behind

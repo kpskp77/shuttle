@@ -459,7 +459,7 @@ int shuttle_c_pub_revoking_(int pub_id) {
 // and yields 0.
 int shuttle_c_revoke_topic_(const char* pattern) {
   try {
-    return static_cast<int>(shuttle::detail::revoke_topic(pattern ? pattern : ""));
+    return static_cast<int>(shuttle::revoke_topic(pattern ? pattern : ""));
   } catch (const std::exception& e) {
     set_last_error(e.what());
     return 0;
@@ -470,7 +470,7 @@ int shuttle_c_revoke_topic_(const char* pattern) {
 }
 
 int shuttle_c_revoke_all_() {
-  return static_cast<int>(shuttle::detail::revoke_all());
+  return static_cast<int>(shuttle::revoke_all());
 }
 
 // DPI task: wait for the active frames matching a pattern / every active frame.
@@ -482,8 +482,8 @@ void shuttle_c_wait_topic_(const char* pattern, long long timeout_fs, int* statu
   if (!status) status = &sink;
   try {
     if (timeout_fs <= 0)
-      (void)shuttle::detail::wait_topic(pattern ? pattern : "");
-    else if (!shuttle::detail::wait_topic(pattern ? pattern : "", weave::duration(timeout_fs))) {
+      (void)shuttle::wait_topic(pattern ? pattern : "");
+    else if (!shuttle::wait_topic(pattern ? pattern : "", weave::duration(timeout_fs))) {
       *status = code_of(WaitStatus::timeout);
       return;
     }
@@ -505,8 +505,8 @@ void shuttle_c_wait_all_(long long timeout_fs, int* status) {
   if (!status) status = &sink;
   try {
     if (timeout_fs <= 0)
-      (void)shuttle::detail::wait_all();
-    else if (!shuttle::detail::wait_all(weave::duration(timeout_fs))) {
+      (void)shuttle::wait_all();
+    else if (!shuttle::wait_all(weave::duration(timeout_fs))) {
       *status = code_of(WaitStatus::timeout);
       return;
     }
@@ -531,8 +531,8 @@ void shuttle_c_quiesce_topic_(const char* pattern, long long timeout_fs, int* st
   if (!status) status = &sink;
   try {
     if (timeout_fs <= 0)
-      shuttle::detail::quiesce_topic(pattern ? pattern : "");
-    else if (!shuttle::detail::quiesce_topic(pattern ? pattern : "", weave::duration(timeout_fs))) {
+      shuttle::quiesce_topic(pattern ? pattern : "");
+    else if (!shuttle::quiesce_topic(pattern ? pattern : "", weave::duration(timeout_fs))) {
       *status = code_of(WaitStatus::timeout);
       return;
     }
@@ -554,8 +554,8 @@ void shuttle_c_quiesce_all_(long long timeout_fs, int* status) {
   if (!status) status = &sink;
   try {
     if (timeout_fs <= 0)
-      shuttle::detail::quiesce_all();
-    else if (!shuttle::detail::quiesce_all(weave::duration(timeout_fs))) {
+      shuttle::quiesce_all();
+    else if (!shuttle::quiesce_all(weave::duration(timeout_fs))) {
       *status = code_of(WaitStatus::timeout);
       return;
     }

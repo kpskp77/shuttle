@@ -4,12 +4,15 @@
 //
 // A language adapter translates its FFI values, handles and errors at its edge
 // and calls these entries for broker work: byte-frame publishing, external
-// subscription lifecycle, publication queries/waits and revocation. The
+// subscription lifecycle, publication queries and revocation. The
 // broker → language port stays in xlang.hpp.
 //
 // Functions here are language-neutral: they take and return broker or C++ types,
 // never FFI protocol codes, and report failures by throwing C++ exceptions. Each
-// adapter converts them to its own error channel.
+// adapter converts them to its own error channel. Operations that already have
+// a public C++ entry point with the same signature (batch waits, quiesce, bulk
+// revocation) are called through `<shuttle/publication.hpp>` directly instead
+// of being wrapped here.
 
 #include <cstddef>
 #include <cstdint>
@@ -22,10 +25,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-namespace weave {
-class duration;
-}
 
 namespace shuttle::detail {
 namespace xlang {
@@ -98,31 +97,10 @@ long long sub_stat(const xlang::Language& language, int handle, SubStatKind kind
 
 // ── Revocation ────────────────────────────────────────────────────────────
 // Accept the revocation of one frame (1 = accepted, 0 = already done or already
-// revoked, -1 = unknown pub_id), query whether a frame was revoked, and revoke
-// the active set by topic pattern / wholesale.
+// revoked, -1 = unknown pub_id) and query whether a frame was revoked. The
+// active-set forms are the public `shuttle::revoke_topic` / `shuttle::revoke_all`.
 int pub_revoke(int pub_id);
 bool pub_revoking(int pub_id);
-std::size_t revoke_topic(std::string_view pattern);
-std::size_t revoke_all();
-
-// ── Batch completion barriers ─────────────────────────────────────────────
-// The active set is snapshotted at the call. The counted form returns the
-// snapshot size; the timed form answers false when the deadline expires first.
-// Both diagnose a snapshot that contains a frame the calling task is itself
-// delivering (weave::fatal).
-std::size_t wait_topic(std::string_view pattern);
-bool wait_topic(std::string_view pattern, weave::duration timeout);
-std::size_t wait_all();
-bool wait_all(weave::duration timeout);
-
-// Quiescence: wait until no matching active frame remains, including frames
-// published while the caller is parked at a blocking point. The timed form
-// returns false on the deadline; both diagnose a caller-owned frame
-// (weave::fatal).
-void quiesce_topic(std::string_view pattern);
-bool quiesce_topic(std::string_view pattern, weave::duration timeout);
-void quiesce_all();
-bool quiesce_all(weave::duration timeout);
 
 // ── Publication queries and completion tracking ───────────────────────────
 bool pub_done(int pub_id);

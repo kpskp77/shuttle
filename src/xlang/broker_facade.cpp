@@ -1,5 +1,5 @@
 // Shared external → broker facade: byte-frame publish, external-subscriber
-// registration, per-pub_id queries/waits and revocation.
+// registration, per-pub_id queries/completion tracking and revocation.
 //
 // This is the broker-facing half of every external language interface, opposite
 // `xlang/xlang.hpp` (the broker → language port). It lives here rather than in
@@ -15,7 +15,6 @@
 
 #include "xlang/broker_facade.hpp"
 
-#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -30,7 +29,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <weave/time.hpp>
 
 #include "broker/broker.hpp"
 #include "detail/publication.hpp"
@@ -64,9 +62,7 @@ Publication ext_pub_now(std::string_view topic, std::string_view tag, std::vecto
   auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
   trace_pub()->trace("external publish_now '{}' type={} seq={} pow={} corr={}", topic, tag,
                      env->meta.topic_seq, static_cast<int>(policy), corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return track_pub(
-      PublicationAccess::make(b.start_now(std::move(env), std::move(targets), policy)));
+  return track_pub(start_envelope_now(std::move(env), policy));
 }
 
 Publication ext_pub_serial(std::string_view topic, std::string_view tag,
@@ -75,9 +71,7 @@ Publication ext_pub_serial(std::string_view topic, std::string_view tag,
   auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
   trace_pub()->trace("external publish_serial '{}' type={} seq={} corr={}", topic, tag,
                      env->meta.topic_seq, corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return track_pub(
-      PublicationAccess::make(b.start_serial(std::move(env), std::move(targets), std::move(trig))));
+  return track_pub(start_envelope_serial(std::move(env), std::move(trig)));
 }
 
 Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
@@ -86,9 +80,7 @@ Publication ext_pub_ordered(std::string_view topic, std::string_view tag,
   auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
   trace_pub()->trace("external publish_ordered '{}' type={} seq={} corr={}", topic, tag,
                      env->meta.topic_seq, corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return track_pub(PublicationAccess::make(
-      b.start_ordered(std::move(env), std::move(targets), std::move(trig))));
+  return track_pub(start_envelope_ordered(std::move(env), std::move(trig)));
 }
 
 Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
@@ -97,9 +89,7 @@ Publication ext_pub_unordered(std::string_view topic, std::string_view tag,
   auto env = b.make_envelope_bytes(topic, tag, std::move(frame), corr_id);
   trace_pub()->trace("external publish_unordered '{}' type={} seq={} corr={}", topic, tag,
                      env->meta.topic_seq, corr_id);
-  auto targets = b.match_subs(topic, env->meta.type_tag);
-  return track_pub(PublicationAccess::make(
-      b.start_unordered(std::move(env), std::move(targets), std::move(trig))));
+  return track_pub(start_envelope_unordered(std::move(env), std::move(trig)));
 }
 
 int pub_id(const Publication& p) {
@@ -133,7 +123,9 @@ void ext_unsub(const xlang::Language& language, int handle) {
   if (it == b.xlang_subs.end()) return;
   // Unlink from the active set but keep the xlang_subs entry: an external
   // subscription handle queries counters after unsubscribe, like C++ Subscription.
-  b.subs.erase(std::remove(b.subs.begin(), b.subs.end(), it->second), b.subs.end());
+  // The external registry reports in-flight retirements, so the broker must not
+  // mark `removed` before the delivery reaches it.
+  b.remove_sub(it->second, /*mark_removed=*/false);
 }
 
 long long sub_stat(const xlang::Language& language, int handle, SubStatKind kind) {
@@ -168,61 +160,19 @@ std::shared_ptr<PubState> pub_of(int pub_id) {
 int pub_revoke(int pub_id) {
   const std::shared_ptr<PubState> pub = pub_of(pub_id);
   if (!pub) return kUnknownPub;
-  return Broker::get().revoke_pub(pub) ? 1 : 0;
+  return PublicationAccess::make(pub).revoke() ? 1 : 0;
 }
 
 bool pub_revoking(int pub_id) {
   const std::shared_ptr<PubState> pub = pub_of(pub_id);
-  return pub && pub->revoke_requested;
-}
-
-std::size_t revoke_topic(std::string_view pattern) {
-  return Broker::get().revoke_matching(pattern, /*all=*/false);
-}
-
-std::size_t revoke_all() {
-  return Broker::get().revoke_matching({}, /*all=*/true);
-}
-
-// ── Batch completion barriers ─────────────────────────────────────────────
-
-std::size_t wait_topic(std::string_view pattern) {
-  return Broker::get().wait_matching(pattern, /*all=*/false);
-}
-
-bool wait_topic(std::string_view pattern, weave::duration timeout) {
-  return Broker::get().wait_matching(pattern, /*all=*/false, timeout);
-}
-
-std::size_t wait_all() {
-  return Broker::get().wait_matching({}, /*all=*/true);
-}
-
-bool wait_all(weave::duration timeout) {
-  return Broker::get().wait_matching({}, /*all=*/true, timeout);
-}
-
-void quiesce_topic(std::string_view pattern) {
-  Broker::get().quiesce_matching(pattern, /*all=*/false);
-}
-
-bool quiesce_topic(std::string_view pattern, weave::duration timeout) {
-  return Broker::get().quiesce_matching(pattern, /*all=*/false, timeout);
-}
-
-void quiesce_all() {
-  Broker::get().quiesce_matching({}, /*all=*/true);
-}
-
-bool quiesce_all(weave::duration timeout) {
-  return Broker::get().quiesce_matching({}, /*all=*/true, timeout);
+  return pub && PublicationAccess::make(pub).revoke_requested();
 }
 
 // ── Publication queries and completion tracking ───────────────────────────
 
 bool pub_done(int pub_id) {
   const auto pub = pub_of(pub_id);
-  return pub && pub->done_flag;
+  return pub && PublicationAccess::make(pub).done();
 }
 
 std::string pub_error(int pub_id) {
@@ -233,19 +183,20 @@ std::string pub_error(int pub_id) {
 long long pub_stat(int pub_id, PubStatKind kind) {
   const std::shared_ptr<PubState> pub = pub_of(pub_id);
   if (!pub) return kUnknownPub;
+  const Publication p = PublicationAccess::make(pub);
   switch (kind) {
     case PubStatKind::target_count:
-      return static_cast<long long>(pub->target_count);
+      return static_cast<long long>(p.subscriber_count());
     case PubStatKind::finished:
-      return static_cast<long long>(pub->finished);
+      return static_cast<long long>(p.finished());
     case PubStatKind::skipped:
-      return static_cast<long long>(pub->skipped);
+      return static_cast<long long>(p.skipped());
     case PubStatKind::deferred:
-      return static_cast<long long>(pub->deferred);
+      return static_cast<long long>(p.deferred());
     case PubStatKind::retired:
-      return static_cast<long long>(pub->retired);
+      return static_cast<long long>(p.retired());
     case PubStatKind::revoked:
-      return static_cast<long long>(pub->revoked);
+      return static_cast<long long>(p.revoked());
   }
   return kUnknownPub;  // unreachable (enum fully covered)
 }
@@ -253,8 +204,9 @@ long long pub_stat(int pub_id, PubStatKind kind) {
 std::optional<PubLifecycle> pub_state(int pub_id) {
   const std::shared_ptr<PubState> pub = pub_of(pub_id);
   if (!pub) return std::nullopt;
-  if (!pub->done_flag) return PubLifecycle::running;
-  return pub->failures.empty() ? PubLifecycle::done : PubLifecycle::done_with_failures;
+  const Publication p = PublicationAccess::make(pub);
+  if (!p.done()) return PubLifecycle::running;
+  return p.failures().empty() ? PubLifecycle::done : PubLifecycle::done_with_failures;
 }
 
 void pub_check_self_blocked(int pub_id) {
