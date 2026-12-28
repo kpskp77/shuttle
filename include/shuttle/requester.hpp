@@ -62,7 +62,6 @@
 #include <shuttle/detail/interface.hpp>
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/detail/wait.hpp>
-#include <shuttle/exception.hpp>
 #include <shuttle/meta.hpp>
 #include <shuttle/publication.hpp>
 #include <shuttle/publisher.hpp>
@@ -75,8 +74,6 @@
 #include <utility>
 #include <vector>
 #include <weave/event.hpp>
-#include <weave/sync.hpp>
-#include <weave/task.hpp>
 #include <weave/time.hpp>
 
 namespace shuttle {

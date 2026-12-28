@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
-#include <optional>
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/exception.hpp>
 #include <stdexcept>

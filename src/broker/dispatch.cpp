@@ -19,8 +19,6 @@
 #include <utility>
 #include <vector>
 #include <weave/debug.hpp>
-#include <weave/event.hpp>
-#include <weave/sync.hpp>
 #include <weave/task.hpp>
 #include <weave/time.hpp>
 

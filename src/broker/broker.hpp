@@ -18,14 +18,20 @@
 #include <memory>
 #include <optional>
 #include <shuttle/publication.hpp>
-#include <shuttle/trigger.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <weave/time.hpp>
 
 #include "broker/model.hpp"
+
+namespace weave {
+class duration;
+}
+
+namespace shuttle {
+class Trigger;
+}
 
 namespace shuttle::detail {
 

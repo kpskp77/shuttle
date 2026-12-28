@@ -14,9 +14,10 @@
 #include <cstring>
 #include <memory>
 #include <shuttle/detail/interface.hpp>
-#include <shuttle/exception.hpp>
+#include <shuttle/publication.hpp>
 #include <shuttle/requester.hpp>
 #include <shuttle/trigger.hpp>
+#include <shuttle/types.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>

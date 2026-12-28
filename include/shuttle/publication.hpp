@@ -89,13 +89,17 @@
 // still delivered); the defer section merges into the same handle under the
 // `serial` rule.
 
-#include <cstdint>
+#include <cstddef>
 #include <exception>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
-#include <weave/time.hpp>
+
+namespace weave {
+class duration;
+}
 
 namespace shuttle {
 

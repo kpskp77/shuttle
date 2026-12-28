@@ -25,9 +25,14 @@
 
 #include <functional>
 #include <initializer_list>
+#include <utility>
 #include <vector>
-#include <weave/event.hpp>
-#include <weave/time.hpp>
+
+namespace weave {
+class Event;
+class Pulse;
+class duration;
+}  // namespace weave
 
 namespace weave::sv {
 class Edge;  // include/weave/sv.hpp (only forward-declared here: plain C++ users never need it)

@@ -8,8 +8,6 @@
 // imports shuttle_c_frame_len_ / shuttle_c_frame_payload_. The DPI-C export
 // surface (shuttle_c_*) lives in dpi.cpp.
 
-#include <svdpi.h>
-
 #include <cstdint>
 #include <stdexcept>
 #include <string>

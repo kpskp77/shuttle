@@ -40,6 +40,7 @@
 // `src/xlang/`; `src/` is still the include root, so includers write
 // `#include "xlang/xlang.hpp"`.
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <vector>

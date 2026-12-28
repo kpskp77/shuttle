@@ -33,6 +33,7 @@
 #include <shuttle/detail/trace.hpp>
 #include <shuttle/publication.hpp>
 #include <shuttle/trigger.hpp>
+#include <shuttle/types.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>

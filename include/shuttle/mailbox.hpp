@@ -72,15 +72,12 @@
 #include <shuttle/exception.hpp>
 #include <shuttle/meta.hpp>
 #include <shuttle/subscription.hpp>
-#include <shuttle/types.hpp>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 #include <weave/event.hpp>
-#include <weave/sync.hpp>
-#include <weave/task.hpp>
 #include <weave/time.hpp>
 
 namespace shuttle {

@@ -20,14 +20,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <shuttle/publication.hpp>
-#include <shuttle/trigger.hpp>
-#include <shuttle/types.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "xlang/xlang.hpp"
+
+namespace weave {
+class duration;
+}
+
+namespace shuttle {
+class Publication;
+class Trigger;
+enum class NowPolicy;
+}  // namespace shuttle
 
 // The package name can be overridden with -DSHUTTLE_SV_PACKAGE=. Only shuttle's
 // own package needs it: weave's DPI backend fixes the svScope around each of its

@@ -4,7 +4,6 @@
 // broker at publish time; its content is identical on the C++ and SV sides (it crosses via DPI).
 
 #include <cstdint>
-#include <string>
 #include <string_view>
 #include <weave/time.hpp>
 

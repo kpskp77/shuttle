@@ -3,7 +3,6 @@
 // Broker introspection interface: debugging and statistics queries (read-only
 // snapshots; they do not affect the delivery path).
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
