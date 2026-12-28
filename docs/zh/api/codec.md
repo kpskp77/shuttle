@@ -19,53 +19,48 @@ C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节�
 
 所有二进制布局都使用大端字节序。C++ 按字段类型选编解码器，所以表中的 C++ 默认编解码器就是该类型选中的 `Codec<...>`，写代码时通常不写出来；SV 则在每个字段条目里显式写出编解码器。C++ 任意 1/2/4/8 字节整数都按宽度映射到对应的 `Codec<T>`。跨语言消息应使用表中的固定宽度类型，避免依赖平台上的 `int`、`long` 宽度。SV 编解码器的形参只是载体：字段可以声明成同宽度、赋值兼容的任意类型，例如用 `logic [31:0]` 配 `shuttle_codec_u32`，具体编码由编解码器决定。
 
-SV 还有对象引用字段编解码器 `shuttle_codec_ref #(T)`：它把 4 字节大端 `u32` id 写进帧，再在 SV 侧解析回对象；引用队列使用 `shuttle_codec_vec_ref #(T)`。它们没有 C++ 对应物，用法见[对象引用](#object-references)。
-
 ### 对象引用（SystemVerilog） {#object-references}
 
-引用是一类字段编解码，不是第二条消息通路：引用帧携带 4 字节大端 `u32` id，和反射 `logic [31:0]` 字段一样，id 表只存在于持有对象的一侧。`shuttle_codec_ref #(T)` 的用法与 `shuttle_codec_u8` 相同。句柄类照常写反射三段块，块里只放一个入口 `` `shuttle_this(shuttle_codec_ref #(T)) ``。`shuttle_this(k)` 与 `` `shuttle_base(T) `` 对称，编解码器 `k` 直接收到整个类句柄，不经过成员名：
+编解码默认按值携带数据：反射消息写入声明的字段，而指向活动对象的句柄不能这样复制。对象带有运行时状态和身份，对端要么没有这份状态，要么不能复制一份。`shuttle_codec_ref #(T)` 解决这个问题：它和 `shuttle_codec_u8` 一样是普通字段编解码器，把句柄写成 4 字节大端 `u32` id，解码时再把 id 还原成同一个句柄。id 表只存在于持有对象的 SV 侧；在帧里它就是一个携带 `u32` 的普通值帧，和 `logic [31:0]` 字段完全一样。它是编解码器，不是第二条消息通路。
+
+这个编解码器的公开接口除了普通编解码方法，还带两个生命周期动词：
+
+```systemverilog
+class shuttle_codec_ref #(type T);
+  static function void encode(ref byte q[$], input T v);
+  static function void decode(const ref byte b[], ref int pos, output T v);
+  static function void free(input T obj);
+  static function void clear();
+endclass
+```
+
+- `encode` 把句柄的 4 字节大端 id 写进帧；句柄为 `null` 时记一条 error，写入 id `0`。
+- `decode` 读出 id 并解析成绑定的句柄。无人持有的 id（包括绑定已释放的 id）解析为 `null` 并记一条 error，绝不静默指向别的对象；id `0` 解码回 `null`。
+- `free(obj)` 删除 `obj` 的绑定，等到在途帧都不再需要解出该对象后再调用；`clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。
+
+要携带句柄，把 `shuttle_codec_ref #(T)` 显式作为编解码器参数 `C` 传给入口；类本身不需要生成编解码接口，也不需要反射宏：
 
 ```systemverilog
 class FObj;
-  int unsigned hist[$];      // 编码装不下的状态
-  `shuttle_reflect_begin(FObj)
-    `shuttle_this(shuttle_codec_ref #(FObj))
-  `shuttle_reflect_end
+  int unsigned hist[$];      // 编码不携带的运行时状态
 endclass
 
-shuttle_publisher #(FObj) pub = new ("demo.obj");
-shuttle_mailbox #(FObj) box = new ("demo.obj");
+shuttle_publisher #(FObj, shuttle_codec_ref #(FObj)) pub = new ("demo.obj");
+shuttle_mailbox #(FObj, shuttle_codec_ref #(FObj)) box = new ("demo.obj");
 FObj obj = new ();
 pub.publish_serial(obj);
 
-// sink：FObj got = shuttle_packer #(FObj)::unpack(payload);
-// 有类型的 mailbox 读取方：item.value 已经是解出的 FObj。
+// 原始字节读取方 / sink：FObj got = shuttle_packer #(FObj, shuttle_codec_ref #(FObj))::unpack(payload);
+// 有类型的 mailbox 读取方：item.value 已经是解出的 FObj 句柄。
 shuttle_mailbox_item #(FObj) item;
 if (box.try_recv(item)) begin
   FObj got = item.value;
 end
-
-// 反射值消息里的字段：
-class AskObj;
-  FObj         obj;          // 编码里 4 字节
-  logic [31:0] mode;
-  `shuttle_reflect_begin(AskObj)
-    `shuttle_field(obj, FObj)
-    `shuttle_field(mode, shuttle_codec_u32)
-  `shuttle_reflect_end
-endclass
-shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // 原样使用
 ```
 
-引用队列使用 `shuttle_codec_vec_ref #(T)`；每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。类本身具备普通的 `type_tag`、`encode` 和 `decode` 接口；两个生命周期动词 `static function void free(T obj)` 和 `static function void clear()` 由 `shuttle_codec_ref #(T)` 提供：
+引用作为另一条消息的字段时，编解码器同样写 `shuttle_codec_ref #(T)`；句柄队列使用 `shuttle_codec_vec_ref #(T)`，每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。（反射类里也可以用同一个编解码器作为整句柄条目，见[反射宏](#reflection-macros)。）类型标签按普通值类型的规则解析，见[类型标签](typetag.md)。
 
-- 类型标签就是普通反射宏给出的类名，这里是 `"FObj"`，反射宏运行时会登记它。`T` 和普通消息类型一样配标准入口：`shuttle_publisher #(T, C)`、`shuttle_mailbox #(T, C)::new(topic, ...)`、`shuttle_subscriber #(T)::sub*(pattern, sink)` 或 `shuttle_subscribe_bytes*(pattern, sink)`、`shuttle_requester #(TReq, TResp, CReq, CResp)` / 应答发布者的 `reply`。SV 入口从值类型参数经 `shuttle_type_tag #(T)::get()` 解析类型标签，不从实参接收；请求方的请求用 `TReq`、应答订阅用 `TResp`，编解码器参数不决定标签。原始字节入口没有类型过滤。跨语言 topic 两边用同一个拼写。引用类自带 `encode` / `decode`，所以 `C` 默认取 `T`；需要换一种编码方式时，再显式给出编解码器。
-- sink 拿到原始 `byte payload[]`，调用 `shuttle_packer #(T)::unpack(payload)` 解码。清理钩子拿到同一份载荷，在钩子里解码。有类型的 mailbox 在 nonblocking 投递回调里内部解码，mailbox item 里存的就是 `T` 值（或对象句柄），读取方不需要再解。
-- 需要处理多个类型标签的接收方用无类型 sink，按 `meta.type_tag` 选分支；原始 `shuttle_mailbox_bytes` 用原始字节入口注册，把每个类型标签的原始字节排进队列。有类型的 mailbox 在类型上只接收一种类型标签。不存在类型化引用 sink 家族，也没有引用专用的发布者、mailbox 或订阅入口。
-- 反射消息里的字段直接用 `T` 当编解码器（`` `shuttle_field(obj, T) ``），不需要 typedef。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起放在字段里。
-- `shuttle_codec_ref #(T)::free(obj)` 删除 `obj` 的绑定。等到在途帧都不再需要解出该对象后再调用。解码已释放的 id 时得到 `null`，并记一条 error，绝不静默指向别的对象；编码 `null` 会记一条 error 并写入 id `0`，id `0` 解码回 `null`。`shuttle_codec_ref #(T)::clear()` 删除 `T` 的全部绑定。没有 `alloc`、id→对象查找、id 表访问或查询用的 DPI 入口。用 `free` 这个名字是因为 VCS 2018.09 把 `release` 当保留字。
-
-表、编码和解析都留在 `sv/shuttle/codec.svh`；broker 完全不认识引用，所以名字 ∩ 类型过滤、触发器、顺序和跨语言路由都与值帧相同。codec 生成走同一套反射机制，发布者、请求方、mailbox 和订阅代码里都没有引用专用分支。
+句柄类在其余入口里没有任何特殊之处：`shuttle_codec_ref #(T)` 就是普通入口的 `C` 参数，sink 或清理钩子用同一个 `shuttle_packer #(T, C)` 解原始字节。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起传输。
 
 ### 枚举（SystemVerilog） {#enums}
 

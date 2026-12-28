@@ -30,90 +30,66 @@ width; the fixed-width types in the table are the portable spelling for cross-la
 SV codec formals are carriers: a field may use any assignment-compatible type of the same width
 (for example `logic [31:0]` with `shuttle_codec_u32`), and the codec decides the encoding.
 
-SV also has the object-reference field codec `shuttle_codec_ref #(T)`: it writes a 4-byte big-endian
-`u32` id into the frame and resolves the id on the SV side; a reference queue uses
-`shuttle_codec_vec_ref #(T)`. They have no C++ counterpart; see [Object references](#object-references).
-
 ### Object references (SystemVerilog) {#object-references}
 
-A reference is a field codec, not a separate messaging path: a reference frame carries a 4-byte
-big-endian `u32` id, exactly like a reflected `logic [31:0]` field, and the id table is internal
-to the owning side. `shuttle_codec_ref #(T)` is used like `shuttle_codec_u8`; a handle class uses the ordinary
-reflection block and hands the whole handle to its only codec entry with
-`` `shuttle_this(shuttle_codec_ref #(T)) ``. `shuttle_this(k)` is the whole-object counterpart of
-`` `shuttle_base(T) ``: the codec receives the class handle instead of a member:
+An encoded value carries its data by value: a reflected message writes the fields it declares, and a
+handle to a live SV object cannot be copied that way — the object has runtime state and identity that
+the peer either does not have or must not duplicate. `shuttle_codec_ref #(T)` solves that: it is an
+ordinary field codec, used like `shuttle_codec_u8`, that encodes a handle as a 4-byte big-endian
+`u32` id and decodes the id back to the same handle. The id table lives only on the SV side that owns
+the objects; the frame is an ordinary value frame carrying a `u32`, exactly like a `logic [31:0]`
+field. It is a codec, not a second messaging path.
+
+The codec's public surface is a class with the ordinary codec methods plus the two lifetime verbs:
+
+```systemverilog
+class shuttle_codec_ref #(type T);
+  static function void encode(ref byte q[$], input T v);
+  static function void decode(const ref byte b[], ref int pos, output T v);
+  static function void free(input T obj);
+  static function void clear();
+endclass
+```
+
+- `encode` writes the handle's 4-byte big-endian id. A `null` handle logs an error and writes id `0`.
+- `decode` reads the id and resolves it to the bound handle. An id nobody holds — including one whose
+  binding was freed — resolves to `null` and logs an error, never a silent alias; id `0` decodes back
+  to `null`.
+- `free(obj)` drops the binding for `obj`; call it once no in-flight frame still needs to decode that
+  object. `clear()` drops every binding for `T`. There is no `alloc`, id→object lookup, id-table
+  access or lookup DPI entry.
+
+To carry a handle, pass `shuttle_codec_ref #(T)` explicitly as the codec parameter `C` of the entry;
+the class needs no generated codec surface and no reflection macros:
 
 ```systemverilog
 class FObj;
-  int unsigned hist[$];      // state an encoding cannot carry
-  `shuttle_reflect_begin(FObj)
-    `shuttle_this(shuttle_codec_ref #(FObj))
-  `shuttle_reflect_end
+  int unsigned hist[$];      // runtime state an encoding does not carry
 endclass
 
-shuttle_publisher #(FObj) pub = new ("demo.obj");
-shuttle_mailbox #(FObj) box = new ("demo.obj");
+shuttle_publisher #(FObj, shuttle_codec_ref #(FObj)) pub = new ("demo.obj");
+shuttle_mailbox #(FObj, shuttle_codec_ref #(FObj)) box = new ("demo.obj");
 FObj obj = new ();
 pub.publish_serial(obj);
 
-// sink: FObj got = shuttle_packer #(FObj)::unpack(payload);
-// typed mailbox reader: item.value is already the decoded FObj.
+// raw reader / sink: FObj got = shuttle_packer #(FObj, shuttle_codec_ref #(FObj))::unpack(payload);
+// typed mailbox reader: item.value is already the decoded FObj handle.
 shuttle_mailbox_item #(FObj) item;
 if (box.try_recv(item)) begin
   FObj got = item.value;
 end
-
-// field inside a reflected value message:
-class AskObj;
-  FObj         obj;          // 4 bytes in the encoding
-  logic [31:0] mode;
-  `shuttle_reflect_begin(AskObj)
-    `shuttle_field(obj, FObj)
-    `shuttle_field(mode, shuttle_codec_u32)
-  `shuttle_reflect_end
-endclass
-shuttle_requester #(AskObj, RspVal) rq = new ("svc.ask", "svc.rsp");  // unchanged
 ```
 
-The class has the ordinary `type_tag`, `encode` and `decode` surface; decode a payload with
-`shuttle_packer #(FObj)::unpack(payload)`.
-A queue of handles uses `shuttle_codec_vec_ref #(T)`: each element is the ordinary 4-byte id, and a
-null element is written as id 0. `shuttle_codec_ref #(T)` provides the two lifetime verbs,
-`static function void free(T obj)` and `static function void clear()`:
+A reference as a field of another message names the same codec, `shuttle_codec_ref #(T)`; a queue of
+handles uses `shuttle_codec_vec_ref #(T)`, each element being the ordinary 4-byte id with `null`
+written as id 0. (A reflected class can also use the same codec as a whole-handle entry; see
+[Reflection macros](#reflection-macros).) Type tags resolve like any other value type; see
+[Type tags](typetag.md).
 
-- The type tag is the ordinary reflection type tag, the class name `"FObj"` here, registered when the
-  reflection macro runs. `T` is used with the standard entries exactly as any other message
-  type: `shuttle_publisher #(T, C)`, `shuttle_mailbox #(T, C)::new(topic, ...)`,
-  `shuttle_subscriber #(T)::sub*(pattern, sink)` or `shuttle_subscribe_bytes*(pattern, sink)`, and
-  `shuttle_requester #(TReq, TResp, CReq, CResp)` / a response publisher's `reply`. Every SV entry
-  resolves its tag from its value-type parameter through `shuttle_type_tag #(T)::get()` rather than
-  from a tag argument; the requester uses `TReq` for requests and `TResp` for its response
-  subscription, and codec parameters do not set the tag. Raw byte entries have no type filter. The same tag spelling is
-  used on both sides of a cross-language topic. The reference class exposes `encode` / `decode`, so `C`
-  defaults to `T`; pass a different codec type to replace the byte layout.
-- A sink receives raw `byte payload[]` and calls `shuttle_packer #(T)::unpack(payload)`; a
-  cleanup hook gets the same payload and decodes it there. A typed mailbox decodes inside its
-  nonblocking delivery callback, so its item already holds the `T` value (or handle) and the
-  reader does not unpack.
-- Multi-type receivers use one untyped sink and select the decoder arm on `meta.type_tag`; a raw
-  `shuttle_mailbox_bytes` uses the raw byte entries and queues raw bytes of every type tag. A typed
-  mailbox is bound to one type tag by construction. There is no typed reference sink family and no reference
-  publisher/mailbox/subscription flavour.
-- A field inside a reflected message names `T` itself as its codec (`` `shuttle_field(obj, T) ``);
-  no typedef is needed. Request/response uses the ordinary `shuttle_requester`, a plain sink and
-  `shuttle_publisher::reply`, and may carry handles next to data this way.
-- `shuttle_codec_ref #(T)::free(obj)` drops the binding for `obj`; call it once no in-flight frame
-  still needs to decode that object. A frame whose id was freed resolves to `null` and logs
-  an error when decoded (never a silent alias); encoding `null` logs an error and writes id `0`,
-  which decodes back to `null`. `shuttle_codec_ref #(T)::clear()` drops every binding for `T`. There is
-  no `alloc`, id→object lookup, id-table access or lookup DPI entry. `free` is named so because
-  VCS 2018.09 reserves `release`.
-
-The table, the encoding and the resolution stay in `sv/shuttle/codec.svh`; the broker never learns
-about references, so name ∩ type targeting, triggers, ordering and cross-language routing behave
-exactly as for a value frame. Codec generation is the same reflection mechanism as
-the value form, so there is no reference-specific branch in the publisher, requester, mailbox or
-subscription code.
+Nothing else changes for a handle class: `shuttle_codec_ref #(T)` is just the `C` parameter of the
+ordinary entries, and a sink or cleanup hook decodes raw bytes with the same `shuttle_packer #(T, C)`.
+Request/response uses the ordinary `shuttle_requester`, a plain sink and `shuttle_publisher::reply`,
+so handles can travel next to data.
 
 ### Enums (SystemVerilog) {#enums}
 
