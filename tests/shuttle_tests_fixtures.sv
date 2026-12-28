@@ -110,7 +110,7 @@ package shuttle_tests_fixtures;
   class XMid extends XHead;
     shortint level;
     `shuttle_reflect_begin(XMid)
-      `shuttle_base(XHead)
+      `shuttle_base(XHead, XHead)
       `shuttle_field(level, shuttle_codec_i16)
     `shuttle_reflect_end
   endclass
@@ -118,7 +118,7 @@ package shuttle_tests_fixtures;
   class XChain extends XMid;
     byte flag;
     `shuttle_reflect_begin(XChain)
-      `shuttle_base(XMid)
+      `shuttle_base(XMid, XMid)
       `shuttle_field(flag, shuttle_codec_u8)
     `shuttle_reflect_end
   endclass

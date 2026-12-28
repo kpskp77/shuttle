@@ -43,9 +43,10 @@ package shuttle_demo_msgs;
   endclass
 
   // ── Inherited message classes: counterpart of UartHeader/UartFrame/UartTagged in shuttle_demo_msgs.hpp ──
-  // `shuttle_base(T)` encodes the direct base subobject through T's own codec, so each level lists
-  // only its own fields — the SV twin of SHUTTLE_REFLECT_DERIVED. Byte order is base first, then
-  // own fields, which is exactly the flat listing; here the inherited fields are written once.
+  // `shuttle_base(Base, K)` encodes the direct base subobject through Base's codec K
+  // (Base itself here, because the base uses the reflection macros), so each level lists only its
+  // own fields — the SV twin of SHUTTLE_REFLECT_DERIVED. Byte order is base first, then own fields,
+  // which is exactly the flat listing; here the inherited fields are written once.
   class UartHeader;
     int unsigned addr;
     `shuttle_reflect_begin(UartHeader)
@@ -56,7 +57,7 @@ package shuttle_demo_msgs;
   class UartFrame extends UartHeader;
     int unsigned data;
     `shuttle_reflect_begin(UartFrame)
-      `shuttle_base(UartHeader)
+      `shuttle_base(UartHeader, UartHeader)
       `shuttle_field(data, shuttle_codec_u32)
     `shuttle_reflect_end
   endclass
@@ -64,7 +65,7 @@ package shuttle_demo_msgs;
   class UartTagged extends UartFrame;
     byte flags;
     `shuttle_reflect_begin(UartTagged)
-      `shuttle_base(UartFrame)
+      `shuttle_base(UartFrame, UartFrame)
       `shuttle_field(flags, shuttle_codec_u8)
     `shuttle_reflect_end
   endclass

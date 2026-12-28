@@ -20,12 +20,12 @@ C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把�
 
 `shuttle_reflect_begin(T)
   `shuttle_field(f, k)
-  `shuttle_base(Base)
+  `shuttle_base(Base, K)
 `shuttle_reflect_end
 
 `shuttle_codec_begin(C, T)
   `shuttle_field(f, k)
-  `shuttle_codec_base(Base, K)
+  `shuttle_base(Base, K)
 `shuttle_codec_end
 ```
 
@@ -51,8 +51,8 @@ SV 的反射宏写在类体内，生成消息类约定：可选的 `type_tag`（
 - **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_codec_vec_u32`）；字段声明必须和元素类型完全一致。通用形式是 `shuttle_codec_vec #(ElementType, ElementCodec)`：自定义类只要提供标准编解码接口，就写 `shuttle_codec_vec #(Inner, Inner)`；也可以传入自定义元素编解码器。`shuttle_codec_vec_u8` … `shuttle_codec_vec_string` 这些别名是通用编解码器的 typedef 预设；引用队列使用 `shuttle_codec_vec_ref #(T)`（即 `shuttle_codec_vec #(T, shuttle_codec_ref #(T))` 的预设）。
 - **枚举** 直接把 `shuttle_codec_enum #(E)` 当成编解码器名；枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`），详见[枚举](codec.md#enums)。
 - **`` `shuttle_reflect_this(T) ``** 把句柄类反射成对象引用。它写在类作用域，一条语句代替整个 `begin` / `end` 块，生成 `type_tag` 和标准的 `encode` / `decode` 接口，整个对象经 `shuttle_codec_ref #(T)` 编解码。它没有字段条目，也不能和 `shuttle_field` / `shuttle_base` 混用。
-- **`` `shuttle_base(Base) ``** 把直接基类子对象当作一个整体，经基类生成的 `encode` / `decode` 编解码；继承链可以组合。基类本身也必须用反射宏。
-- **外部编解码器。** 无法修改源码的类（例如第三方类）把字段列表放到另一个类 `C` 里，用 `` `shuttle_codec_begin(C, T) `` 和 `` `shuttle_codec_end `` 包住。`C` 提供同样的 `encode` / `decode`，可以当字段编解码器，也可以传给 `shuttle_publisher` / `shuttle_packer` / `shuttle_requester` / `shuttle_mailbox` 的 `C` 参数，或当 `shuttle_codec_vec` 的元素编解码器。`shuttle_field` 读 `T` 的字段，这些字段必须对 `C` 可见（默认的 public 即可）。宏不生成也不登记 `type_tag`：需要可移植标签时，另外用 `` `shuttle_register_type `` 登记，或者接受 `$typename(T)` 回退。`` `shuttle_codec_base(Base, K) `` 经 `Base` 的编解码器 `K` 编解码直接基类子对象，`K` 可以是反射宏生成的，也可以是外部生成的。
+- **`` `shuttle_base(Base, K) ``** 把直接基类子对象当作一个整体，经基类的编解码器 `K` 编解码；继承链可以组合。基类自身用反射宏时把 `K` 写成 `Base`，用外部或手写编解码器时写对应的编解码器类。
+- **外部编解码器。** 无法修改源码的类（例如第三方类）把字段列表放到另一个类 `C` 里，用 `` `shuttle_codec_begin(C, T) `` 和 `` `shuttle_codec_end `` 包住。`C` 提供同样的 `encode` / `decode`，可以当字段编解码器，也可以传给 `shuttle_publisher` / `shuttle_packer` / `shuttle_requester` / `shuttle_mailbox` 的 `C` 参数，或当 `shuttle_codec_vec` 的元素编解码器。`shuttle_field` 读 `T` 的字段，这些字段必须对 `C` 可见（默认的 public 即可）。宏不生成也不登记 `type_tag`：需要可移植标签时，另外用 `` `shuttle_register_type `` 登记，或者接受 `$typename(T)` 回退。
 
 ```systemverilog
 class VendorCodec;

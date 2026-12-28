@@ -25,12 +25,12 @@ bytes are described in [Codecs](codec.md); the identity is described in
 
 `shuttle_reflect_begin(T)
   `shuttle_field(f, k)
-  `shuttle_base(Base)
+  `shuttle_base(Base, K)
 `shuttle_reflect_end
 
 `shuttle_codec_begin(C, T)
   `shuttle_field(f, k)
-  `shuttle_codec_base(Base, K)
+  `shuttle_base(Base, K)
 `shuttle_codec_end
 ```
 
@@ -89,8 +89,9 @@ entries:
   at class scope that replaces the begin/end block and emits `type_tag` plus the standard `encode` /
   `decode` surface, encoding the whole object through `shuttle_codec_ref #(T)`. It has no field
   entries and is not combined with `shuttle_field` / `shuttle_base`.
-- `` `shuttle_base(Base) `` encodes/decodes the direct base subobject as a unit through the base's
-  generated `encode` / `decode`; chains compose. The base must itself use the reflection macros.
+- `` `shuttle_base(Base, K) `` encodes/decodes the direct base subobject as a unit through the
+  base's codec `K`; chains compose. Write `K` as `Base` when the base itself uses the reflection
+  macros, or name a separate external or hand-written codec otherwise.
 - **External codecs.** A class that cannot carry macros (for example a third-party class) gets its
   field list in a separate class `C` using `` `shuttle_codec_begin(C, T) `` / `` `shuttle_codec_end ``.
   `C` exposes the same `encode` / `decode` surface and works as a field codec, as the `C` parameter
@@ -98,8 +99,6 @@ entries:
   `shuttle_codec_vec` element codec; fields of `T` named by `shuttle_field` must be visible to `C`
   (public, the SV default). The macros generate and register no `type_tag`: supply a portable tag
   separately with `` `shuttle_register_type `` or rely on the `$typename(T)` fallback.
-  `` `shuttle_codec_base(Base, K) `` encodes/decodes the direct base subobject through `K`, where
-  `K` is `Base`'s reflection-generated or external codec.
 
 ```systemverilog
 class VendorCodec;

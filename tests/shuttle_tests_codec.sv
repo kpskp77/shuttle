@@ -125,7 +125,7 @@ module shuttle_tests_codec;
     `shuttle_reflect_end
   endclass
 
-  // External codecs compose with inheritance through shuttle_codec_base.
+  // External codecs compose with inheritance through shuttle_base.
   class VendorBase;
     logic [15:0] id;
   endclass
@@ -142,7 +142,7 @@ module shuttle_tests_codec;
 
   class VendorDerivedCodec;
     `shuttle_codec_begin(VendorDerivedCodec, VendorDerived)
-      `shuttle_codec_base(VendorBase, VendorBaseCodec)
+      `shuttle_base(VendorBase, VendorBaseCodec)
       `shuttle_field(label, shuttle_codec_string)
     `shuttle_codec_end
   endclass

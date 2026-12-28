@@ -69,27 +69,28 @@ end else begin \
   k::decode(b, pos, o.f); \
 end
 
-// `shuttle_base(T) — encode/decode the direct base subobject as a unit through T's own codec,
-// instead of repeating the inherited field names. Chains compose: each level names its direct
-// base, and that base may itself use `shuttle_base. Requires T to carry the macro-generated
-// static surface (encode / decode), from either reflection form.
-// The unpack side goes through a T-typed handle copy because VCS 2018 ref formals demand an
-// exact type match (a derived handle is rejected); generated entry points construct `o` before
-// _codec_ runs, so writing through the handle copy lands on the same object.
+// `shuttle_base(Base, K) — encode/decode the direct base subobject as a unit through K,
+// instead of repeating the inherited field names. K is Base's codec: Base itself when the
+// base uses reflection macros (`shuttle_reflect_begin), or a separate codec class exposing
+// the encode / decode surface (external via `shuttle_codec_begin or hand-written). Chains
+// compose: each level names its direct base, and that base may itself use `shuttle_base.
+// The unpack side goes through a Base-typed handle copy because VCS 2018 ref formals demand
+// an exact type match (a derived handle is rejected); generated entry points construct `o`
+// before _codec_ runs, so writing through the handle copy lands on the same object.
 // Usage:
 //   class Base; ... `shuttle_reflect_begin(Base) ... `shuttle_reflect_end  endclass
 //   class Derived extends Base;
 //     `shuttle_reflect_begin(Derived)
-//     `shuttle_base(Base)
+//     `shuttle_base(Base, Base)
 //     `shuttle_field(data, shuttle_codec_u32)
 //     `shuttle_reflect_end
 //   endclass
-`define shuttle_base(T) \
+`define shuttle_base(Base, K) \
 if (packing) begin \
-  T::encode(q, o); \
+  K::encode(q, o); \
 end else begin \
-  T base_ = o; \
-  T::decode(b, pos, base_); \
+  Base base_ = o; \
+  K::decode(b, pos, base_); \
 end
 
 `define shuttle_reflect_end \
@@ -136,10 +137,9 @@ endfunction
 // performs no tag registration: the tag is a separate contract for T, supplied
 // by `shuttle_register_type(T, "Tag") or $typename(T) fallback.
 //
-// `shuttle_codec_base(Base, K) encodes / decodes the direct base subobject of
-// T through K, where K is Base's codec — either `shuttle_reflect_begin on Base
-// or `shuttle_codec_begin(K, Base). The same exact-ref handle copy as
-// `shuttle_base keeps the write on the original derived object.
+// A derived external codec composes a base subobject with
+// `shuttle_base(Base, K), where K is Base's codec — Base itself when Base uses
+// reflection macros, or another external / hand-written codec.
 `define shuttle_codec_begin(C, T) \
 static function automatic void encode(ref byte q[$], input T o); \
   byte b_[]; \
@@ -153,14 +153,6 @@ static function automatic void decode(const ref byte b[], ref int pos, ref T o);
 endfunction \
 static function automatic void _codec_(ref byte q[$], const ref byte b[], ref int pos, ref T o, \
                                        input bit packing);
-
-`define shuttle_codec_base(Base, K) \
-if (packing) begin \
-  K::encode(q, o); \
-end else begin \
-  Base base_ = o; \
-  K::decode(b, pos, base_); \
-end
 
 `define shuttle_codec_end \
 endfunction
