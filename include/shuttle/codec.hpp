@@ -674,12 +674,18 @@ std::string type_tag_of() {
 #define SHUTTLE_FIELD_AS(f, ...) SHUTTLE_DETAIL_FIELD_BODY(f, __VA_ARGS__)
 #define SHUTTLE_FIELD(f) SHUTTLE_DETAIL_FIELD_BODY(f, ::shuttle::detail::DefaultFieldCodec)
 
-#define SHUTTLE_BASE(BaseType)                                                 \
-  if constexpr (Packing) {                                                     \
-    ::shuttle::Codec<BaseType>::encode(*w, static_cast<const BaseType&>(*in)); \
-  } else {                                                                     \
-    static_cast<BaseType&>(*out) = ::shuttle::Codec<BaseType>::decode(*r);     \
+#define SHUTTLE_DETAIL_BASE_BODY(BaseType, ...)                                        \
+  if constexpr (Packing) {                                                             \
+    ::shuttle::detail::ResolveFieldCodec<BaseType, __VA_ARGS__>::type::encode(         \
+        *w, static_cast<const BaseType&>(*in));                                        \
+  } else {                                                                             \
+    static_cast<BaseType&>(*out) =                                                     \
+        ::shuttle::detail::ResolveFieldCodec<BaseType, __VA_ARGS__>::type::decode(*r); \
   }
+
+#define SHUTTLE_BASE_AS(BaseType, ...) SHUTTLE_DETAIL_BASE_BODY(BaseType, __VA_ARGS__)
+#define SHUTTLE_BASE(BaseType) \
+  SHUTTLE_DETAIL_BASE_BODY(BaseType, ::shuttle::detail::DefaultFieldCodec)
 
 #define SHUTTLE_REFLECT(Type, ...)                                         \
   SHUTTLE_REFLECT_BEGIN(Type)                                              \

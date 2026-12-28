@@ -9,6 +9,7 @@ C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把�
 #define SHUTTLE_FIELD(field)
 #define SHUTTLE_FIELD_AS(field, MyCodec)
 #define SHUTTLE_BASE(BaseType)
+#define SHUTTLE_BASE_AS(BaseType, MyCodec)
 #define SHUTTLE_REFLECT_END
 
 #define SHUTTLE_REFLECT(Type, ...)
@@ -38,10 +39,11 @@ C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT
 - `SHUTTLE_FIELD(field)` 使用 `Codec<std::decay_t<decltype(field)>>`。
 - `SHUTTLE_FIELD_AS(field, MyCodec)` 改用 `MyCodec`；它可以是一个自定义字段编解码类，也可以是模板特化，例如 `shuttle::VectorCodec<std::uint16_t, MyCodec>`。
 - `SHUTTLE_BASE(BaseType)` 经 `Codec<BaseType>` 编解码直接基类子对象；基类本身必须有编解码器。
+- `SHUTTLE_BASE_AS(BaseType, MyCodec)` 改用 `MyCodec`，不经过 `Codec<BaseType>`。基类的编解码器独立成类，或者同一个基类需要另一套布局时，用它指定。
 
 `SHUTTLE_REFLECT(Type, fields...)` 等价于 `BEGIN` + 每个字段一个 `SHUTTLE_FIELD` + `END`。`SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)` 等价于 `BEGIN` + `SHUTTLE_BASE(BaseType)` + 每个字段一个 `SHUTTLE_FIELD` + `END`；它要求单一的公开基类，并至少列出一个自有字段。
 
-字段的字节布局由它的编解码器决定，与 C++ 声明拼写无关。字段编解码器必须提供 `available`、`encode(Writer&, const F&)` 和 `decode(Reader&)`；编解码器缺失或不可用时在编译期失败。
+字段的字节布局由它的编解码器决定，与 C++ 声明拼写无关。字段或基类的编解码器必须提供 `available`、`encode(Writer&, const T&)` 和 `decode(Reader&)`；编解码器缺失或不可用时在编译期失败。
 
 ## SystemVerilog 反射 {#systemverilog-reflection}
 

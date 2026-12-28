@@ -180,6 +180,28 @@ SHUTTLE_BASE(UnifiedBase)
 SHUTTLE_FIELD(tail)
 SHUTTLE_REFLECT_END
 
+// SHUTTLE_BASE_AS: the base has a separate hand-written codec instead of Codec<Base>.
+struct SeparateBase {
+  std::uint16_t raw = 0;
+};
+struct SeparateBaseCodec {
+  static constexpr bool available = true;
+  static void encode(shuttle::Writer& w, const SeparateBase& v) {
+    w.u16(static_cast<std::uint16_t>((v.raw >> 8) | (v.raw << 8)));
+  }
+  static SeparateBase decode(shuttle::Reader& r) {
+    const auto v = r.u16();
+    return SeparateBase{static_cast<std::uint16_t>((v >> 8) | (v << 8))};
+  }
+};
+struct SeparateDerived : SeparateBase {
+  std::uint8_t tail = 0;
+};
+SHUTTLE_REFLECT_BEGIN(SeparateDerived)
+SHUTTLE_BASE_AS(SeparateBase, SeparateBaseCodec)
+SHUTTLE_FIELD(tail)
+SHUTTLE_REFLECT_END
+
 // A type with no codec (used by the static-capability probe)
 struct NotReflected {
   int x = 0;
@@ -531,6 +553,20 @@ void shuttle_tests_codec() {
            "the custom layout decodes the value back");
     expect(shuttle::type_tag_of<UartTx>() == "UartTx",
            "the reflected type name is independent of the codec implementation");
+  });
+
+  // case18: SHUTTLE_BASE_AS selects a base codec not named Codec<BaseType>.
+  run_case(__func__, "case18", [] {
+    expect(!shuttle::has_codec_v<SeparateBase>,
+           "the custom base codec does not require Codec<BaseType>");
+    SeparateDerived d;
+    d.raw = 0x1234;
+    d.tail = 0x56;
+    const bytes enc = shuttle::encode(d);
+    expect_bytes(enc, hex({0x34, 0x12, 0x56}), "SHUTTLE_BASE_AS encodes the base through MyCodec");
+    const SeparateDerived back = shuttle::decode<SeparateDerived>(enc);
+    expect_eq(static_cast<long long>(back.raw), 0x1234, "SHUTTLE_BASE_AS base round trip");
+    expect_eq(static_cast<long long>(back.tail), 0x56, "SHUTTLE_BASE_AS derived round trip");
   });
 
   report(__func__);

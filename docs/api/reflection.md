@@ -14,6 +14,7 @@ bytes are described in [Codecs](codec.md); the identity is described in
 #define SHUTTLE_FIELD(field)
 #define SHUTTLE_FIELD_AS(field, MyCodec)
 #define SHUTTLE_BASE(BaseType)
+#define SHUTTLE_BASE_AS(BaseType, MyCodec)
 #define SHUTTLE_REFLECT_END
 
 #define SHUTTLE_REFLECT(Type, ...)
@@ -52,6 +53,9 @@ the generated functions.
   class or a template specialization such as `shuttle::VectorCodec<std::uint16_t, MyCodec>`.
 - `SHUTTLE_BASE(BaseType)` encodes and decodes the direct base subobject through
   `Codec<BaseType>`; the base must itself have a codec.
+- `SHUTTLE_BASE_AS(BaseType, MyCodec)` uses `MyCodec` instead of `Codec<BaseType>`; use it when
+  the base's codec is a separate external or hand-written class, or when the base needs another
+  layout.
 
 `SHUTTLE_REFLECT(Type, fields...)` is shorthand for `BEGIN` + one `SHUTTLE_FIELD` per field +
 `END`. `SHUTTLE_REFLECT_DERIVED(Type, BaseType, fields...)` is shorthand for `BEGIN` +
@@ -59,8 +63,8 @@ the generated functions.
 requires at least one own field.
 
 A field's byte layout is fixed by its codec type, not by its C++ declaration spelling. A field
-codec must provide `available`, `encode(Writer&, const F&)` and `decode(Reader&)`; a missing or
-unavailable codec fails at compile time.
+or base codec must provide `available`, `encode(Writer&, const T&)` and `decode(Reader&)`; a
+missing or unavailable codec fails at compile time.
 
 ## SystemVerilog reflection {#systemverilog-reflection}
 
