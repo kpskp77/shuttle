@@ -4,8 +4,8 @@ C++ and SystemVerilog use one binary layout for every encoded value: frames that
 boundary, payloads read by byte subscribers, and values stored in mailboxes. A type is encoded
 through a codec type that is separate from the value type: a reflected struct or class lists its
 fields in declaration order and names a codec per field; a custom whole-object codec wraps that
-field list or replaces it; a class whose definition cannot be edited can list its fields in a
-separate codec class with the external-codec macros. The C++ and SV spellings of the same concept
+field list or replaces it; a class whose definition cannot be edited can generate a separate codec
+class with the external reflection macros. The C++ and SV spellings of the same concept
 are shown side by side below. Reflection macros are in [Reflection macros](reflection.md); message
 type identity is defined in [Type tags](typetag.md).
 
@@ -194,8 +194,10 @@ On the SV side a reflected message class follows the codec-class convention gene
 [reflection macros](reflection.md): an optional `type_tag`, static `encode` and `decode`; the field-list form also
 generates the internal `_codec_` dual-mode field function. The framework packs through the selected
 codec `C::encode`, so a handle class can be null without dereferencing `this`; with no explicit
-`C`, the codec is the class itself. An external codec generated with `` `shuttle_codec_begin(C, T) `` exposes the
-same `encode` / `decode` surface without `type_tag`; select it explicitly by passing `C`.
+`C`, the codec is the class itself. An external codec generated with
+`` `shuttle_reflect_external_begin(T, C) `` defines class `C` with the same `encode` / `decode`
+surface; the macro also emits `C::type_tag` and registers `T`'s tag. Select the external codec
+explicitly as the codec-type argument.
 `encode` / `decode` use the same `_codec_` field list as the message
 class, so a hand-written whole-object codec can call them and add its own framing around the
 fields. Built-in scalar codecs (`shuttle_codec_u8`, …, `shuttle_codec_string`) provide only `encode` and

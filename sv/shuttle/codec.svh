@@ -28,10 +28,11 @@
 //   static function automatic void encode(ref byte q[$], Txn o);
 //   static function automatic void decode(const ref byte b[], ref int pos, Txn o);
 //
-// A type that cannot carry the reflection macros uses the external-codec form
-// in sv/shuttle/reflect.svh: `shuttle_codec_begin(C, T)` / `shuttle_codec_end`
-// in a separate class C generates the same encode / decode surface, with no
-// type_tag. Pass C as the separate codec parameter:
+// A type that cannot carry the reflection macros uses the external-reflection
+// form in sv/shuttle/reflect.svh: `shuttle_reflect_external_begin(T, C)` /
+// `shuttle_reflect_external_end` generates a complete class C with the same
+// encode / decode surface and registers T's type_tag. Pass C as the separate
+// codec parameter:
 //
 //   `shuttle_publisher #(T, C)
 //   `shuttle_packer #(T, C)::unpack(bytes)

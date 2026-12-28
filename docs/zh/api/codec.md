@@ -1,6 +1,6 @@
 # 编解码 {#codec}
 
-C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节订阅者读到的 payload、mailbox 里存的值，都按这套规则编码。每个类型都通过一个编解码器编码，编解码器与值类型分开：编解码器本身也是一个类型，负责把值写成字节、再从字节还原值。反射结构体或反射类按声明顺序列出字段，并给每个字段指定编解码器；手写的整对象编解码器可以包住这份字段列表，也可以完全替换它。无法修改定义的类可以借助外部编解码器宏，把字段列表写到另一个编解码器类里。同一概念在两种语言里的写法并列如下。反射宏另见[反射宏](reflection.md)，消息类型标识见[类型标签](typetag.md)。
+C++ 和 SystemVerilog 共用同一套二进制布局。跨语言的帧、字节订阅者读到的 payload、mailbox 里存的值，都按这套规则编码。每个类型都通过一个编解码器编码，编解码器与值类型分开：编解码器本身也是一个类型，负责把值写成字节、再从字节还原值。反射结构体或反射类按声明顺序列出字段，并给每个字段指定编解码器；手写的整对象编解码器可以包住这份字段列表，也可以完全替换它。无法修改定义的类可以用外部反射宏生成独立的编解码器类，把字段列表写在宏里。同一概念在两种语言里的写法并列如下。反射宏另见[反射宏](reflection.md)，消息类型标识见[类型标签](typetag.md)。
 
 ## 内置编解码器 {#built-in-codecs}
 
@@ -130,7 +130,7 @@ C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `
 
 按值类型参数化的入口都从对应的值类型解析类型标签：C++ 经 `TypeTag<T>`，SV 经 `shuttle_type_tag #(T)::get()`。原始字节入口没有类型过滤。完整规则见[类型标签](typetag.md)。
 
-SV 侧的反射消息类遵循[反射宏](reflection.md)生成的编解码约定：可选的 `type_tag`、静态 `encode` 和 `decode`；字段列表形式另外生成内部的 `_codec_` 双模字段函数。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。用 `shuttle_codec_begin(C, T)` 生成的类 `C` 在类外提供同样的 `encode` / `decode`，但不带 `type_tag`；用到它的入口要显式写出 `C`。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_codec_u8` … `shuttle_codec_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_codec_i32)`。
+SV 侧的反射消息类遵循[反射宏](reflection.md)生成的编解码约定：可选的 `type_tag`、静态 `encode` 和 `decode`；字段列表形式另外生成内部的 `_codec_` 双模字段函数。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。用 `shuttle_reflect_external_begin(T, C)` 生成的外部编解码器类 `C` 提供同样的 `encode` / `decode`，宏还会写出 `C::type_tag` 并登记 `T` 的标签；用到它的入口要显式写出 `C`。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_codec_u8` … `shuttle_codec_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_codec_i32)`。
 
 SV 的反射类不再生成 `unpack`。要把 payload 字节还原成值，统一写 `shuttle_packer #(T, C)::unpack`：`T` 是值类型，`C` 是编解码器类型；反射类省略 `C` 时默认取 `T`。`int v = shuttle_packer #(int, shuttle_codec_i32)::unpack(b);` 用显式编解码器解原生值，`UartTx tx = shuttle_packer #(UartTx)::unpack(b);` 用反射类自带的编解码器。packer 看不到类型标签。
 

@@ -102,21 +102,17 @@ module shuttle_tests_codec;
     `shuttle_reflect_end
   endclass
 
-  // A third-party-style class carries no reflection macros; VendorCodec names its
-  // field list from outside, and the tag is registered separately.
+  // A third-party-style class carries no reflection macros; the external reflection
+  // macro generates VendorCodec and registers the tag for VendorMsg.
   class VendorMsg;
     logic [15:0] code;
     string       label;
   endclass
 
-  `shuttle_register_type(VendorMsg, "vendor_msg")
-
-  class VendorCodec;
-    `shuttle_codec_begin(VendorCodec, VendorMsg)
-      `shuttle_field(code, shuttle_codec_u16)
-      `shuttle_field(label, shuttle_codec_string)
-    `shuttle_codec_end
-  endclass
+  `shuttle_reflect_external_begin(VendorMsg, VendorCodec)
+    `shuttle_field(code, shuttle_codec_u16)
+    `shuttle_field(label, shuttle_codec_string)
+  `shuttle_reflect_external_end
 
   class VendorEnvelope;
     VendorMsg msg;
@@ -134,18 +130,14 @@ module shuttle_tests_codec;
     string label;
   endclass
 
-  class VendorBaseCodec;
-    `shuttle_codec_begin(VendorBaseCodec, VendorBase)
-      `shuttle_field(id, shuttle_codec_u16)
-    `shuttle_codec_end
-  endclass
+  `shuttle_reflect_external_begin(VendorBase, VendorBaseCodec)
+    `shuttle_field(id, shuttle_codec_u16)
+  `shuttle_reflect_external_end
 
-  class VendorDerivedCodec;
-    `shuttle_codec_begin(VendorDerivedCodec, VendorDerived)
-      `shuttle_base(VendorBase, VendorBaseCodec)
-      `shuttle_field(label, shuttle_codec_string)
-    `shuttle_codec_end
-  endclass
+  `shuttle_reflect_external_begin(VendorDerived, VendorDerivedCodec)
+    `shuttle_base(VendorBase, VendorBaseCodec)
+    `shuttle_field(label, shuttle_codec_string)
+  `shuttle_reflect_external_end
 
   task automatic case_enum_codec();
     automatic EnumMsg m = new();
@@ -343,7 +335,8 @@ module shuttle_tests_codec;
     check(d_got != null && d_got.id == 16'habcd && d_got.label == "v",
           "external_codec.base_roundtrip");
 
-    check(shuttle_type_tag #(VendorMsg)::get() == "vendor_msg", "external_codec.tag");
+    check(VendorCodec::type_tag == "VendorMsg", "external_codec.class_tag");
+    check(shuttle_type_tag #(VendorMsg)::get() == "VendorMsg", "external_codec.tag");
     sub = shuttle_subscriber #(VendorMsg)::sub_nb("sv.t.external.vendor", rec);
     check(sub != null && pub != null, "external_codec.publish_valid");
     m.code = 16'h9aBC;
