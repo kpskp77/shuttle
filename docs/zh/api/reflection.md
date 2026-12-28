@@ -67,11 +67,11 @@ endclass
 
 ## 上限与失败 {#limits-and-failures}
 
-C++ 反射最多支持 64 个字段，按声明顺序求值。SV 的单字段宏没有参数个数上限；不过 C++ 侧最多 64 个字段、声明顺序必须一致的约束同样适用于跨语言消息。字段列表形式的 `decode` 在目标句柄为 `null` 时新分配一个对象；`shuttle_reflect_this` 没有字段列表，句柄由引用编解码器解析，结果可以是 `null`。
+C++ 反射按声明顺序求值。可变参数简写 `SHUTTLE_REFLECT` 和 `SHUTTLE_REFLECT_DERIVED` 最多列出 64 个字段；三段式 `SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_REFLECT_END` 逐条写出字段，没有固定的字段数量上限。SV 的单字段宏同样没有参数个数上限；跨语言消息仍统一按字段声明顺序编码。字段列表形式的 `decode` 在目标句柄为 `null` 时新分配一个对象；`shuttle_reflect_this` 没有字段列表，句柄由引用编解码器解析，结果可以是 `null`。
 
 | 条件 | 失败方式 |
 |---|---|
-| 反射字段超过 64 个，或者字段缺少编解码器 | C++ 编译期 |
+| `SHUTTLE_REFLECT` 或 `SHUTTLE_REFLECT_DERIVED` 列出超过 64 个字段，或者字段缺少编解码器 | C++ 编译期 |
 | 派生类没有自有字段、基类非公开或是多继承、基类缺少编解码器 | C++ 编译期 |
 | 解码畸形数据：字符串长度超出数组 | SV 触发 `$fatal(1, "shuttle_codec: string length out of bounds")`；其他越界访问没有保护（编解码器只规定二进制布局，不负责校验所有输入） |
 

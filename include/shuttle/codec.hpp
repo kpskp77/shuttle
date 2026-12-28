@@ -540,8 +540,10 @@ std::string type_tag_of() {
 // Usage (at global scope):
 //   struct Txn { uint32_t addr; uint32_t data; std::string tag; };
 //   SHUTTLE_REFLECT(Txn, addr, data, tag)
-// Fields are encoded in declaration order, up to 64; member types must belong to the codec subset
-// (integers / floats / bool / string / enum / vector / array / already-registered nested structs).
+// Fields are encoded in declaration order. SHUTTLE_REFLECT and SHUTTLE_REFLECT_DERIVED accept up
+// to 64 fields; the three-piece SHUTTLE_REFLECT_BEGIN / SHUTTLE_FIELD / SHUTTLE_REFLECT_END form
+// has no fixed field count. Member types must belong to the codec subset (integers / floats /
+// bool / string / enum / vector / array / already-registered nested structs).
 
 #define SHUTTLE_DETAIL_CAT_(a, b) a##b
 #define SHUTTLE_DETAIL_CAT(a, b) SHUTTLE_DETAIL_CAT_(a, b)

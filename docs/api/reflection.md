@@ -115,15 +115,17 @@ endclass
 
 ## Limits and failures {#limits-and-failures}
 
-C++ reflection supports at most 64 fields and evaluates them in declaration order. SV's
-per-field macro has no arity cap, but the C++ counterpart's 64-field limit and declaration order
-still govern cross-language messages. Field-list `decode` allocates a new object when the target
-handle is `null`; `shuttle_reflect_this` has no field list and resolves the handle through the
-reference codec, which may return `null`.
+C++ reflection evaluates fields in declaration order. The variadic shorthands `SHUTTLE_REFLECT` and
+`SHUTTLE_REFLECT_DERIVED` accept at most 64 listed fields; the three-piece
+`SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_REFLECT_END` form has no fixed field-count
+limit. SV's per-field macro has no arity cap either; declaration order remains the cross-language
+contract. Field-list `decode` allocates a new object when the target handle is `null`;
+`shuttle_reflect_this` has no field list and resolves the handle through the reference codec,
+which may return `null`.
 
 | Condition | Failure |
 |---|---|
-| more than 64 reflected fields, or a field codec is missing | C++ compile time |
+| more than 64 fields in `SHUTTLE_REFLECT` or `SHUTTLE_REFLECT_DERIVED`, or a field codec is missing | C++ compile time |
 | derived type with no own fields, a non-public or multiple base, or a base without a codec | C++ compile time |
 | decoding malformed data: a string length beyond the array | SV `$fatal(1, "shuttle_codec: string length out of bounds")`; other out-of-bounds accesses are not guarded (the codec defines a binary layout, not a validating parser) |
 
