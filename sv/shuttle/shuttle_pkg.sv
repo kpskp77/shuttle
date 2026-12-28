@@ -6,8 +6,9 @@
 // type_tag / meta / subscription / mailbox / edge / publication / trigger / publisher /
 // requester / dispatch / codec), so each part can be read and reviewed on its own. Compile THIS file
 // only; the fragments are not standalone compilation units. The shuttle_reflect_begin
-// / shuttle_field / shuttle_reflect_end macros (sv/shuttle/reflect.svh) are
-// included after `endpackage` because `define has compilation-unit scope.
+// / shuttle_field / shuttle_reflect_end and shuttle_codec_begin / shuttle_codec_end
+// macros (sv/shuttle/reflect.svh) are included after `endpackage` because `define
+// has compilation-unit scope.
 //
 // Depends on: weave_pkg (../weave/sv/weave/weave_pkg.sv, compiled by the simulation
 // scripts along with this file) and simlog_pkg (../simlog/sv/simlog_pkg.sv,

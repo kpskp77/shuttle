@@ -102,6 +102,51 @@ module shuttle_tests_codec;
     `shuttle_reflect_end
   endclass
 
+  // A third-party-style class carries no reflection macros; VendorCodec names its
+  // field list from outside, and the tag is registered separately.
+  class VendorMsg;
+    logic [15:0] code;
+    string       label;
+  endclass
+
+  `shuttle_register_type(VendorMsg, "vendor_msg")
+
+  class VendorCodec;
+    `shuttle_codec_begin(VendorCodec, VendorMsg)
+      `shuttle_field(code, shuttle_codec_u16)
+      `shuttle_field(label, shuttle_codec_string)
+    `shuttle_codec_end
+  endclass
+
+  class VendorEnvelope;
+    VendorMsg msg;
+    `shuttle_reflect_begin(VendorEnvelope)
+      `shuttle_field(msg, VendorCodec)
+    `shuttle_reflect_end
+  endclass
+
+  // External codecs compose with inheritance through shuttle_codec_base.
+  class VendorBase;
+    logic [15:0] id;
+  endclass
+
+  class VendorDerived extends VendorBase;
+    string label;
+  endclass
+
+  class VendorBaseCodec;
+    `shuttle_codec_begin(VendorBaseCodec, VendorBase)
+      `shuttle_field(id, shuttle_codec_u16)
+    `shuttle_codec_end
+  endclass
+
+  class VendorDerivedCodec;
+    `shuttle_codec_begin(VendorDerivedCodec, VendorDerived)
+      `shuttle_codec_base(VendorBase, VendorBaseCodec)
+      `shuttle_field(label, shuttle_codec_string)
+    `shuttle_codec_end
+  endclass
+
   task automatic case_enum_codec();
     automatic EnumMsg m = new();
     automatic byte    q[$];
@@ -232,6 +277,84 @@ module shuttle_tests_codec;
     check(p2 != null && p2.code == 16'hbeef && p2.tag == 8'h42,
           "codec_unified.decode");
   endtask
+  class VendorSink implements shuttle_sink_nb;
+    int       count = 0;
+    VendorMsg last;
+    virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
+      last = shuttle_packer #(VendorMsg, VendorCodec)::unpack(payload);
+      count++;
+    endfunction
+  endclass
+
+  task automatic case_external_codec();
+    automatic VendorMsg       m = new();
+    automatic byte            q[$];
+    automatic byte            b[];
+    automatic VendorMsg       got;
+    automatic VendorEnvelope  env = new();
+    automatic VendorEnvelope  env_got;
+    automatic VendorMsg       env_msg;
+    automatic VendorDerived   d = new();
+    automatic VendorDerived   d_got;
+    automatic VendorSink      rec = new();
+    automatic shuttle_subscription               sub;
+    automatic shuttle_publisher #(VendorMsg, VendorCodec) pub = new("sv.t.external.vendor");
+    automatic shuttle_publication h;
+
+    m.code = 16'h1234;
+    m.label = "hi";
+    VendorCodec::encode(q, m);
+    check(q.size() == 8, "external_codec.size");
+    check(q[0] == 8'h12 && q[1] == 8'h34, "external_codec.u16");
+    check(q[2] == 8'h00 && q[3] == 8'h00 && q[4] == 8'h00 && q[5] == 8'h02,
+          "external_codec.string_len");
+    check(q[6] == 8'h68 && q[7] == 8'h69, "external_codec.string_bytes");
+    b = new[q.size()];
+    foreach (q[i]) b[i] = q[i];
+    got = shuttle_packer #(VendorMsg, VendorCodec)::unpack(b);
+    check(got != null && got.code == 16'h1234 && got.label == "hi",
+          "external_codec.roundtrip");
+
+    env.msg = new();
+    env.msg.code = 16'h5678;
+    env.msg.label = "ok";
+    q.delete();
+    VendorEnvelope::encode(q, env);
+    check(q.size() == 8, "external_codec.nested_size");
+    check(q[0] == 8'h56 && q[1] == 8'h78 && q[7] == 8'h6b,
+          "external_codec.nested_bytes");
+    b = new[q.size()];
+    foreach (q[i]) b[i] = q[i];
+    env_got = shuttle_packer #(VendorEnvelope)::unpack(b);
+    check(env_got != null && env_got.msg != null, "external_codec.nested_unpack");
+    if (env_got != null && env_got.msg != null)
+      check(env_got.msg.code == 16'h5678 && env_got.msg.label == "ok",
+            "external_codec.nested_fields");
+
+    d.id = 16'hABCD;
+    d.label = "v";
+    q.delete();
+    VendorDerivedCodec::encode(q, d);
+    check(q.size() == 7, "external_codec.base_size");
+    check(q[0] == 8'hab && q[1] == 8'hcd && q[6] == 8'h76, "external_codec.base_bytes");
+    b = new[q.size()];
+    foreach (q[i]) b[i] = q[i];
+    d_got = shuttle_packer #(VendorDerived, VendorDerivedCodec)::unpack(b);
+    check(d_got != null && d_got.id == 16'habcd && d_got.label == "v",
+          "external_codec.base_roundtrip");
+
+    check(shuttle_type_tag #(VendorMsg)::get() == "vendor_msg", "external_codec.tag");
+    sub = shuttle_subscriber #(VendorMsg)::sub_nb("sv.t.external.vendor", rec);
+    check(sub != null && pub != null, "external_codec.publish_valid");
+    m.code = 16'h9aBC;
+    m.label = "pub";
+    h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
+    check(h != null && h.done() != 0 && h.subscriber_count() == 1,
+          "external_codec.publish_delivered");
+    check(rec.count == 1 && rec.last != null && rec.last.code == 16'h9abc &&
+          rec.last.label == "pub", "external_codec.subscriber_got_value");
+  endtask
+
   // Native scalar with an explicit codec type: T and C are independent, so int can be
   // published and unpacked through shuttle_codec_i32 without a reflected message class.
   class NativeIntSink implements shuttle_sink_nb;

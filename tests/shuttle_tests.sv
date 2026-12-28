@@ -61,6 +61,7 @@ module shuttle_tests;
     m_codec.case_enum_codec();
     m_codec.case_enum_vec_codec();
     m_codec.case_unified_codecs();
+    m_codec.case_external_codec();
     m_codec.case_native_codec();
     m_codec.case_enum_whole_codec();
     m_codec.case_default_tag();

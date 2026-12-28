@@ -1,6 +1,6 @@
 # SystemVerilog API
 
-SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖 `weave_pkg` 和 `simlog_pkg`，用 `import shuttle_pkg::*;` 引入。消息反射宏在 `sv/shuttle/reflect.svh`，在包之后、编译单元作用域里包含。包定义了主题页引用的公开类、接口和函数；以 `_` 结尾的标识符是内部辅助标识符，不在这些页面中列出。
+SV 侧的公开接口都在包 `sv/shuttle/shuttle_pkg.sv` 里，编译时依赖 `weave_pkg` 和 `simlog_pkg`，用 `import shuttle_pkg::*;` 引入。消息反射宏和外部编解码器宏在 `sv/shuttle/reflect.svh`，在包之后、编译单元作用域里包含。包定义了主题页引用的公开类、接口和函数；以 `_` 结尾的标识符是内部辅助标识符，不在这些页面中列出。
 
 各主题页同时展示对应的 C++ 声明。SV 与 C++ 共用的类型映射和二进制布局见[编解码、反射与二进制布局](codec.md)，类型标识见[类型标签](typetag.md)。
 
@@ -19,4 +19,4 @@ SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败
 | Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
 | 类型标签 | `shuttle_type_tag #(T)::get()`、`` `shuttle_register_type(T, "Tag") `` | [类型标签](typetag.md) |
 | 请求与应答 | `shuttle_requester #(TReq, TResp, CReq, CResp)`、`shuttle_request_handle #(TResp)`、`shuttle_publisher #(TResp, CResp)::reply` | [请求与应答](requester.md) |
-| 编解码 | `shuttle_packer #(T, C)::unpack`、`shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_codec_u8` … `shuttle_codec_vec_string`、`shuttle_codec_vec #(E, C)`、`shuttle_codec_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_codec_ref #(T)) ``、`shuttle_codec_vec_ref #(T)`、`shuttle_codec_ref #(T)::free` / `clear` | [编解码、反射与二进制布局](codec.md) |
+| 编解码 | `shuttle_packer #(T, C)::unpack`、`shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`、`shuttle_base`、`shuttle_codec_begin` / `shuttle_codec_end`、`shuttle_codec_base`、`shuttle_codec_u8` … `shuttle_codec_vec_string`、`shuttle_codec_vec #(E, C)`、`shuttle_codec_vec_enum #(E)`、生成的 `encode` / `decode`、`` `shuttle_this(shuttle_codec_ref #(T)) ``、`shuttle_codec_vec_ref #(T)`、`shuttle_codec_ref #(T)::free` / `clear` | [编解码、反射与二进制布局](codec.md) |

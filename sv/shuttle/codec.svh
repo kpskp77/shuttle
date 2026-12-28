@@ -28,6 +28,15 @@
 //   static function automatic void encode(ref byte q[$], Txn o);
 //   static function automatic void decode(const ref byte b[], ref int pos, Txn o);
 //
+// A type that cannot carry the reflection macros uses the external-codec form
+// in sv/shuttle/reflect.svh: `shuttle_codec_begin(C, T)` / `shuttle_codec_end`
+// in a separate class C generates the same encode / decode surface, with no
+// type_tag. Pass C as the separate codec parameter:
+//
+//   `shuttle_publisher #(T, C)
+//   `shuttle_packer #(T, C)::unpack(bytes)
+//   `shuttle_field(member, C)
+//
 // A codec is only a byte layout: encode/decode, no tag. The broker type tag is
 // separate: SV publisher, mailbox and requester handles resolve it for T through
 // shuttle_type_tag #(T)::get() (built-in names, reflection-registered type_tag,
@@ -75,8 +84,9 @@
 // encode/decode surface remain valid. Enum queues use the parameterized
 // shuttle_codec_vec_enum #(E) codec (same explicit-type style as shuttle_codec_enum #(E)).
 // This file is `include`d INSIDE package shuttle_pkg (see sv/shuttle/shuttle_pkg.sv);
-// the three-piece macros it documents live in sv/shuttle/reflect.svh
-// (included after `endpackage`, since `define has compilation-unit scope).
+// the three-piece reflection and external-codec macros it documents live in
+// sv/shuttle/reflect.svh (included after `endpackage`, since `define has
+// compilation-unit scope).
 // Use via `import shuttle_pkg::*;` alongside the rest of the framework.
 `ifndef SHUTTLE_CODEC_SVH
 `define SHUTTLE_CODEC_SVH

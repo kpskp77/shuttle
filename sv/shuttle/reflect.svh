@@ -1,6 +1,7 @@
 // shuttle_reflect_begin/shuttle_field/shuttle_this/shuttle_reflect_end — the SV-side
-// message-codec generator; see sv/shuttle/codec.svh for the codec surface and
-// byte layout these macros generate against.
+// message-codec generator, plus the external-codec form for types that cannot carry
+// macros; see sv/shuttle/codec.svh for the codec surface and byte layout these macros
+// generate against.
 `ifndef SHUTTLE_REFLECT_SVH
 `define SHUTTLE_REFLECT_SVH
 
@@ -101,6 +102,61 @@ end else begin \
 end
 
 `define shuttle_reflect_end \
+endfunction
+
+// ── External codec: generate the codec beside a message class ───────────
+//
+// A type that cannot carry the reflection macros (for example a class imported
+// from a third-party package) gets the same field-list codec in a separate
+// class C. The class T needs no editing; its fields used by `shuttle_field
+// must be visible to C (public, which is the SV default).
+//
+//   class VendorMsg;
+//     logic [15:0] code;
+//     string       label;
+//   endclass
+//
+//   class VendorCodec;
+//     `shuttle_codec_begin(VendorCodec, VendorMsg)
+//       `shuttle_field(code, shuttle_codec_u16)
+//       `shuttle_field(label, shuttle_codec_string)
+//     `shuttle_codec_end
+//   endclass
+//
+// BEGIN opens the same dual-mode `_codec_` and emits the same encode / decode
+// surface as `shuttle_reflect_begin, so VendorCodec works as a field codec, as
+// the C parameter of shuttle_publisher / shuttle_packer / requester, and as
+// the element codec of shuttle_codec_vec. It deliberately emits no type_tag and
+// performs no tag registration: the tag is a separate contract for T, supplied
+// by `shuttle_register_type(T, "Tag") or $typename(T) fallback.
+//
+// `shuttle_codec_base(Base, K) encodes / decodes the direct base subobject of
+// T through K, where K is Base's codec — either `shuttle_reflect_begin on Base
+// or `shuttle_codec_begin(K, Base). The same exact-ref handle copy as
+// `shuttle_base keeps the write on the original derived object.
+`define shuttle_codec_begin(C, T) \
+static function automatic void encode(ref byte q[$], input T o); \
+  byte b_[]; \
+  int pos_ = 0; \
+  C::_codec_(q, b_, pos_, o, 1'b1); \
+endfunction \
+static function automatic void decode(const ref byte b[], ref int pos, ref T o); \
+  byte q_[$]; \
+  if (o == null) o = new(); \
+  C::_codec_(q_, b, pos, o, 1'b0); \
+endfunction \
+static function automatic void _codec_(ref byte q[$], const ref byte b[], ref int pos, ref T o, \
+                                       input bit packing);
+
+`define shuttle_codec_base(Base, K) \
+if (packing) begin \
+  K::encode(q, o); \
+end else begin \
+  Base base_ = o; \
+  K::decode(b, pos, base_); \
+end
+
+`define shuttle_codec_end \
 endfunction
 
 `endif  // SHUTTLE_REFLECT_SVH

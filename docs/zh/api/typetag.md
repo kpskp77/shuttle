@@ -64,7 +64,7 @@ endclass
 | `bit` | `"bool"` |
 | `string` | `"string"` |
 
-反射消息类声明 `localparam string type_tag = "<类名>"`，并在 `shuttle_reflect_begin` 里自动登记。枚举和不走反射的手写类型可以在 module 或 package 作用域用 `` `shuttle_register_type(T, "Tag") `` 登记可移植标签，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；标签为空会终止运行，已登记的类型换一个标签也会终止运行。
+反射消息类声明 `localparam string type_tag = "<类名>"`，并在 `shuttle_reflect_begin` 里自动登记。`shuttle_codec_begin` 生成的外部编解码器只规定字节布局，不登记类型标签；`T` 需要可移植标签时，仍要单独登记。枚举和不走反射的手写类型可以在 module 或 package 作用域用 `` `shuttle_register_type(T, "Tag") `` 登记可移植标签，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；标签为空会终止运行，已登记的类型换一个标签也会终止运行。
 
 未登记的类型回退到 `$typename(T)`。这个回退足够 SV 内部投递使用；要让同一个类型在 C++ 侧也对上，必须登记可移植类型标签。SV 用户入口从值类型参数解析类型标签，不从实参接收。`shuttle_publisher #(T, C)` 和 `shuttle_mailbox #(T, C)` 取 `T` 的标签，`shuttle_subscriber #(T)` 解析同一个标签，`shuttle_requester #(TReq, TResp, CReq, CResp)` 的请求用 `TReq`、应答订阅用 `TResp`。编解码器参数 `C`、`CReq`、`CResp` 不影响标签。原始字节入口 `shuttle_subscribe_bytes*` 没有类型过滤。订阅的类型参数只决定过滤条件，不改变回调收到的载荷：`shuttle_subscriber #(T)` 的 sink 仍然接收原始 payload 字节和元数据。
 

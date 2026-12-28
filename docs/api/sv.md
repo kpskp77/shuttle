@@ -1,7 +1,7 @@
 # SystemVerilog API
 
 The SV half is the package `sv/shuttle/shuttle_pkg.sv`, compiled with `weave_pkg` and `simlog_pkg` and
-imported with `import shuttle_pkg::*;`. The message reflection macros live in
+imported with `import shuttle_pkg::*;`. The message reflection and external-codec macros live in
 `sv/shuttle/reflect.svh` (included after the package, at compilation-unit scope). The package
 defines the public classes, interfaces and functions referenced in the topic pages; identifiers
 ending in `_` are internal helpers and are not shown in this reference.
@@ -31,4 +31,4 @@ package's timeunit/timeprecision is `1ps/1ps`; time values still cross as femtos
 | Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`, `shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
 | Type tag | `shuttle_type_tag #(T)::get()`, `` `shuttle_register_type(T, "Tag") `` | [Type tags](typetag.md) |
 | Request and response | `shuttle_requester #(TReq, TResp, CReq, CResp)`, `shuttle_request_handle #(TResp)`, `shuttle_publisher #(TResp, CResp)::reply` | [Request and response](requester.md) |
-| Codec | `shuttle_packer #(T, C)::unpack`, `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_codec_u8` … `shuttle_codec_vec_string`, `shuttle_codec_vec #(E, C)`, `shuttle_codec_vec_enum #(E)`, generated `encode` / `decode`, `` `shuttle_this(shuttle_codec_ref #(T)) ``, `shuttle_codec_vec_ref #(T)`, `shuttle_codec_ref #(T)::free` / `clear` | [Codecs, reflection and binary layout](codec.md) |
+| Codec | `shuttle_packer #(T, C)::unpack`, `shuttle_reflect_begin` / `shuttle_field` / `shuttle_reflect_end`, `shuttle_base`, `shuttle_codec_begin` / `shuttle_codec_end`, `shuttle_codec_base`, `shuttle_codec_u8` … `shuttle_codec_vec_string`, `shuttle_codec_vec #(E, C)`, `shuttle_codec_vec_enum #(E)`, generated `encode` / `decode`, `` `shuttle_this(shuttle_codec_ref #(T)) ``, `shuttle_codec_vec_ref #(T)`, `shuttle_codec_ref #(T)::free` / `clear` | [Codecs, reflection and binary layout](codec.md) |

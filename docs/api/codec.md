@@ -4,8 +4,9 @@ C++ and SystemVerilog use one binary layout for every encoded value: frames that
 boundary, payloads read by byte subscribers, and values stored in mailboxes. A type is encoded
 through a codec type that is separate from the value type: a reflected struct or class lists its
 fields in declaration order and names a codec per field; a custom whole-object codec wraps that
-field list or replaces it. The C++ and SV spellings of the same concept are shown side by side
-below. Message type identity is defined in [Type tags](typetag.md).
+field list or replaces it; a class whose definition cannot be edited can list its fields in a
+separate codec class with the external-codec macros. The C++ and SV spellings of the same concept
+are shown side by side below. Message type identity is defined in [Type tags](typetag.md).
 
 ## Built-in codecs {#built-in-codecs}
 
@@ -215,7 +216,9 @@ On the SV side a reflected message class follows the codec-class convention gene
 reflection macros: an optional `type_tag`, static `encode` and `decode`, plus the internal
 `_codec_` dual-mode field function. The framework packs through the selected codec `C::encode`,
 so a handle class can be null without dereferencing `this`; with no explicit `C`, the codec is the
-class itself. `encode` / `decode` use the same `_codec_` field list as the message
+class itself. An external codec generated with `` `shuttle_codec_begin(C, T) `` exposes the
+same `encode` / `decode` surface without `type_tag`; select it explicitly by passing `C`.
+`encode` / `decode` use the same `_codec_` field list as the message
 class, so a hand-written whole-object codec can call them and add its own framing around the
 fields. Built-in scalar codecs (`shuttle_codec_u8`, …, `shuttle_codec_string`) provide only `encode` and
 `decode`; they are used as explicit codecs for native types, for example `shuttle_publisher
@@ -262,6 +265,11 @@ for how typed entries obtain their type tags.
   `shuttle_field(f, k)
   `shuttle_base(Base)
 `shuttle_reflect_end
+
+`shuttle_codec_begin(C, T)
+  `shuttle_field(f, k)
+  `shuttle_codec_base(Base, K)
+`shuttle_codec_end
 ```
 
 :::
@@ -310,18 +318,37 @@ shown above. Its entries:
   [Enums](#enums).
 - `` `shuttle_base(Base) `` encodes/decodes the direct base subobject as a unit through the base's
   generated `encode` / `decode`; chains compose. The base must itself use the reflection macros.
+- **External codecs.** A class that cannot carry macros (for example a third-party class) gets its
+  field list in a separate class `C` using `` `shuttle_codec_begin(C, T) `` / `` `shuttle_codec_end ``.
+  `C` exposes the same `encode` / `decode` surface and works as a field codec, as the `C` parameter
+  of `shuttle_publisher` / `shuttle_packer` / `shuttle_requester` / `shuttle_mailbox`, and as a
+  `shuttle_codec_vec` element codec; fields of `T` named by `shuttle_field` must be visible to `C`
+  (public, the SV default). The macros generate and register no `type_tag`: supply a portable tag
+  separately with `` `shuttle_register_type `` or rely on the `$typename(T)` fallback.
+  `` `shuttle_codec_base(Base, K) `` encodes/decodes the direct base subobject through `K`, where
+  `K` is `Base`'s reflection-generated or external codec.
 - **Limits and failure.** SV's per-field macro has no arity cap, but the C++ `SHUTTLE_REFLECT`
   counterpart supports at most 64 fields and requires declaration order to match. Decoding
   malformed data is not safe to assume: a string length beyond the array triggers
   `$fatal(1, "shuttle_codec: string length out of bounds")`; other out-of-bounds accesses are not
   guarded (the codec defines a binary layout, not a validating parser). `decode` allocates a
   new object when the target handle is `null`.
+
 - **VCS 2018.09 notes** (reflected in the codec design): `ref` formals require the exact type;
   `input`/`output` formals copy and accept assignment-compatible actuals; an untyped formal is not
   generic and silently becomes a 1-bit `logic`; functions cannot return unpacked arrays, so vector
   codecs fill an output queue; multi-line macro bodies need a backslash on every line except the
   last; class methods cannot be overloaded, which is why ref callbacks use distinct
   `invoke_ref` / `invoke_ref_nb` / `cleanup_ref` names.
+
+```systemverilog
+class VendorCodec;
+  `shuttle_codec_begin(VendorCodec, VendorMsg)
+    `shuttle_field(code, shuttle_codec_u16)
+    `shuttle_field(label, shuttle_codec_string)
+  `shuttle_codec_end
+endclass
+```
 
 ## Custom codecs
 

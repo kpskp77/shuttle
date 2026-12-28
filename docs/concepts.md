@@ -167,8 +167,9 @@ it defines how a value turns into bytes and bytes back into a value. In C++
 `C` defaults to `Codec<T>`: a type with an available codec reaches SV or byte
 subscribers without naming it, while a type without one still delivers within
 C++. SV defaults `C` to `T`, so reflected message classes carry their own codec
-and native scalars name one explicitly. To use a different encoding, either
-side writes another codec as `C`.
+and native scalars name one explicitly; a class that cannot be edited uses the
+external codec macros and passes that codec as `C`. To use a different encoding,
+either side writes another codec as `C`.
 
 | Flavor | Where callbacks run | Ordering | Handle |
 |---|---|---|---|
