@@ -124,6 +124,13 @@ export default withMermaid(defineConfig({
     languageAlias: { systemverilog: 'verilog' },
     anchor: { slugify: githubSlug },
   },
+  vite: {
+    optimizeDeps: {
+      // Mermaid imports these CommonJS modules, which Vite's dev server would otherwise
+      // serve raw and the browser would fail on (no default export).
+      include: ['fastdom', 'fastdom/extensions/fastdom-promised.js'],
+    },
+  },
 
   locales: {
     root: {

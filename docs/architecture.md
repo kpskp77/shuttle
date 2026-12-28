@@ -20,28 +20,33 @@ state needs no locks and all background work is weave tasks.
 flowchart TB
   subgraph user["user code"]
     direction LR
-    cpp["C++: Publisher · subscribe · Publication · Subscription · Trigger"]
-    svapi["SV: shuttle_publisher · shuttle_subscriber · sink(_nb) · handle"]
+    cpp["C++: Publisher<br/>subscribe · Publication<br/>Subscription · Trigger"]
+    svapi["SV: shuttle_publisher<br/>shuttle_subscriber<br/>sink(_nb) · handle"]
   end
 
   subgraph core["broker core (src/broker/)"]
-    broker["topics · wildcards · type binding<br/>four publish schedulings<br/>C++ API and handles (src/*.cpp)"]
+    broker["topics · wildcards<br/>type binding<br/>four publish schedulings<br/>C++ API and handles<br/>(src/*.cpp)"]
   end
 
   subgraph svpkg["sv/shuttle/shuttle_pkg.sv"]
-    sv["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull + binary packing"]
+    sv_impl["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull +<br/>binary packing"]
   end
 
-  facade["port: detail::xlang::Language<br/>xlang.hpp + xlang.cpp<br/>shared broker facade"]
-  sv["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
-  weave["weave (simulation backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process concurrency"]
+  facade["port:<br/>detail::xlang::Language<br/>xlang.hpp + xlang.cpp<br/>shared broker facade"]
+  svbridge["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
+  weave["weave<br/>(backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process<br/>concurrency"]
 
   cpp --> broker
-  svapi --> sv
-  sv -->|DPI facade| broker
+  svapi --> sv_impl
+  sv_impl -->|DPI imports| svbridge
+  svbridge -->|broker calls| facade
+  facade --> broker
   broker --> facade
-  facade --> sv
-  sv --> weave
+  facade -->|dispatch / revoke| svbridge
+  svbridge -->|SV exports| sv_impl
+  broker --> weave
+  sv_impl --> weave
+  svbridge --> weave
 ```
 
 - The broker core knows nothing about DPI, SystemVerilog or SystemC; it reaches another language
