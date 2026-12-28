@@ -343,8 +343,8 @@ immediately after publishing; the frame holds its own `const T` payload and the 
 rest of the frame state. Destroying a publisher does not remove the topic binding or sequence.
 
 On the SV side `C` supplies the static `encode(ref byte q[$], input T o)` and
-`decode(const ref byte b[], ref int pos, ref T o)` functions; the reflection macros generate
-them on a message class, and the built-in scalar codecs supply them for native types. With the
+`decode(const ref byte b[], ref int pos, ref T o)` functions; the [reflection macros](reflection.md)
+generate them on a message class, and the built-in scalar codecs supply them for native types. With the
 default `C = T`, a reflected class carries its own codec; `shuttle_publisher #(int, shuttle_codec_i32)`
 takes the codec from the second parameter instead. The framework packs through `C::encode`, so a
 handle class can be null without dereferencing `this`. The resolved type tag is sent on every

@@ -64,7 +64,7 @@ endclass
 | `bit` | `"bool"` |
 | `string` | `"string"` |
 
-反射消息类声明 `localparam string type_tag = "<类名>"`，并在 `shuttle_reflect_begin` 里自动登记。`shuttle_codec_begin` 生成的外部编解码器只规定字节布局，不登记类型标签；`T` 需要可移植标签时，仍要单独登记。枚举和不走反射的手写类型可以在 module 或 package 作用域用 `` `shuttle_register_type(T, "Tag") `` 登记可移植标签，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；标签为空会终止运行，已登记的类型换一个标签也会终止运行。
+反射消息类声明 `localparam string type_tag = "<类名>"`，用 [`shuttle_reflect_begin` / `shuttle_reflect_this` 宏](reflection.md)定义时自动登记。`shuttle_codec_begin` 生成的外部编解码器只规定字节布局，不登记类型标签；`T` 需要可移植标签时，仍要单独登记。枚举和不走反射的手写类型可以在 module 或 package 作用域用 `` `shuttle_register_type(T, "Tag") `` 登记可移植标签，`T` 必须是简单标识符。同一类型重复登记同一个标签可以通过；标签为空会终止运行，已登记的类型换一个标签也会终止运行。
 
 未登记的类型回退到 `$typename(T)`。这个回退足够 SV 内部投递使用；要让同一个类型在 C++ 侧也对上，必须登记可移植类型标签。SV 用户入口从值类型参数解析类型标签，不从实参接收。`shuttle_publisher #(T, C)` 和 `shuttle_mailbox #(T, C)` 取 `T` 的标签，`shuttle_subscriber #(T)` 解析同一个标签，`shuttle_requester #(TReq, TResp, CReq, CResp)` 的请求用 `TReq`、应答订阅用 `TResp`。编解码器参数 `C`、`CReq`、`CResp` 不影响标签。原始字节入口 `shuttle_subscribe_bytes*` 没有类型过滤。订阅的类型参数只决定过滤条件，不改变回调收到的载荷：`shuttle_subscriber #(T)` 的 sink 仍然接收原始 payload 字节和元数据。
 
@@ -79,7 +79,7 @@ string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 
 类型标签随帧元数据传送（`Meta::type_tag`），不进入 payload 字节，`shuttle_packer` 也看不到它。没有可用编解码器的类型仍可由带类型的 C++ 订阅接收，投递给 SV 或字节订阅者时则报 `PublishError`。
 
-接收多种类型标签时，两种语言都用原始字节入口：C++ 用 `subscribe_bytes`，SV 用一个无类型 sink 并通过 `shuttle_subscribe_bytes` 或 `shuttle_subscribe_bytes_nb` 注册；收到帧后按 `meta.type_tag` 选择解码分支。帧元数据见[帧元数据](publish.md#frame-metadata)，字节布局见[编解码、反射与二进制布局](codec.md)。
+接收多种类型标签时，两种语言都用原始字节入口：C++ 用 `subscribe_bytes`，SV 用一个无类型 sink 并通过 `shuttle_subscribe_bytes` 或 `shuttle_subscribe_bytes_nb` 注册；收到帧后按 `meta.type_tag` 选择解码分支。帧元数据见[帧元数据](publish.md#frame-metadata)，字节布局见[编解码与二进制布局](codec.md)，反射宏见[反射宏](reflection.md)。
 
 ## 失败 {#failures}
 
@@ -94,6 +94,7 @@ string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 
 ## 相关页面
 
-- [编解码、反射与二进制布局](codec.md)：二进制布局、反射宏和编解码器。
+- [反射宏](reflection.md)：字段列表消息定义、生成的消息接口和外部编解码器。
+- [编解码与二进制布局](codec.md)：内置编解码器、二进制布局和编解码接口。
 - [发布与订阅](publish.md)：topic 绑定、帧元数据和订阅。
 - [概念](../concepts.md#topic-和类型标签)：topic 和类型标签的规则。

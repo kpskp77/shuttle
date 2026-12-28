@@ -226,7 +226,7 @@ endclass
 
 `publish_*` 按值接收 `T msg`，再在帧里保存一份 `const T`。右值先移入参数，再移入帧；左值则被复制。订阅者收到的是帧内的 `const T&`；如果回调结束后还要使用，订阅者要自己复制。发布后可以立刻销毁发布者对象。帧保存自己的 `const T` payload，其余帧状态由 broker 持有。销毁发布者不会移除 topic 绑定或序列号。
 
-SV 侧由 `C` 提供两个静态函数：`encode(ref byte q[$], input T o)` 和 `decode(const ref byte b[], ref int pos, ref T o)`。反射宏把这两个函数生成在消息类上；原生类型则由内置标量编解码器提供。默认 `C = T` 时，反射类用自己的编解码器；写成 `shuttle_publisher #(int, shuttle_codec_i32)` 时，编解码器取自第二个参数。框架调用 `C::encode` 打包，因此句柄类为 `null` 时不会解引用 `this`。每次发布都会发送解析出的类型标签；空类型标签和 `"*"` 在 DPI 边界被拒绝，通配符只属于订阅。
+SV 侧由 `C` 提供两个静态函数：`encode(ref byte q[$], input T o)` 和 `decode(const ref byte b[], ref int pos, ref T o)`。[反射宏](reflection.md)把这两个函数生成在消息类上；原生类型则由内置标量编解码器提供。默认 `C = T` 时，反射类用自己的编解码器；写成 `shuttle_publisher #(int, shuttle_codec_i32)` 时，编解码器取自第二个参数。框架调用 `C::encode` 打包，因此句柄类为 `null` 时不会解引用 `this`。每次发布都会发送解析出的类型标签；空类型标签和 `"*"` 在 DPI 边界被拒绝，通配符只属于订阅。
 
 ### 发布方式与顺序
 

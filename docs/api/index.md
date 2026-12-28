@@ -20,8 +20,10 @@ the `sv` external language interface carries frames across the language boundary
 - [Request and response](requester.md) — `Requester` / `shuttle_requester`, `RequestHandle` / `shuttle_request_handle`,
   responders, correlation and cancellation.
 - [Type tags](typetag.md) — logical type identity, `TypeTag<T>`, SV type tag registry and registration.
-- [Codecs, reflection and binary layout](codec.md) — built-in codecs, binary layout, reflection macros, custom
-  codecs and object references.
+- [Reflection macros](reflection.md) — field-list reflection in C++ and SystemVerilog, generated message
+  surface and external codecs.
+- [Codecs and binary layout](codec.md) — built-in codecs, binary layout, custom codecs and object
+  references.
 
 Each page documents the behavior of its symbols: where they may be called from, whether they
 suspend, whether cancellation or revocation can reach them, which failures they report, and how the
