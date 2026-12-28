@@ -58,7 +58,7 @@ if (box.try_recv(item)) begin
 end
 ```
 
-引用作为另一条消息的字段时，编解码器同样写 `shuttle_codec_ref #(T)`；句柄队列使用 `shuttle_codec_vec_ref #(T)`，每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。（反射类里也可以用同一个编解码器作为整句柄条目，见[反射宏](#reflection-macros)。）类型标签按普通值类型的规则解析，见[类型标签](typetag.md)。
+引用作为另一条消息的字段时，编解码器同样写 `shuttle_codec_ref #(T)`；句柄队列使用 `shuttle_codec_vec_ref #(T)`，每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。句柄类要具备标准消息接口时，用 `shuttle_reflect_this(T)` 反射自身，整个对象都经这个编解码器编码，见[反射宏](#reflection-macros)。类型标签按普通值类型的规则解析，见[类型标签](typetag.md)。
 
 句柄类在其余入口里没有任何特殊之处：`shuttle_codec_ref #(T)` 就是普通入口的 `C` 参数，sink 或清理钩子用同一个 `shuttle_packer #(T, C)` 解原始字节。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起传输。
 
@@ -130,7 +130,7 @@ C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `
 
 按值类型参数化的入口都从对应的值类型解析类型标签：C++ 经 `TypeTag<T>`，SV 经 `shuttle_type_tag #(T)::get()`。原始字节入口没有类型过滤。完整规则见[类型标签](typetag.md)。
 
-SV 侧的反射消息类遵循宏生成的编解码约定：可选的 `type_tag`、静态 `encode` 和 `decode`，以及内部的 `_codec_` 双模字段函数。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。用 `shuttle_codec_begin(C, T)` 生成的类 `C` 在类外提供同样的 `encode` / `decode`，但不带 `type_tag`；用到它的入口要显式写出 `C`。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_codec_u8` … `shuttle_codec_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_codec_i32)`。
+SV 侧的反射消息类遵循宏生成的编解码约定：可选的 `type_tag`、静态 `encode` 和 `decode`；字段列表形式另外生成内部的 `_codec_` 双模字段函数。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。用 `shuttle_codec_begin(C, T)` 生成的类 `C` 在类外提供同样的 `encode` / `decode`，但不带 `type_tag`；用到它的入口要显式写出 `C`。`encode` / `decode` 与消息类共用同一份 `_codec_` 字段列表，手写的整对象编解码器可以调用它们，再在字段外包一层自己的帧格式。内置标量编解码器（`shuttle_codec_u8` … `shuttle_codec_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_codec_i32)`。
 
 SV 的反射类不再生成 `unpack`。要把 payload 字节还原成值，统一写 `shuttle_packer #(T, C)::unpack`：`T` 是值类型，`C` 是编解码器类型；反射类省略 `C` 时默认取 `T`。`int v = shuttle_packer #(int, shuttle_codec_i32)::unpack(b);` 用显式编解码器解原生值，`UartTx tx = shuttle_packer #(UartTx)::unpack(b);` 用反射类自带的编解码器。packer 看不到类型标签。
 
@@ -161,6 +161,8 @@ e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
 ```
 
 ```systemverilog [SystemVerilog]
+`shuttle_reflect_this(T)
+
 `shuttle_reflect_begin(T)
   `shuttle_field(f, k)
   `shuttle_base(Base)
@@ -184,14 +186,15 @@ C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT
 
 字段的字节布局由它的编解码器决定，与 C++ 声明拼写无关。字段编解码器必须提供 `available`、`encode(Writer&, const F&)` 和 `decode(Reader&)`；编解码器缺失或不可用时在编译期失败。
 
-SV 的反射块写在类体内，生成上面列出的消息类约定。块内各条目如下：
+SV 的反射宏写在类体内，生成上面列出的消息类约定。字段列表块内的条目如下：
 
 - `` `shuttle_field(field, codec) `` 指定一个编解码类，它暴露统一接口 `encode(ref byte q[$], input <type> v)` 和 `decode(const ref byte b[], ref int pos, output <type> v)`。内置标量和 vector 编解码器、它们的形参类型以及对应的 C++ 类型见共享的[内置编解码器](#built-in-codecs)。
 - **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_codec_vec_u32`）；字段声明必须和元素类型完全一致。通用形式是 `shuttle_codec_vec #(ElementType, ElementCodec)`：自定义类只要提供标准编解码接口，就写 `shuttle_codec_vec #(Inner, Inner)`；也可以传入自定义元素编解码器。`shuttle_codec_vec_u8` … `shuttle_codec_vec_string` 这些别名是通用编解码器的 typedef 预设；引用队列使用 `shuttle_codec_vec_ref #(T)`（即 `shuttle_codec_vec #(T, shuttle_codec_ref #(T))` 的预设）。
 - **枚举** 直接把 `shuttle_codec_enum #(E)` 当成编解码器名；枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`），详见[枚举](#enums)。
+- **`` `shuttle_reflect_this(T) ``** 把句柄类反射成对象引用。它写在类作用域，一条语句代替整个 `begin` / `end` 块，生成 `type_tag` 和标准的 `encode` / `decode` 接口，整个对象经 `shuttle_codec_ref #(T)` 编解码。它没有字段条目，也不能和 `shuttle_field` / `shuttle_base` 混用。
 - **`` `shuttle_base(Base) ``** 把直接基类子对象当作一个整体，经基类生成的 `encode` / `decode` 编解码；继承链可以组合。基类本身也必须用反射宏。
 - **外部编解码器。** 无法修改源码的类（例如第三方类）把字段列表放到另一个类 `C` 里，用 `` `shuttle_codec_begin(C, T) `` 和 `` `shuttle_codec_end `` 包住。`C` 提供同样的 `encode` / `decode`，可以当字段编解码器，也可以传给 `shuttle_publisher` / `shuttle_packer` / `shuttle_requester` / `shuttle_mailbox` 的 `C` 参数，或当 `shuttle_codec_vec` 的元素编解码器。`shuttle_field` 读 `T` 的字段，这些字段必须对 `C` 可见（默认的 public 即可）。宏不生成也不登记 `type_tag`：需要可移植标签时，另外用 `` `shuttle_register_type `` 登记，或者接受 `$typename(T)` 回退。`` `shuttle_codec_base(Base, K) `` 经 `Base` 的编解码器 `K` 编解码直接基类子对象，`K` 可以是反射宏生成的，也可以是外部生成的。
-- **上限与失败。** SV 的单字段宏没有参数个数上限，但对应的 C++ `SHUTTLE_REFLECT` 最多支持 64 个字段，并要求声明顺序一致。不能假定畸形数据总能安全解码：字符串长度超出数组会触发 `$fatal(1, "shuttle_codec: string length out of bounds")`；其他越界访问没有保护（编解码器只规定二进制布局，不负责校验所有输入）。目标句柄为 `null` 时，`decode` 会新分配一个对象。
+- **上限与失败。** SV 的单字段宏没有参数个数上限，但对应的 C++ `SHUTTLE_REFLECT` 最多支持 64 个字段，并要求声明顺序一致。不能假定畸形数据总能安全解码：字符串长度超出数组会触发 `$fatal(1, "shuttle_codec: string length out of bounds")`；其他越界访问没有保护（编解码器只规定二进制布局，不负责校验所有输入）。字段列表形式的 `decode` 在目标句柄为 `null` 时新分配一个对象。
 
 - **VCS 2018.09 说明**（这些约束已体现在编解码器设计里）：`ref` 形参要求类型完全一致；`input`/`output` 形参按值拷贝，可以接受赋值兼容的实参；无类型形参不是泛型，会静默变成 1 位 `logic`；function 不能返回非压缩数组，所以 vector 编解码器写进 output 队列；多行宏体除最后一行外每行都要写反斜杠；类方法不能重载，所以引用回调使用不同名字 `invoke_ref` / `invoke_ref_nb` / `cleanup_ref`。
 

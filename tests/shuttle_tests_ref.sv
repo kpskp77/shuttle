@@ -1,9 +1,9 @@
 // ============================================================================
 // shuttle_tests_ref.sv — objects crossing by reference through the broker
 //
-// A reference is one more codec: the handle class uses the ordinary reflection macros with
-// `shuttle_this(shuttle_codec_ref #(T)) as its only entry, so the standard publisher, mailbox,
-// subscription and requester/serve carry a handle as its payload unchanged. The table that maps
+// A reference is one more codec: the handle class uses the one-piece `shuttle_reflect_this(T)
+// form, so the standard publisher, mailbox, subscription and requester/serve carry a handle as
+// its payload unchanged. The table that maps
 // the 4-byte id to the object stays internal; the object class FObj carries a queue and a nested
 // handle, i.e. the things the encoding fundamentally cannot hold, so resolving to the same
 // handle is the only way a receiver can see them at all.
@@ -29,9 +29,7 @@ module shuttle_tests_ref;
       v = v_;
       s = s_;
     endfunction
-    `shuttle_reflect_begin(FObj)
-      `shuttle_this(shuttle_codec_ref #(FObj))
-    `shuttle_reflect_end
+    `shuttle_reflect_this(FObj)
   endclass
 
   // Queues of references are the ordinary vector codec over shuttle_codec_ref #(T).
@@ -237,9 +235,7 @@ module shuttle_tests_ref;
     function new(int v_ = 0);
       v = v_;
     endfunction
-    `shuttle_reflect_begin(SObj)
-      `shuttle_this(shuttle_codec_ref #(SObj))
-    `shuttle_reflect_end
+    `shuttle_reflect_this(SObj)
   endclass
 
   class FMulti implements shuttle_sink_nb;

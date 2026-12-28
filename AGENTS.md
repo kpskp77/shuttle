@@ -132,9 +132,9 @@ and every bullet is checkable against a diff on its own.
   a bounded mailbox takes its capacity and overflow policy directly, overflow stays on `overflowed()`
   vs `Subscription::dropped()`, and the SV mailbox is pure SV with no DPI entry.
   `§Mailbox is a subscriber plus a queue, not a new delivery mechanism`
-- A reference is a field codec, not a messaging path and not a macro family: a handle class uses
-  the ordinary reflection macros with `shuttle_this(shuttle_codec_ref #(T))` as its only entry,
-  and `shuttle_codec_ref #(T)` is used like `shuttle_codec_u8`; no `shuttle_reflect_ref*` macros and no
+- A reference is a field codec, not a messaging path and not a macro family: a handle class
+  reflects itself with the one-piece `shuttle_reflect_this(T)` form, and `shuttle_codec_ref #(T)`
+  is used like `shuttle_codec_u8`; no `shuttle_reflect_ref*` macros and no
   `shuttle_ref_msg` / `shuttle_ref_codec` wrapper or `shuttle_ref_publisher` /
   `shuttle_ref_subscription` / `shuttle_ref_mailbox*` / `shuttle_ref_sink*` family or DPI entry.
   `T` is used with publisher, mailbox, subscription, requester/serve and as a field codec; object

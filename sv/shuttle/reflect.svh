@@ -1,17 +1,18 @@
-// shuttle_reflect_begin/shuttle_field/shuttle_this/shuttle_reflect_end — the SV-side
-// message-codec generator, plus the external-codec form for types that cannot carry
-// macros; see sv/shuttle/codec.svh for the codec surface and byte layout these macros
-// generate against.
+// shuttle_reflect_begin/shuttle_field/shuttle_base/shuttle_reflect_end,
+// shuttle_reflect_this, and the external-codec form — the SV-side message-codec
+// generator; see sv/shuttle/codec.svh for the codec surface and byte layout these
+// macros generate against.
 `ifndef SHUTTLE_REFLECT_SVH
 `define SHUTTLE_REFLECT_SVH
 
 // ── Reflection: generate the codec inside a message class ───────────────
 //
-// A value message uses the three-piece form (begin/field/end); a class used as an
-// object reference uses the same form, with `shuttle_this(shuttle_codec_ref #(T))
-// as its only entry. The macro-generated encode / decode functions are the
-// reusable field-list codec: a hand-written whole-object codec can call
-// T::encode / T::decode inside its own encode / decode.
+// A value message uses the three-piece form (begin/field/end); a handle class that
+// crosses as an object reference uses the one-piece `shuttle_reflect_this(T) form,
+// which encodes the whole object through shuttle_codec_ref #(T) instead of a field
+// list. The macro-generated encode / decode functions are the reusable codec
+// surface: a hand-written whole-object codec can call T::encode / T::decode inside
+// its own encode / decode.
 //
 //   class Txn;
 //     logic [31:0] addr;
@@ -28,8 +29,8 @@
 // is a nested field of another message (encode / decode). Each FIELD is one (field,
 // codec) pair; the codec type must name a class exposing the uniform codec
 // (sv/shuttle/codec.svh builtins, another reflected message, or shuttle_codec_ref #(T)).
-// `shuttle_this(k)` passes the whole object to `k` instead of a member; it is the
-// whole-object counterpart of `shuttle_base(T)`.
+// There is no whole-object body entry: whole-object encoding is the separate
+// one-piece `shuttle_reflect_this(T) form, which replaces this block.
 //
 // Why one dual-mode function instead of separate pack/unpack lists: SV has no
 // variadic macros, so a per-arity codec body macro would cap field counts
@@ -68,20 +69,10 @@ end else begin \
   k::decode(b, pos, o.f); \
 end
 
-// `shuttle_this(k) — encode/decode the whole object through k, in place of naming a member.
-// `k` is any field codec (including `shuttle_codec_ref #(T)`); runtime state lives in `o`, so no
-// `this` keyword is involved and the dual-mode branch stays open to the compiler's folding.
-`define shuttle_this(k) \
-if (packing) begin \
-  k::encode(q, o); \
-end else begin \
-  k::decode(b, pos, o); \
-end
-
 // `shuttle_base(T) — encode/decode the direct base subobject as a unit through T's own codec,
 // instead of repeating the inherited field names. Chains compose: each level names its direct
 // base, and that base may itself use `shuttle_base. Requires T to carry the macro-generated
-// static surface (encode / decode), i.e. T must use this three-piece reflection too.
+// static surface (encode / decode), from either reflection form.
 // The unpack side goes through a T-typed handle copy because VCS 2018 ref formals demand an
 // exact type match (a derived handle is rejected); generated entry points construct `o` before
 // _codec_ runs, so writing through the handle copy lands on the same object.
@@ -102,6 +93,21 @@ end else begin \
 end
 
 `define shuttle_reflect_end \
+endfunction
+
+// `shuttle_reflect_this(T) — reflect T as an object reference. One-piece top-level form for a
+// handle class: emits the message-class convention (type_tag / registration) and encode / decode
+// that pass the whole object to shuttle_codec_ref #(T), so the class carries a 4-byte table id
+// instead of a field list. It replaces the begin/end block and is not combined with it.
+`define shuttle_reflect_this(T) \
+localparam string type_tag = `"T`"; \
+static local bit type_tag_registered_ = \
+    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), type_tag); \
+static function automatic void encode(ref byte q[$], input T o); \
+  shuttle_pkg::shuttle_codec_ref #(T)::encode(q, o); \
+endfunction \
+static function automatic void decode(const ref byte b[], ref int pos, ref T o); \
+  shuttle_pkg::shuttle_codec_ref #(T)::decode(b, pos, o); \
 endfunction
 
 // ── External codec: generate the codec beside a message class ───────────

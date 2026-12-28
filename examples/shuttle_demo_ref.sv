@@ -7,10 +7,9 @@
 // encoding, only the owning side resolves it. Both sides use the class/struct name "Sample" as
 // the tag.
 //
-// A reference is one more codec: the ordinary reflection macros with
-// `shuttle_this(shuttle_codec_ref #(Sample)) make the handle class an ordinary reflected message
-// type, so the standard publisher, mailbox, subscription and requester/serve carry a Sample
-// directly, unchanged.
+// A reference is one more codec: `shuttle_reflect_this(Sample) reflects the handle class with
+// the ordinary message surface, so the standard publisher, mailbox, subscription and
+// requester/serve carry a Sample directly, unchanged.
 //
 // What this module shows:
 //   · a publisher, a mailbox and a callback entry over one object — the same trio the value path
@@ -29,16 +28,14 @@ module shuttle_demo_ref;
   import shuttle_pkg::*;
   import weave_pkg::*;  // weave_us / weave_now: durations and stamps in femtoseconds
 
-  // The object: reflected with one whole-handle field; its own members stay out of the encoding.
+  // The object: reflected as a reference; its own members stay out of the encoding.
   class Sample;
     int unsigned seq;
     int unsigned hist[$];
     function new(int unsigned seq_ = 0);
       seq = seq_;
     endfunction
-    `shuttle_reflect_begin(Sample)
-      `shuttle_this(shuttle_codec_ref #(Sample))
-    `shuttle_reflect_end
+    `shuttle_reflect_this(Sample)
   endclass
 
   // Callback form of the same delivery: the sink decodes the handle from the ordinary payload.

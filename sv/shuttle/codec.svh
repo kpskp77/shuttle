@@ -403,14 +403,11 @@ endclass
 // ── Codec: a reference as a field of a reflected message ───────────────
 // shuttle_codec_ref #(T) is an ordinary field codec, like shuttle_codec_u32. It encodes the handle
 // as a shuttle_codec_u32 table id and resolves it back to the same handle. A class used as an
-// object reference is reflected with the usual three-piece form and one whole-handle
-// entry (sv/shuttle/reflect.svh):
+// object reference is reflected with the one-piece form (sv/shuttle/reflect.svh):
 //
 //   class Sample;
 //     ...
-//     `shuttle_reflect_begin(Sample)
-//       `shuttle_this(shuttle_codec_ref #(Sample))
-//     `shuttle_reflect_end
+//     `shuttle_reflect_this(Sample)
 //   endclass
 //
 // That gives Sample the standard message surface (type_tag / encode /
