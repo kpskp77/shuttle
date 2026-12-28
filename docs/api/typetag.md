@@ -113,7 +113,7 @@ A receiver that accepts multiple type tags uses a raw byte entry: C++ `subscribe
 `cb(const std::vector<std::byte>&, const Meta&)` callback, or an untyped SV sink registered through
 `shuttle_subscribe_bytes` or `shuttle_subscribe_bytes_nb`; it selects the decoder arm from
 `meta.type_tag`. See [Frame metadata](publish.md#frame-metadata); binary layout is in
-[Codecs and binary layout](codec.md), and reflection macros are in [Reflection macros](reflection.md).
+[Codecs](codec.md), and reflection macros are in [Reflection macros](reflection.md).
 
 ## Failures {#failures}
 
@@ -129,7 +129,7 @@ entries do not validate the string returned by `TypeTag<T>::get()`.
 
 ## Related
 
+- [Codecs](codec.md) — built-in codecs, binary layout and codec interfaces.
 - [Reflection macros](reflection.md) — field-list message definitions, generated message surface and external codecs.
-- [Codecs and binary layout](codec.md) — built-in codecs, binary layout and codec interfaces.
 - [Publishing and subscribing](publish.md) — topic binding, frame metadata and subscriptions.
 - [Concepts](../concepts.md#topic-and-type-tag) — topic and type-tag semantics.

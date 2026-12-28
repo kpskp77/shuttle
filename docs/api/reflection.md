@@ -4,7 +4,7 @@ Reflection macros define a value message from one field list in each language. O
 the codec surface and the portable type tag: C++ generates `FieldsCodec<Type>` and specializes
 `TypeTag<Type>`; SystemVerilog emits the static `encode` / `decode` functions (plus the internal
 `_codec_` field function for a field-list message) and registers `type_tag` in its registry. The
-bytes are described in [Codecs and binary layout](codec.md); the identity is described in
+bytes are described in [Codecs](codec.md); the identity is described in
 [Type tags](typetag.md). A hand-written whole-object codec uses only the codec interface.
 
 ::: code-group
@@ -167,6 +167,6 @@ endclass
 ## Related
 
 - [Type tags](typetag.md) — logical type identity, `TypeTag<T>` and the SV type tag registry.
-- [Codecs and binary layout](codec.md) — built-in codecs, binary layout, custom codecs and object references.
+- [Codecs](codec.md) — built-in codecs, binary layout, custom codecs and object references.
 - [C++ reference](cpp.md) — headers and the C++ error model.
 - [SystemVerilog reference](sv.md) — package units and SV conventions.

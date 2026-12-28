@@ -1,6 +1,6 @@
 # 反射宏 {#reflection}
 
-C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把这份列表变成两样东西：编解码接口，以及可移植的类型标签。C++ 生成 `FieldsCodec<Type>` 并特化 `TypeTag<Type>`；SystemVerilog 生成静态 `encode` / `decode`（字段列表形式还生成内部 `_codec_` 字段函数），再把 `type_tag` 登记进注册表。字节布局见[编解码与二进制布局](codec.md)，标签的含义见[类型标签](typetag.md)。普通消息用反射宏定义；手写的整对象编解码器只使用编解码接口。
+C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把这份列表变成两样东西：编解码接口，以及可移植的类型标签。C++ 生成 `FieldsCodec<Type>` 并特化 `TypeTag<Type>`；SystemVerilog 生成静态 `encode` / `decode`（字段列表形式还生成内部 `_codec_` 字段函数），再把 `type_tag` 登记进注册表。字节布局见[编解码](codec.md)，标签的含义见[类型标签](typetag.md)。普通消息用反射宏定义；手写的整对象编解码器只使用编解码接口。
 
 ::: code-group
 
@@ -112,6 +112,6 @@ endclass
 ## 相关页面
 
 - [类型标签](typetag.md)：逻辑类型标识、`TypeTag<T>` 和 SV 类型标签注册表。
-- [编解码与二进制布局](codec.md)：内置编解码器、二进制布局、自定义编解码器和对象引用。
+- [编解码](codec.md)：内置编解码器、二进制布局、自定义编解码器和对象引用。
 - [C++ 参考](cpp.md)：头文件和 C++ 错误模型。
 - [SystemVerilog 参考](sv.md)：package 单元和 SV 约定。

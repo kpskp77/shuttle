@@ -2,7 +2,7 @@
 
 C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` 可以拿到全部声明，也可以单独包含某个头文件。头文件层次为 `types` → `exception` → `meta` → `codec` → `trigger` → `gate` → `publication` → `subscription` → `publisher` → `mailbox` → `requester` → `broker`，依赖只向下。
 
-各主题页合起来给出每个 C++ 公开符号的签名、调度与取消契约、失败模式和计数器，同时并列展示对应的 SystemVerilog 声明。C++ 与 SV 共用的类型映射和二进制布局见[编解码与二进制布局](codec.md)，反射宏见[反射宏](reflection.md)，类型标识见[类型标签](typetag.md)。
+各主题页合起来给出每个 C++ 公开符号的签名、调度与取消契约、失败模式和计数器，同时并列展示对应的 SystemVerilog 声明。C++ 与 SV 共用的类型映射和二进制布局见[编解码](codec.md)，反射宏见[反射宏](reflection.md)，类型标识见[类型标签](typetag.md)。
 
 ## 头文件
 
@@ -18,7 +18,7 @@ C++ 公开接口都在 `include/shuttle/` 下。包含 `<shuttle/shuttle.hpp>` �
 | `<shuttle/mailbox.hpp>` | `OverflowPolicy`、`Mailbox<T>`、`MailboxItem<T>`、`mailbox`、`mailbox_bytes` | [Mailbox](mailbox.md) |
 | `<shuttle/requester.hpp>` | `Requester<TReq, TResp, CReq, CResp>`、`RequestHandle<TResp>`、`serve`（各含 blocking / nonblocking / 清理钩子重载） | [请求与应答](requester.md) |
 | `<shuttle/broker.hpp>` | `broker::TopicInfo`、`broker::topics()`、`broker::topic_info()` | [内省](publish.md#introspection) |
-| `<shuttle/codec.hpp>` | `Writer`、`Reader`、`Codec<T>`、`FieldsCodec<T>`、`VectorCodec<T, C>`、`ArrayCodec<T, N, C>`、`has_codec_v`、`encode` / `decode`、`TypeTag<T>`、`type_tag_of`、`SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`、`SHUTTLE_REFLECT`、`SHUTTLE_REFLECT_DERIVED` | [反射宏](reflection.md)、[类型标签](typetag.md)、[编解码与二进制布局](codec.md) |
+| `<shuttle/codec.hpp>` | `Writer`、`Reader`、`Codec<T>`、`FieldsCodec<T>`、`VectorCodec<T, C>`、`ArrayCodec<T, N, C>`、`has_codec_v`、`encode` / `decode`、`TypeTag<T>`、`type_tag_of`、`SHUTTLE_REFLECT_BEGIN` / `SHUTTLE_FIELD` / `SHUTTLE_FIELD_AS` / `SHUTTLE_BASE` / `SHUTTLE_REFLECT_END`、`SHUTTLE_REFLECT`、`SHUTTLE_REFLECT_DERIVED` | [反射宏](reflection.md)、[类型标签](typetag.md)、[编解码](codec.md) |
 | `<shuttle/exception.hpp>` | `ShuttleError`、`PublishError`、`CapabilityError`、`TypeMismatchError`、`TopicPatternError`、`DecodeError`、`MailboxClosed`、`MailboxOverflowError` | [异常](cpp.md#exceptions) |
 | `<shuttle/detail/interface.hpp>` | 公开模板用到的内部接口；不属于用户 API | — |
 | `<shuttle/detail/trace.hpp>` | simlog 模块日志器 | — |

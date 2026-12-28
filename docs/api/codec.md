@@ -1,4 +1,4 @@
-# Codecs and binary layout
+# Codecs
 
 C++ and SystemVerilog use one binary layout for every encoded value: frames that cross the language
 boundary, payloads read by byte subscribers, and values stored in mailboxes. A type is encoded
