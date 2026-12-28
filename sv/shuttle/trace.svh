@@ -17,11 +17,11 @@
 //
 // Compile order: simlog's sv/simlog_pkg.sv must be compiled before this package
 // (tests/run-eda.sh lists it first; a hand-written vcs command line has to do
-// the same, see docs/backends.md). simlog_pkg carries no `timescale — like
+// the same, see docs/xlang.md). simlog_pkg carries no `timescale — like
 // weave_pkg it relies on the caller's default — so the command line also needs
 // `-timescale=1ps/1ps`; without it vcs rejects every later testbench that does
 // carry one (ITSFM: "has `timescale but previous module(s)/package(s) do not").
-// On the SVDPI backend simlog prints through vpi_printf, so `simv -l run.log`
+// Under weave's svdpi backend simlog prints through vpi_printf, so `simv -l run.log`
 // contains the lines with everything else.
 //
 // One accessor per module, opened on first use: a package-scope initializer

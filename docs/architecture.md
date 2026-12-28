@@ -32,28 +32,31 @@ flowchart TB
     sv["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull + binary packing"]
   end
 
-  facade["facade: detail::backend<br/>src/backend/backend.hpp"]
-  svdpi["backend/svdpi<br/>bridge + DPI face<br/>FrameContext + scope"]
-  systemc["backend/systemc<br/>no SV bridge<br/>dispatch* throws"]
-  weave["weave (both backends)<br/>task / event / port<br/>single-active-process concurrency"]
+  facade["port: detail::xlang::Language<br/>src/xlang/xlang.hpp + xlang.cpp"]
+  sv["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
+  weave["weave (simulation backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process concurrency"]
 
   cpp --> broker
   svapi --> sv
-  broker <-->|DPI| sv
+  sv -->|DPI facade| broker
   broker --> facade
-  facade --> svdpi
-  facade --> systemc
-  svdpi --> weave
-  systemc --> weave
+  facade --> sv
+  sv --> weave
 ```
 
-- The broker core knows nothing about DPI or SystemC; it reaches the outside only through the
-  seven-entry `detail::backend` facade in `src/backend/backend.hpp`. Time is not in that facade:
-  all timestamps and timeouts read `weave::now()` directly.
-- Backend directories never include each other and there are no `SHUTTLE_BACKEND_*` macros;
-  switching backend is switching the directory selected in `xmake.lua`. svdpi is the sole
-  exception to backend isolation because it is the only FFI-carrying backend, and its `facade.cpp`
-  alone also sees broker internals. There will never be a second FFI caller.
+- The broker core knows nothing about DPI, SystemVerilog or SystemC; it reaches another language
+  only through the `detail::xlang::Language` table in `src/xlang/xlang.hpp`, stored per
+  external subscriber (plus the shared `FrameScope` / `frame_revoked()` in
+  `src/xlang/xlang.cpp`). Shuttle has no simulation backend of its own — weave supplies time,
+  tasks and events, and its `svdpi` / `systemc` backend switch never reaches shuttle. Time is not
+  in the port: all timestamps and timeouts read `weave::now()` directly.
+- External language directories never include each other and there are no `SHUTTLE_BACKEND_*`
+  macros. `xmake.lua` has two build selectors: `backend` configures weave and simlog, and
+  `xlang` chooses which external language interfaces are compiled (`auto` enables `sv` for
+  `backend=svdpi` and nothing for `backend=systemc`; `systemc` always builds no external
+  interface). Each external subscriber carries its language table, so several enabled interfaces
+  (SV today, Python later) coexist and exchange frames through broker topics; `sv`'s `facade.cpp`
+  alone also sees broker internals, and a later language follows the same directory arrangement.
 - `include/shuttle/detail/interface.hpp` declares the entries and codec traits that public templates
   need; it is installed because those templates compile in the user's translation unit.
 - `mailbox.hpp` and `requester.hpp` are header-only components with no broker state: they compose
@@ -199,8 +202,8 @@ delivery unit cancels that wait and the callback is interrupted at its next in-w
 point. Out-of-weave blocking is not interruptible, and revocation waits for its return. The frame's
 revoked flag is published per delivery task rather than per process because several blocking
 entries can be parked at once and resume in scheduler order; a single slot would give one callback
-another frame's flag. This is not a terminal-state channel for backends; `retired` remains the only
-terminal state a backend reports.
+another frame's flag. This is not a terminal-state channel for external languages; `retired` remains the only
+terminal state an external interface reports.
 
 Bulk revocation needs an in-flight publication registry, filled at publish and erased at
 completion; the bulk call snapshots it before revoking because a cleanup hook may publish or
@@ -388,7 +391,7 @@ The C++ answer to "release now, condition or not" is a gate: one sticky event la
 condition by `after_any`. Sticky, broadcast and idempotent are properties of the latch rather than
 rules the code restates, clearing is the latch's own operation, and the delivery unit still parks
 at a cancellable wait, so revocation interrupts it in one hop. The gate is a few header lines with
-no broker state, no backend change and no DPI entry.
+no broker state, no external-language change and no DPI entry.
 
 Two alternatives fail for distinct reasons. Baking fire into every trigger makes every condition
 include a manual release branch, changes the meaning of a shared delay, and would have to turn edge
@@ -444,9 +447,9 @@ The metadata strings are views into broker-owned, never-moving storage, so build
 header allocation. They are not NUL-terminated; only the DPI bridge materializes a string on the SV
 delivery path where export tables require a C string.
 
-The publication table holds only external (SV) publishes because an SV handle knows an id that must
-resolve back to state, while C++ handles hold their state and inserting every frame would grow the
-table without bound. It grows monotonically; long-running high-frequency SV use still needs a
+The publication table holds only external publishes because an external handle knows an id that
+must resolve back to state, while C++ handles hold their state and inserting every frame would grow
+the table without bound. It grows monotonically; long-running high-frequency use still needs a
 cleanup policy. The external subscriber table similarly keeps state alive after unsubscribe so
 handle queries remain readable.
 
@@ -457,7 +460,8 @@ subscription handle shares ownership of the subscriber, so the last C++ subscrip
 unsubscribe deterministically when it dies. SV has no deterministic destruction, so an SV
 subscription handle carries only an id and an active flag and queries the broker's external
 subscriber table; pruning must be explicit. That asymmetry is why the broker's external subscriber
-table keeps state after unsubscribe: existing handles stay readable without owning broker state.
+table, keyed by `(language table, handle)`, keeps state after unsubscribe: existing handles stay
+readable without owning broker state and two languages cannot collide.
 
 ## Diagnostics: one simlog logger per module
 
@@ -494,7 +498,7 @@ failing run prints its reason unasked; because no diagnostic uses SV `$error`, t
 fails a run whose log carries an error line, keeping the defect as loud as a simulator error. Fatal
 is reserved for runs that cannot continue, such as a corrupt payload whose length exceeds its
 buffer. Formatting is checked after the level, so a disabled line costs no allocation. simlog is not
-a backend API, and the backend header stays the only backend door.
+an external-language API, and `xlang.hpp` stays the only external door.
 
 ## The SV package spells its private half with a trailing underscore
 

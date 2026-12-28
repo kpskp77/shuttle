@@ -12,11 +12,11 @@
 //     first SV case and answers C++ case9 only afterwards — see tests/shuttle_tests_requester.sv);
 //   · codec runs first: it asserts the byte layout and touches no broker state.
 //
-// The systemc build has no SV peer, so xmake compiles this file without SHUTTLE_TESTS_XLANG and
+// The systemc backend has no SV peer, so xmake compiles this file without SHUTTLE_TESTS_XLANG and
 // the cross-language suite is left out entirely.
 //
-// Run: just test-sc (systemc) / just test-vcs (svdpi, started by weave_pkg::weave_run inside the
-// simulator; see tests/shuttle_tests.sv, which also calls the SV-side suites).
+// Run: just test-sc (systemc) / just test-vcs (SV, started by weave_pkg::weave_run
+// inside the simulator; see tests/shuttle_tests.sv, which also calls the SV-side suites).
 
 #include <weave/test.hpp>
 

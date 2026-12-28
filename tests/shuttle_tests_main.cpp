@@ -1,7 +1,7 @@
 // SystemC entry point shared by the test suite (tests/shuttle_tests.cpp and its subject files) and
 // the example build (examples/shuttle_demo.cpp and its subject files): it runs everything
-// registered with WEAVE_TEST on a real SystemC kernel. The svdpi backend does not need this file —
-// tests and examples are started by weave_pkg::weave_run inside the simulator; see
+// registered with WEAVE_TEST on a real SystemC kernel. The SV external interface does not need this
+// file — tests and examples are started by weave_pkg::weave_run inside the simulator; see
 // tests/shuttle_tests.sv and examples/shuttle_demo.sv.
 
 #include <weave/sc.hpp>

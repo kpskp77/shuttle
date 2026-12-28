@@ -48,7 +48,7 @@
 // path is an ordinary subscription — register a plain `shuttle_sink` / `shuttle_sink_nb` /
 // `shuttle_sink_with_cleanup` on the request topic and answer inside the callback with
 // `shuttle_publisher::reply(resp, meta)`, which echoes meta.corr_id into the response frame
-// (see docs/backends.md). Request and response topics must differ:
+// (see docs/xlang.md). Request and response topics must differ:
 // a responder publishes the response from inside its request callback, and using the same
 // topic would put that frame behind the very callback that publishes it.
 

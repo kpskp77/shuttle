@@ -1,14 +1,13 @@
-// svdpi backend: external facade — byte-frame publish, external-subscriber
-// registration, per-pub_id queries/waits.
+// SV external interface (DPI): external facade — byte-frame publish,
+// external-subscriber registration, per-pub_id queries/waits.
 //
-// This is the "FFI entry" half of the broker, opposite
-// `backend/backend.hpp` (the broker→SV exit direction). svdpi is the only
-// backend in this repository with an FFI channel (systemc has no external
-// subscribers and there will never be a second FFI caller), so it lives in the
-// svdpi directory and the systemc build does not compile this file. The price
-// is that the svdpi directory sees broker internals (broker/broker.hpp) — an
-// explicitly accepted, permanent asymmetry; the systemc backend still knows
-// the broker only through the `backend/backend.hpp` narrow port.
+// This is the "FFI entry" half of the SV interface, opposite
+// `xlang/xlang.hpp` (the broker→SV exit direction). The SV directory is
+// the only external language in this repository today, so its facade sees
+// broker internals (broker/broker.hpp) — an accepted asymmetry: the broker core
+// knows the external language only through the `xlang/xlang.hpp` narrow
+// port, and this directory orchestrates preflight, envelope construction and
+// target-set snapshots on the broker's behalf.
 //
 // A separate file rather than being merged into dpi.cpp: everything here is
 // broker orchestration (preflight / envelope / target-set snapshot / serial
@@ -23,7 +22,7 @@
 // Accounting semantics (who counts into what) are decided by the broker's
 // settle_target / pub_complete; this file only does the "handle ↔ id"
 // translation and error reporting. The namespace stays shuttle::detail:
-// declarations are in svdpi_internal.hpp and dpi.cpp calls them as detail::*.
+// declarations are in sv_internal.hpp and dpi.cpp calls them as detail::*.
 
 #include <algorithm>
 #include <cstdint>
@@ -43,7 +42,7 @@
 
 #include "broker/broker.hpp"
 #include "detail/publication.hpp"
-#include "svdpi_internal.hpp"
+#include "sv_internal.hpp"
 
 namespace shuttle::detail {
 
@@ -165,8 +164,8 @@ int ext_sub(std::string pattern, int caps, std::string type_tag, int handle, boo
     Broker::check_pattern(pattern);
     if (!type_tag.empty() && !Broker::has_wildcard(pattern)) b.bind_topic_tag(pattern, type_tag);
     auto sub = b.register_sub(std::move(pattern), SubKind::external, *entry, std::move(type_tag),
-                              nullptr, {}, handle, {}, has_cleanup);
-    b.external_subs[handle] = std::move(sub);
+                              nullptr, {}, handle, {}, has_cleanup, &xlang::sv_language());
+    b.xlang_subs[{&xlang::sv_language(), handle}] = std::move(sub);
     return kFacadeOk;
   } catch (const std::exception& e) {
     // The reason travels to SV through the last-error channel and is logged there
@@ -182,16 +181,16 @@ void ext_declare_topic(std::string_view topic, std::string_view tag) {
 
 void ext_unsub(int handle) {
   Broker& b = Broker::get();
-  const auto it = b.external_subs.find(handle);
-  if (it == b.external_subs.end()) return;
-  // Unlink from the active set but keep the external_subs entry: the SV handle
+  const auto it = b.xlang_subs.find({&xlang::sv_language(), handle});
+  if (it == b.xlang_subs.end()) return;
+  // Unlink from the active set but keep the xlang_subs entry: the SV handle
   // queries counters after unsubscribe, like C++ Subscription.
   b.subs.erase(std::remove(b.subs.begin(), b.subs.end(), it->second), b.subs.end());
 }
 
 long long sub_stat(int handle, int kind) {
-  const auto it = Broker::get().external_subs.find(handle);
-  if (it == Broker::get().external_subs.end() || kind < code_of(SubStatKind::received) ||
+  const auto it = Broker::get().xlang_subs.find({&xlang::sv_language(), handle});
+  if (it == Broker::get().xlang_subs.end() || kind < code_of(SubStatKind::received) ||
       kind > code_of(SubStatKind::revoked))
     return kUnknownSub;
   const Subscriber& sub = *it->second;

@@ -7,8 +7,8 @@
 // are split by responsibility:
 //   broker.cpp    routing, validation, binding, delivery, subscription;
 //   dispatch.cpp  background delivery units, publish_now, completion accounting, waiting.
-// svdpi/facade.cpp may reuse the same entry points, but the systemc backend
-// still only knows the broker through backend/backend.hpp.
+// src/xlang/<lang>/facade.cpp may reuse the same entry points; the broker
+// core reaches an external language only through xlang/xlang.hpp.
 
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +21,7 @@
 #include <shuttle/trigger.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <weave/time.hpp>
 
@@ -35,9 +36,10 @@ public:
   std::vector<std::shared_ptr<Subscriber>> subs;
   // SV-facing publications only (pub_id ↔ handle translation).
   std::map<int, std::shared_ptr<PubState>> pubs;
-  // SV-facing subscriptions only (sv_sid ↔ state translation for handle
-  // queries); kept after unsubscribe so counters stay readable.
-  std::map<int, std::shared_ptr<Subscriber>> external_subs;
+  // External-language subscriptions keyed by (language table, handle); kept
+  // after unsubscribe so counters stay readable. Handles are per-language, so
+  // the language pointer is part of the key.
+  std::map<std::pair<const xlang::Language*, int>, std::shared_ptr<Subscriber>> xlang_subs;
   // Every publication that has not completed yet, ordered by creation: the
   // addressable set of Publication::revoke / revoke_topic / revoke_all.
   // Entries leave in pub_complete, so a revoked-then-finished frame cannot be
@@ -71,7 +73,7 @@ public:
   // frame is being delivered for (default: no slot — a pass with no publication,
   // as the registration straight-path is). `pub` is the frame the target
   // belongs to (null when no frame is attached): it publishes the frame's
-  // revocation flag to the backend for the duration of the dispatch, and `idx`
+  // revocation flag to the external channel for the duration of the dispatch, and `idx`
   // lets the return path read
   // `TargetSlot::revoke_seen` — the one fact that outranks a normal return.
   Delivery deliver(const std::shared_ptr<Subscriber>& sub, const Envelope& env, Topic& topic,
@@ -89,8 +91,8 @@ public:
   static std::exception_ptr unknown_exc();
   static Publication::Failure failure_of(std::string label, std::exception_ptr error);
 
-  // Build the immutable frame: bind the type, assign seq, read the backend
-  // time. `corr_id` is publisher-supplied and
+  // Build the immutable frame: bind the type, assign seq, read weave's
+  // simulation time. `corr_id` is publisher-supplied and
   // stored as-is (0 = uncorrelated).
   std::shared_ptr<const Envelope> make_envelope(std::string_view topic,
                                                 std::shared_ptr<const void> payload,
@@ -151,7 +153,8 @@ public:
                                            std::string filter_tag, const TypeOps* ops,
                                            EnvelopeCallback on_message, int handle = 0,
                                            EnvelopeCallback on_cleanup = {},
-                                           bool has_cleanup = false);
+                                           bool has_cleanup = false,
+                                           const xlang::Language* language = nullptr);
   void remove_sub(const std::shared_ptr<Subscriber>& sub);
 };
 

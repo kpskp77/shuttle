@@ -80,8 +80,8 @@ Trigger after(weave::Pulse& p);
 // cannot parse an inline `new(...)` in an argument list). The Edge constructor is a find-or-insert
 // into weave's own name table, so whichever side creates it first, both sides wait on the same id;
 // no id ever crosses the DPI boundary (only the name does). Same edge semantics as after(Pulse).
-// Works on both backends as long as *someone* fires it: Edge::fire() goes through the port, so a
-// C++-owned edge needs no SystemVerilog at all.
+// Works on either simulation backend as long as *someone* fires it: Edge::fire() goes through the
+// port, so a C++-owned edge needs no SystemVerilog at all.
 Trigger after(weave::sv::Edge& e);
 
 // Wait for a simulation-time delay

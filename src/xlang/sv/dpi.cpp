@@ -1,11 +1,11 @@
-// svdpi backend: the SV-side import surface (`shuttle_c_*`; definitions in
-// docs/backends.md).
+// SV external interface (DPI): the SV-side import surface (`shuttle_c_*`;
+// definitions in docs/xlang.md).
 //
 // Only "DPI-C type ↔ C++ type" translation and error reporting happen here;
 // no broker state is held. The broker-side external entry facade is `ext_*` /
 // `pub_*` in facade.cpp in the same directory (declared in
-// svdpi_internal.hpp, invoked as detail::*).
-// The `detail::backend` implementation (dispatch / retired channel)
+// sv_internal.hpp, invoked as detail::*).
+// The `detail::xlang::Language` table (SV dispatch / retired hit / revoke)
 // is in bridge.cpp.
 
 #include <svdpi.h>
@@ -26,9 +26,9 @@
 #include <weave/task.hpp>
 #include <weave/time.hpp>
 
-#include "backend/backend.hpp"
 #include "detail/trigger.hpp"
-#include "svdpi_internal.hpp"
+#include "sv_internal.hpp"
+#include "xlang/xlang.hpp"
 
 // Deliberately no `import "DPI-C"` of weave's exports here: a consumer that
 // declares weave's exports as its own imports bypasses weave's DPI backend (and
@@ -47,7 +47,7 @@ using shuttle::detail::TrigKind;
 using shuttle::detail::WaitStatus;
 
 // Protocol strategy code → NowPolicy. The numeric values are protocol constants
-// (docs/backends.md pins NowPolicy::reject/skip/defer to SHUTTLE_NOW_* 0/1/2),
+// (docs/xlang.md pins NowPolicy::reject/skip/defer to SHUTTLE_NOW_* 0/1/2),
 // so the code is the enum; anything else falls back to the default, defer.
 shuttle::NowPolicy now_policy_of(int v) {
   switch (static_cast<shuttle::NowPolicy>(v)) {
@@ -135,7 +135,7 @@ shuttle::Trigger build_trigger(int trig_kind, long long trig_arg, const char* tr
       // frame.
       const int trig_id = static_cast<int>(trig_arg);
       return detail::TriggerAccess::from_fn(
-          [trig_id]() { detail::backend::wait_sv_trigger(trig_id); });
+          [trig_id]() { detail::xlang::wait_sv_trigger(trig_id); });
     }
     default:
       throw std::invalid_argument("shuttle: unknown trig_kind " + std::to_string(trig_kind));
@@ -198,11 +198,11 @@ extern "C" {
 // Called back by the SV registry when it finds during dispatch that the target
 // has already unsubscribed (retired): only sets a flag, no error (contract:
 // in-flight deliveries after unsubscribing are dropped silently, not treated
-// as errors). dispatch/dispatch_nb turn the flag into one retired accounting
-// record after the export returns, so the C++ side does not record it as
-// delivered (a phantom success).
+// as errors). The bridge turns the flag into the `retired` return of the
+// enclosing dispatch, so the C++ side does not record it as delivered (a
+// phantom success).
 void shuttle_c_sub_retired_(int /*sv_sid*/) {
-  shuttle::detail::backend::note_retired_delivery();
+  shuttle::detail::xlang::sv_note_retired_delivery();
 }
 
 // Whether the frame of the delivery now in flight is revoked. shuttle_publisher::reply
@@ -210,7 +210,7 @@ void shuttle_c_sub_retired_(int /*sv_sid*/) {
 // the broker anyway, and must not reach the reply topic. Zero outside a delivery (a
 // plain SV process asking has no frame).
 int shuttle_c_frame_revoked_(void) {
-  return shuttle::detail::backend::frame_revoked() ? 1 : 0;
+  return shuttle::detail::xlang::frame_revoked() ? 1 : 0;
 }
 
 // `publish_now`: returns this frame's pub_id (>0), or 0 on failure (see
@@ -543,14 +543,14 @@ const char* shuttle_c_last_error_() {
 // handle it is given: a memcpy when the simulator reports a contiguous layout,
 // per-element accessors otherwise (still a single DPI crossing per frame).
 int shuttle_c_frame_len_() {
-  return shuttle::detail::backend::frame_len();
+  return shuttle::detail::xlang::frame_len();
 }
 
 void shuttle_c_frame_payload_(const svOpenArrayHandle payload) {
   if (!payload) return;
-  const std::byte* src = shuttle::detail::backend::frame_data();
+  const std::byte* src = shuttle::detail::xlang::frame_data();
   if (src == nullptr) return;
-  const int have = shuttle::detail::backend::frame_len();
+  const int have = shuttle::detail::xlang::frame_len();
   const int size = svSize(payload, 1);
   const int n = (size < have) ? size : have;
   if (n <= 0) return;

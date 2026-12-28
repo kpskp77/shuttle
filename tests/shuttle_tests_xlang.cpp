@@ -1,4 +1,4 @@
-// Cross-language round-trip self-checks (svdpi backend only): C++ → SV and SV → C++
+// Cross-language round-trip self-checks (SV external interface only): C++ → SV and SV → C++
 // publish/subscribe interoperability.
 //
 // Paired with the cross-language tasks in tests/shuttle_tests.sv (forked concurrently on the SV
@@ -43,8 +43,8 @@
 //
 
 // Suite entry: void shuttle_tests_xlang() is called last by tests/shuttle_tests.cpp and exists only
-// in the svdpi build (xmake defines SHUTTLE_TESTS_XLANG there): the SV peer registers its responder
-// in the first SV case, so this suite cannot run on the systemc backend at all.
+// in the simulator test build (xmake defines SHUTTLE_TESTS_XLANG there): the SV peer registers its
+// responder in the first SV case, so this suite cannot run without the simulator.
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -56,9 +56,8 @@
 
 #include "shuttle_tests_runner.hpp"
 
-// Compiled only into the svdpi backend's test target: this file calls the SV bridge entries
-// directly, which do not exist under the systemc backend (no SHUTTLE_BACKEND_* macros — backends
-// are selected by directory).
+// Compiled only into the svdpi test target: this file calls the SV bridge entries directly, which
+// are linked only when the svdpi package provides the SV side.
 
 using namespace weave::literals;
 using shuttle_test::expect;

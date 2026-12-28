@@ -3,9 +3,9 @@
 // Shared data model of the broker (not installed).
 //
 // This header only describes frames, subscribers, topics, and publication
-// state. It contains no Broker operations and depends on no backend. The
-// broker core and the svdpi external facade share these types via
-// broker/broker.hpp.
+// state. It contains no Broker operations and depends on no simulation
+// backend or external language. The broker core and the SV external facade
+// share these types via broker/broker.hpp.
 
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +23,10 @@
 #include <weave/task.hpp>
 
 namespace shuttle::detail {
+
+namespace xlang {
+struct Language;
+}
 
 // ── Message envelope: immutable snapshot of one publication ─────────────
 struct Envelope {
@@ -62,7 +66,7 @@ enum class SubKind { typed, bytes, external };
 // Internal callback over the immutable frame. Subscription adapters convert
 // typed and byte callbacks into this shape, so the broker dispatches both
 // without knowing which payload view the user registered for. External
-// subscribers use the backend handle and leave it empty.
+// subscribers use the external handle and leave it empty.
 using EnvelopeCallback = std::function<void(const Envelope&)>;
 
 struct Subscriber {
@@ -81,8 +85,10 @@ struct Subscriber {
   // kind == typed/bytes: the callback over the envelope (the subscription
   // adapter applies the typed or byte payload view)
   EnvelopeCallback on_message;
-  // kind == external: opaque backend-side handle (svdpi = SV registry id),
-  // passed back verbatim at dispatch time
+  // kind == external: the language table that owns this registration, and its
+  // opaque language-side handle (SV = registry id), passed back verbatim at
+  // dispatch time. Different external languages coexist, so both are stored.
+  const xlang::Language* language = nullptr;
   int handle = 0;
   // The snapshot still holds a shared_ptr, so the object may stay alive after
   // unsubscribing; `removed` decides whether in-flight frames still enter the callback.
@@ -98,8 +104,8 @@ struct Subscriber {
   [[nodiscard]] std::uint64_t dropped() const { return retired + skipped + failed + revoked; }
 
   // ── Cleanup hook (one per registration) ────────────────────────────────
-  // `kind == external`: the hook lives on the SV side (backend::revoke), so
-  // only the flag is set here. `kind != external`: `on_cleanup` is the
+  // `kind == external`: the hook lives on the language side (the language
+  // table's revoke), so only the flag is set here. `kind != external`: `on_cleanup` is the
   // registration's cleanup callback, called synchronously by
   // Broker::revoke_pub before the delivery task is cancelled. Either way the
   // hook must be idempotent and must not block (it runs inside the revoking

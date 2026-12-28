@@ -4,7 +4,7 @@
 
 - xmake 2.8 或更新。
 - 支持 C++17 的编译器。库按 C++17 构建，公开 API 在 C++17 下完整可用。
-- `svdpi` 后端需要能加载 DPI 动态库的仿真器；本仓库使用 VCS。
+- 使用 `svdpi` 仿真后端时，需要能加载 DPI 动态库的仿真器；本仓库使用 VCS。
 
 ## 添加依赖
 
@@ -19,10 +19,11 @@ $ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 add_repositories("eda https://github.com:kpskp77/xmake-repo.git")
 ```
 
-然后声明 shuttle 依赖。`backend` 配置决定链接哪个内核，同时自动带入对应的包：
+然后声明 shuttle 依赖。`backend` 配置选择 weave 的仿真后端，同时自动带入对应的内核包。外部语言接口由 `xlang` 控制：`svdpi` 默认启用 `sv`，`systemc` 不编任何外部接口；直接构建 shuttle 时可以用 `--xlang=none` 或逗号分隔的列表覆盖默认值。
 
 ```lua
-add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })  -- 或 backend = "systemc"
+add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })
+-- 本地纯 C++ 运行用 { backend = "systemc" }
 
 target("my_test")
     set_languages("c++17")
@@ -52,9 +53,9 @@ SV 消息类必须和 C++ 结构体逐字段对应：字段相同、顺序相同
 
 ```bash
 just example-sc    # systemc 后端，本地运行；最后一行 "WEAVE TEST PASSED"
-just example-vcs   # svdpi 后端，真实 VCS；以 "SHUTTLE DEMO PASSED" 判过
-just example-all   # 两个后端都运行示例
-just test-all      # 两个后端的完整测试套件
+just example-vcs   # svdpi 后端，接 SV 接口并跑真实 VCS；以 "SHUTTLE DEMO PASSED" 判过
+just example-all   # 两个仿真后端都运行示例
+just test-all      # 两个仿真后端的完整测试套件
 ```
 
 没有 VCS 的机器上，`tests/run-eda.sh` 会打印 `[svdpi-test] skipped` 并返回 0。这时 `just example-vcs` 和 `just test-vcs` 只做编译，编译通过就算过。

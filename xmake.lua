@@ -8,12 +8,42 @@ option("backend", function()
   set_showmenu(true)
   set_default("svdpi")
   set_values("svdpi", "systemc")
-  set_description("Simulation backend")
+  set_description("weave simulation backend")
 end)
 
--- Add dependencies
+option("xlang", function()
+  set_showmenu(true)
+  set_default("auto")
+  set_description("external language interfaces: auto, none, or a comma-separated list (sv)")
+end)
+
+-- Resolve which external language interfaces are compiled into shuttle. The
+-- systemc backend has no simulator, so it never compiles an external interface;
+-- with the svdpi backend, `auto` enables the SV interface.
+local function xlang_languages()
+  if (get_config("backend") or "svdpi") == "systemc" then return {} end
+  local value = get_config("xlang") or "auto"
+  if value == "auto" then return { sv = true } end
+  if value == "none" or value == "" then return {} end
+  local enabled = {}
+  for name in tostring(value):gmatch("[^,]+") do
+    name = name:match("^%s*(.-)%s*$")
+    if name ~= "" then enabled[name] = true end
+  end
+  return enabled
+end
+
+local xlang = xlang_languages()
+
+local function xlang_enabled(name)
+  return xlang[name] == true
+end
+
+-- Add dependencies: weave selects the simulation backend; svdpi is required only
+-- when the SV interface is enabled.
 add_requires("weave", { configs = { shared = true, backend = get_config("backend") } })
 add_requires("simlog", { configs = { shared = true, backend = get_config("backend") } })
+if xlang_enabled("sv") then add_requires("svdpi") end
 
 -- ── Library ──────────────────────────────────────────────────────────────────────────────
 target("shuttle", function()
@@ -22,13 +52,18 @@ target("shuttle", function()
   add_headerfiles("include/(shuttle/**.hpp)")
   add_includedirs("include", { public = true })
   -- private: src/ is the include root for internal headers; broker/ and detail/ are not
-  -- installed; the backend narrow port stays in backend/. The svdpi backend directory
+  -- installed; the external language port stays in xlang/. Core sources are independent of
+  -- both the simulation backend and the external language.
   add_includedirs("src", { public = false })
-  -- public API/handles + broker core + current backend. Core and backend are enumerated
-  -- separately so a recursive rule never compiles both backends in; switching backends
+  -- public API/handles + broker core + the shared external port; each enabled
+  -- external language interface under src/xlang/<lang>/ is added below
   add_files("src/*.cpp")
   add_files("src/broker/*.cpp")
-  add_files("src/backend/" .. (get_config("backend") or "svdpi") .. "/**.cpp")
+  add_files("src/xlang/*.cpp")
+  if xlang_enabled("sv") then
+    add_files("src/xlang/sv/*.cpp")
+    add_packages("svdpi")
+  end
   add_rpathdirs("$ORIGIN")
   add_packages("weave", "simlog", { public = true })
 end)
@@ -43,47 +78,49 @@ target("shuttle_examples_sc", function()
   add_files("examples/*.cpp", "tests/shuttle_tests_main.cpp")
 end)
 
-target("shuttle_examples_svdpi", function()
-  set_kind("shared")
-  set_default(false)
-  set_warnings("all", "extra", "error")
-  add_deps("shuttle")
-  add_rpathdirs("$ORIGIN")
-  add_files("examples/*.cpp")
-end)
-
--- VCS run (phony): compile weave_pkg + shuttle_pkg + the SV demo modules in order,
--- run simv with shuttle_examples_svdpi as the payload, judge by the output marker.
-target("shuttle_examples_svdpi_vcs", function()
-  set_kind("phony")
-  set_default(false)
-  add_deps("shuttle_examples_svdpi")
-  on_run(function(target)
-    local root = os.projectdir()
-    -- compile order: shared message package, one file per subject, the ordered top last
-    local sv = {
-      "examples/shuttle_demo_msgs.sv",
-      "examples/shuttle_demo_publish.sv",
-      "examples/shuttle_demo_anytype.sv",
-      "examples/shuttle_demo_nested.sv",
-      "examples/shuttle_demo_inherit.sv",
-      "examples/shuttle_demo_namespace.sv",
-      "examples/shuttle_demo_ref.sv",
-      "examples/shuttle_demo_mailbox.sv",
-      "examples/shuttle_demo_requester.sv",
-      "examples/shuttle_demo_trigger.sv",
-      "examples/shuttle_demo_revoke.sv",
-      "examples/shuttle_demo.sv",
-    }
-    os.setenv("SHUTTLE_PASS_MARKER", "SHUTTLE DEMO PASSED")
-    local argv =
-      { path.join(root, "tests/run-eda.sh"), target:dep("shuttle_examples_svdpi"):targetfile() }
-    for _, f in ipairs(sv) do
-      table.insert(argv, path.join(root, f))
-    end
-    os.execv("bash", argv)
+if xlang_enabled("sv") then
+  target("shuttle_examples_svdpi", function()
+    set_kind("shared")
+    set_default(false)
+    set_warnings("all", "extra", "error")
+    add_deps("shuttle")
+    add_rpathdirs("$ORIGIN")
+    add_files("examples/*.cpp")
   end)
-end)
+
+  -- VCS run (phony): compile weave_pkg + shuttle_pkg + the SV demo modules in order,
+  -- run simv with shuttle_examples_svdpi as the payload, judge by the output marker.
+  target("shuttle_examples_svdpi_vcs", function()
+    set_kind("phony")
+    set_default(false)
+    add_deps("shuttle_examples_svdpi")
+    on_run(function(target)
+      local root = os.projectdir()
+      -- compile order: shared message package, one file per subject, the ordered top last
+      local sv = {
+        "examples/shuttle_demo_msgs.sv",
+        "examples/shuttle_demo_publish.sv",
+        "examples/shuttle_demo_anytype.sv",
+        "examples/shuttle_demo_nested.sv",
+        "examples/shuttle_demo_inherit.sv",
+        "examples/shuttle_demo_namespace.sv",
+        "examples/shuttle_demo_ref.sv",
+        "examples/shuttle_demo_mailbox.sv",
+        "examples/shuttle_demo_requester.sv",
+        "examples/shuttle_demo_trigger.sv",
+        "examples/shuttle_demo_revoke.sv",
+        "examples/shuttle_demo.sv",
+      }
+      os.setenv("SHUTTLE_PASS_MARKER", "SHUTTLE DEMO PASSED")
+      local argv =
+        { path.join(root, "tests/run-eda.sh"), target:dep("shuttle_examples_svdpi"):targetfile() }
+      for _, f in ipairs(sv) do
+        table.insert(argv, path.join(root, f))
+      end
+      os.execv("bash", argv)
+    end)
+  end)
+end
 
 -- ── Tests ───────────────────────────────────────────────────────────────────────────────
 if get_config("backend") == "systemc" then
@@ -233,15 +270,15 @@ if get_config("backend") == "systemc" then
       })
     end)
   end)
-else
+elseif xlang_enabled("sv") then
   target("shuttle_tests_svdpi", function()
     set_kind("shared")
     set_default(false)
     set_warnings("all", "extra", "error")
     add_deps("shuttle")
     add_rpathdirs("$ORIGIN")
-    -- no shuttle_tests_main.cpp: the svdpi backend's entry lives on the simulator side; the top
-    -- shuttle_tests.cpp compiles the cross-language suite because of SHUTTLE_TESTS_XLANG
+    -- no shuttle_tests_main.cpp: the svdpi entry lives on the simulator side; the top
+    -- shuttle_tests.cpp compiles the cross-language suite when SHUTTLE_TESTS_XLANG is set
     add_files("tests/*.cpp")
     remove_files("tests/shuttle_tests_main.cpp")
     -- the fatal payload dies on purpose and has its own targets (inverted expectation)

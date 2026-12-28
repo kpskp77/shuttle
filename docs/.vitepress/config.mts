@@ -70,13 +70,13 @@ const enSidebar = [
     text: 'Design',
     items: [
       { text: 'Architecture', link: '/architecture' },
-      { text: 'Backends', link: '/backends' },
+      { text: 'External languages', link: '/xlang' },
       { text: 'Positioning', link: '/positioning' },
     ],
   },
   {
     text: 'Contributing',
-    items: [{ text: 'Adding a backend', link: '/contributing/backends' }],
+    items: [{ text: 'Adding an external language', link: '/contributing/xlang' }],
   },
 ]
 
@@ -103,13 +103,13 @@ const zhSidebar = [
     text: '设计',
     items: [
       { text: '架构', link: '/zh/architecture' },
-      { text: '后端', link: '/zh/backends' },
+      { text: '外部语言接口', link: '/zh/xlang' },
       { text: '定位', link: '/zh/positioning' },
     ],
   },
   {
     text: '贡献',
-    items: [{ text: '新增后端', link: '/zh/contributing/backends' }],
+    items: [{ text: '新增外部语言', link: '/zh/contributing/xlang' }],
   },
 ]
 
@@ -133,7 +133,7 @@ export default withMermaid(defineConfig({
         nav: [
           { text: 'Docs', link: '/getting-started', activeMatch: '/getting-started|/concepts|/recipes|/api/' },
           { text: 'Architecture', link: '/architecture' },
-          { text: 'Backends', link: '/backends' },
+          { text: 'External languages', link: '/xlang' },
         ],
         sidebar: enSidebar,
         outline: { label: 'On this page', level: [2, 3] },
@@ -154,7 +154,7 @@ export default withMermaid(defineConfig({
         nav: [
           { text: '文档', link: '/zh/getting-started', activeMatch: '/zh/getting-started|/zh/concepts|/zh/recipes|/zh/api/' },
           { text: '架构', link: '/zh/architecture' },
-          { text: '后端', link: '/zh/backends' },
+          { text: '外部语言接口', link: '/zh/xlang' },
         ],
         sidebar: zhSidebar,
         outline: { label: '本页内容', level: [2, 3] },

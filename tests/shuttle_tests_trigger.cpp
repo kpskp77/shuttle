@@ -325,8 +325,8 @@ void shuttle_tests_trigger() {
 
   // case13: after(weave::sv::Edge&) — a named edge, i.e. the same object the SV side reaches as
   // `weave_edge`. Named by string only: the Edge constructor find-or-inserts into weave's own
-  // table, so no id crosses the DPI boundary. Works on both backends as long as someone fires it
-  // (here C++ does), and it composes with the other factories (after_all with a duration).
+  // table, so no id crosses the DPI boundary. Works under either weave backend as long as someone
+  // fires it (here C++ does), and it composes with the other factories (after_all with a duration).
   run_case(__func__, "case13", [] {
     shuttle::Publisher<TrigMsg> pub("trig.edge");
     weave::sv::Edge edge("trig.edge.sync");

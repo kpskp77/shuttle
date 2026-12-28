@@ -21,7 +21,7 @@ package shuttle_tests_fixtures;
   // ── Message classes: counterpart of `struct XMsg { uint32_t addr; uint32_t data; }` on the C++ side ──
   // All message classes use the generated codec (sv/shuttle/reflect.svh three-piece macros), which is
   // byte-for-byte the C++ Writer's big-endian byte order (verified on VCS; see the
-  // "Simulator constraints" section of docs/backends.md).
+  // "Simulator constraints" section of docs/xlang.md).
   class XMsg;
     int unsigned addr;
     int unsigned data;

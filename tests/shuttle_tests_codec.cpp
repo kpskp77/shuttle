@@ -1,7 +1,7 @@
 // Codec semantics self-checks: byte layout (big-endian, length prefixes, declaration order)
 //
 // The golden-byte assertions are the anchor of the cross-language contract: the expected
-// bytes in this file must match byte for byte the "Payload byte layout" section of docs/backends.md
+// bytes in this file must match byte for byte the "Payload byte layout" section of docs/xlang.md
 // and the SV-side examples/shuttle_demo.sv ({>>{...}} packing); any change on either side fails
 // here first.
 

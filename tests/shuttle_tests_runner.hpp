@@ -18,7 +18,7 @@
 //
 // The case body returning normally → [PASS] is printed; throwing (by
 // convention throw std::logic_error("case1: ...")) → [FAIL] is printed and the
-// exception is rethrown as-is, so the backend reporting process judges the
+// exception is rethrown as-is, so the host reporting process judges the
 // whole test as FAILED.
 
 #include <cstdio>

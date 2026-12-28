@@ -22,7 +22,7 @@
 #include <vector>
 #include <weave/time.hpp>
 
-#include "backend/backend.hpp"
+#include "xlang/xlang.hpp"
 
 namespace shuttle::detail {
 
@@ -225,29 +225,34 @@ Delivery Broker::deliver(const std::shared_ptr<Subscriber>& sub, const Envelope&
       break;
     case SubKind::external: {
       // An import function's call chain cannot invoke an export task; `now`
-      // has already partitioned by cap, so here we only follow the registered entry.
-      // The frame's revocation flag stays reachable for the whole dispatch: an SV
-      // callback can be parked when the revocation arrives, and unlike C++ code it
-      // can observe nothing about it — not as an exception it could catch and,
-      // in out-of-weave blocking, not even as a cancelled wait. Publishing it is what
-      // lets an SV responder calling shuttle_publisher::reply withhold an answer; the
-      // terminal state below does not depend on it.
-      const backend::FrameScope frame_scope(pub ? &pub->revoke_requested : nullptr);
-      if (use_nb)
-        backend::dispatch_nb(sub->handle, env.meta.topic_name, env.meta.type_tag,
-                             env.meta.topic_seq, env.meta.stamp.time_since_epoch().count(),
-                             env.meta.corr_id, envelope_bytes(env));
-      else
-        backend::dispatch(sub->handle, env.meta.topic_name, env.meta.type_tag, env.meta.topic_seq,
-                          env.meta.stamp.time_since_epoch().count(), env.meta.corr_id,
-                          envelope_bytes(env));
-      // The SV registry has already dropped this sink: this in-flight
+      // has already partitioned by cap, so here we only follow the registered
+      // entry of the language table that owns this subscriber.
+      if (sub->language == nullptr)
+        throw std::logic_error("shuttle: external subscriber has no language table");
+      // The frame's revocation flag stays reachable for the whole dispatch: an
+      // external callback can be parked when the revocation arrives, and unlike
+      // C++ code it can observe nothing about it — not as an exception it could
+      // catch and, in out-of-weave blocking, not even as a cancelled wait.
+      // Publishing it is what lets an SV responder calling
+      // shuttle_publisher::reply withhold an answer; the terminal state below
+      // does not depend on it.
+      const xlang::FrameScope frame_scope(pub ? &pub->revoke_requested : nullptr);
+      const xlang::Language& language = *sub->language;
+      const auto& payload = envelope_bytes(env);
+      const bool retired =
+          use_nb ? language.dispatch_nb(
+                       sub->handle, env.meta.topic_name, env.meta.type_tag, env.meta.topic_seq,
+                       env.meta.stamp.time_since_epoch().count(), env.meta.corr_id, payload)
+                 : language.dispatch(sub->handle, env.meta.topic_name, env.meta.type_tag,
+                                     env.meta.topic_seq, env.meta.stamp.time_since_epoch().count(),
+                                     env.meta.corr_id, payload);
+      // The language interface has already dropped this sink: this in-flight
       // delivery is retired, not delivered.
-      if (backend::take_retired_delivery()) {
+      if (retired) {
         ++sub->retired;
         ++topic.retired;
-        trace_sub()->trace("deliver: {} retired by the SV registry, topic '{}' seq={}",
-                           describe(sub), env.meta.topic_name, env.meta.topic_seq);
+        trace_sub()->trace("deliver: {} retired by its interface, topic '{}' seq={}", describe(sub),
+                           env.meta.topic_name, env.meta.topic_seq);
         return Delivery::retired;
       }
       break;
@@ -296,9 +301,12 @@ Publication::Failure Broker::failure_of(std::string label, std::exception_ptr er
 // ── Frame construction and type binding ──────────────────────────────────
 
 // One spelling for every diagnostic that names a subscriber, pinned by
-// AGENTS.md: "cpp sub N" / "sv sid N".
+// AGENTS.md: "cpp sub N" / "<language> sid N" (SV = "sv sid N").
 std::string Broker::describe(const std::shared_ptr<Subscriber>& sub) {
-  if (sub->kind == SubKind::external) return "sv sid " + std::to_string(sub->handle);
+  if (sub->kind == SubKind::external) {
+    const std::string_view name = sub->language ? sub->language->name : "external";
+    return std::string(name) + " sid " + std::to_string(sub->handle);
+  }
   return "cpp sub " + std::to_string(sub->id);
 }
 
@@ -316,7 +324,7 @@ const char* kind_name(SubKind kind) {
   return "?";
 }
 
-// Complete an already-bound frame: environment, seq, and backend time.
+// Complete an already-bound frame: environment, seq, and weave's simulation time.
 // Shared by the typed and the raw-byte entry points so the frame
 // layout and counter updates exist in exactly one place.
 std::shared_ptr<const Envelope> finish_envelope(Topic& t, std::shared_ptr<const void> payload,
@@ -401,8 +409,11 @@ std::shared_ptr<const Envelope> Broker::make_envelope_bytes(std::string_view top
 std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind kind, Capability cap,
                                                  std::string filter_tag, const TypeOps* ops,
                                                  EnvelopeCallback on_message, int handle,
-                                                 EnvelopeCallback on_cleanup, bool has_cleanup) {
+                                                 EnvelopeCallback on_cleanup, bool has_cleanup,
+                                                 const xlang::Language* language) {
   check_pattern(pattern);
+  if (kind == SubKind::external && language == nullptr)
+    throw std::invalid_argument("shuttle: external subscriber requires a language table");
   auto sub = std::make_shared<Subscriber>();
   sub->id = next_sub_id++;
   sub->pattern = std::move(pattern);
@@ -412,6 +423,7 @@ std::shared_ptr<Subscriber> Broker::register_sub(std::string pattern, SubKind ki
   sub->filter_tag = std::move(filter_tag);
   sub->ops = ops;
   sub->on_message = std::move(on_message);
+  sub->language = language;
   sub->handle = handle;
   sub->on_cleanup = std::move(on_cleanup);
   sub->has_cleanup = has_cleanup || bool(sub->on_cleanup);

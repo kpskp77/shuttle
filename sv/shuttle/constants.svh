@@ -1,7 +1,7 @@
 `ifndef SHUTTLE_CONSTANTS_SVH
 `define SHUTTLE_CONSTANTS_SVH
 
-// ── Constants: strictly aligned with the C++ enums (docs/backends.md §constants) ──
+// ── Constants: strictly aligned with the C++ enums (docs/xlang.md §constants) ──
 // Subscription entries (caps argument of shuttle_c_subscribe_): one
 // registration can only ever be one of them (the same object registered
 // twice = two subscribers — only then can both values be in play)

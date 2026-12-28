@@ -6,7 +6,7 @@
 // friend channel.
 //
 // The public factories are shuttle::after() / after_all() / after_any();
-// from_fn here lets the bridge layer (svdpi assembling _DELAY / _EDGE /
+// from_fn here lets the external layer (xlang/sv assembling _DELAY / _EDGE /
 // _SV) and after_all()/after_any() construct a Trigger directly from any
 // std::function.
 // Trigger's constructor is private, so entry goes through the named friend

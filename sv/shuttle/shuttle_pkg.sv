@@ -13,7 +13,7 @@
 // Depends on: weave_pkg (../weave/sv/weave/weave_pkg.sv, compiled by the simulation
 // scripts along with this file) and simlog_pkg (../simlog/sv/simlog_pkg.sv,
 // same order — see sv/shuttle/trace.svh). The DPI protocol reference is
-// docs/backends.md; the direction convention matches weave:
+// docs/xlang.md; the direction convention matches weave:
 //   import (provided by C++): shuttle_c_*  — publish / subscribe registration /
 //                                            completion wait / frame pull
 //   export (provided by SV) : shuttle_sv_* — subscriber callback dispatch + sim time

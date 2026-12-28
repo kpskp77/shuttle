@@ -25,9 +25,9 @@
 //     cross-language delivery, byte subscribers (subscribe_bytes), or frames
 //     originating from SV.
 //
-// Backends: svdpi (full cross-language feature set) / systemc (automatically
-// degrades to pure C++; API unchanged).
-// The DPI protocol reference is docs/backends.md.
+// Simulation backend: weave provides it (`--backend=svdpi|systemc` selects
+// weave's kernel; shuttle's API is unchanged). The external language interface
+// is SystemVerilog over DPI today; the protocol reference is docs/xlang.md.
 
 #include <shuttle/broker.hpp>
 #include <shuttle/codec.hpp>

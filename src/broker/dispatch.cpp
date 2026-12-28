@@ -24,8 +24,8 @@
 #include <weave/task.hpp>
 #include <weave/time.hpp>
 
-#include "backend/backend.hpp"
 #include "broker/broker.hpp"
+#include "xlang/xlang.hpp"
 
 namespace shuttle::detail {
 
@@ -193,12 +193,14 @@ bool Broker::revoke_pub(const std::shared_ptr<PubState>& pub) {
       if (env && sub->on_cleanup) {
         sub->on_cleanup(*env);
       } else if (sub->kind == SubKind::external && sub->has_cleanup && env) {
-        const int status = backend::revoke(
+        if (sub->language == nullptr)
+          throw std::logic_error("shuttle: external subscriber has no language table");
+        const int status = sub->language->revoke(
             sub->handle, env->meta.topic_name, env->meta.type_tag, env->meta.topic_seq,
             env->meta.stamp.time_since_epoch().count(), env->meta.corr_id, envelope_bytes(*env));
         if (status != 0)
-          throw std::runtime_error("shuttle: SV cleanup hook failed with status " +
-                                   std::to_string(status));
+          throw std::runtime_error(std::string("shuttle: ") + sub->language->name +
+                                   " cleanup hook failed with status " + std::to_string(status));
       }
     } catch (const std::exception&) {
       pub->slots[idx].cleanup_failed = true;

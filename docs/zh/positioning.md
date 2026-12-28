@@ -6,7 +6,7 @@ shuttle 是一个运行在单个仿真进程里的类型化 pub-sub broker。一
 
 ## 提供什么
 
-- **两种语言共用一个 broker。** C++ 和 SystemVerilog 的发布者、订阅者共享 topic、类型标签、顺序和计数器。`svdpi` 后端负责把帧送过 DPI 边界；`systemc` 后端是同一个 broker，只是没有外部订阅者通道。
+- **所有语言共用一个 broker。** C++ 和 SystemVerilog 的发布者、订阅者共享 topic、类型标签、顺序和计数器，以后接入的外部语言也加入同一个 broker。SV 外部语言接口负责把帧送过 DPI 边界。`xlang` 构建选项决定编译哪些外部语言接口：`backend=svdpi` 默认启用 SV，`backend=systemc` 不编任何外部接口。仿真后端归 weave 管，不由 shuttle 提供。
 - **每次投递都有结果。** 每帧的每个目标都会到达一个终态。`subscriber_count()`、`finished()` 和 `failures()` 直接回答发生了什么，不用猜。
 - **回调能力由注册决定。** blocking 入口可以消耗仿真时间，nonblocking 入口不行。发布方式只负责调度，从不替调用者挑入口。
 - **优先组合现有原语。** mailbox 是订阅者加队列，requester 是两个 topic 加关联 id，SV 自定义触发条件是按需进入的一次等待。它们都不增加新的投递路径。
@@ -35,4 +35,4 @@ shuttle 假设 LLM 熟悉 pub-sub 和 asyncio 式调度，但不了解 EDA 仿�
 - 不要留下计数器里看不见的终态。
 - 不要给纯头文件组件加 broker 状态。
 
-过去每违反一次，就会多出一个影子系统：一张并行事件表、一种后端专属终态、一套重复的仿真时间实现。最后都得删掉。
+过去每违反一次，就会多出一个影子系统：一张并行事件表、一种语言专属终态、一套重复的仿真时间实现。最后都得删掉。

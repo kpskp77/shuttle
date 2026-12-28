@@ -18,7 +18,7 @@
 //   dispatch   publish scheduling: units, chain-tail handoffs, completion, failures
 //   pub        the publish entry points and Publication::wait
 //   trigger    after_any races, and (SV) a trigger built from a dead edge
-//   svdpi      the external facade (ext_* / pub_*), i.e. the SV side of the same operations
+//   svdpi      the SV external facade (ext_* / pub_*), i.e. the SV side of the same operations
 //   mailbox    queue overflow, receive timeouts, close
 //   requester  requests going out, reply demultiplexing, stale replies, closed handles
 //
@@ -38,10 +38,10 @@
 // line costs one level check — keep the arguments cheap (ids, views, counts),
 // never build a string for a line that may not print.
 //
-// Layering: simlog is not a backend API — it carries its own per-backend time
-// source the same way weave owns its own wait model, so core code depending on
-// it does not touch the port contract (src/backend/backend.hpp stays the only
-// backend door). This header is installed because Mailbox and Requester live
+// Layering: simlog is not an external-language API — it reads simulation time
+// through its own weave dependency, so core code depending on it does not
+// touch the port contract (src/xlang/xlang.hpp stays the only external
+// door). This header is installed because Mailbox and Requester live
 // entirely in installed headers; the core's modules log through it too, so the
 // name tree has one definition rather than one per half.
 
@@ -81,8 +81,8 @@ inline std::shared_ptr<spdlog::logger> trace_trigger() {
   return log;
 }
 
-// The svdpi backend's external facade (ext_* / pub_*): the SV side of the same
-// operations, so a cross-language run can be followed end to end.
+// The SV external interface's DPI facade (ext_* / pub_*): the SV side of the
+// same operations, so a cross-language run can be followed end to end.
 inline std::shared_ptr<spdlog::logger> trace_svdpi() {
   static const auto log = simlog::get("shuttle.svdpi");
   return log;

@@ -11,9 +11,12 @@ explicit in-weave blocking points. Shuttle adds no time source, no scheduler, no
 
 ## What shuttle does
 
-- **One broker for both languages.** C++ and SystemVerilog publishers and subscribers meet on the
-  same topics, type tags, ordering and counters. The `svdpi` backend carries frames across the
-  boundary; the `systemc` backend is the same broker without an external subscriber channel.
+- **One broker for every language.** C++ and SystemVerilog publishers and subscribers meet on the
+  same topics, type tags, ordering and counters, and future external languages join the same
+  broker. The SV external language interface carries frames across the DPI boundary. The
+  `xlang` build option chooses which external interfaces are compiled: `backend=svdpi` enables
+  SV by default, and `backend=systemc` builds none. Simulation backends belong to weave, not to
+  shuttle.
 - **Delivery is countable.** Every target of every frame ends in exactly one terminal state, and
   `subscriber_count()`, `finished()` and `failures()` answer what happened without guesswork.
 - **The registration decides the callback's capability.** A blocking entry may consume simulation
@@ -58,5 +61,5 @@ Three generalisation rules follow:
 - Never add broker state for a header-only component.
 
 Every past violation of these rules grew a shadow system — a parallel event table, a
-backend-specific terminal state, a duplicate simulation-time implementation — that later had to be
+language-specific terminal state, a duplicate simulation-time implementation — that later had to be
 deleted.

@@ -4,7 +4,8 @@ English | [简体中文](README_zh.md)
 
 A **typed publish-subscribe framework** for EDA verification environments. C++ components,
 SystemVerilog components, and C++ ↔ SV crossings communicate through one broker, one type system,
-and one delivery semantics, on either the `svdpi` or the `systemc` backend.
+and one delivery semantics. Simulation (time, tasks, events) comes from weave; the SV external
+language interface carries cross-language frames over DPI.
 
 ```mermaid
 flowchart TB
@@ -46,7 +47,8 @@ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 ```
 
 ```lua
-add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })  -- or backend = "systemc"
+add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })
+-- or { backend = "systemc" } for a local C++ run
 
 target("my_test")
     set_languages("c++17")
@@ -77,7 +79,7 @@ cross to SV or byte subscribers without naming the codec; a type without a codec
 inside C++. SV handles default their codec to the message class. Pass another codec type as the
 second template argument to select a different byte layout. The
 [getting-started guide](docs/getting-started.md) covers the SV
-compile order, the simulator load path and both backends.
+compile order, the simulator load path and both simulation backends.
 
 ## Documentation
 
@@ -85,16 +87,16 @@ The docs are a VitePress site under [`docs/`](docs/).
 
 | Page | What it answers |
 | --- | --- |
-| [Getting started](docs/getting-started.md) | install, build, SV compile order, simulator load path, backends |
+| [Getting started](docs/getting-started.md) | install, build, SV compile order, simulator load path, simulation backends |
 | [Concepts](docs/concepts.md) | execution model and vocabulary |
 | [Recipes](docs/recipes.md) | task-shaped examples |
 | [API reference](docs/api/index.md) | concept pages shared by C++ and SystemVerilog |
 | [C++ headers](docs/api/cpp.md) | header layering and exception hierarchy |
 | [SystemVerilog package](docs/api/sv.md) | package units and conventions |
 | [Architecture](docs/architecture.md) | why the implementation is shaped this way |
-| [Backends](docs/backends.md) | backend port contract and the svdpi / systemc implementations |
+| [External language interfaces](docs/xlang.md) | external port contract and the SV implementation |
 | [Positioning](docs/positioning.md) | what shuttle does not provide, and the limits you will hit |
-| [Adding a backend](docs/contributing/backends.md) | the port contract for a new backend |
+| [Adding an external language](docs/contributing/xlang.md) | the port contract for a new language |
 
 To preview the site locally:
 
@@ -106,9 +108,9 @@ just docs-install && just docs-dev
 
 ```bash
 just example-sc    # systemc backend, local run; last line "WEAVE TEST PASSED"
-just example-vcs   # svdpi backend under real VCS; judged by "SHUTTLE DEMO PASSED"
-just example-all   # examples on both backends
-just test-all      # full test suites, both backends
+just example-vcs   # svdpi backend, SV interface under real VCS; judged by "SHUTTLE DEMO PASSED"
+just example-all   # examples on both simulation backends
+just test-all      # full test suites, both simulation backends
 ```
 
 `tests/run-eda.sh` prints `[svdpi-test] skipped` and exits 0 on machines without VCS, so the VCS
@@ -125,9 +127,9 @@ built from the same headers.
 
 ```
 include/shuttle/    Public C++ API: shuttle.hpp (umbrella) + one header per subject; detail/ = internal interfaces shared with public templates
-src/                Backend-agnostic translation units
+src/                Language- and simulation-backend-agnostic translation units
 src/broker/         Broker internals: model, routing/validation/binding, dispatch scheduling
-src/backend/        Backend boundary (backend.hpp, seven entries) + one backend directory
+src/xlang/       External language boundary (xlang.hpp, Language table, FrameScope in xlang.cpp) + one directory per language (sv/)
 sv/                 sv/shuttle/shuttle_pkg.sv — the SV-side package (after weave_pkg.sv + simlog_pkg.sv)
 examples/           Per-feature demos of the public API, both languages
 tests/              Test suites, one subject file per suite in each language; VCS runner

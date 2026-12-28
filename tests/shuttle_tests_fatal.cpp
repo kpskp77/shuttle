@@ -12,7 +12,7 @@
 // SHUTTLE_FATAL_CHAIN=ordered selects the per-subscriber chain of publish_ordered; anything
 // else uses the per-topic chain of publish_serial. Both end in the same diagnosis.
 //
-// Assertion bodies stay in tests/ (see AGENTS.md); the backend entry points are
+// Assertion bodies stay in tests/ (see AGENTS.md); the host entry points are
 // tests/shuttle_tests_main.cpp (SystemC) and tests/shuttle_tests_fatal_cpp.sv (VCS).
 
 #include <cstdint>

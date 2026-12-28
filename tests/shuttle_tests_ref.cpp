@@ -1,5 +1,6 @@
-// Objects crossing by reference (svdpi backend only): the SV side publishes an object handle,
-// the frame carries a 4-byte reference, and the receiver resolves it back to the same handle.
+// Objects crossing by reference (SV external interface only): the SV side publishes an object
+// handle, the frame carries a 4-byte reference, and the receiver resolves it back to the same
+// handle.
 //
 // Paired with case_ref_xlang in tests/shuttle_tests_ref.sv. In the encoding this is a plain u32 —
 // class FObj on the SV side, struct FObj here — so the frame lives inside the broker's existing
@@ -7,8 +8,8 @@
 // unchanged. This suite plays the peer that does not own the object: it never resolves the
 // reference, it only routes it back, which is exactly the indirection's promise.
 //
-// The suite entry exists only in the svdpi build (xmake defines SHUTTLE_TESTS_XLANG there): the
-// case pairs with an SV task, so it cannot run on the systemc backend at all.
+// The suite entry exists only in the simulator test build (xmake defines SHUTTLE_TESTS_XLANG
+// there): the case pairs with an SV task, so it cannot run without the simulator peer.
 #include <cstdint>
 #include <memory>
 #include <shuttle/shuttle.hpp>
@@ -18,9 +19,8 @@
 
 #include "shuttle_tests_runner.hpp"
 
-// Compiled only into the svdpi backend's test target: this file pairs with an SV task, which does
-// not exist under the systemc backend (no SHUTTLE_BACKEND_* macros — backends are selected by
-// directory).
+// Compiled only into the simulator test target: this file pairs with an SV task, which needs the
+// simulator peer (the SV interface itself is compiled into every build).
 
 using namespace weave::literals;
 using shuttle_test::expect;
@@ -78,8 +78,8 @@ void shuttle_tests_ref() {
   run_case("shuttle_tests_ref", "case11", [] {
     auto seen = std::make_shared<std::uint32_t>(0);
     weave::Event ev;
-    shuttle::Subscription echo =
-        shuttle::subscribe<FObj, shuttle::Codec<FObj>>(kEchoReqTopic, [seen, &ev](const FObj& m, const shuttle::Meta&) {
+    shuttle::Subscription echo = shuttle::subscribe<FObj, shuttle::Codec<FObj>>(
+        kEchoReqTopic, [seen, &ev](const FObj& m, const shuttle::Meta&) {
           *seen = m.id;
           shuttle::Publisher<FObj, shuttle::Codec<FObj>> resp(kEchoRespTopic);
           resp.publish_serial(FObj{m.id});

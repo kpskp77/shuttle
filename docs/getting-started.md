@@ -4,7 +4,8 @@
 
 - xmake 2.8 or newer.
 - A C++17 compiler. The library builds as C++17 and its public API is complete there.
-- For the `svdpi` backend, a simulator that loads a DPI shared library (this repository uses VCS).
+- For the `svdpi` simulation backend, a simulator that loads a DPI shared library (this repository
+  uses VCS).
 
 ## Add the package
 
@@ -20,11 +21,14 @@ $ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 add_repositories("eda https://github.com:kpskp77/xmake-repo.git")
 ```
 
-Then require shuttle. The `backend` config selects the kernel it is built against and pulls the
-matching package in:
+Then require shuttle. The `backend` config selects weave's simulation backend and pulls the
+matching kernel package in. External language interfaces are controlled by `xlang`: `svdpi`
+enables `sv` by default, while `systemc` builds no external interface; a direct xmake build can
+override it with `--xlang=none` or a comma-separated list.
 
 ```lua
-add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })  -- or backend = "systemc"
+add_requires("shuttle 0.1.0", { configs = { backend = "svdpi" } })
+-- or { backend = "systemc" } for a local C++ run
 
 target("my_test")
     set_languages("c++17")
@@ -62,9 +66,9 @@ on the search path, or set the loader path yourself. Do not copy the libraries n
 
 ```bash
 just example-sc    # systemc backend, local run; last line "WEAVE TEST PASSED"
-just example-vcs   # svdpi backend under VCS; judged by "SHUTTLE DEMO PASSED"
-just example-all   # examples on both backends
-just test-all      # full test suites, both backends
+just example-vcs   # svdpi backend, SV interface under VCS; judged by "SHUTTLE DEMO PASSED"
+just example-all   # examples on both simulation backends
+just test-all      # full test suites, both simulation backends
 ```
 
 On a machine without VCS, `tests/run-eda.sh` prints `[svdpi-test] skipped` and exits 0.

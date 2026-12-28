@@ -1,20 +1,19 @@
 #pragma once
 
-// svdpi backend internal header: included only by TUs under
-// `src/backend/svdpi/`; not visible outside.
+// SV external interface internal header: included only by TUs under
+// `src/xlang/sv/`; not visible outside.
 //
-// What lives here is "how the svdpi backend itself is implemented":
+// What lives here is "how the SV interface itself is implemented":
 //   - scope fixing for our own package-level exports (SvScopeGuard);
 //   - the C++→SV frame-byte pull channel (FrameContext + frame_len/frame_data);
 //   - declarations of the external facade (`shuttle::detail::ext_*` / `pub_*` /
 //     the event registry / set_last_error; implemented in facade.cpp).
 //
-// Note: svdpi is the only backend in this repository with an FFI channel (and
-// there will never be a second one), so the external facade declarations live
-// here too — its dependency on broker internals (broker/broker.hpp) is an
-// explicitly accepted, permanent asymmetry (the systemc backend still knows
-// the broker only through the `backend/backend.hpp` narrow port).
-// The protocol definition is docs/backends.md.
+// The SV facade has to orchestrate preflight, envelope construction and
+// target-set snapshots, so this directory sees broker internals
+// (broker/broker.hpp); the broker core still knows the external language only
+// through the `xlang/xlang.hpp` narrow port.
+// The protocol definition is docs/xlang.md.
 
 #include <svdpi.h>
 
@@ -28,6 +27,8 @@
 #include <string_view>
 #include <vector>
 
+#include "xlang/xlang.hpp"
+
 // The package name can be overridden with -DSHUTTLE_SV_PACKAGE=. Only shuttle's
 // own package needs it: weave's DPI backend fixes the svScope around each of its
 // own imports, so nothing here switches scope for weave.
@@ -36,7 +37,7 @@
 #endif
 
 namespace shuttle::detail {
-namespace backend {
+namespace xlang {
 
 // Look up the scope by package name (cached; the simulation thread is
 // single-active, so no locking is needed).
@@ -110,6 +111,15 @@ private:
 int frame_len();
 const std::byte* frame_data();
 
+// The SV language table (bridge.cpp): dispatch / dispatch_nb / revoke plus the
+// diagnostic name. The facade passes it when registering an SV subscriber.
+const Language& sv_language();
+
+// Called from shuttle_c_sub_retired_ when the SV registry finds an in-flight
+// target already removed; the bridge turns the flag into the `retired` return
+// of the enclosing dispatch.
+void sv_note_retired_delivery();
+
 // Wait for an SV-side trigger condition (SHUTTLE_TRIG_SV) to hold: enters the package export
 // `shuttle_sv_trigger_wait_`, which runs the trigger object's wait_ready() in this delivery process
 // and returns when the condition holds or the trigger is fired. Called from the trigger lambda in
@@ -117,12 +127,12 @@ const std::byte* frame_data();
 // running). A released id is an error on the frame (`<trigger>`), not a silent pass.
 void wait_sv_trigger(int trig_id);
 
-}  // namespace backend
+}  // namespace xlang
 
 // ── Protocol codes ───────────────────────────────────────────────────────
 // SV asks for these with bare ints, so every family gets a name on this side
 // too: the numbers are part of the DPI protocol (constant table in
-// docs/backends.md) and must not drift. Convert once at the boundary,
+// docs/xlang.md) and must not drift. Convert once at the boundary,
 // compare enums inside. Codes with an enum on the C++ side
 // (`NowPolicy`, internal `detail::Capability`) use that one instead of a second spelling — the
 // protocol table pins their numeric values.
@@ -199,14 +209,14 @@ int pub_id(const Publication& p);
 // broker as-is and passed back at dispatch time.
 // Returns 0 on success, non-zero on failure (type-binding conflict, etc.).
 // `has_cleanup` marks the registration as carrying an SV-side cleanup hook
-// (`shuttle_sink_with_cleanup::shuttle_cleanup`), reached through backend::revoke; it is
+// (`shuttle_sink_with_cleanup::shuttle_cleanup`), reached through xlang::revoke; it is
 // rejected unless the entry is blocking.
 int ext_sub(std::string topic_pattern, int caps, std::string type_tag, int handle,
             bool has_cleanup = false);
 void ext_unsub(int handle);
 
 // Subscription counter query kinds, mirrored by the protocol codes 0-2 (see
-// docs/backends.md). The state stays readable after unsubscribe.
+// docs/xlang.md). The state stays readable after unsubscribe.
 enum class SubStatKind {
   received = 0,
   dropped = 1,
@@ -245,7 +255,7 @@ bool quiesce_all(weave::duration timeout);
 bool pub_done(int pub_id);
 
 // Publication counter query kinds: the values correspond 1:1 to the protocol
-// codes 0-4 (see the constant table in docs/backends.md, invariant across
+// codes 0-4 (see the constant table in docs/xlang.md, invariant across
 // DPI). The enum lets the compiler check switch exhaustiveness.
 enum class PubStatKind {
   target_count = 0,

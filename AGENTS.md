@@ -2,7 +2,8 @@
 
 Constraints for changes in this repository. Rules only: no rationale, no mechanism descriptions, no
 file maps — those live in [architecture.md](docs/architecture.md) (design decisions),
-[backends.md](docs/backends.md) (backend and DPI protocol), [positioning.md](docs/positioning.md)
+[xlang.md](docs/xlang.md) (external language interface and DPI protocol),
+[positioning.md](docs/positioning.md)
 (scope), [getting-started.md](docs/getting-started.md) (first use),
 and in the header comment of the file a rule names.
 
@@ -75,7 +76,8 @@ and every bullet is checkable against a diff on its own.
 
 - Unsubscribe-during-flight is terminal state `retired` from both sources (C++
   `Subscriber::removed`, checked in `deliver`; SV `retired_[id]` → `shuttle_c_sub_retired_` →
-  `take_retired_delivery()`). It counts into `dropped`, never `delivered`, and raises no `Failure`.
+  `sv_note_retired_delivery()`, and the language's `dispatch` returns retired). It counts into
+  `dropped`, never `delivered`, and raises no `Failure`.
   `§Unsubscribe takes effect immediately; in-flight deliveries retire`
 - Revocation is a second terminal-state source, not a delivery path: `settle_target(pub, idx, end)`
   is the only producer, a target settles at most once, and `dropped = retired + skipped + failed +
@@ -156,11 +158,14 @@ and every bullet is checkable against a diff on its own.
   `{<<{...}}`.
 - Call `shuttle_pkg` exports only under `SvScopeGuard`; never call weave's exports directly.
 - `add_headerfiles` in `xmake.lua` stays `include/(shuttle/**.hpp)`.
-- Backend selection is the `src/backend/<backend>/` enumeration in `xmake.lua` only — no
-  `SHUTTLE_BACKEND_*` macros, no cross-backend includes. A new backend defines the seven functions
-  of `src/backend/backend.hpp` (`available`, `dispatch`, `dispatch_nb`, `revoke`,
-  `note_retired_delivery`, `take_retired_delivery`, `frame_revoked`) plus `FrameScope`, and changes
-  nothing else.
+- Shuttle has no simulation backend: weave owns it, and the `backend` option only configures weave
+  and simlog. `backend=systemc` builds no external interface; `backend=svdpi` enables `sv` by
+  default, and the `xlang` option selects the compiled interfaces (`auto`, `none`, or
+  comma-separated names). An enabled language's sources and package dependencies are added only by
+  that selection; no `SHUTTLE_BACKEND_*` macros, no cross-language includes. A new external
+  language defines one `detail::xlang::Language` table (`dispatch`, `dispatch_nb`, `revoke`)
+  from `src/xlang/xlang.hpp`, registers it on its subscribers, and changes nothing else;
+  `FrameScope` / `frame_revoked()` in `src/xlang/xlang.cpp` are shared.
 
 ## Build and verify (mandatory after changes)
 
@@ -168,11 +173,12 @@ After **every** change run the narrowest recipe that covers it, and `just test-a
 core, dispatch, the DPI surface or a public header changed:
 
 ```bash
-just example-all   # examples on both backends (systemc locally, VCS under the simulator)
-just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tests*.sv
+just example-all   # examples on both simulation backends (systemc locally, VCS under the simulator)
+just test-all      # full suites, both simulation backends: tests/*.cpp + tests/shuttle_tests*.sv
 ```
 
-- Broker core, dispatch, public headers, or DPI surface changed → `just test-all`, both backends.
+- Broker core, dispatch, public headers, or DPI surface changed → `just test-all`, both simulation
+  backends.
 - Example-only changes → `just example-all` suffices.
 - Documentation changed → `just docs-build` (the VitePress build fails on a dead cross-reference).
 - Without VCS, `tests/run-eda.sh` printing `[svdpi-test] skipped` and returning 0 counts as a
@@ -197,9 +203,9 @@ just test-all      # full suites, both backends: tests/*.cpp + tests/shuttle_tes
 |---|---|
 | New public API surface | `include/shuttle/<name>.hpp` + umbrella include from `shuttle.hpp` |
 | New broker state or publish scheduling | `src/broker/` + a chapter in `docs/architecture.md` |
-| New internal data model | `src/broker/model.hpp` only (backend-independent) |
-| New DPI entry | `src/backend/svdpi/dpi.cpp` + `sv/shuttle/dpi.svh` + the tables in `docs/backends.md` (+ `docs/zh/backends.md`) |
-| New backend | `src/backend/<name>/` defining the seven functions of `backend.hpp` plus `FrameScope` + the `add_files` line in `xmake.lua` + a chapter in `docs/backends.md` and the port contract in `docs/contributing/backends.md` (+ `docs/zh/`) |
+| New internal data model | `src/broker/model.hpp` only (external-language-independent) |
+| New DPI entry | `src/xlang/sv/dpi.cpp` + `sv/shuttle/dpi.svh` + the tables in `docs/xlang.md` (+ `docs/zh/xlang.md`) |
+| New external language | `src/xlang/<language>/` defining one `detail::xlang::Language` table (`dispatch`, `dispatch_nb`, `revoke`) + its private facade/FFI sources + its entry in the `xlang` selection in `xmake.lua` (sources and packages only when enabled) + a chapter in `docs/xlang.md` and the port contract in `docs/contributing/xlang.md` (+ `docs/zh/`) |
 | New SV-only API (no DPI) | `sv/shuttle/<name>.svh` + an `` `include `` line in `sv/shuttle/shuttle_pkg.sv` + the API list in `docs/api/index.md` (+ `docs/zh/api/index.md`) |
 | New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) |
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |
@@ -243,16 +249,17 @@ Dependencies point downwards only.
   tasks and classes; shared fixtures go to `tests/shuttle_tests_fixtures.sv`. Only
   `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` carry the registration and the call order
   (weave orders registered tests by name, so an explicit call list is the contract).
-- Cross-language suites are compiled out of the systemc build (`SHUTTLE_TESTS_XLANG` is defined only
-  by the svdpi target), never skipped at run time.
+- Cross-language suites are compiled out of the systemc build (`SHUTTLE_TESTS_XLANG` is defined
+  only by the svdpi target), never skipped at run time.
 - A body that ends the run on purpose (the self-wait fatal path) lives in
   `tests/shuttle_tests_fatal.cpp` plus one SV top per half (`tests/shuttle_tests_fatal_cpp.sv` via
   `weave_run`, `tests/shuttle_tests_fatal_sv.sv` from a plain SV process), is excluded from the
   suite targets by `remove_files`, and is judged with inverted expectation only
   (`tests/expect_fatal.sh`, `tests/run-eda.sh --expect-fatal`). It prints no pass marker.
-- Assertion bodies stay backend-agnostic in `tests/shuttle_tests_<suite>.cpp`; anything svdpi-only
-  belongs in a file excluded from the systemc target by `remove_files` in `xmake.lua` (as
-  `tests/shuttle_tests_xlang.cpp` is) and must not compile into the systemc suite.
+- Assertion bodies stay language-agnostic in `tests/shuttle_tests_<suite>.cpp`; anything SV-only
+  belongs in a file excluded from the systemc build by `remove_files` in `xmake.lua` (as
+  `tests/shuttle_tests_xlang.cpp` and `tests/shuttle_tests_ref.cpp` are) and must not compile into
+  the systemc suite.
 - A cross-language behavior needs coverage on both sides (C++ suite entry + SV assertion) before
   the broker code that enables it lands.
 

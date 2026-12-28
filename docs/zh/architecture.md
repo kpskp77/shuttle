@@ -26,23 +26,20 @@ flowchart TB
     sv["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull + binary packing"]
   end
 
-  facade["facade: detail::backend<br/>src/backend/backend.hpp"]
-  svdpi["backend/svdpi<br/>bridge + DPI face<br/>FrameContext + scope"]
-  systemc["backend/systemc<br/>no SV bridge<br/>dispatch* throws"]
-  weave["weave (both backends)<br/>task / event / port<br/>single-active-process concurrency"]
+  facade["port: detail::xlang::Language<br/>src/xlang/xlang.hpp + xlang.cpp"]
+  sv["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
+  weave["weave (simulation backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process concurrency"]
 
   cpp --> broker
   svapi --> sv
-  broker <-->|DPI| sv
+  sv -->|DPI facade| broker
   broker --> facade
-  facade --> svdpi
-  facade --> systemc
-  svdpi --> weave
-  systemc --> weave
+  facade --> sv
+  sv --> weave
 ```
 
-- broker 核心不认识 DPI，也不认识 SystemC，只通过 `src/backend/backend.hpp` 里七个入口的 `detail::backend` 门面接触外部。时间不放在门面里：时间戳和超时计算都直接读 `weave::now()`。
-- 后端目录互不包含，也没有 `SHUTTLE_BACKEND_*` 宏；换后端就是换 `xmake.lua` 选中的目录。svdpi 是后端隔离的唯一例外，因为只有它承载 FFI，也只有它的 `facade.cpp` 能看到 broker 内部接口。以后不会出现第二个 FFI 调用方。
+- broker 核心不认识 DPI、SystemVerilog 或 SystemC。它要接触其他语言，只经过 `src/xlang/xlang.hpp` 里的 `detail::xlang::Language` 表；每个外部订阅者各自保存一张表，所有语言共用 `src/xlang/xlang.cpp` 里的 `FrameScope` / `frame_revoked()`。shuttle 没有自己的仿真后端：时间和任务、事件都由 weave 提供，weave 在 `svdpi` 和 `systemc` 之间的切换不会传到 shuttle。时间不放在端口里：时间戳和超时计算都直接读 `weave::now()`。
+- 各外部语言目录互不包含，也没有 `SHUTTLE_BACKEND_*` 宏。`xmake.lua` 有两个构建选项：`backend` 配置 weave 和 simlog，`xlang` 选择编进库的外部语言接口（`auto` 在 `backend=svdpi` 时启用 `sv`，在 `backend=systemc` 时不启用任何接口；`systemc` 构建始终不编外部接口）。每个外部订阅者带着自己的语言表，所以同一个构建启用的多个接口（当前是 SV，以后可以是 Python）可以同时存在，并通过 broker 的 topic 互相收发帧；目前也只有 `sv` 的 `facade.cpp` 能看见 broker 内部，以后新增语言沿用同样的目录安排。
 - `include/shuttle/detail/interface.hpp` 声明公共模板用到的入口和编解码 trait，随库一起安装，因为这些模板要在用户翻译单元里编译。
 - `mailbox.hpp` 和 `requester.hpp` 是纯头文件组件，不占 broker 状态：它们组合现有的注册原语，状态归自己持有。
 
@@ -102,7 +99,7 @@ flowchart TB
 
 C++ 在应答方复用同一套注册：应答方是普通可调用对象，可能阻塞，所以清理也走阻塞注册。SV 没有应答方接口：回调注册普通 sink，用 `reply` 应答并回显关联号；钩子随同一次注册传入，不需要适配器判断服务何时结束。
 
-撤销也能到达 SV 的等待，因为 SV 代码睡进去的等待属于框架：`shuttle_c_wait_pub_` 经可取消的 `Event::wait()` 叶子等待挂起，取消投递单元就会取消这个等待，回调在下一个 weave 内阻塞点被打断。weave 外阻塞打断不了，撤销要等它返回。帧的撤销标志按投递任务发布，不是按进程发布，因为可能有多个 blocking 回调同时停着，并按调度器顺序恢复；只设一个槽会把一帧的标志交给另一帧。这个发布不是给后端的终态通道，`retired` 仍是后端唯一上报的终态。
+撤销也能到达 SV 的等待，因为 SV 代码睡进去的等待属于框架：`shuttle_c_wait_pub_` 经可取消的 `Event::wait()` 叶子等待挂起，取消投递单元就会取消这个等待，回调在下一个 weave 内阻塞点被打断。weave 外阻塞打断不了，撤销要等它返回。帧的撤销标志按投递任务发布，不是按进程发布，因为可能有多个 blocking 回调同时停着，并按调度器顺序恢复；只设一个槽会把一帧的标志交给另一帧。它不是传给外部语言的终态通道；外部接口上报的终态仍然只有 `retired`。
 
 批量撤销需要一份在途发布登记表，发布时填入、完成时删除；批量调用先拍快照再撤销，因为清理钩子可能发布或完成帧，让活遍历失效。两种批量形式只返回本次新转入撤销的帧数。`publish_now` 的 deferred 半边是真正的后台发布，所以句柄的撤销会转发过去，完成时计数合并回来；请求是一次发布加一个应答订阅，撤销不会悄悄关闭请求句柄，显式的请求句柄动词才同时撤销帧并关闭应答侧。
 
@@ -172,7 +169,7 @@ SV 边的生产者必须是类，因为 `@(posedge ...)` 是过程代码，`alwa
 
 ### 手动放行是竞争里的一个操作数，不是一次取消
 
-C++ 对“现在放行，不管条件”的答案是 gate：一个粘滞事件锁存，通过 `after_any` 与条件竞争。粘滞、广播、幂等于是锁存自身的性质，不需要代码再写成规则；清除就是锁存自己的操作；投递单元仍停在可取消的等待里，撤销一步就能打断它。整个 gate 只有几行头文件，不占 broker 状态，不改后端，也不加 DPI 入口。
+C++ 对“现在放行，不管条件”的答案是 gate：一个粘滞事件锁存，通过 `after_any` 与条件竞争。粘滞、广播、幂等于是锁存自身的性质，不需要代码再写成规则；清除就是锁存自己的操作；投递单元仍停在可取消的等待里，撤销一步就能打断它。整个 gate 只有几行头文件，不占 broker 状态，不改外部语言接口，也不加 DPI 入口。
 
 另外两种方案各有失败点。把 `fire()` 烤进每种触发，会让每种条件都多出一条手动放行分支，改变共享延时的含义，还必须把边沿和脉冲等待改成锁存，破坏它们“绑定前发生的边沿会丢失”的契约。让 `fire()` 取消条件任务则是概念错误：取消在投递单元内部就是撤销信号，等待必须区分两者，而 weave 给两者同一个取消错误。weave 的规则是取消永不吞掉。组合触发在帧等待时才创建竞争者，构造保持普通配方，每轮等待都重新竞争。等待拥有竞争者集合：取消等待者会在传播前取消所有竞争者，`after_all` 在第一个失败时取消其余，`after_any` 在第一个成功时取消其余，并把失败腿的错误保留到所有腿都失败。代价是生命期：条件和 gate 同寿，不与帧同寿，撤销帧不会退休一个永不结算的条件。
 
@@ -189,11 +186,11 @@ C++ 对“现在放行，不管条件”的答案是 gate：一个粘滞事件�
 
 元数据字符串是指向 broker 拥有且永不移动存储的视图，所以构造帧在头部不分配内存。它们不以 NUL 结尾；只有 DPI 桥在 SV 投递路径上物化字符串，因为导出表要求 C 字符串。
 
-发布表只登记外部（SV）发布，因为 SV 句柄拿着一个必须解析回状态的 id，而 C++ 句柄自己持有状态，把每帧都插进去会让表无界增长。表只增不减；SV 侧长跑的高频使用仍需要清理策略。外部订阅表同样在退订后保住状态，让句柄查询仍然可读。
+发布表只登记外部发布，因为外部句柄拿着一个必须解析回状态的 id，而 C++ 句柄自己持有状态，把每帧都插进去会让表无界增长。表只增不减；长跑的高频使用仍需要清理策略。外部订阅表同样在退订后保住状态，让句柄查询仍然可读。
 
 ### 句柄生命期
 
-C++ 句柄是有所有权的值：发布句柄共享状态所有权，订阅句柄共享订阅者所有权，所以最后一个 C++ 订阅句柄析构时能确定地退订。SV 没有确定性析构，订阅句柄只带 id 和活跃标志，计数器经 broker 的外部订阅者表查询，清理必须显式。正是这种不对称，让 broker 的外部订阅者表在退订后仍保留状态：已有句柄不持有 broker 状态也仍可读。
+C++ 句柄是有所有权的值：发布句柄共享状态所有权，订阅句柄共享订阅者所有权，所以最后一个 C++ 订阅句柄析构时能确定地退订。SV 没有确定性析构，订阅句柄只带 id 和活跃标志，计数器经 broker 的外部订阅者表查询，清理必须显式。正是这种不对称，让 broker 的外部订阅者表用 `(语言表, handle)` 作键并在退订后保留状态：已有句柄不持有 broker 状态也仍可读，两种语言也不会撞号。
 
 ## 诊断：每个模块一个 simlog logger
 
@@ -212,7 +209,7 @@ C++ 句柄是有所有权的值：发布句柄共享状态所有权，订阅句�
 
 模块就是模块，不管用哪种语言写：simlog 按名字只保留一个原生 logger，所以同一名字的 SV 写入和 C++ 写入会按仿真顺序交错，一条级别规则同时收窄两半。每件事只有一个声音：失败由拥有失败路径的模块在 error 级报一次，上面不再叠 SV `$error`；静默路径用 debug。SV 订阅由注册表报，注册成功由 broker 报，退订由 broker 的移除路径报，每个事件恰好一个写入者。测试通过标记不是诊断。
 
-级别约定沿用 weave：debug 放生命期和诊断，trace 放热路径记账，error 放调用者本会吞掉的失败。error 高于默认 info，所以失败的运行不用人问就会印出原因；又因为诊断不用 SV `$error`，测试运行器也会让日志里带 error 行的运行失败，让缺陷和仿真器报错一样响亮。fatal 只留给无法继续的运行，例如损坏载荷的长度超过缓冲区。格式化在级别检查之后，被关掉的一行不分配内存。simlog 不是后端 API，后端头仍是唯一后端入口。
+级别约定沿用 weave：debug 放生命期和诊断，trace 放热路径记账，error 放调用者本会吞掉的失败。error 高于默认 info，所以失败的运行不用人问就会印出原因；又因为诊断不用 SV `$error`，测试运行器也会让日志里带 error 行的运行失败，让缺陷和仿真器报错一样响亮。fatal 只留给无法继续的运行，例如损坏载荷的长度超过缓冲区。格式化在级别检查之后，被关掉的一行不分配内存。simlog 不属于外部语言接口，`xlang.hpp` 仍是唯一的外部入口。
 
 ## SV 包用尾下划线标出非公开的那一半
 

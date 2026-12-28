@@ -6,7 +6,7 @@ organized by concept, not by language: each topic page explains the shared behav
 the C++ and SystemVerilog spellings side by side.
 
 Both halves share topic names, type tags, ordering, frame metadata and terminal-state accounting, and
-the `svdpi` backend carries frames across the language boundary. The behavior rules are in
+the `sv` external language interface carries frames across the language boundary. The behavior rules are in
 [Concepts](../concepts.md) and [Architecture](../architecture.md).
 
 ## Topic pages
