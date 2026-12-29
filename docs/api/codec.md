@@ -158,12 +158,6 @@ automatically, so a type with an available codec reaches SV and byte subscribers
 subscriber fails with `PublishError`. Pass another codec type as `C` to select a different byte
 layout.
 
-C++ also exposes `encode<T>(v)` and `decode<T>(bytes)` as convenience wrappers over the default
-`Codec<T>`: `encode` returns a fresh `std::vector<std::byte>` for one value, and `decode` reads a
-whole byte vector into a `T`, rejecting trailing bytes. They always use `Codec<T>`, not a custom
-`C`. Selecting another `C` or nesting a value inside a larger frame uses that codec's `encode` /
-`decode` directly; [Custom codecs](#custom-codecs) gives the signatures and failure behavior.
-
 On the SV side `C` names a class with static `encode` and `decode` functions and defaults to `T`,
 so a reflected class carries its own codec. The framework encodes through the selected `C::encode`,
 so a handle class can be null without dereferencing `this`. Built-in scalar codecs
@@ -186,13 +180,19 @@ with `static function void encode(ref byte q[$], input T v)` and
 (`shuttle_field(field, MyCodec)`) or the element codec of `shuttle_codec_vec`; a whole-object
 codec around a reflected class calls `T::encode(q, o)` and `T::decode(b, pos, o)`.
 
+The examples below add one byte of framing to a reflected message in each language. C++
+specializes `Codec<Framed>` in place of the reflection-generated codec; SV writes a `FramedCodec`
+class that delegates to the reflected `Payload`. Both write `0xA5` first, check that byte on
+`decode`, and then delegate the fields. The SV snippet also defines `Xor8`, an unrelated single-byte
+transform that shows a custom field or element codec; the C++ equivalent is the smaller class that
+does not specialize `Codec<T>`, described after the snippet.
+
 ::: code-group
 
 ```cpp [C++]
 template <>
 struct shuttle::Codec<Framed> {
   static constexpr bool available = true;
-  static const char* tag() { return "Framed"; }
   static void encode(shuttle::Writer& w, const Framed& obj) {
     w.u8(0xA5);
     shuttle::FieldsCodec<Framed>::encode(w, obj);
@@ -234,23 +234,34 @@ endclass
 
 :::
 
+The C++ specialization replaces the default `Codec<Framed>` that reflection would provide, so it
+must call `FieldsCodec<Framed>::encode` / `decode_into` explicitly to handle the fields. `Framed`
+itself is an ordinary `SHUTTLE_REFLECT` type, and its type tag still comes from `TypeTag<Framed>`,
+not from the codec. A wrong prefix throws `DecodeError`, the uniform way a
+C++ codec rejects malformed bytes.
+
+On the SV side no specialization is involved: a class qualifies by its static `encode` / `decode`
+signatures and is selected by naming it. `Xor8` handles a single `byte`, so it serves as a field
+codec (`shuttle_field(field, Xor8)`) or as a `shuttle_codec_vec` element codec. `FramedCodec` is a
+whole-object codec for `Payload`, passed as the codec parameter `C` of an entry that carries
+`Payload`, for example `shuttle_publisher #(Payload, FramedCodec)`. It delegates the reflected
+fields to `Payload::encode` / `Payload::decode`; SV has no exceptions, so a wrong prefix ends the
+run with `$fatal`.
+
 For a single field or container element, the C++ codec can be a smaller class with only the static
 field-codec surface; it does not need to specialize `Codec<T>`.
 
-C++ `encode<T>(v)` and `decode<T>(bytes)` wrap the default `Codec<T>`: `encode` constructs a
-`Writer`, calls `Codec<T>::encode(w, v)` and returns the written buffer; `decode` constructs a
-`Reader` at offset 0, calls `Codec<T>::decode(r)` and then requires the cursor at the end. Both
-`static_assert` `has_codec_v<T>`. A string longer than `UINT32_MAX` bytes or a vector with more
-than `UINT32_MAX` elements throws `PublishError` with the
-`shuttle: string length exceeds uint32 length limit` or
-`shuttle: vector element count exceeds uint32 length limit` message; allocation failure is the
-usual `std::bad_alloc`. Trailing bytes throw
-`DecodeError("shuttle: trailing extra bytes after decode")`. A truncated read, a vector count
-larger than the remaining bytes, an unknown enum value with no valid representation, and a
+C++ encodes and decodes one value through `Codec<T>::encode(w, v)` and `Codec<T>::decode(r)`: the
+caller supplies the `Writer` or `Reader`, and the codec handles only its own value. Encoding a
+string longer than `UINT32_MAX` bytes or a vector with more than `UINT32_MAX` elements throws
+`PublishError` with the `shuttle: string exceeds uint32 length limit` or
+`shuttle: vector exceeds uint32 element-count limit` message; allocation failure is the usual
+`std::bad_alloc`. A truncated read, a vector count larger than the remaining bytes, and a
 malformed nested message throw `DecodeError`; for `std::string`, a declared length greater than
-`remaining()` throws `DecodeError("shuttle: string length exceeds remaining bytes")`. To encode
-into or decode from part of a larger frame, call `Codec<T>::encode(w, v)` or `Codec<T>::decode(r)`
-on the surrounding `Writer` / `Reader` instead of the free functions.
+`remaining()` throws
+`DecodeError("shuttle: decode out of bounds (string length exceeds remaining bytes)")`.
+`Codec<T>::decode` consumes exactly the bytes of its own value and leaves any following bytes for
+the caller.
 
 C++ `Writer` appends values in big-endian order through `u8`, `u16`, `u32`, `u64` and `raw`;
 `take` moves the accumulated buffer out, after which the writer is reusable. `reserve`, `size`
@@ -266,8 +277,7 @@ length limit throws `PublishError`.
 
 | Condition | C++ | SystemVerilog |
 |---|---|---|
-| read past the end / truncated nested value | `DecodeError` from `Reader::*`, `decode<T>` | string length beyond the array: `$fatal`; other out-of-bounds accesses are not guarded |
-| trailing bytes after the value | `DecodeError("shuttle: trailing extra bytes after decode")` | — |
+| read past the end / truncated nested value | `DecodeError` from `Reader::*`, `Codec<T>::decode` | string length beyond the array: `$fatal`; other out-of-bounds accesses are not guarded |
 | string > `UINT32_MAX` bytes or vector > `UINT32_MAX` elements | `PublishError` | — |
 | type has no codec | compile-time `static_assert` | — |
 | custom field / element codec unavailable | compile time | — |

@@ -24,6 +24,31 @@ using shuttle_test::expect_eq;
 using shuttle_test::report;
 using shuttle_test::run_case;
 
+namespace {
+// One-shot whole-buffer codec helpers used only by these assertions.
+template <typename T>
+std::vector<std::byte> encode_bytes(const T& v) {
+  static_assert(shuttle::has_codec_v<T>,
+                "shuttle: type has no codec registered; use SHUTTLE_REFLECT to register it (safe "
+                "to ignore on pure-C++ topics)");
+  shuttle::Writer w;
+  // Reflected structs have a known upper bound of small fixed fields in the common case;
+  // containers reserve their exact size themselves, so avoid a redundant first allocation.
+  if constexpr (shuttle::FieldsCodec<T>::available) w.reserve(64);
+  shuttle::Codec<T>::encode(w, v);
+  return w.take();
+}
+
+template <typename T>
+T decode_bytes(const std::vector<std::byte>& b) {
+  static_assert(shuttle::has_codec_v<T>, "shuttle: type has no codec registered");
+  shuttle::Reader r(b);
+  T v = shuttle::Codec<T>::decode(r);
+  if (!r.eof()) throw shuttle::DecodeError("shuttle: trailing extra bytes after decode");
+  return v;
+}
+}  // namespace
+
 // ── Test message types (SHUTTLE_REFLECT can only be used at global scope: it expands into
 //    `namespace shuttle { template <> struct Codec<T> }`, which requires reopening the global
 //    shuttle namespace)
@@ -278,60 +303,59 @@ void shuttle_tests_codec() {
   // case1: golden vector — byte-for-byte counterpart of the SV {>>{32'h12, 32'h3c}}
   run_case(__func__, "case1", [] {
     UartTx tx{0x12, 0x3C};
-    expect_bytes(shuttle::encode(tx), hex({0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x3C}),
+    expect_bytes(encode_bytes(tx), hex({0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x3C}),
                  "UartTx big-endian byte order");
   });
 
   // case2: big-endian writing of integers of each width (two's complement for negatives)
   run_case(__func__, "case2", [] {
-    expect_bytes(shuttle::encode<std::uint16_t>(0xABCD), hex({0xAB, 0xCD}), "u16 big-endian");
-    expect_bytes(shuttle::encode<std::int8_t>(-1), hex({0xFF}), "i8 two's complement");
-    expect_bytes(shuttle::encode<std::int16_t>(-2), hex({0xFF, 0xFE}),
+    expect_bytes(encode_bytes<std::uint16_t>(0xABCD), hex({0xAB, 0xCD}), "u16 big-endian");
+    expect_bytes(encode_bytes<std::int8_t>(-1), hex({0xFF}), "i8 two's complement");
+    expect_bytes(encode_bytes<std::int16_t>(-2), hex({0xFF, 0xFE}),
                  "i16 two's complement, big-endian");
-    expect_bytes(shuttle::encode<std::uint32_t>(1), hex({0x00, 0x00, 0x00, 0x01}),
-                 "u32 big-endian");
-    expect_bytes(shuttle::encode<bool>(true), hex({0x01}), "bool single byte");
-    expect_bytes(shuttle::encode<bool>(false), hex({0x00}), "bool false");
+    expect_bytes(encode_bytes<std::uint32_t>(1), hex({0x00, 0x00, 0x00, 0x01}), "u32 big-endian");
+    expect_bytes(encode_bytes<bool>(true), hex({0x01}), "bool single byte");
+    expect_bytes(encode_bytes<bool>(false), hex({0x00}), "bool false");
   });
 
   // case3: floats in big-endian IEEE754
   run_case(__func__, "case3", [] {
-    expect_bytes(shuttle::encode<float>(1.0f), hex({0x3F, 0x80, 0x00, 0x00}), "float 1.0");
-    expect_bytes(shuttle::encode<double>(1.0),
-                 hex({0x3F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}), "double 1.0");
+    expect_bytes(encode_bytes<float>(1.0f), hex({0x3F, 0x80, 0x00, 0x00}), "float 1.0");
+    expect_bytes(encode_bytes<double>(1.0), hex({0x3F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}),
+                 "double 1.0");
   });
 
   // case4: uint32 length prefixes for string / vector
   run_case(__func__, "case4", [] {
-    expect_bytes(shuttle::encode<std::string>("hi"), hex({0x00, 0x00, 0x00, 0x02, 'h', 'i'}),
+    expect_bytes(encode_bytes<std::string>("hi"), hex({0x00, 0x00, 0x00, 0x02, 'h', 'i'}),
                  "string length prefix");
-    expect_bytes(shuttle::encode<std::string>(""), hex({0x00, 0x00, 0x00, 0x00}), "empty string");
-    expect_bytes(shuttle::encode(std::vector<std::uint32_t>{1, 2}),
+    expect_bytes(encode_bytes<std::string>(""), hex({0x00, 0x00, 0x00, 0x00}), "empty string");
+    expect_bytes(encode_bytes(std::vector<std::uint32_t>{1, 2}),
                  hex({0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02}),
                  "vector element-count prefix");
-    expect_bytes(shuttle::encode(std::vector<std::uint8_t>{}), hex({0x00, 0x00, 0x00, 0x00}),
+    expect_bytes(encode_bytes(std::vector<std::uint8_t>{}), hex({0x00, 0x00, 0x00, 0x00}),
                  "empty vector");
     // fixed-width arrays have no length prefix
-    expect_bytes(shuttle::encode(std::array<std::uint8_t, 3>{0x0A, 0x0B, 0x0C}),
+    expect_bytes(encode_bytes(std::array<std::uint8_t, 3>{0x0A, 0x0B, 0x0C}),
                  hex({0x0A, 0x0B, 0x0C}), "array without prefix");
   });
 
   // case5: enums encode as their underlying type (1 byte here); enum vectors use the same
   // element codec after the u32 element-count prefix
   run_case(__func__, "case5", [] {
-    expect_bytes(shuttle::encode(Mode::run), hex({0x02}), "enum per base type");
-    expect_eq(static_cast<int>(shuttle::decode<Mode>(hex({0x01}))), 1, "enum round trip");
-    expect_bytes(shuttle::encode(std::vector<Mode>{Mode::idle, Mode::run}),
+    expect_bytes(encode_bytes(Mode::run), hex({0x02}), "enum per base type");
+    expect_eq(static_cast<int>(decode_bytes<Mode>(hex({0x01}))), 1, "enum round trip");
+    expect_bytes(encode_bytes(std::vector<Mode>{Mode::idle, Mode::run}),
                  hex({0x00, 0x00, 0x00, 0x02, 0x01, 0x02}), "vector of enum uses element codec");
     expect_eq(static_cast<int>(
-                  shuttle::decode<std::vector<Mode>>(hex({0x00, 0x00, 0x00, 0x02, 0x01, 0x02}))[1]),
+                  decode_bytes<std::vector<Mode>>(hex({0x00, 0x00, 0x00, 0x02, 0x01, 0x02}))[1]),
               2, "vector of enum round trip");
   });
 
   // case6: nested structs expand recursively (field order = declaration order)
   run_case(__func__, "case6", [] {
     Inner in{0x0102, -3};
-    expect_bytes(shuttle::encode(in), hex({0x01, 0x02, 0xFD}), "nested struct flattened");
+    expect_bytes(encode_bytes(in), hex({0x01, 0x02, 0xFD}), "nested struct flattened");
   });
 
   // case7: full-type round trip (nested included)
@@ -349,8 +373,8 @@ void shuttle_tests_codec() {
     w.arr = {1, 2, 3};
     w.nested = Inner{0x0405, -6};
 
-    const bytes enc = shuttle::encode(w);
-    const Wide back = shuttle::decode<Wide>(enc);
+    const bytes enc = encode_bytes(w);
+    const Wide back = decode_bytes<Wide>(enc);
     expect(back.flag == w.flag, "bool round trip");
     expect_eq(back.u8, w.u8, "u8 round trip");
     expect_eq(back.i16, w.i16, "i16 round trip");
@@ -373,7 +397,7 @@ void shuttle_tests_codec() {
   run_case(__func__, "case8", [] {
     bool threw = false;
     try {
-      (void)shuttle::decode<std::uint32_t>(hex({0x00, 0x01}));
+      (void)decode_bytes<std::uint32_t>(hex({0x00, 0x01}));
     } catch (const shuttle::DecodeError&) {
       threw = true;
     }
@@ -381,7 +405,7 @@ void shuttle_tests_codec() {
 
     threw = false;
     try {
-      (void)shuttle::decode<std::string>(
+      (void)decode_bytes<std::string>(
           hex({0x00, 0x00, 0x00, 0x05, 'a'}));  // declares 5, actually 1
     } catch (const shuttle::DecodeError&) {
       threw = true;
@@ -414,9 +438,9 @@ void shuttle_tests_codec() {
     in.body.b.v = 3;
     in.tail.v = -1;
     // 1 + (2 + 1 + 1) + 1 = 6 bytes, no per-level headers
-    expect_bytes(shuttle::encode(in), hex({0x7F, 0xBE, 0xEF, 0xFB, 0x03, 0xFF}),
+    expect_bytes(encode_bytes(in), hex({0x7F, 0xBE, 0xEF, 0xFB, 0x03, 0xFF}),
                  "three-level nesting flattens inline");
-    const NestL3 back = shuttle::decode<NestL3>(shuttle::encode(in));
+    const NestL3 back = decode_bytes<NestL3>(encode_bytes(in));
     expect(back.head == in.head && back.body.tag == in.body.tag && back.body.a.v == in.body.a.v &&
                back.body.b.v == in.body.b.v && back.tail.v == in.tail.v,
            "three-level nesting round trip");
@@ -425,10 +449,10 @@ void shuttle_tests_codec() {
   // case11: more than 16 fields — the FOR_EACH dispatch table covers up to 64
   run_case(__func__, "case11", [] {
     Many m{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24};
-    const bytes enc = shuttle::encode(m);
+    const bytes enc = encode_bytes(m);
     expect_eq(static_cast<long long>(enc.size()), 24 * 4, "24 fields x 4 bytes");
-    const Many back = shuttle::decode<Many>(enc);
-    expect_bytes(shuttle::encode(back), enc, "24-field round trip is byte-stable");
+    const Many back = decode_bytes<Many>(enc);
+    expect_bytes(encode_bytes(back), enc, "24-field round trip is byte-stable");
   });
 
   // case12: inheritance chain via SHUTTLE_REFLECT_DERIVED — each level's encoded bytes are the
@@ -438,14 +462,14 @@ void shuttle_tests_codec() {
     d.seq = 1;
     d.payload = 0xdeadbeef;
     d.flag = 0x2a;
-    const bytes enc = shuttle::encode(d);
+    const bytes enc = encode_bytes(d);
     expect_eq(static_cast<long long>(enc.size()), 10, "4 + 4 + 2 bytes, base first");
     InhBase b;
     b.seq = 1;
-    const bytes encb = shuttle::encode(b);
+    const bytes encb = encode_bytes(b);
     expect(enc.size() >= encb.size() && std::equal(encb.begin(), encb.end(), enc.begin()),
            "InhBase encoding is a prefix of InhDeep");
-    const InhDeep back = shuttle::decode<InhDeep>(enc);
+    const InhDeep back = decode_bytes<InhDeep>(enc);
     expect_eq(static_cast<long long>(back.seq), 1, "inherited seq");
     expect_eq(static_cast<long long>(back.payload), 0xdeadbeef, "mid-level payload");
     expect_eq(static_cast<long long>(back.flag), 0x2a, "own flag");
@@ -458,16 +482,16 @@ void shuttle_tests_codec() {
            "the tag is the alias spelling, not the namespace-qualified name");
     expect(shuttle::has_codec_v<codec_ns::NsTx>, "the alias registered the original type");
     NsTx tx{0x01020304, 0xAB};
-    expect_bytes(shuttle::encode(tx), hex({0x01, 0x02, 0x03, 0x04, 0xAB}),
+    expect_bytes(encode_bytes(tx), hex({0x01, 0x02, 0x03, 0x04, 0xAB}),
                  "a namespaced type encodes like any other struct");
-    const NsTx back = shuttle::decode<codec_ns::NsTx>(shuttle::encode(tx));
+    const NsTx back = decode_bytes<codec_ns::NsTx>(encode_bytes(tx));
     expect_eq(static_cast<long long>(back.addr), static_cast<long long>(tx.addr),
               "namespaced round trip: addr");
     expect_eq(static_cast<long long>(back.code), static_cast<long long>(tx.code),
               "namespaced round trip: code");
     expect(shuttle::type_tag_of<codec_ns::QualifiedTx>() == "codec_ns::QualifiedTx",
            "reflecting the qualified name keeps the namespace in the tag");
-    expect_bytes(shuttle::encode(codec_ns::QualifiedTx{0x1234}), hex({0x12, 0x34}),
+    expect_bytes(encode_bytes(codec_ns::QualifiedTx{0x1234}), hex({0x12, 0x34}),
                  "the qualified spelling still encodes normally");
   });
 
@@ -480,12 +504,12 @@ void shuttle_tests_codec() {
     u.swapped = 0x1234;
     u.vec = {0x0102, 0x0304};
     u.arr = {0x0506, 0x0708};
-    const bytes enc = shuttle::encode(u);
+    const bytes enc = encode_bytes(u);
     expect_bytes(enc,
                  hex({0x7F, 0x34, 0x12, 0x00, 0x00, 0x00, 0x02, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05,
                       0x08, 0x07}),
                  "unified field codecs use the selected field codecs");
-    const UnifiedFields back = shuttle::decode<UnifiedFields>(enc);
+    const UnifiedFields back = decode_bytes<UnifiedFields>(enc);
     expect_eq(static_cast<long long>(back.plain), 0x7F, "unified plain field");
     expect_eq(static_cast<long long>(back.swapped), 0x1234, "unified custom scalar field");
     expect(back.vec == u.vec, "unified custom vector field");
@@ -496,15 +520,15 @@ void shuttle_tests_codec() {
   // surface; SHUTTLE_BASE gives the same base-prefix layout through the new form.
   run_case(__func__, "case15", [] {
     CustomWhole c{0x01020304, 0xABCD};
-    const bytes enc = shuttle::encode(c);
+    const bytes enc = encode_bytes(c);
     expect_bytes(enc, hex({0xA5, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}),
                  "custom whole-object codec wraps FieldsCodec");
-    const CustomWhole back = shuttle::decode<CustomWhole>(enc);
+    const CustomWhole back = decode_bytes<CustomWhole>(enc);
     expect_eq(static_cast<long long>(back.id), 0x01020304, "custom codec field round trip");
     expect_eq(static_cast<long long>(back.v), 0xABCD, "custom codec second field round trip");
     bool threw = false;
     try {
-      (void)shuttle::decode<CustomWhole>(hex({0x00, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}));
+      (void)decode_bytes<CustomWhole>(hex({0x00, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}));
     } catch (const shuttle::DecodeError&) {
       threw = true;
     }
@@ -513,9 +537,9 @@ void shuttle_tests_codec() {
     UnifiedDerived d;
     d.seq = 0x1234;
     d.tail = 0x56;
-    const bytes encd = shuttle::encode(d);
+    const bytes encd = encode_bytes(d);
     expect_bytes(encd, hex({0x12, 0x34, 0x56}), "SHUTTLE_BASE prefixes the derived fields");
-    const UnifiedDerived got = shuttle::decode<UnifiedDerived>(encd);
+    const UnifiedDerived got = decode_bytes<UnifiedDerived>(encd);
     expect_eq(static_cast<long long>(got.seq), 0x1234, "SHUTTLE_BASE base round trip");
     expect_eq(static_cast<long long>(got.tail), 0x56, "SHUTTLE_BASE derived round trip");
   });
@@ -562,9 +586,9 @@ void shuttle_tests_codec() {
     SeparateDerived d;
     d.raw = 0x1234;
     d.tail = 0x56;
-    const bytes enc = shuttle::encode(d);
+    const bytes enc = encode_bytes(d);
     expect_bytes(enc, hex({0x34, 0x12, 0x56}), "SHUTTLE_BASE_AS encodes the base through MyCodec");
-    const SeparateDerived back = shuttle::decode<SeparateDerived>(enc);
+    const SeparateDerived back = decode_bytes<SeparateDerived>(enc);
     expect_eq(static_cast<long long>(back.raw), 0x1234, "SHUTTLE_BASE_AS base round trip");
     expect_eq(static_cast<long long>(back.tail), 0x56, "SHUTTLE_BASE_AS derived round trip");
   });

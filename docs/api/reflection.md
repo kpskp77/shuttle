@@ -143,9 +143,9 @@ struct ExtendedTx : UartTx {
 };
 SHUTTLE_REFLECT_DERIVED(ExtendedTx, UartTx, tag)
 
-// Type tag is "ExtendedTx"; default-constructible as required by decode.
-std::vector<std::byte> bytes = shuttle::encode(ExtendedTx{{0x1000, 0xdeadbeef}, "boot"});
-ExtendedTx back = shuttle::decode<ExtendedTx>(bytes);
+// Type tag is "ExtendedTx"; reflection generates Codec<ExtendedTx> (decode default-constructs).
+shuttle::Publisher<ExtendedTx> pub("uart0.tx");
+pub.publish_serial(ExtendedTx{{0x1000, 0xdeadbeef}, "boot"});
 ```
 
 ```systemverilog

@@ -471,28 +471,6 @@ struct ResolveFieldCodec<Field, DefaultFieldCodec> {
 };
 }  // namespace detail
 
-template <typename T>
-std::vector<std::byte> encode(const T& v) {
-  static_assert(has_codec_v<T>,
-                "shuttle: type has no codec registered; use SHUTTLE_REFLECT to register it (safe "
-                "to ignore on pure-C++ topics)");
-  Writer w;
-  // Reflected structs have a known upper bound of small fixed fields in the common case;
-  // containers reserve their exact size themselves, so avoid a redundant first allocation.
-  if constexpr (FieldsCodec<T>::available) w.reserve(64);
-  Codec<T>::encode(w, v);
-  return w.take();
-}
-
-template <typename T>
-T decode(const std::vector<std::byte>& b) {
-  static_assert(has_codec_v<T>, "shuttle: type has no codec registered");
-  Reader r(b);
-  T v = Codec<T>::decode(r);
-  if (!r.eof()) throw DecodeError("shuttle: trailing extra bytes after decode");
-  return v;
-}
-
 // ── Type tags ───────────────────────────────────────────────────────────
 // TypeTag<T> is the logical type identity, independent of the byte codec. Built-in
 // scalar types have canonical type names; every other type defaults to the
