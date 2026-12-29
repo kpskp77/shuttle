@@ -235,6 +235,25 @@ and idempotent. A released frame is an ordinary delivery; only revocation
 settles a frame without delivering it. Revoking a frame does not stop the
 underlying condition.
 
+### Type tags and codecs: when to customize
+
+A type tag is the logical name of a message type. A codec writes a value as bytes and restores a value from bytes. Every type has a default tag: in C++, built-in scalars have fixed names, reflected types use their type name, and everything else falls back to `typeid(T).name()`; in SV, the registry supplies built-in and reflected names, and an unregistered type falls back to `$typename(T)`. Built-in and reflected types carry a default codec; a custom codec is needed only when no usable codec exists or a different byte layout is wanted. See [Type tags](api/typetag.md) and [Codecs](api/codec.md) for parsing rules and details.
+
+An SV publish takes the message by value and runs `C::encode` inside the publish call, so the publisher needs an encoder even when every target is in SV. Typed C++ targets receive the object directly; the publisher needs encoding only when the target set includes an SV subscriber or a byte subscriber.
+
+| Scenario | Custom type tag? | Codec requirement |
+|---|---|---|
+| C++ publish → C++ typed subscriber, `mailbox<T>`, `Requester` / `serve` | No — the default tag works | None — the object passes directly |
+| SV publish → SV typed subscriber or raw byte subscriber | No — the default tag works | Publisher must encode: reflected classes carry a codec, native scalars name one explicitly. A callback also needs decode only when it restores a value |
+| C++ publish → SV typed subscriber | Both sides must carry the same tag; customize only when the default spellings differ | Publisher must encode; the SV callback needs decode only when it restores a value |
+| C++ publish → raw byte entry (SV `shuttle_subscribe_bytes`, C++ `subscribe_bytes` / `mailbox_bytes`) | No — raw byte entries do not filter by type tag | Publisher must encode; the receiver reads bytes and needs no decoder |
+| SV publish → C++ typed subscriber, `mailbox<T>`, or `Requester` | Both sides must carry the same tag | SV publisher encodes, C++ subscriber decodes; the C++ side needs a codec for that type |
+| SV publish → C++ raw byte entry | No — raw byte entries do not filter by type tag | SV publisher encodes; the C++ side reads bytes and needs no codec |
+| Same language: map differently named types to one tag, or want a stable portable tag | Yes | Independent of the codec |
+| Default byte layout is unsuitable, or the type has no usable codec | No change needed | Custom codec needed |
+
+Each target of a frame settles independently: a C++-published frame reaches a typed C++ subscriber without a codec; an SV or byte target matched by the same frame settles as `failed` when the type cannot be encoded. See [Type tags](api/typetag.md) and [Codecs](api/codec.md) for failure details.
+
 ### Publication: every frame is accounted
 
 Each target subscriber ends in exactly one of **five terminal outcomes**, identical in both
