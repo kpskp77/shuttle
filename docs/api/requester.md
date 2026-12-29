@@ -283,8 +283,8 @@ ordinary subscription callback: register a `shuttle_sink`, `shuttle_sink_nb` or
 `shuttle_packer #(TReq, CReq)::unpack(payload)`, and answer with
 `shuttle_publisher #(TResp, CResp)::reply(resp, meta)`. Both codec parameters default to
 their value types, so a reflected message class needs neither written out. The subscription filter
-is the type tag of `TReq`, resolved from `TReq` like every typed SV entry; a `TReq::type_tag`
-declaration already registers it for a cross-language responder. The sink owns the response publisher; the callback
+is the type tag of `TReq`, resolved from `TReq` like every typed SV entry; a reflected `TReq`
+already registers it for a cross-language responder. The sink owns the response publisher; the callback
 implements no responder interface. `sub` registers the blocking entry (`task
 shuttle_invoke`), which may consume simulation time and runs on the background chain. `sub_nb`
 registers the nonblocking entry (`function void shuttle_invoke_nb`), invoked inline on the caller’s stack,

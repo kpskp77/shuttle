@@ -42,7 +42,8 @@
 //   class Txn;
 //     int unsigned addr;
 //     int unsigned data;
-//     localparam string type_tag = "Txn";  // registered by reflection; matches C++
+//     `shuttle_reflect_begin(Txn) // registers type tag "Txn"; matches C++
+//       (hand-written classes register via `shuttle_register_type instead)
 //     static function automatic void encode(ref byte q[$], Txn t);
 //       q.delete();
 //       q = {>>{t.addr, t.data}};   // ← must use {>>{...}} (1-bit slices, MSB first)

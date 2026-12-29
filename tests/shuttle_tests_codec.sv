@@ -335,7 +335,6 @@ module shuttle_tests_codec;
     check(d_got != null && d_got.id == 16'habcd && d_got.label == "v",
           "external_codec.base_roundtrip");
 
-    check(VendorCodec::type_tag == "VendorMsg", "external_codec.class_tag");
     check(shuttle_type_tag #(VendorMsg)::get() == "VendorMsg", "external_codec.tag");
     sub = shuttle_subscriber #(VendorMsg)::sub_nb("sv.t.external.vendor", rec);
     check(sub != null && pub != null, "external_codec.publish_valid");
@@ -479,7 +478,7 @@ module shuttle_tests_codec;
     check(shuttle_type_tag #(real)::get() == "f64", "type_tag.f64");
     check(shuttle_type_tag #(bit)::get() == "bool", "type_tag.bool");
     check(shuttle_type_tag #(string)::get() == "string", "type_tag.string");
-    check(shuttle_type_tag #(EnumMsg)::get() == EnumMsg::type_tag,
+    check(shuttle_type_tag #(EnumMsg)::get() == "EnumMsg",
           "type_tag.reflected_matches_class");
     check(shuttle_type_tag #(e8_t)::get() == "e8_t", "type_tag.registered_enum");
     check(shuttle_type_tag #(e16_t)::get() == $typename(e16_t),

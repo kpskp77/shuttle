@@ -20,10 +20,8 @@
 //     `shuttle_reflect_end
 //   endclass
 //
-// The macros generate the message-class convention the broker expects:
-//   localparam string type_tag = "Txn";   // portable type identity, registered
-//                                         // in the SV type tag registry
-// plus the codec-surface entry points used when this class is a
+// The macros register the portable type identity in the SV type tag registry and
+// generate the codec-surface entry points used when this class is a
 // nested field of another message:
 //   static function automatic void encode(ref byte q[$], Txn o);
 //   static function automatic void decode(const ref byte b[], ref int pos, Txn o);
@@ -31,7 +29,7 @@
 // A type that cannot carry the reflection macros uses the external-reflection
 // form in sv/shuttle/reflect.svh: `shuttle_reflect_external_begin(T, C)` /
 // `shuttle_reflect_external_end` generates a complete class C with the same
-// encode / decode surface and registers T's type_tag. Pass C as the separate
+// encode / decode surface and registers T's tag. Pass C as the separate
 // codec parameter:
 //
 //   `shuttle_publisher #(T, C)
@@ -40,7 +38,7 @@
 //
 // A codec is only a byte layout: encode/decode, no tag. The broker type tag is
 // separate: SV publisher, mailbox and requester handles resolve it for T through
-// shuttle_type_tag #(T)::get() (built-in names, reflection-registered type_tag,
+// shuttle_type_tag #(T)::get() (built-in names, reflection-registered class tag,
 // or `shuttle_register_type for other types), while subscription entries take
 // the tag string explicitly. A publisher, requester, mailbox or subscription
 // takes the codec type as a separate parameter (defaulting to T) and
@@ -411,8 +409,8 @@ endclass
 //     `shuttle_reflect_this(Sample)
 //   endclass
 //
-// That gives Sample the standard message surface (type_tag / encode /
-// decode), so it is a payload for publishers, subscriptions, mailboxes and
+// That gives Sample the standard message surface (type tag registration and
+// encode / decode), so it is a payload for publishers, subscriptions, mailboxes and
 // requesters and also a field codec for other reflected messages. A field of another
 // message names the class codec directly:
 //

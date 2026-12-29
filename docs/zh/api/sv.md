@@ -18,6 +18,6 @@ SV 侧没有异常。返回句柄的构造函数或工厂用 `null` 报告失败
 | 延迟触发 | `shuttle_trigger`、`shuttle_edge_watch_class` / `shuttle_posedge_watch_class` / `shuttle_negedge_watch_class`、`weave_edge`（来自 `weave_pkg`） | [SystemVerilog 触发器](triggers.md#sv-triggers) |
 | Mailbox | `shuttle_mailbox #(T, C)` / `shuttle_mailbox_bytes`、`shuttle_mailbox_item #(T)` | [Mailbox](mailbox.md) |
 | 类型标签 | `shuttle_type_tag #(T)::get()`、`` `shuttle_register_type(T, "Tag") `` | [类型标签](typetag.md) |
-| 反射 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_base` / `shuttle_reflect_end`、`shuttle_reflect_this(T)`、`shuttle_reflect_external_begin(T, C)` / `shuttle_reflect_external_end`、生成的 `type_tag` / `encode` / `decode` | [反射宏](reflection.md) |
+| 反射 | `shuttle_reflect_begin` / `shuttle_field` / `shuttle_base` / `shuttle_reflect_end`、`shuttle_reflect_this(T)`、`shuttle_reflect_external_begin(T, C)` / `shuttle_reflect_external_end`、生成的 `encode` / `decode` | [反射宏](reflection.md) |
 | 请求与应答 | `shuttle_requester #(TReq, TResp, CReq, CResp)`、`shuttle_request_handle #(TResp)`、`shuttle_publisher #(TResp, CResp)::reply` | [请求与应答](requester.md) |
 | 编解码 | `shuttle_packer #(T, C)::unpack`、`shuttle_codec_u8` … `shuttle_codec_vec_string`、`shuttle_codec_vec #(E, C)`、`shuttle_codec_vec_enum #(E)`、`shuttle_codec_vec_ref #(T)`、`shuttle_codec_ref #(T)::free` / `clear` | [编解码](codec.md) |

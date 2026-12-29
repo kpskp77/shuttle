@@ -24,8 +24,8 @@
 //   endclass
 //
 // BEGIN opens a single dual-mode `_codec_` (packing switch) and emits the
-// message-class convention (type_tag, the portable type identity — not part of
-// the codec contract) plus the codec-surface entry points used when this class
+// type-tag registration (the portable type identity — not part of the codec contract)
+// plus the codec-surface entry points used when this class
 // is a nested field of another message (encode / decode). Each FIELD is one (field,
 // codec) pair; the codec type must name a class exposing the uniform codec
 // (sv/shuttle/codec.svh builtins, another reflected message, or shuttle_codec_ref #(T)).
@@ -46,9 +46,8 @@
 //   o       ref T o              target object (allocated if null)
 //   packing bit                  1 = pack this field, 0 = unpack it
 `define shuttle_reflect_begin(T) \
-localparam string type_tag = `"T`"; \
 static local bit type_tag_registered_ = \
-    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), type_tag); \
+    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), `"T`"); \
 static function automatic void encode(ref byte q[$], input T o); \
   byte b_[]; \
   int pos_ = 0; \
@@ -97,13 +96,12 @@ end
 endfunction
 
 // `shuttle_reflect_this(T) — reflect T as an object reference. One-piece top-level form for a
-// handle class: emits the message-class convention (type_tag / registration) and encode / decode
+// handle class: registers its type tag and emits encode / decode
 // that pass the whole object to shuttle_codec_ref #(T), so the class carries a 4-byte table id
 // instead of a field list. It replaces the begin/end block and is not combined with it.
 `define shuttle_reflect_this(T) \
-localparam string type_tag = `"T`"; \
 static local bit type_tag_registered_ = \
-    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), type_tag); \
+    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), `"T`"); \
 static function automatic void encode(ref byte q[$], input T o); \
   shuttle_pkg::shuttle_codec_ref #(T)::encode(q, o); \
 endfunction \
@@ -131,7 +129,7 @@ endfunction
 //
 // BEGIN opens class C; END closes _codec_ and the class. C emits the same
 // dual-mode `_codec_ and encode / decode surface as `shuttle_reflect_begin,
-// plus the message-class convention (type_tag registered automatically for T),
+// plus the automatic type-tag registration for T,
 // so C works as a field codec, as the C parameter of shuttle_publisher /
 // shuttle_packer / requester, and as the element codec of shuttle_codec_vec.
 //
@@ -140,9 +138,8 @@ endfunction
 // reflection macros, or another external / hand-written codec.
 `define shuttle_reflect_external_begin(T, C) \
 class C; \
-localparam string type_tag = `"T`"; \
 static local bit type_tag_registered_ = \
-    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), type_tag); \
+    shuttle_pkg::shuttle_type_tag_registry_::register_($typename(T), `"T`"); \
 static function automatic void encode(ref byte q[$], input T o); \
   byte b_[]; \
   int pos_ = 0; \

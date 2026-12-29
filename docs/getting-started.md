@@ -51,8 +51,8 @@ Then `import shuttle_pkg::*;` and construct publishers and subscribers. Add `-ti
 neither `weave_pkg` nor `simlog_pkg` carries a `timescale`, and VCS rejects a `timescale`-bearing
 module that follows one.
 
-The SV message class must mirror the C++ struct: same fields, same order, same `type_tag`, packed
-with `{>>{...}}`. The reflection macro registers that `type_tag` in the SV type tag registry, so
+The SV message class must mirror the C++ struct: same fields, same order, same type tag, packed
+with `{>>{...}}`. The reflection macro registers that tag in the SV type tag registry, so
 the publisher, mailbox, requester and subscriber entries resolve it from the class and cannot drift.
 [Recipes](recipes.md#cross-the-language-boundary) shows the pair.
 

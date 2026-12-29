@@ -7,7 +7,7 @@
 // pattern as a target whatever its tag. The tag is still delivered — meta.type_tag
 // is the one place the type is known, so the sink dispatches on it (that is what makes "*" useful
 // for a protocol-agnostic monitor).
-// A registration carrying UartTx::type_tag on the same pattern is a target of UartTx frames only:
+// A registration carrying the tag of UartTx on the same pattern is a target of UartTx frames only:
 // the other type is not skipped and not counted as dropped, it is simply not in the target set.
 // ============================================================================
 
@@ -28,7 +28,7 @@ module shuttle_demo_anytype;
     endfunction
   endclass
 
-  // ── Typed sink: registered with UartTx::type_tag, so UartBurst never reaches it ───────────────
+  // ── Typed sink: registered with the tag of UartTx, so UartBurst never reaches it ───────────────
   class TxWatch implements shuttle_sink_nb;
     int count = 0;
     virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);

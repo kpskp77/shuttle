@@ -1,6 +1,6 @@
 # 反射宏 {#reflection}
 
-C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把这份列表变成两样东西：编解码接口，以及可移植的类型标签。C++ 生成 `FieldsCodec<Type>` 并特化 `TypeTag<Type>`；SystemVerilog 生成静态 `encode` / `decode`（字段列表形式还生成内部 `_codec_` 字段函数），再把 `type_tag` 登记进注册表。字节布局见[编解码](codec.md)，标签的含义见[类型标签](typetag.md)。普通消息用反射宏定义；手写的整对象编解码器只使用编解码接口。
+C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把这份列表变成两样东西：编解码接口，以及可移植的类型标签。C++ 生成 `FieldsCodec<Type>` 并特化 `TypeTag<Type>`；SystemVerilog 生成静态 `encode` / `decode`（字段列表形式还生成内部 `_codec_` 字段函数），再把类型标签登记进注册表。字节布局见[编解码](codec.md)，标签的含义见[类型标签](typetag.md)。普通消息用反射宏定义；手写的整对象编解码器只使用编解码接口。
 
 ::: code-group
 
@@ -47,14 +47,14 @@ C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT
 
 ## SystemVerilog 反射 {#systemverilog-reflection}
 
-消息类的 SV 反射宏写在类体内，生成消息类约定：可选的 `type_tag`（自动登记，见[类型标签](typetag.md)）、静态 `encode` 和 `decode`；字段列表形式还生成内部的 `_codec_` 双模字段函数。外部形式用同一套字段列表块，在 `T` 之外生成整个编解码器类。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。字段列表块内的条目如下：
+消息类的 SV 反射宏写在类体内，生成消息类约定：自动登记类型标签（见[类型标签](typetag.md)）、静态 `encode` 和 `decode`；字段列表形式还生成内部的 `_codec_` 双模字段函数。外部形式用同一套字段列表块，在 `T` 之外生成整个编解码器类。框架通过所选编解码器 `C::encode` 打包，所以句柄类为 `null` 时不会解引用 `this`；没有显式给出 `C` 时，编解码器就是类本身。字段列表块内的条目如下：
 
 - `` `shuttle_field(field, codec) `` 指定一个编解码类，它暴露统一接口 `encode(ref byte q[$], input <type> v)` 和 `decode(const ref byte b[], ref int pos, output <type> v)`。内置标量和 vector 编解码器、它们的形参类型以及对应的 C++ 类型见共享的[内置编解码器](codec.md#built-in-codecs)。
 - **vector** 使用带类型队列（`int unsigned samples[$]` 配 `shuttle_codec_vec_u32`）；字段声明必须和元素类型完全一致。通用形式是 `shuttle_codec_vec #(ElementType, ElementCodec)`：自定义类只要提供标准编解码接口，就写 `shuttle_codec_vec #(Inner, Inner)`；也可以传入自定义元素编解码器。`shuttle_codec_vec_u8` … `shuttle_codec_vec_string` 这些别名是通用编解码器的 typedef 预设；引用队列使用 `shuttle_codec_vec_ref #(T)`（即 `shuttle_codec_vec #(T, shuttle_codec_ref #(T))` 的预设）。
 - **枚举** 直接把 `shuttle_codec_enum #(E)` 当成编解码器名；枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`），详见[枚举](codec.md#enums)。
-- **`` `shuttle_reflect_this(T) ``** 把句柄类反射成对象引用。它写在类作用域，一条语句代替整个 `begin` / `end` 块，生成 `type_tag` 和标准的 `encode` / `decode` 接口，整个对象经 `shuttle_codec_ref #(T)` 编解码。它没有字段条目，也不能和 `shuttle_field` / `shuttle_base` 混用。
+- **`` `shuttle_reflect_this(T) ``** 把句柄类反射成对象引用。它写在类作用域，一条语句代替整个 `begin` / `end` 块，登记类型标签，并生成标准的 `encode` / `decode` 接口，整个对象经 `shuttle_codec_ref #(T)` 编解码。它没有字段条目，也不能和 `shuttle_field` / `shuttle_base` 混用。
 - **`` `shuttle_base(Base, K) ``** 把直接基类子对象当作一个整体，经基类的编解码器 `K` 编解码；继承链可以组合。基类自身用反射宏时把 `K` 写成 `Base`，用外部或手写编解码器时写对应的编解码器类。
-- **外部编解码器。** 有些类不能改源码（例如第三方类）。这时在 module 或 package 作用域用 `` `shuttle_reflect_external_begin(T, C) `` 和 `` `shuttle_reflect_external_end `` 写出字段列表，宏会直接生成完整的编解码器类 `C`。`C` 自带 `type_tag`，按反射类的规则自动登记 `T` 的标签，并提供同样的 `encode` / `decode` 接口。它可以当字段编解码器，也可以传给 `shuttle_publisher` / `shuttle_packer` / `shuttle_requester` / `shuttle_mailbox` 的 `C` 参数，或当 `shuttle_codec_vec` 的元素编解码器。`shuttle_field` 读的是 `T` 的字段，所以这些字段必须对 `C` 可见（默认的 public 即可）。
+- **外部编解码器。** 有些类不能改源码（例如第三方类）。这时在 module 或 package 作用域用 `` `shuttle_reflect_external_begin(T, C) `` 和 `` `shuttle_reflect_external_end `` 写出字段列表，宏会直接生成完整的编解码器类 `C`。`C` 按反射类的规则自动登记 `T` 的标签，并提供同样的 `encode` / `decode` 接口。它可以当字段编解码器，也可以传给 `shuttle_publisher` / `shuttle_packer` / `shuttle_requester` / `shuttle_mailbox` 的 `C` 参数，或当 `shuttle_codec_vec` 的元素编解码器。`shuttle_field` 读的是 `T` 的字段，所以这些字段必须对 `C` 可见（默认的 public 即可）。
 
 ```systemverilog
 `shuttle_reflect_external_begin(VendorMsg, VendorCodec)
@@ -72,10 +72,6 @@ C++ 反射按声明顺序求值。可变参数简写 `SHUTTLE_REFLECT` 和 `SHUT
 | `SHUTTLE_REFLECT` 或 `SHUTTLE_REFLECT_DERIVED` 列出超过 64 个字段，或者字段缺少编解码器 | C++ 编译期 |
 | 派生类没有自有字段、基类非公开或是多继承、基类缺少编解码器 | C++ 编译期 |
 | 解码畸形数据：字符串长度超出数组 | SV 触发 `$fatal(1, "shuttle_codec: string length out of bounds")`；其他越界访问没有保护（编解码器只规定二进制布局，不负责校验所有输入） |
-
-## VCS 2018.09 说明
-
-`ref` 形参要求类型完全一致；`input`/`output` 形参按值拷贝，可以接受赋值兼容的实参；无类型形参不是泛型，会静默变成 1 位 `logic`；function 不能返回非压缩数组，所以 vector 编解码器写进 output 队列；多行宏体除最后一行外每行都要写反斜杠；类方法不能重载，所以引用回调使用不同名字 `invoke_ref` / `invoke_ref_nb` / `cleanup_ref`。
 
 ## 示例 {#example}
 
