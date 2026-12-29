@@ -145,38 +145,7 @@ It writes a big-endian `u32` element count followed by each element encoded thro
 `shuttle_codec_enum #(E)`, matching C++ `std::vector<Enum>`. Pass it as the codec of a queue
 field, or as the codec type `C` of an entry that carries the queue.
 
-## Whole-type codecs
-
-::: code-group
-
-```cpp [C++]
-template <typename T, typename Enable = void>
-struct Codec {
-  static constexpr bool available = false;
-};
-
-template <typename T>
-inline constexpr bool has_codec_v = Codec<T>::available;
-
-template <typename T>
-std::vector<std::byte> encode(const T& v);
-
-template <typename T>
-T decode(const std::vector<std::byte>& bytes);
-
-```
-
-```systemverilog [SystemVerilog]
-static function void encode(ref byte q[$], input T o);
-static function void decode(const ref byte b[], ref int pos, ref T o);
-```
-
-:::
-
-C++ `Codec<T>` is the whole-type customization point. A specialization sets `available = true`,
-`encode(Writer&, const T&)` and `decode(Reader&)`. `has_codec_v<T>` is the compile-time check;
-`encode` / `decode` `static_assert` it. Built-in specializations cover `bool`, integral types,
-floating point, strings, enums, `std::vector`, `std::array` and reflected structs.
+## Selecting a codec: the C parameter {#codec-selection}
 
 The value type `T` and the codec type `C` are separate template parameters on the public entries:
 C++ uses `Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq, CResp>`,
@@ -189,30 +158,28 @@ automatically, so a type with an available codec reaches SV and byte subscribers
 subscriber fails with `PublishError`. Pass another codec type as `C` to select a different byte
 layout.
 
-C++ `encode<T>(v)` writes a fresh `std::vector<std::byte>`. A string longer than `UINT32_MAX`
-bytes or a vector with more than `UINT32_MAX` elements throws `PublishError` with the
-`shuttle: string length exceeds uint32 length limit` or
-`shuttle: vector element count exceeds uint32 length limit` message. Allocation failure is the
-usual `std::bad_alloc`. `decode<T>(bytes)` constructs a default `T`, decodes from a cursor at
-offset 0, then requires the cursor to be at the end: trailing bytes throw
-`DecodeError("shuttle: trailing extra bytes after decode")`. A truncated read, a vector count
-larger than the remaining bytes, an unknown enum value with no valid representation, and a
-malformed nested message throw `DecodeError`. For `std::string`, a declared length greater than
-`remaining()` throws `DecodeError("shuttle: string length exceeds remaining bytes")`.
+C++ also exposes `encode<T>(v)` and `decode<T>(bytes)` as convenience wrappers over the default
+`Codec<T>`: `encode` returns a fresh `std::vector<std::byte>` for one value, and `decode` reads a
+whole byte vector into a `T`, rejecting trailing bytes. They always use `Codec<T>`, not a custom
+`C`. Selecting another `C` or nesting a value inside a larger frame uses that codec's `encode` /
+`decode` directly; [Custom codecs](#custom-codecs) gives the signatures and failure behavior.
 
-On the SV side a whole-type codec is a class with static `encode` and `decode` functions; reflected
-and external codec classes follow the same convention. The framework encodes through the selected
-`C::encode`, so a handle class can be null without dereferencing `this`. Generated reflection
-members are described under [reflection macros](reflection.md). Built-in scalar codecs
-(`shuttle_codec_u8`, …, `shuttle_codec_string`) provide only `encode` and `decode`; they are used
-as explicit codecs for native types, for example `shuttle_publisher #(int, shuttle_codec_i32)`.
+On the SV side `C` names a class with static `encode` and `decode` functions and defaults to `T`,
+so a reflected class carries its own codec. The framework encodes through the selected `C::encode`,
+so a handle class can be null without dereferencing `this`. Built-in scalar codecs
+(`shuttle_codec_u8`, …, `shuttle_codec_string`) are used as explicit codecs for native types, for
+example `shuttle_publisher #(int, shuttle_codec_i32)`.
 
-## Custom codecs
+## Custom codecs {#custom-codecs}
 
-The [reflection macros](reflection.md) cover ordinary messages; most users never name `Writer` or `Reader` directly.
-A hand-written `Codec<T>` specialization needs them because its `encode(Writer&, const T&)` and
-`decode(Reader&)` methods read and write the encoded bytes through these support types. A
-whole-object codec can delegate the field list to `FieldsCodec<T>::encode(w, obj)` and
+The [reflection macros](reflection.md) cover ordinary messages; most users never name `Writer` or
+`Reader` directly. A hand-written C++ whole-object codec specializes `Codec<T>`: a specialization
+sets `available = true` and provides `encode(Writer&, const T&)` and `decode(Reader&)`, which read
+and write the encoded bytes through `Writer` and `Reader`. `has_codec_v<T>` is the compile-time
+check over `Codec<T>::available`; built-in specializations cover `bool`, integral types, floating
+point, strings, enums, `std::vector`, `std::array` and reflected structs. On the SV side a
+whole-object codec is a class with static `encode` and `decode` functions; reflected and external
+codec classes follow the same convention. A whole-object codec can delegate the field list to `FieldsCodec<T>::encode(w, obj)` and
 `FieldsCodec<T>::decode_into(r, obj)`, then add its own framing around it. On the SV side any class
 with `static function void encode(ref byte q[$], input T v)` and
 `static function void decode(const ref byte b[], ref int pos, output T v)` can be a field codec
@@ -269,6 +236,21 @@ endclass
 
 For a single field or container element, the C++ codec can be a smaller class with only the static
 field-codec surface; it does not need to specialize `Codec<T>`.
+
+C++ `encode<T>(v)` and `decode<T>(bytes)` wrap the default `Codec<T>`: `encode` constructs a
+`Writer`, calls `Codec<T>::encode(w, v)` and returns the written buffer; `decode` constructs a
+`Reader` at offset 0, calls `Codec<T>::decode(r)` and then requires the cursor at the end. Both
+`static_assert` `has_codec_v<T>`. A string longer than `UINT32_MAX` bytes or a vector with more
+than `UINT32_MAX` elements throws `PublishError` with the
+`shuttle: string length exceeds uint32 length limit` or
+`shuttle: vector element count exceeds uint32 length limit` message; allocation failure is the
+usual `std::bad_alloc`. Trailing bytes throw
+`DecodeError("shuttle: trailing extra bytes after decode")`. A truncated read, a vector count
+larger than the remaining bytes, an unknown enum value with no valid representation, and a
+malformed nested message throw `DecodeError`; for `std::string`, a declared length greater than
+`remaining()` throws `DecodeError("shuttle: string length exceeds remaining bytes")`. To encode
+into or decode from part of a larger frame, call `Codec<T>::encode(w, v)` or `Codec<T>::decode(r)`
+on the surrounding `Writer` / `Reader` instead of the free functions.
 
 C++ `Writer` appends values in big-endian order through `u8`, `u16`, `u32`, `u64` and `raw`;
 `take` moves the accumulated buffer out, after which the writer is reusable. `reserve`, `size`

@@ -101,45 +101,17 @@ pub.publish_now(ModeRun);
 
 枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`）。它先写大端 `u32` 元素个数，再经 `shuttle_codec_enum #(E)` 逐个写出元素，字节布局与 C++ 的 `std::vector<Enum>` 相同。把队列字段的编解码器设为它，或者把它写作队列入口的编解码器类型 `C`。
 
-## 整类型编解码
-
-::: code-group
-
-```cpp [C++]
-template <typename T, typename Enable = void>
-struct Codec {
-  static constexpr bool available = false;
-};
-
-template <typename T>
-inline constexpr bool has_codec_v = Codec<T>::available;
-
-template <typename T>
-std::vector<std::byte> encode(const T& v);
-
-template <typename T>
-T decode(const std::vector<std::byte>& bytes);
-
-```
-
-```systemverilog [SystemVerilog]
-static function void encode(ref byte q[$], input T o);
-static function void decode(const ref byte b[], ref int pos, ref T o);
-```
-
-:::
-
-C++ 的 `Codec<T>` 是整类型的定制点。特化要提供 `available = true`、`encode(Writer&, const T&)` 和 `decode(Reader&)`。`has_codec_v<T>` 是编译期检查，`encode` / `decode` 对它做 `static_assert`。内置特化覆盖 `bool`、整数、浮点、字符串、枚举、`std::vector`、`std::array` 和反射结构体。
+## 为消息类型选择编解码器 {#codec-selection}
 
 公开入口都把值类型 `T` 与编解码器类型 `C` 分成两个模板参数：C++ 用 `Publisher<T, C>`、`subscribe<T, C>`、`Requester<TReq, TResp, CReq, CResp>`、`serve<TReq, TResp, CReq, CResp>` 和 `mailbox<T, C>`，`C` 默认是 `Codec<T>`，请求 / 应答入口的 `CReq` / `CResp` 默认是 `Codec<TReq>` / `Codec<TResp>`；SV 用 `shuttle_publisher #(T, C)`、`shuttle_requester #(TReq, TResp, CReq, CResp)`、`shuttle_mailbox #(T, C)` 和 `shuttle_packer #(T, C)`，`C` 默认取 `T`。内置、反射或自定义的编解码器会直接生效，带可用编解码器的类型不用写第二个参数，帧就能到达 SV 和字节订阅者。没有可用编解码器的类型仍可投递给 C++ 带类型订阅者；投递给 SV 或字节订阅者时则报 `PublishError`。要换一种编码方式，就把另一个编解码器写进 `C`。
 
-C++ 的 `encode<T>(v)` 返回新的 `std::vector<std::byte>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`。内存分配失败照常抛 `std::bad_alloc`。`decode<T>(bytes)` 先默认构造 `T`，再从偏移 0 的游标解码，最后要求游标停在末尾；有多余字节就抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`。`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。
+C++ 另外提供 `encode<T>(v)` 和 `decode<T>(bytes)` 两个便捷函数，固定使用默认的 `Codec<T>`：`encode` 把一个值写成新的 `std::vector<std::byte>`，`decode` 把整段字节读成 `T`，末尾有多余字节就报错。它们不会使用自定义的 `C`。要换用另一个编解码器，或者把值嵌进更大的帧，直接调用那个编解码器的 `encode` / `decode`；签名和失败行为见[自定义编解码器](#custom-codecs)。
 
-SV 侧的整类型编解码器是一个提供静态 `encode` 和 `decode` 函数的类；反射类和外部编解码器类遵循同一约定。框架通过所选编解码器 `C::encode` 编码，所以句柄类为 `null` 时不会解引用 `this`。反射生成的成员见[反射宏](reflection.md)。内置标量编解码器（`shuttle_codec_u8` … `shuttle_codec_string`）只提供 `encode` 和 `decode`；它们用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_codec_i32)`。
+SV 侧的 `C` 是一个提供静态 `encode` 和 `decode` 函数的类，默认取 `T`，所以反射类自带编解码器。框架通过选中的 `C::encode` 编码，句柄类为 `null` 时不会解引用 `this`。内置标量编解码器（`shuttle_codec_u8` … `shuttle_codec_string`）用作原生类型的显式编解码器，例如 `shuttle_publisher #(int, shuttle_codec_i32)`。
 
-## 自定义编解码器
+## 自定义编解码器 {#custom-codecs}
 
-一般消息用[反射宏](reflection.md)就够，大多数用户不需要直接接触 `Writer` 或 `Reader`。手写 `Codec<T>` 特化时，这两个支撑类型会出现在 `encode(Writer&, const T&)` 和 `decode(Reader&)` 的签名里，特化代码用它们读写编码后的字节。整对象编解码器可以把字段列表交给 `FieldsCodec<T>::encode(w, obj)` 和 `FieldsCodec<T>::decode_into(r, obj)`，再在外部加上自己的帧头。SV 侧只要类提供 `static function void encode(ref byte q[$], input T v)` 和 `static function void decode(const ref byte b[], ref int pos, output T v)`，就能当作字段编解码器（`shuttle_field(field, MyCodec)`）或 `shuttle_codec_vec` 的元素编解码器；反射类的整对象编解码器在函数里调用 `T::encode(q, o)` 和 `T::decode(b, pos, o)`。
+一般消息用[反射宏](reflection.md)就够，大多数用户不需要直接接触 `Writer` 或 `Reader`。手写的 C++ 整对象编解码器特化 `Codec<T>`：特化提供 `available = true`，以及 `encode(Writer&, const T&)` 和 `decode(Reader&)` 两个方法，它们通过 `Writer` 和 `Reader` 读写编码后的字节。`has_codec_v<T>` 在编译期检查 `Codec<T>::available`；内置特化覆盖 `bool`、整数、浮点、字符串、枚举、`std::vector`、`std::array` 和反射结构体。SV 侧的整对象编解码器是一个提供静态 `encode` 和 `decode` 函数的类，反射类和外部编解码器类都遵循这个约定。整对象编解码器可以把字段列表交给 `FieldsCodec<T>::encode(w, obj)` 和 `FieldsCodec<T>::decode_into(r, obj)`，再在外部加上自己的帧头。SV 侧只要类提供 `static function void encode(ref byte q[$], input T v)` 和 `static function void decode(const ref byte b[], ref int pos, output T v)`，就能当作字段编解码器（`shuttle_field(field, MyCodec)`）或 `shuttle_codec_vec` 的元素编解码器；反射类的整对象编解码器在函数里调用 `T::encode(q, o)` 和 `T::decode(b, pos, o)`。
 
 ::: code-group
 
@@ -190,6 +162,8 @@ endclass
 :::
 
 只用于单个字段或容器元素时，C++ 的编解码器可以是只提供静态字段编解码接口的小类，不必特化 `Codec<T>`。
+
+C++ 的 `encode<T>(v)` 和 `decode<T>(bytes)` 封装默认的 `Codec<T>`：`encode` 新建 `Writer`，调用 `Codec<T>::encode(w, v)` 后返回写好的缓冲；`decode` 用从偏移 0 开始的 `Reader` 调用 `Codec<T>::decode(r)`，然后要求游标停在末尾。两者都 `static_assert` `has_codec_v<T>`。字符串超过 `UINT32_MAX` 字节或者 vector 元素数超过 `UINT32_MAX` 时抛 `PublishError`，消息分别是 `shuttle: string length exceeds uint32 length limit` 和 `shuttle: vector element count exceeds uint32 length limit`；内存分配失败照常抛 `std::bad_alloc`。末尾有多余字节时抛 `DecodeError("shuttle: trailing extra bytes after decode")`。截断读取、vector 计数超过剩余字节、没有合法表示的枚举值、畸形的嵌套消息都会抛 `DecodeError`；`std::string` 的声明长度超过 `remaining()` 时抛 `DecodeError("shuttle: string length exceeds remaining bytes")`。要把值写进更大的帧，或者从帧的某个偏移开始解码，应在外层的 `Writer` / `Reader` 上直接调用 `Codec<T>::encode(w, v)` 或 `Codec<T>::decode(r)`，不要用这两个自由函数。
 
 C++ 的 `Writer` 用 `u8`、`u16`、`u32`、`u64` 和 `raw` 按大端追加，`take` 取出已经累积的缓冲，之后 writer 可以继续复用。`reserve`、`size`、`buf` 只负责缓冲管理，codec 正确编码并不依赖它们。`Reader` 可以从字节 vector 或者指针加长度构造，用对应的方法消费字节流，并用 `eof`、`remaining` 检查游标。它不拥有输入存储，调用方必须在每次读取期间保持这段内存有效。每次读取先检查剩余长度再推进游标；检查失败抛 `DecodeError("shuttle: decode out of bounds (byte stream too short)")`，游标留在原处。这两种类型都不会挂起；`encode` 碰到协议长度上限时抛 `PublishError`。
 
