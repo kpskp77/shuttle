@@ -22,15 +22,18 @@ flowchart TB
   cpp["C++<br/>Publisher · subscribe"]
   sv["SystemVerilog<br/>shuttle_publisher<br/>shuttle_subscriber"]
 
+  cppapi["C++ API<br/>publish · subscribe<br/>codec · reflection"]
+  svpkg["SV package<br/>publish · subscribe<br/>codec · reflection"]
   broker["broker core (C++)<br/>topics · type binding<br/>scheduling · counters"]
-  svpkg["SV package<br/>registry · publish · codec"]
   xlang["xlang<br/>broker facade<br/>sv bridge · DPI"]
   weave["weave<br/>time · tasks · events<br/>single active process"]
 
-  cpp --> broker
+  cpp --> cppapi
   sv --> svpkg
+  cppapi --> broker
   svpkg <-->|DPI| xlang
   xlang <-->|publish / dispatch·revoke| broker
+  cppapi --> weave
   broker --> weave
   svpkg --> weave
   xlang --> weave
@@ -43,11 +46,11 @@ flowchart TB
   class cpp,sv user
   class broker core
   class xlang external
-  class svpkg framework
+  class cppapi,svpkg framework
   class weave runtime
 ```
 
-Colour key: blue — user side; red — broker core; purple — external language interface; green — framework (SV package); grey — external runtime dependency (weave).
+Colour key: blue — user side; red — broker core; purple — external language interface; green — language-facing API layer (C++ API and SV package); grey — external runtime dependency (weave).
 
 - The broker core knows nothing about DPI, SystemVerilog or SystemC; it reaches another language
   only through the `detail::xlang::Language` table in `src/xlang/xlang.hpp`, stored per

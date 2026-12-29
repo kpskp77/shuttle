@@ -16,15 +16,18 @@ flowchart TB
   cpp["C++<br/>Publisher · subscribe"]
   sv["SystemVerilog<br/>shuttle_publisher<br/>shuttle_subscriber"]
 
+  cppapi["C++ API<br/>publish · subscribe<br/>codec · reflection"]
+  svpkg["SV package<br/>publish · subscribe<br/>codec · reflection"]
   broker["broker core (C++)<br/>topics · type binding<br/>scheduling · counters"]
-  svpkg["SV package<br/>registry · publish · codec"]
   xlang["xlang<br/>broker facade<br/>sv bridge · DPI"]
   weave["weave<br/>time · tasks · events<br/>single active process"]
 
-  cpp --> broker
+  cpp --> cppapi
   sv --> svpkg
+  cppapi --> broker
   svpkg <-->|DPI| xlang
   xlang <-->|publish / dispatch·revoke| broker
+  cppapi --> weave
   broker --> weave
   svpkg --> weave
   xlang --> weave
@@ -37,11 +40,11 @@ flowchart TB
   class cpp,sv user
   class broker core
   class xlang external
-  class svpkg framework
+  class cppapi,svpkg framework
   class weave runtime
 ```
 
-颜色区分：蓝 = 用户侧，红 = broker 核心，紫 = 外部语言接口，绿 = 框架（SV package），灰 = 外部运行时依赖（weave）。
+颜色区分：蓝 = 用户侧，红 = broker 核心，紫 = 外部语言接口，绿 = 语言侧接口层（C++ API 与 SV package），灰 = 外部运行时依赖（weave）。
 
 - broker 核心不认识 DPI、SystemVerilog 或 SystemC。它要接触其他语言，只经过 `src/xlang/xlang.hpp` 里的 `detail::xlang::Language` 表；每个外部订阅者各自保存一张表，所有语言共用 `src/xlang/xlang.cpp` 里的 `FrameScope` / `frame_revoked()`。外部调用的 broker 侧编排统一由 `src/xlang/broker_facade.hpp/.cpp` 提供；这份 facade 可以看见 broker 内部，语言目录只放桥接、FFI、注册表和传输。shuttle 没有自己的仿真后端：时间和任务、事件都由 weave 提供，weave 在 `svdpi` 和 `systemc` 之间的切换不会传到 shuttle。时间不放在端口里：时间戳和超时计算都直接读 `weave::now()`。
 - 各外部语言目录互不包含，也没有 `SHUTTLE_BACKEND_*` 宏。`xmake.lua` 有两个构建选项：`backend` 配置 weave 和 simlog，`xlang` 选择编进库的外部语言接口（`auto` 在 `backend=svdpi` 时启用 `sv`，在 `backend=systemc` 时不启用任何接口；`systemc` 构建始终不编外部接口）。每个外部订阅者带着自己的语言表，所以同一个构建启用的多个接口（当前是 SV，以后可以是 Python）可以同时存在，并通过 broker 的 topic 互相收发帧；broker 侧编排只有一份共享 facade，不复制进各语言目录。
