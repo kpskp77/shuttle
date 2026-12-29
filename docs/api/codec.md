@@ -1,7 +1,7 @@
 # Codecs
 
 C++ and SystemVerilog use one binary layout for every encoded value: frames that cross the language
-boundary, payloads read by byte subscribers, and values stored in mailboxes. A type is encoded
+boundary and payloads read by byte subscribers. A type is encoded
 through a codec type that is separate from the value type: a reflected struct or class lists its
 fields in declaration order and names a codec per field; a custom whole-object codec wraps that
 field list or replaces it; a class whose definition cannot be edited can generate a separate codec
@@ -31,7 +31,7 @@ width; the fixed-width types in the table are the portable spelling for cross-la
 SV codec formals are carriers: a field may use any assignment-compatible type of the same width
 (for example `logic [31:0]` with `shuttle_codec_u32`), and the codec decides the encoding.
 
-### Object references (SystemVerilog) {#object-references}
+### Object references (SystemVerilog)
 
 An encoded value carries its data by value: a reflected message writes the fields it declares, and a
 handle to a live SV object cannot be copied that way — the object has runtime state and identity that
@@ -145,7 +145,7 @@ It writes a big-endian `u32` element count followed by each element encoded thro
 `shuttle_codec_enum #(E)`, matching C++ `std::vector<Enum>`. Pass it as the codec of a queue
 field, or as the codec type `C` of an entry that carries the queue.
 
-## Selecting a codec: the C parameter {#codec-selection}
+## Selecting a codec: the C parameter
 
 The value type `T` and the codec type `C` are separate template parameters on the public entries:
 C++ uses `Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq, CResp>`,
@@ -280,5 +280,3 @@ Reflection macro limits and the remaining reflection compile-time failures are i
 
 - [Reflection macros](reflection.md) — field-list message definitions, generated message surface and external codecs.
 - [Type tags](typetag.md) — logical type identity, `TypeTag<T>` and the SV type tag registry.
-- [C++ reference](cpp.md) — headers and the C++ error model.
-- [SystemVerilog reference](sv.md) — package units and SV conventions.

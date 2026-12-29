@@ -1,4 +1,4 @@
-# 触发器 {#triggers}
+# 触发器
 
 `Trigger` / `shuttle_trigger` 让后台发布等到条件成立后再开始投递；C++ 的 `Gate` 则允许条件或手动 `fire()` 中的任意一方放行同一帧。两者都不改变快照，只决定投递从什么时候开始。C++ 在值句柄上提供自由函数；SystemVerilog 用一个类承载内置的仿真时间和边沿触发器，也支持自定义 SV 触发器和 RTL 信号触发条件工厂。
 
@@ -14,7 +14,7 @@
 | 组合与门控 | `after_all`、`after_any`、`Gate` | 复用触发器或编写子类；没有单独的 `Gate` 类 |
 | RTL 信号触发条件工厂 | — | `shuttle_edge_watch_class` 及 posedge / negedge 宏 |
 
-## 共享调度规则 {#shared-scheduling}
+## 共享调度规则
 
 触发器只推迟后台发布的启动（`publish_serial` / `publish_ordered` / `publish_unordered`）。消息副本和目标集合在发布调用时就固定下来，触发器不会改变它们，只决定后台回调进程何时开始。
 
@@ -24,7 +24,7 @@
 
 撤销一个用触发器发布的帧，只会结算这一帧，条件本身不会停：延时会继续等到时间结束，边沿会继续等待，直到条件自行结束，或者 `fire()` 抢先完成等待。
 
-## C++ 触发器 {#cpp-triggers}
+## C++ 触发器
 
 **头文件：** `<shuttle/trigger.hpp>`
 
@@ -65,7 +65,7 @@ Trigger after_any(std::initializer_list<Trigger> trigs);
 
 有两个及以上操作数的组合触发器在进入等待时才创建竞争任务，构造时不会创建。因此这类等待需要任务上下文，broker 的分发任务会提供；在任务上下文之外构造这种触发器没有问题。
 
-### Gate {#cpp-gate}
+### Gate
 
 **头文件：** `<shuttle/gate.hpp>`
 
@@ -95,7 +95,7 @@ class Gate {
 
 不要在 `fire()` 之后立刻调用 `clear()`：如果此前发布的帧还没进入等待，这次释放就会丢失。释放靠锁存状态保留，并不是一次脉冲；清掉标志后，这次释放也就不存在了。`immediate()` 只说明这个门是否按立即门构造，不表示条件此刻是否已经满足；用未来延时构造的门即使已经 `fire()`，也仍返回 `false`。`Gate` 本身从不阻塞；和普通触发器一样，等待发生在帧的投递进程里。
 
-## SystemVerilog 触发器 {#sv-triggers}
+## SystemVerilog 触发器
 
 **Package：** `shuttle_pkg`
 

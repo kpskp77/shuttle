@@ -1,4 +1,4 @@
-# Publishing and subscribing {#publishing-and-subscribing}
+# Publishing and subscribing
 
 The publishing surface has three handles and one read-only query namespace: a publisher creates
 frames, a publication tracks one frame to completion, a subscription owns one registration, and
@@ -20,7 +20,7 @@ infer the entry from which interfaces a class implements or from the callback's 
 | Revocation and waiting | `revoke_topic`, `revoke_all`, `wait_topic`, `wait_all`, `quiesce_topic`, `quiesce_all` | `shuttle_revoke_*`, `shuttle_wait_*`, `shuttle_quiesce_*` |
 | Introspection | `shuttle::broker::topics`, `topic_info` | — |
 
-## Subscribing {#subscription}
+## Subscribing
 
 ### Registration, handles and lifetime
 
@@ -106,7 +106,7 @@ subscriber or type binding is created. Typed subscriptions are parameterized by 
 tag from `T`. The raw byte entries `subscribe_bytes` and `shuttle_subscribe_bytes*` carry no type filter. No user-facing
 entry accepts an empty type tag; the DPI boundary rejects one.
 
-### Callbacks and payloads {#callbacks}
+### Callbacks and payloads
 
 ::: code-group
 
@@ -194,7 +194,7 @@ or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(
 pulls the current frame payload as a dynamic byte array; it is valid only during the dispatch body
 under the single-active-process invariant, never from an arbitrary SV process.
 
-### Cleanup hook
+### Cleanup hook {#cleanup-hook}
 
 The three-argument overloads `subscribe<T, C>(pattern, cb, on_cleanup)`,
 `subscribe_bytes(pattern, cb, on_cleanup)`, `shuttle_subscriber #(T)::sub_with_cleanup`, and
@@ -240,7 +240,7 @@ The counters stay readable after `unsubscribe()`, and reading a snapshot does no
 The five terminal outcomes are defined in
 [concepts](../concepts.md#publication-every-frame-is-accounted).
 
-## Frame metadata
+## Frame metadata {#frame-metadata}
 
 ::: code-group
 
@@ -282,7 +282,7 @@ type binding storage, which are stable for the process. `Meta` does not own eith
 that needs an owned copy must copy it. SV subscriptions receive a copy of the `shuttle_meta`
 object per delivery.
 
-## Publishing {#publisher}
+## Publishing
 
 ### Publisher and construction
 
@@ -447,7 +447,7 @@ debug line, and returns `null`. A failed publish logs an error and returns `null
 on the response topic are never reply targets and are counted `skipped()`. C++ answers through
 `serve` (including its cleanup overload) instead; see [Request and response](requester.md).
 
-## Publication {#publication}
+## Publication
 
 A handle returned by `publish_now`, `publish_serial`, `publish_ordered` and `publish_unordered`.
 It carries the frame's target count and per-outcome counters, its failures and its revocation verb.
@@ -575,7 +575,7 @@ re-arms cancellation on the calling task. The public SV wait task logs only a `t
 returns, and the callback is interrupted at its next in-weave blocking point. Callers read the
 result through `revoked()` / `revoke_requested()` and the counters, not through a wait status code.
 
-## Batch revocation, snapshot waits and quiescence waits {#batch-revocation-and-waits}
+## Batch revocation, snapshot waits and quiescence waits
 
 Every `*_topic` form in this section (`revoke_topic`, `wait_topic`, `quiesce_topic`) accepts the
 same NATS-style topic patterns as a subscription: `*` matches one segment and `>` matches a
@@ -650,7 +650,7 @@ quiet. Quiescence waits cancel and revoke nothing. Self-wait rules match the bat
 `quiesce_all` from a delivery callback, or `quiesce_topic` covering the current frame, is fatal
 before the first blocking point; an unrelated pattern is legal.
 
-## Introspection (C++) {#introspection}
+## Introspection (C++)
 
 **Header:** `<shuttle/broker.hpp>`
 
@@ -700,6 +700,20 @@ terminal outcomes.
 
 These queries read broker state directly; they are safe from callbacks and from any simulation
 process. They do not affect tracing or counters.
+
+## Exceptions
+
+All shuttle-defined exception classes derive from `ShuttleError`, which derives from
+`std::runtime_error`; the header is `<shuttle/exception.hpp>`. Every class has an out-of-line
+destructor/key function so exceptions thrown in `libshuttle.so` can be caught across a DSO boundary
+in `simv`.
+
+Standard-library exceptions also appear: `std::logic_error` for an empty handle
+(`Publication::wait`/`result`, `Mailbox::recv`/`try_recv`), `std::invalid_argument` for invalid
+topic pairs (`Requester` constructor, `serve`). Weave's `CancelledError` is thrown at in-weave
+blocking points when a task is cancelled; it is not a `ShuttleError`. Self-wait and unattachable
+waits end the run through `weave::fatal`; no exception class is defined for them. Each topic page
+lists the failure conditions and exceptions its API raises.
 
 ## Failures
 

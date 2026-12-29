@@ -37,7 +37,7 @@ bytes are described in [Codecs](codec.md); the identity is described in
 
 :::
 
-## C++ reflection {#cpp-reflection}
+## C++ reflection
 
 The C++ three-piece form `SHUTTLE_REFLECT_BEGIN(Type)` / field entries / `SHUTTLE_REFLECT_END`
 must appear at global scope after the complete definition of `Type`. It generates
@@ -165,5 +165,3 @@ endclass
 
 - [Type tags](typetag.md) — logical type identity, `TypeTag<T>` and the SV type tag registry.
 - [Codecs](codec.md) — built-in codecs, binary layout, custom codecs and object references.
-- [C++ reference](cpp.md) — headers and the C++ error model.
-- [SystemVerilog reference](sv.md) — package units and SV conventions.

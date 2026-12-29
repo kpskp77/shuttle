@@ -91,8 +91,6 @@ The docs are a VitePress site under [`docs/`](docs/).
 | [Concepts](docs/concepts.md) | execution model and vocabulary |
 | [Recipes](docs/recipes.md) | task-shaped examples |
 | [API reference](docs/api/index.md) | concept pages shared by C++ and SystemVerilog |
-| [C++ headers](docs/api/cpp.md) | header layering and exception hierarchy |
-| [SystemVerilog package](docs/api/sv.md) | package units and conventions |
 | [Architecture](docs/architecture.md) | why the implementation is shaped this way |
 | [External language interfaces](docs/xlang.md) | external port contract and the SV implementation |
 | [Positioning](docs/positioning.md) | what shuttle does not provide, and the limits you will hit |

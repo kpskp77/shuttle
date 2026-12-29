@@ -4,44 +4,44 @@
 
 ## 一切推导所依赖的模型
 
-[执行模型](concepts.md#执行模型)、阻塞点和等待规则已经在概念页定义，这里不再重复。架构只额外加一条前提：
+[执行模型](concepts.md#the-execution-model)、阻塞点和等待规则已经在概念页定义，这里不再重复。架构只额外加一条前提：
 
 **发布 = 拍快照，再安排交接**。发布调用在那一刻固定载荷和目标集合（不可变的**帧**），再把每个目标的帧交给回调入口，入口能力在注册时已经确定。调用返回后帧不再变化。broker 状态都是普通数据，而且没有阻塞点的两条操作之间不会有别的进程插进来，所以不需要锁；所有后台工作都是 weave 任务。
 
 ## 边界与契约
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 6}}}%%
 flowchart TB
-  subgraph user["user code"]
-    direction LR
-    cpp["C++: Publisher<br/>subscribe · Publication<br/>Subscription · Trigger"]
-    svapi["SV: shuttle_publisher<br/>shuttle_subscriber<br/>sink(_nb) · handle"]
-  end
+  cpp["C++<br/>Publisher · subscribe"]
+  sv["SystemVerilog<br/>shuttle_publisher<br/>shuttle_subscriber"]
 
-  subgraph core["broker core (src/broker/)"]
-    broker["topics · wildcards<br/>type binding<br/>four publish schedulings<br/>C++ API and handles<br/>(src/*.cpp)"]
-  end
-
-  subgraph svpkg["sv/shuttle/shuttle_pkg.sv"]
-    sv_impl["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull +<br/>binary packing"]
-  end
-
-  facade["port:<br/>detail::xlang::Language<br/>xlang.hpp + xlang.cpp<br/>shared broker facade"]
-  svbridge["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
-  weave["weave<br/>(backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process<br/>concurrency"]
+  broker["broker core (C++)<br/>topics · type binding<br/>scheduling · counters"]
+  svpkg["SV package<br/>registry · publish · codec"]
+  xlang["xlang<br/>broker facade<br/>sv bridge · DPI"]
+  weave["weave<br/>time · tasks · events<br/>single active process"]
 
   cpp --> broker
-  svapi --> sv_impl
-  sv_impl -->|DPI imports| svbridge
-  svbridge -->|broker calls| facade
-  facade --> broker
-  broker --> facade
-  facade -->|dispatch / revoke| svbridge
-  svbridge -->|SV exports| sv_impl
+  sv --> svpkg
+  svpkg <-->|DPI| xlang
+  xlang <-->|publish / dispatch·revoke| broker
   broker --> weave
-  sv_impl --> weave
-  svbridge --> weave
+  svpkg --> weave
+  xlang --> weave
+
+  classDef user fill:#dbeafe,stroke:#1d4ed8,stroke-width:1px,color:#0f172a
+  classDef core fill:#fee2e2,stroke:#b91c1c,stroke-width:1px,color:#0f172a
+  classDef external fill:#ede9fe,stroke:#6d28d9,stroke-width:1px,color:#0f172a
+  classDef framework fill:#dcfce7,stroke:#15803d,stroke-width:1px,color:#0f172a
+  classDef runtime fill:#e5e7eb,stroke:#4b5563,stroke-width:1px,color:#111827
+  class cpp,sv user
+  class broker core
+  class xlang external
+  class svpkg framework
+  class weave runtime
 ```
+
+颜色区分：蓝 = 用户侧，红 = broker 核心，紫 = 外部语言接口，绿 = 框架（SV package），灰 = 外部运行时依赖（weave）。
 
 - broker 核心不认识 DPI、SystemVerilog 或 SystemC。它要接触其他语言，只经过 `src/xlang/xlang.hpp` 里的 `detail::xlang::Language` 表；每个外部订阅者各自保存一张表，所有语言共用 `src/xlang/xlang.cpp` 里的 `FrameScope` / `frame_revoked()`。外部调用的 broker 侧编排统一由 `src/xlang/broker_facade.hpp/.cpp` 提供；这份 facade 可以看见 broker 内部，语言目录只放桥接、FFI、注册表和传输。shuttle 没有自己的仿真后端：时间和任务、事件都由 weave 提供，weave 在 `svdpi` 和 `systemc` 之间的切换不会传到 shuttle。时间不放在端口里：时间戳和超时计算都直接读 `weave::now()`。
 - 各外部语言目录互不包含，也没有 `SHUTTLE_BACKEND_*` 宏。`xmake.lua` 有两个构建选项：`backend` 配置 weave 和 simlog，`xlang` 选择编进库的外部语言接口（`auto` 在 `backend=svdpi` 时启用 `sv`，在 `backend=systemc` 时不启用任何接口；`systemc` 构建始终不编外部接口）。每个外部订阅者带着自己的语言表，所以同一个构建启用的多个接口（当前是 SV，以后可以是 Python）可以同时存在，并通过 broker 的 topic 互相收发帧；broker 侧编排只有一份共享 facade，不复制进各语言目录。

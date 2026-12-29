@@ -26,13 +26,6 @@ const apiEn = [
   { text: 'Type tags', link: '/api/typetag' },
   { text: 'Codecs', link: '/api/codec' },
   { text: 'Reflection macros', link: '/api/reflection' },
-  {
-    text: 'Language maps',
-    items: [
-      { text: 'C++ headers', link: '/api/cpp' },
-      { text: 'SystemVerilog package units', link: '/api/sv' },
-    ],
-  },
 ]
 
 const apiZh = [
@@ -43,13 +36,6 @@ const apiZh = [
   { text: '类型标签', link: '/zh/api/typetag' },
   { text: '编解码', link: '/zh/api/codec' },
   { text: '反射宏', link: '/zh/api/reflection' },
-  {
-    text: '语言索引',
-    items: [
-      { text: 'C++ 头文件', link: '/zh/api/cpp' },
-      { text: 'SystemVerilog package 单元', link: '/zh/api/sv' },
-    ],
-  },
 ]
 
 const enSidebar = [

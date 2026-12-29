@@ -1,4 +1,4 @@
-# Mailbox {#mailbox}
+# Mailbox
 
 mailbox 是带队列的订阅者，用来把帧的到达和处理分开。命中的帧仍由普通订阅者接收：它的 nonblocking 入口只把每帧推进队列，目标集合、通配匹配和订阅计数都和其他订阅一样。区别在消费方式：普通订阅者在投递时逐帧运行处理回调，mailbox 则等调用方需要时再取帧。调用方用 `recv()` 取下一帧，用 `recv(timeout)` 指定截止时间等待，或用 `try_recv()` 轮询。mailbox 本身不会在后台等待，只有调用 `recv` 或 `recv(timeout)` 时才可能阻塞。适合用 mailbox 的场景包括：消费方决定何时处理帧；帧到达得比处理快，需要带溢出策略的有界积压；或者想在 `close()` 之后继续排空已入队的帧。它不增加投递路径，也不增加 broker 状态；由于内部入口是 nonblocking 的，`publish_now` 还能在发布方栈上同步把帧填进队列。C++ 提供 `Mailbox<T>` 类，以及两个工厂函数 `mailbox<T, C>()` 和 `mailbox_bytes()`。SystemVerilog 提供 `shuttle_mailbox #(T, C)` 和 `shuttle_mailbox_bytes` 两个类，二者分别基于 `shuttle_subscriber #(T)::sub_nb` 和 `shuttle_subscribe_bytes_nb` 实现为纯 SV 队列，没有 DPI mailbox 入口。
 

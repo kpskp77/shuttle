@@ -27,8 +27,3 @@ the `sv` external language interface carries frames across the language boundary
 Each page documents the behavior of its symbols: where they may be called from, whether they
 suspend, whether cancellation or revocation can reach them, which failures they report, and how the
 counters then read. Examples pin the intended use.
-
-## Language maps
-
-- [C++ headers](cpp.md) — header layering, every public header and the C++ exception hierarchy.
-- [SystemVerilog package units](sv.md) — package units, public classes and SV conventions.

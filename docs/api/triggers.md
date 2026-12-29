@@ -1,4 +1,4 @@
-# Triggers {#triggers}
+# Triggers
 
 A `Trigger` / `shuttle_trigger` delays the start of a background publication until a condition
 holds; a C++ `Gate` lets either a condition or a manual `fire()` release the same frame. Both act
@@ -100,7 +100,7 @@ With two or more operands, the composite creates its racer tasks when the wait i
 construction. The wait therefore requires a task context (the broker's dispatch task supplies it),
 and construction is legal outside one.
 
-### Gate {#cpp-gate}
+### Gate
 
 **Header:** `<shuttle/gate.hpp>`
 

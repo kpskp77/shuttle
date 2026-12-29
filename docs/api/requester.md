@@ -26,7 +26,7 @@ subscribes the request pattern and publishes the handler’s answer through `pub
 | Sending | `send_now`, `send_serial`, `send_ordered`, `send_unordered` | same four methods |
 | Receiving | `recv`, `try_recv`, `wait_for` | `recv`, `try_recv`, `wait_for` |
 
-## Requester {#requester}
+## Requester
 
 ::: code-group
 
@@ -129,7 +129,7 @@ done; closed handles are removed from the table on the next send. C++ dropping a
 without closing leaves its slot to expire; later replies are counted stale once the slot is pruned.
 Call `close()` or `revoke()` explicitly when a handle is no longer waited for.
 
-## RequestHandle {#request-handle}
+## RequestHandle
 
 ::: code-group
 
@@ -230,7 +230,7 @@ closes the handle regardless. It is nonblocking and idempotent. Calling `close()
 closed flag); SV returns 0 immediately when the handle is already closed, without touching the frame. A revoked
 request is settled by the broker and its later replies, if any, are discarded or counted stale.
 
-## Responder {#responder}
+## Responder
 
 ::: code-group
 

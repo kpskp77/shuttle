@@ -1,6 +1,6 @@
 # Concepts
 
-## The execution model
+## The execution model {#the-execution-model}
 
 Everything in shuttle follows from one premise: **a simulation process is a
 coroutine, not a thread.** Exactly one process runs at a CPU instant, and it keeps
@@ -57,7 +57,7 @@ The API reference lists each member's wait behavior.
 
 ## Core concepts
 
-### Topic and type tag
+### Topic and type tag {#topic-and-type-tag}
 
 A **topic** is a dotted name (`uart0.tx`). A publication uses a concrete name; a
 subscription may use a pattern with NATS-style wildcards (`*` for one segment,
@@ -256,7 +256,7 @@ An SV publish takes the message by value and runs `C::encode` inside the publish
 
 Each target of a frame settles independently: a C++-published frame reaches a typed C++ subscriber without a codec; an SV or byte target matched by the same frame settles as `failed` when the type cannot be encoded. See [Type tags](api/typetag.md) and [Codecs](api/codec.md) for failure details.
 
-### Publication: every frame is accounted
+### Publication: every frame is accounted {#publication-every-frame-is-accounted}
 
 Each target subscriber ends in exactly one of **five terminal outcomes**, identical in both
 languages:

@@ -15,8 +15,3 @@ shuttle 在 C++ 和 SystemVerilog 两侧提供同一组消息原语。绝大多�
 - [反射宏](reflection.md)：C++ 和 SystemVerilog 的字段列表反射宏、生成的消息接口和外部编解码器。
 
 每个主题页说明符号的行为：调用位置、是否到达阻塞点、取消和撤销能否到达、失败如何报告，以及失败后计数器怎么读。示例说明预期用法。
-
-## 语言索引
-
-- [C++ 头文件](cpp.md)：头文件层次、全部公开头文件和 C++ 异常体系。
-- [SystemVerilog package 单元](sv.md)：package 单元、公开类和 SV 约定。

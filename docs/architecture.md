@@ -17,37 +17,37 @@ state needs no locks and all background work is weave tasks.
 ## Boundaries and contracts
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 28, "padding": 8, "diagramPadding": 6}}}%%
 flowchart TB
-  subgraph user["user code"]
-    direction LR
-    cpp["C++: Publisher<br/>subscribe · Publication<br/>Subscription · Trigger"]
-    svapi["SV: shuttle_publisher<br/>shuttle_subscriber<br/>sink(_nb) · handle"]
-  end
+  cpp["C++<br/>Publisher · subscribe"]
+  sv["SystemVerilog<br/>shuttle_publisher<br/>shuttle_subscriber"]
 
-  subgraph core["broker core (src/broker/)"]
-    broker["topics · wildcards<br/>type binding<br/>four publish schedulings<br/>C++ API and handles<br/>(src/*.cpp)"]
-  end
-
-  subgraph svpkg["sv/shuttle/shuttle_pkg.sv"]
-    sv_impl["registry · sub · handle<br/>trigger · event · publisher<br/>frame pull +<br/>binary packing"]
-  end
-
-  facade["port:<br/>detail::xlang::Language<br/>xlang.hpp + xlang.cpp<br/>shared broker facade"]
-  svbridge["xlang/sv<br/>bridge + DPI face<br/>FrameContext + scope"]
-  weave["weave<br/>(backend: svdpi | systemc)<br/>task / event / port<br/>single-active-process<br/>concurrency"]
+  broker["broker core (C++)<br/>topics · type binding<br/>scheduling · counters"]
+  svpkg["SV package<br/>registry · publish · codec"]
+  xlang["xlang<br/>broker facade<br/>sv bridge · DPI"]
+  weave["weave<br/>time · tasks · events<br/>single active process"]
 
   cpp --> broker
-  svapi --> sv_impl
-  sv_impl -->|DPI imports| svbridge
-  svbridge -->|broker calls| facade
-  facade --> broker
-  broker --> facade
-  facade -->|dispatch / revoke| svbridge
-  svbridge -->|SV exports| sv_impl
+  sv --> svpkg
+  svpkg <-->|DPI| xlang
+  xlang <-->|publish / dispatch·revoke| broker
   broker --> weave
-  sv_impl --> weave
-  svbridge --> weave
+  svpkg --> weave
+  xlang --> weave
+
+  classDef user fill:#dbeafe,stroke:#1d4ed8,stroke-width:1px,color:#0f172a
+  classDef core fill:#fee2e2,stroke:#b91c1c,stroke-width:1px,color:#0f172a
+  classDef external fill:#ede9fe,stroke:#6d28d9,stroke-width:1px,color:#0f172a
+  classDef framework fill:#dcfce7,stroke:#15803d,stroke-width:1px,color:#0f172a
+  classDef runtime fill:#e5e7eb,stroke:#4b5563,stroke-width:1px,color:#111827
+  class cpp,sv user
+  class broker core
+  class xlang external
+  class svpkg framework
+  class weave runtime
 ```
+
+Colour key: blue — user side; red — broker core; purple — external language interface; green — framework (SV package); grey — external runtime dependency (weave).
 
 - The broker core knows nothing about DPI, SystemVerilog or SystemC; it reaches another language
   only through the `detail::xlang::Language` table in `src/xlang/xlang.hpp`, stored per

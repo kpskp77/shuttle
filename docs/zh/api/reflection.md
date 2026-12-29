@@ -1,4 +1,4 @@
-# 反射宏 {#reflection}
+# 反射宏
 
 C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把这份列表变成两样东西：编解码接口，以及可移植的类型标签。C++ 生成 `FieldsCodec<Type>` 并特化 `TypeTag<Type>`；SystemVerilog 生成静态 `encode` / `decode`（字段列表形式还生成内部 `_codec_` 字段函数），再把类型标签登记进注册表。字节布局见[编解码](codec.md)，标签的含义见[类型标签](typetag.md)。普通消息用反射宏定义；手写的整对象编解码器只使用编解码接口。
 
@@ -32,7 +32,7 @@ C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把�
 
 :::
 
-## C++ 反射 {#cpp-reflection}
+## C++ 反射
 
 C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT_END` 写在 `Type` 完整定义之后的全局作用域。它生成可复用的字段列表编解码器 `FieldsCodec<Type>`，其中包含 `available = true`、`encode`、`decode_into` 和 `decode`，并把 `TypeTag<Type>` 特化成类型名的字符串形式（见[类型标签](typetag.md)）；只要 `FieldsCodec<Type>` 可用，普通的 `Codec<Type>` 接口也随之可用，除非用户另外提供显式的 `Codec<Type>` 特化。字段条目按声明顺序求值，由生成函数传入的 writer / reader 负责编解码。
 
@@ -73,7 +73,7 @@ C++ 反射按声明顺序求值。可变参数简写 `SHUTTLE_REFLECT` 和 `SHUT
 | 派生类没有自有字段、基类非公开或是多继承、基类缺少编解码器 | C++ 编译期 |
 | 解码畸形数据：字符串长度超出数组 | SV 触发 `$fatal(1, "shuttle_codec: string length out of bounds")`；其他越界访问没有保护（编解码器只规定二进制布局，不负责校验所有输入） |
 
-## 示例 {#example}
+## 示例
 
 ```cpp
 struct UartTx {
@@ -109,5 +109,3 @@ endclass
 
 - [类型标签](typetag.md)：逻辑类型标识、`TypeTag<T>` 和 SV 类型标签注册表。
 - [编解码](codec.md)：内置编解码器、二进制布局、自定义编解码器和对象引用。
-- [C++ 参考](cpp.md)：头文件和 C++ 错误模型。
-- [SystemVerilog 参考](sv.md)：package 单元和 SV 约定。

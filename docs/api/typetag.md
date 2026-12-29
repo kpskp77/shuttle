@@ -4,7 +4,7 @@ A **type tag** is the logical identity of a message type: a string the broker bi
 carries in every frame's metadata. A topic binds one type tag, typed subscriptions filter by it, and
 C++ and SystemVerilog agree on the same string for cross-language delivery.
 
-## C++ type tags {#cpp-type-tags}
+## C++ type tags
 
 ```cpp
 template <typename T, typename Enable = void>
@@ -49,7 +49,7 @@ C++ entries resolve each type tag from its value-type parameter: `Publisher<T, C
 parameters do not affect the tag. `subscribe_bytes` and `mailbox_bytes` have no type filter and no
 type tag.
 
-## SystemVerilog type tags {#sv-type-tags}
+## SystemVerilog type tags
 
 ```systemverilog
 class shuttle_type_tag #(type T = int);
@@ -102,7 +102,7 @@ typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
 string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 ```
 
-## Type tags in frames {#type-tags-in-frames}
+## Type tags in frames
 
 The tag travels in frame metadata (`Meta::type_tag`), never in payload bytes, and `shuttle_packer`
 never sees it. A type with no available codec can still be published and consumed by typed C++
@@ -114,7 +114,7 @@ A receiver that accepts multiple type tags uses a raw byte entry: C++ `subscribe
 `meta.type_tag`. See [Frame metadata](publish.md#frame-metadata); binary layout is in
 [Codecs](codec.md), and reflection macros are in [Reflection macros](reflection.md).
 
-## Failures {#failures}
+## Failures
 
 | Condition | C++ | SystemVerilog |
 |---|---|---|

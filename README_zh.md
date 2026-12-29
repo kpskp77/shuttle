@@ -78,8 +78,6 @@ C++ 句柄的 `C` 默认是 `Codec<T>`。类型自带内置、反射或自定义
 | [概念](docs/zh/concepts.md) | 执行模型与术语 |
 | [常见任务](docs/zh/recipes.md) | 按任务组织的示例 |
 | [API 参考](docs/zh/api/index.md) | C++ 与 SystemVerilog 共用的主题页面 |
-| [C++ 头文件](docs/zh/api/cpp.md) | 头文件层次与异常体系 |
-| [SystemVerilog package](docs/zh/api/sv.md) | 包内单元与约定 |
 | [架构](docs/zh/architecture.md) | 实现为什么长成这样 |
 | [外部语言接口](docs/zh/xlang.md) | 外部端口契约与 SV 实现 |
 | [定位](docs/zh/positioning.md) | shuttle 不提供什么，会撞上哪些限制 |

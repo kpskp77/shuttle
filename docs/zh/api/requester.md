@@ -1,4 +1,4 @@
-# 请求与应答 {#request-and-response}
+# 请求与应答
 
 `Requester<TReq, TResp, CReq, CResp>` / `shuttle_requester #(TReq, TResp, CReq, CResp)` 负责请求 / 应答中的请求方；`RequestHandle<TResp>` / `shuttle_request_handle #(TResp)` 表示一次未完成请求的句柄。C++ 的请求方和 `serve` 的编解码器参数都默认取 `Codec<TReq>` / `Codec<TResp>`：带可用编解码器的类型自动跨 SV 或字节边界，没有可用编解码器的类型仍可在 C++ 内部使用。要换一种编码方式，就传另一个编解码器。SV 的编解码器参数默认取 `TReq` / `TResp`；两个类型标签分别由 `shuttle_type_tag #(TReq)::get()` 和 `shuttle_type_tag #(TResp)::get()` 解析，编解码器不决定类型标签。应答方在 C++ 里是 `serve`（另有带清理钩子的重载），在 SystemVerilog 里是一个普通订阅 sink 调用 `shuttle_publisher #(TResp, CResp)::reply`。两者都建立在普通发布订阅原语和帧头 `corr_id` 之上：请求方分配 id，订阅 nonblocking 应答入口并按 id 路由应答；应答方订阅请求 pattern，用 `publish_now` 加 `NowPolicy::skip` 发布处理函数返回的应答，同时回显 `corr_id`。
 
@@ -13,7 +13,7 @@
 | 发送 | `send_now`、`send_serial`、`send_ordered`、`send_unordered` | 同样四个方法 |
 | 接收 | `recv`、`try_recv`、`wait_for` | `recv`、`try_recv`、`wait_for` |
 
-## 请求方 {#requester}
+## 请求方
 
 ::: code-group
 
@@ -75,7 +75,7 @@ endclass
 
 句柄会留在请求方表里，直到被关闭或清理。SV 没有弱引用，调用方单纯忘掉一个句柄，库无法察觉：用完应调用 `close()` 或 `revoke()`，关闭的句柄会在下一次发送时从表里清除。C++ 丢弃 `RequestHandle` 而不关闭时，句柄槽会过期；槽清理后到达的应答计入 `stale_responses()`。不再等待某个请求时，应显式调用 `close()` 或 `revoke()`。
 
-## 请求句柄 {#request-handle}
+## 请求句柄
 
 ::: code-group
 
@@ -141,7 +141,7 @@ SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 
 
 `revoke()` 组合了 `publication().revoke()` 和 `close()`。它先尝试撤销请求帧，并返回帧上 `revoke()` 的结果：帧仍在进行中时，第一次调用把它转入撤销状态并返回 true / 1；帧已经进入终态、正在撤销，或者没有 publication 时为 false / 0。无论结果如何，随后都会关闭句柄。它不阻塞且幂等。先 `close()` 再 `revoke()` 时，C++ 仍会尝试撤销帧，因为它不会因句柄的关闭标志而短路；SV 在句柄已关闭时直接返回 0，不触碰帧。broker 结算已撤销的请求；之后即使还有应答，也会丢弃或计入 `stale_responses()`。
 
-## 应答方 {#responder}
+## 应答方
 
 ::: code-group
 
@@ -189,7 +189,7 @@ SV 没有应答方接口类，也没有 `serve` 工厂。应答方就是一个�
 
 ### 清理钩子
 
-应答方的清理钩子就是普通订阅的清理钩子，附加在 blocking 注册上，结算规则也相同。运行时机、禁止事项和失败结算见[清理钩子](publish.md#清理钩子)。C++ 用带 `on_cleanup` 参数的 `serve` 附加，SV 用 `shuttle_subscriber #(TReq)::sub_with_cleanup` 或 `shuttle_subscribe_bytes_with_cleanup` 附加。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_sink_with_cleanup::shuttle_cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。
+应答方的清理钩子就是普通订阅的清理钩子，附加在 blocking 注册上，结算规则也相同。运行时机、禁止事项和失败结算见[清理钩子](publish.md#cleanup-hook)。C++ 用带 `on_cleanup` 参数的 `serve` 附加，SV 用 `shuttle_subscriber #(TReq)::sub_with_cleanup` 或 `shuttle_subscribe_bytes_with_cleanup` 附加。C++ 钩子收到 `on_cleanup(const TReq&, const Meta&)`；SV 的 `shuttle_sink_with_cleanup::shuttle_cleanup(payload, meta)` 收到原始请求 payload 和元数据，需要带类型请求时自己解码。
 
 ## 失败
 

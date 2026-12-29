@@ -1,8 +1,8 @@
-# 类型标签 {#typetag}
+# 类型标签
 
 **类型标签**是消息类型的逻辑标识，形式是一个字符串。broker 用它在 topic 上绑定类型，并把同一个字符串写进每帧的元数据。每个 topic 只绑定一个类型标签；带类型订阅按它过滤；跨语言投递时，C++ 和 SystemVerilog 必须给出同一个字符串。
 
-## C++ 类型标签 {#cpp-type-tags}
+## C++ 类型标签
 
 ```cpp
 template <typename T, typename Enable = void>
@@ -37,7 +37,7 @@ struct shuttle::TypeTag<BusId> {
 
 C++ 入口从值类型参数解析每个类型标签：`Publisher<T, C>`、`subscribe<T, C>` 和 `mailbox<T, C>` 用 `T`；`Requester<TReq, TResp, CReq, CResp>` 和 `serve<TReq, TResp, CReq, CResp>` 的请求用 `TReq`、应答用 `TResp`。编解码器参数不影响标签。`subscribe_bytes` 和 `mailbox_bytes` 没有类型过滤，也没有类型标签。
 
-## SystemVerilog 类型标签 {#sv-type-tags}
+## SystemVerilog 类型标签
 
 ```systemverilog
 class shuttle_type_tag #(type T = int);
@@ -75,13 +75,13 @@ typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
 string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 ```
 
-## 帧中的类型标签 {#type-tags-in-frames}
+## 帧中的类型标签
 
 类型标签随帧元数据传送（`Meta::type_tag`），不进入 payload 字节，`shuttle_packer` 也看不到它。没有可用编解码器的类型仍可由带类型的 C++ 订阅接收，投递给 SV 或字节订阅者时则报 `PublishError`。
 
 接收多种类型标签时，两种语言都用原始字节入口：C++ 用 `subscribe_bytes`，SV 用一个无类型 sink 并通过 `shuttle_subscribe_bytes` 或 `shuttle_subscribe_bytes_nb` 注册；收到帧后按 `meta.type_tag` 选择解码分支。帧元数据见[帧元数据](publish.md#frame-metadata)，字节布局见[编解码](codec.md)，反射宏见[反射宏](reflection.md)。
 
-## 失败 {#failures}
+## 失败
 
 | 条件 | C++ | SystemVerilog |
 |---|---|---|
@@ -97,4 +97,4 @@ string tag = shuttle_type_tag #(e8_t)::get();  // "e8_t"
 - [编解码](codec.md)：内置编解码器、二进制布局和编解码接口。
 - [反射宏](reflection.md)：字段列表消息定义、生成的消息接口和外部编解码器。
 - [发布与订阅](publish.md)：topic 绑定、帧元数据和订阅。
-- [概念](../concepts.md#topic-和类型标签)：topic 和类型标签的规则。
+- [概念](../concepts.md#topic-and-type-tag)：topic 和类型标签的规则。
