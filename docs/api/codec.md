@@ -167,7 +167,6 @@ T decode(const std::vector<std::byte>& bytes);
 ```
 
 ```systemverilog [SystemVerilog]
-localparam string type_tag = "T";
 static function void encode(ref byte q[$], input T o);
 static function void decode(const ref byte b[], ref int pos, ref T o);
 ```
@@ -177,12 +176,14 @@ static function void decode(const ref byte b[], ref int pos, ref T o);
 C++ `Codec<T>` is the whole-type customization point. A specialization sets `available = true`,
 `encode(Writer&, const T&)` and `decode(Reader&)`. `has_codec_v<T>` is the compile-time check;
 `encode` / `decode` `static_assert` it. Built-in specializations cover `bool`, integral types,
-floating point, strings, enums, `std::vector`, `std::array` and registered structs.
+floating point, strings, enums, `std::vector`, `std::array` and reflected structs.
 
-The value type `T` and the codec type `C` are separate template parameters on the public entries
-(`Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq, CResp>`, `serve<TReq, TResp,
-CReq, CResp>`, `mailbox<T, C>`), with `C` defaulting to `Codec<T>` and
-`CReq` / `CResp` to `Codec<TReq>` / `Codec<TResp>`. A built-in, reflected or custom codec is used
+The value type `T` and the codec type `C` are separate template parameters on the public entries:
+C++ uses `Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq, CResp>`,
+`serve<TReq, TResp, CReq, CResp>` and `mailbox<T, C>`, with `C` defaulting to `Codec<T>` and
+`CReq` / `CResp` to `Codec<TReq>` / `Codec<TResp>`; SV uses `shuttle_publisher #(T, C)`,
+`shuttle_requester #(TReq, TResp, CReq, CResp)`, `shuttle_mailbox #(T, C)` and
+`shuttle_packer #(T, C)`, with `C` defaulting to `T`. A built-in, reflected or custom codec is used
 automatically, so a type with an available codec reaches SV and byte subscribers without naming
 `C`; a type without one still delivers to typed C++ subscribers, while delivery to an SV or byte
 subscriber fails with `PublishError`. Pass another codec type as `C` to select a different byte
@@ -199,38 +200,12 @@ larger than the remaining bytes, an unknown enum value with no valid representat
 malformed nested message throw `DecodeError`. For `std::string`, a declared length greater than
 `remaining()` throws `DecodeError("shuttle: string length exceeds remaining bytes")`.
 
-Every entry parameterized by a value type resolves each type tag from its value-type parameter:
-C++ through `TypeTag<T>`, SV through `shuttle_type_tag #(T)::get()`. Raw byte entries have no type
-filter. See [Type tags](typetag.md).
-
-On the SV side a whole-type codec is a class with static `encode` and `decode` functions; a reflected
-class follows the same convention and may carry a type tag. The framework encodes through the
-selected `C::encode`, so a handle class can be null without dereferencing `this`; with no explicit
-`C`, a reflected class is its own codec. Reflection-generated classes, external codecs and their
-generated members are described under [reflection macros](reflection.md). Built-in scalar codecs
-(`shuttle_codec_u8`, …, `shuttle_codec_string`) provide only `encode` and `decode`; they are used as
-explicit codecs for native types, for example `shuttle_publisher #(int, shuttle_codec_i32)`.
-
-SV has no generated `unpack` method on reflected classes. Use `shuttle_packer #(T, C)::unpack`
-to turn a payload byte array back into a value: `T` is the value type and `C` the codec type,
-defaulting to `T` for a reflected class. `int v = shuttle_packer #(int, shuttle_codec_i32)::unpack(b);`
-decodes a native value with an explicit codec; `UartTx tx = shuttle_packer #(UartTx)::unpack(b);`
-uses the reflected class codec. The packer never sees the type tag.
-
-Pass generic codecs such as `shuttle_codec_enum #(E)`, `shuttle_codec_vec #(E, C)` and
-`shuttle_codec_ref #(T)` as `C`; an enum or hand-written type that crosses the C++ boundary
-needs `shuttle_register_type` (see [Type tags](typetag.md)). For an enum:
-
-```systemverilog
-typedef enum logic [7:0] { E8_A = 8'h12, E8_B = 8'hfe } e8_t;
-typedef shuttle_codec_enum #(e8_t) e8_codec;
-shuttle_publisher #(e8_t, e8_codec) pub = new("demo.enum");
-e8_t v = shuttle_packer #(e8_t, e8_codec)::unpack(bytes);
-```
-
-`shuttle_publisher #(T, C)`, `shuttle_requester #(TReq, TResp, CReq, CResp)`,
-`shuttle_mailbox #(T, C)` and `shuttle_packer #(T, C)` use the same codec type. See [Type tags](typetag.md)
-for how typed entries obtain their type tags.
+On the SV side a whole-type codec is a class with static `encode` and `decode` functions; reflected
+and external codec classes follow the same convention. The framework encodes through the selected
+`C::encode`, so a handle class can be null without dereferencing `this`. Generated reflection
+members are described under [reflection macros](reflection.md). Built-in scalar codecs
+(`shuttle_codec_u8`, …, `shuttle_codec_string`) provide only `encode` and `decode`; they are used
+as explicit codecs for native types, for example `shuttle_publisher #(int, shuttle_codec_i32)`.
 
 ## Custom codecs
 

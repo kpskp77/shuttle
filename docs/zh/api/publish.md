@@ -83,7 +83,7 @@ SV 句柄被垃圾回收时不会自动退订，必须显式调用 `unsubscribe(
 
 pattern 的语法、通配匹配和类型绑定规则见[Topic 和类型标签](../concepts.md#topic-和类型标签)。pattern 畸形时，注册在创建任何订阅者或类型绑定之前就会被拒绝。两种语言的带类型订阅都按值类型参数化：`subscribe<T, C>` 和 `shuttle_subscriber #(T)::sub` / `sub_nb` / `sub_with_cleanup` 都从 `T` 解析类型标签。原始字节入口 `subscribe_bytes` 和 `shuttle_subscribe_bytes*` 不做类型过滤。用户侧入口不接受空类型标签；DPI 边界会拒绝空标签。
 
-### 回调与 payload
+### 回调与 payload {#callbacks}
 
 ::: code-group
 
@@ -123,7 +123,7 @@ endclass
 
 反方向也有对应的错误：带类型订阅者收到 `raw_ops` 帧时抛出 `PublishError`，文本为 `shuttle: frame of topic ... was not materialized as a C++ object (type unbound)`。
 
-SV 没有闭包。要让两种行为各自有入口，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次，得到两个句柄、两个入口。broker 交给 SV sink 的始终是原始 `payload` 字节和 `meta`，不会解码成对象。`shuttle_subscriber #(T)` 按 `T` 选择过滤条件，回调仍须自己解包。原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤，任意类型标签的帧都会到达；接收多种类型时，按 `meta.type_tag` 选择解码分支（见[类型标签](typetag.md)）。解包可以用 `shuttle_packer #(T)::unpack(payload)`；显式指定编解码器时写成 `shuttle_packer #(T, C)::unpack(payload)`。也可以直接处理字节。在分发函数内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从其他 SV 进程里调用。
+SV 不支持闭包，也不支持函数重载。订阅者因此写不出形参类型随消息类型变化的回调闭包，同一个 `shuttle_sink` 类也不能按 payload 类型重载 `shuttle_invoke`。回调只能实现固定签名的接口方法，payload 形参一律是去类型化的字节流：blocking 回调实现 `task shuttle_invoke(payload, meta)`，可以消耗仿真时间，由后台链调用；nonblocking 回调实现 `function void shuttle_invoke_nb(payload, meta)`，不能消耗时间，`publish_now` 同步段也会直接调用它。要在一个入口后面放两种行为，就建两个对象；同一个对象既要 blocking 又要 nonblocking，就实现两个接口并注册两次，得到两个句柄、两个入口。broker 交给 SV sink 的始终是原始 `payload` 字节和 `meta`，不会解码成对象。带类型订阅 `shuttle_subscriber #(T)` 只用 `T` 决定过滤条件，回调仍须自己解包。原始字节入口 `shuttle_subscribe_bytes*` 不做类型过滤，任意类型标签的帧都会到达；接收多种类型时，按 `meta.type_tag` 选择解码分支（见[类型标签](typetag.md)）。解包可以用 `shuttle_packer #(T)::unpack(payload)`；显式指定编解码器时写成 `shuttle_packer #(T, C)::unpack(payload)`。也可以直接处理字节。在分发函数内部，`shuttle_frame_bytes_(output byte b[])` 把当前帧的 payload 取成动态字节数组。它只在分发函数体执行期间有效，依据是同一时刻只有一个活动进程的约定，不能从其他 SV 进程里调用。
 
 ### 清理钩子
 

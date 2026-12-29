@@ -106,7 +106,7 @@ subscriber or type binding is created. Typed subscriptions are parameterized by 
 tag from `T`. The raw byte entries `subscribe_bytes` and `shuttle_subscribe_bytes*` carry no type filter. No user-facing
 entry accepts an empty type tag; the DPI boundary rejects one.
 
-### Callbacks and payloads
+### Callbacks and payloads {#callbacks}
 
 ::: code-group
 
@@ -177,14 +177,17 @@ them, and the failure reaches the caller through `Publication::result()`. `publi
 In the opposite direction, a typed subscriber receiving a `raw_ops` frame throws `PublishError`
 with the text "shuttle: frame of topic ... was not materialized as a C++ object (type unbound)".
 
-SV has no closures. A blocking callback implements `task shuttle_invoke(payload, meta)`, may consume
-simulation time, and runs on the background chain; a nonblocking callback implements
-`function void shuttle_invoke_nb(payload, meta)`, must not consume time, and is also invoked inline by
-`publish_now`. To put two behaviours behind one entry, create two objects; to give the same object
-both a blocking and a nonblocking entry, implement both interfaces and register it twice (two
-handles, two entries). The broker hands an SV sink raw payload bytes and `meta`, never a decoded
-object: a typed subscription (`shuttle_subscriber #(T)`) sets the filter from `T`, while the
-callback still decodes the bytes itself. The raw byte entries `shuttle_subscribe_bytes*` have no
+SV supports neither closures nor function overloading. A subscriber therefore cannot register a
+closure whose parameter type follows the published message type, and one `shuttle_sink` class cannot
+overload `shuttle_invoke` for different payload types. A callback implements a fixed interface method
+whose payload parameter is always the de-typed byte stream: a blocking callback implements
+`task shuttle_invoke(payload, meta)`, may consume simulation time, and runs on the background
+chain; a nonblocking callback implements `function void shuttle_invoke_nb(payload, meta)`, must not
+consume time, and is also invoked inline by `publish_now`. To put two behaviours behind one entry, create two
+objects; to give the same object both a blocking and a nonblocking entry, implement both interfaces
+and register it twice (two handles, two entries). The broker hands an SV sink raw payload bytes and
+`meta`, never a decoded object: a typed subscription (`shuttle_subscriber #(T)`) sets the filter from
+`T`, while the callback still decodes the bytes itself. The raw byte entries `shuttle_subscribe_bytes*` have no
 type filter and receive frames of every type tag; a receiver that accepts several tags selects the
 decoder arm from `meta.type_tag` (see [Type tags](typetag.md)). Unpack with `shuttle_packer #(T)::unpack(payload)` (or name the codec, for example `shuttle_packer #(int, shuttle_codec_i32)::unpack(payload)`)
 or handle the bytes directly. Inside a dispatch callback, `shuttle_frame_bytes_(output byte b[])`
