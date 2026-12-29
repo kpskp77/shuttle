@@ -58,10 +58,12 @@ broker 不在帧与帧之间保存载荷。订阅者只收到目标快照已经�
 
 **订阅者**就是一次注册的回调。每次注册恰好对应一个**入口**，注册那一刻就定死，运行时不能改：
 
-| 入口 | C++ 注册 | SV 注册 | 能否消耗仿真时间 |
+| 入口 | C++ 注册 | SV 注册 | 能否到达阻塞点 |
 |---|---|---|---|
 | blocking | `subscribe<T, C>(pattern, cb)` | `shuttle_subscriber #(T)::sub(pattern, sink)` | 能 |
-| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscriber #(T)::sub_nb(pattern, sink_nb)` | 不能（零延迟） |
+| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscriber #(T)::sub_nb(pattern, sink_nb)` | 不能 |
+
+最后一列约束的是阻塞点，不是仿真时间：blocking 入口可以到达阻塞点，nonblocking 入口不允许任何阻塞点；`weave::sleep(0)` 不推进仿真时间，仍然是阻塞点。
 
 SV 的原始字节注册用 `shuttle_subscribe_bytes` 和 `shuttle_subscribe_bytes_nb`，没有类型过滤。
 
@@ -74,7 +76,7 @@ SV 的原始字节注册用 `shuttle_subscribe_bytes` 和 `shuttle_subscribe_byt
 
 一次注册持续到订阅者退订为止：C++ 调用 `Subscription::unsubscribe()`，SV 调用 `shuttle_subscription::unsubscribe()`。退订立即生效：在此之后，这个订阅者不再是任何发布的目标；已经进入快照、但回调还没开始的帧，对它记为 `retired`。退订不会等待已经在运行的回调。
 
-`nb(fn)` 的约定是“这个回调绝不会阻塞”，使用者自己保证；broker 不做运行时检查。nonblocking 回调如果在 `publish_now` 里到达阻塞点，停下的就是发布者所在的进程。
+`nb(fn)` 的约定是“这个回调绝不会到达阻塞点”，使用者自己保证；broker 不做运行时检查。nonblocking 回调如果在 `publish_now` 里到达阻塞点，停下的就是发布者所在的进程。
 
 ### 四种发布方式
 

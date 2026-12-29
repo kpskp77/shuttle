@@ -129,10 +129,12 @@ fields on both sides:
 A **subscriber** is one registered callback. Every registration declares
 exactly one **entry**, fixed at the registering call — never a runtime flag:
 
-| Entry | C++ registration | SV registration | May consume simulation time |
+| Entry | C++ registration | SV registration | May reach a blocking point |
 |---|---|---|---|
 | blocking | `subscribe<T, C>(pattern, cb)` | `shuttle_subscriber #(T)::sub(pattern, sink)` | yes |
-| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscriber #(T)::sub_nb(pattern, sink_nb)` | no (zero-delay) |
+| nonblocking | `subscribe<T, C>(pattern, nb(cb))` | `shuttle_subscriber #(T)::sub_nb(pattern, sink_nb)` | no |
+
+That column constrains blocking points, not simulation time: a blocking entry may reach one, and a nonblocking entry must contain none; `weave::sleep(0)` advances no time but is still a blocking point.
 
 For SV raw-byte registrations use `shuttle_subscribe_bytes` and `shuttle_subscribe_bytes_nb`; they
 have no type filter.
@@ -154,7 +156,7 @@ SV `shuttle_subscription::unsubscribe()`). Unsubscribing takes effect immediatel
 publication targets that subscriber, and a frame already in a snapshot settles it as `retired`
 if its callback has not started. It does not wait for a callback already running.
 
-The `nb(fn)` contract ("this callback never blocks") is upheld by the user;
+The `nb(fn)` contract ("this callback never reaches a blocking point") is upheld by the user;
 the broker performs no runtime check. If a nonblocking callback reaches a
 blocking point inside `publish_now`, it suspends the publisher itself.
 
