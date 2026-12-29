@@ -179,9 +179,9 @@ C++ `Codec<T>` is the whole-type customization point. A specialization sets `ava
 `encode` / `decode` `static_assert` it. Built-in specializations cover `bool`, integral types,
 floating point, strings, enums, `std::vector`, `std::array` and registered structs.
 
-The value type `T` and the codec type `C` are separate template parameters on the public
-messaging and mailbox entries (`Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq,
-CResp>`, `serve<TReq, TResp, CReq, CResp>`, `mailbox<T, C>`), with `C` defaulting to `Codec<T>` and
+The value type `T` and the codec type `C` are separate template parameters on the public entries
+(`Publisher<T, C>`, `subscribe<T, C>`, `Requester<TReq, TResp, CReq, CResp>`, `serve<TReq, TResp,
+CReq, CResp>`, `mailbox<T, C>`), with `C` defaulting to `Codec<T>` and
 `CReq` / `CResp` to `Codec<TReq>` / `Codec<TResp>`. A built-in, reflected or custom codec is used
 automatically, so a type with an available codec reaches SV and byte subscribers without naming
 `C`; a type without one still delivers to typed C++ subscribers, while delivery to an SV or byte
