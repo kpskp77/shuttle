@@ -81,9 +81,8 @@ if (box.try_recv(item)) begin
 end
 ```
 
-A reference as a field of another message names the same codec, `shuttle_codec_ref #(T)`; a queue of
-handles uses `shuttle_codec_vec_ref #(T)`, each element being the ordinary 4-byte id with `null`
-written as id 0. A handle class that should carry the standard message surface reflects itself with
+A reference as a field of another message names the same codec, `shuttle_codec_ref #(T)`. A handle
+class that should carry the standard message surface reflects itself with
 `shuttle_reflect_this(T)`, which encodes the whole object through this codec; see
 [Reflection macros](reflection.md#systemverilog-reflection). Type tags resolve like any other value type; see
 [Type tags](typetag.md).
@@ -93,23 +92,45 @@ ordinary entries, and a sink or cleanup hook decodes raw bytes with the same `sh
 Request/response uses the ordinary `shuttle_requester`, a plain sink and `shuttle_publisher::reply`,
 so handles can travel next to data.
 
+An object-reference queue uses `shuttle_codec_vec_ref #(T)` (equivalently
+`shuttle_codec_vec #(T, shuttle_codec_ref #(T))`). It writes a big-endian `u32` element count
+followed by each element encoded through `shuttle_codec_ref #(T)`, so a `null` element becomes id
+`0`. Pass it as the codec of a queue field, or as the codec type `C` of an entry that carries the
+queue.
+
 ### Enums (SystemVerilog) {#enums}
 
-`shuttle_codec_enum #(E)` is the generic field codec for an enum type `E`. Pass the specialization
-directly to `shuttle_field`:
+`shuttle_codec_enum #(E)` is the generic field codec for an enum type `E`:
 
 ```systemverilog
-typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
-
-class Cmd;
-  mode_t mode;
-  `shuttle_reflect_begin(Cmd)
-    `shuttle_field(mode, shuttle_codec_enum #(mode_t))
-  `shuttle_reflect_end
+class shuttle_codec_enum #(type E = int);
+  static function void encode(ref byte q[$], input E v);
+  static function void decode(const ref byte b[], ref int pos, output E v);
 endclass
 ```
 
-A typedef is only a convenience when the same specialization is reused.
+Pass the specialization as the codec type `C` of the entry, and register a portable type tag for it:
+
+```systemverilog
+typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
+typedef shuttle_codec_enum #(mode_t) mode_codec;
+`shuttle_register_type(mode_t, "mode_t")
+
+class ModeSink implements shuttle_sink_nb;
+  mode_t last;
+  virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    last = shuttle_packer #(mode_t, mode_codec)::unpack(payload);
+  endfunction
+endclass
+
+shuttle_subscription sub = shuttle_subscriber #(mode_t)::sub_nb("demo.mode", new ModeSink());
+shuttle_publisher #(mode_t, mode_codec) pub = new ("demo.mode");
+pub.publish_now(ModeRun);
+```
+
+A typedef is only a convenience when the same specialization is reused. The
+`shuttle_register_type` line supplies a portable tag for cross-language delivery; an SV-only topic
+can omit it and use the `$typename(T)` fallback.
 
 The codec reads the width from `$bits(E)` and encodes the enum's raw bits big-endian, so 8-,
 16-, 32- and 64-bit base types work and negative enum values keep their two's-complement bytes.
@@ -121,16 +142,8 @@ width.
 
 An enum queue uses `shuttle_codec_vec_enum #(E)` (equivalently `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`).
 It writes a big-endian `u32` element count followed by each element encoded through
-`shuttle_codec_enum #(E)`, matching C++ `std::vector<Enum>`:
-
-```systemverilog
-class Batch;
-  mode_t modes[$];
-  `shuttle_reflect_begin(Batch)
-    `shuttle_field(modes, shuttle_codec_vec_enum #(mode_t))
-  `shuttle_reflect_end
-endclass
-```
+`shuttle_codec_enum #(E)`, matching C++ `std::vector<Enum>`. Pass it as the codec of a queue
+field, or as the codec type `C` of an entry that carries the queue.
 
 ## Whole-type codecs
 

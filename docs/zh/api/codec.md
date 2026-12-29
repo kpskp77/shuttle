@@ -58,40 +58,48 @@ if (box.try_recv(item)) begin
 end
 ```
 
-引用作为另一条消息的字段时，编解码器同样写 `shuttle_codec_ref #(T)`；句柄队列使用 `shuttle_codec_vec_ref #(T)`，每个元素就是普通的 4 字节 id，`null` 元素写成 id 0。句柄类要具备标准消息接口时，用 `shuttle_reflect_this(T)` 反射自身，整个对象都经这个编解码器编码，见[反射宏](reflection.md#systemverilog-reflection)。类型标签按普通值类型的规则解析，见[类型标签](typetag.md)。
+引用作为另一条消息的字段时，编解码器同样写 `shuttle_codec_ref #(T)`。句柄类要具备标准消息接口时，用 `shuttle_reflect_this(T)` 反射自身，整个对象都经这个编解码器编码，见[反射宏](reflection.md#systemverilog-reflection)。类型标签按普通值类型的规则解析，见[类型标签](typetag.md)。
 
 句柄类在其余入口里没有任何特殊之处：`shuttle_codec_ref #(T)` 就是普通入口的 `C` 参数，sink 或清理钩子用同一个 `shuttle_packer #(T, C)` 解原始字节。请求 / 应答继续用普通的 `shuttle_requester`、普通 sink 和 `shuttle_publisher::reply`，句柄可以和普通数据一起传输。
 
+对象引用队列使用 `shuttle_codec_vec_ref #(T)`（等价于 `shuttle_codec_vec #(T, shuttle_codec_ref #(T))`）。它先写大端 `u32` 元素个数，再经 `shuttle_codec_ref #(T)` 逐个写出元素，所以 `null` 元素写成 id `0`。把队列字段的编解码器设为它，或者把它写作队列入口的编解码器类型 `C`。
+
 ### 枚举（SystemVerilog） {#enums}
 
-`shuttle_codec_enum #(E)` 是枚举类型 `E` 的通用字段编解码器。直接把特化写进 `shuttle_field`：
+`shuttle_codec_enum #(E)` 是枚举类型 `E` 的通用编解码器：
 
 ```systemverilog
-typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
-
-class Cmd;
-  mode_t mode;
-  `shuttle_reflect_begin(Cmd)
-    `shuttle_field(mode, shuttle_codec_enum #(mode_t))
-  `shuttle_reflect_end
+class shuttle_codec_enum #(type E = int);
+  static function void encode(ref byte q[$], input E v);
+  static function void decode(const ref byte b[], ref int pos, output E v);
 endclass
 ```
 
-同一个特化要用多次时，typedef 只是省写。
+把特化写在入口的编解码器类型参数 `C` 上，并登记可移植的类型标签：
+
+```systemverilog
+typedef enum logic [7:0] { ModeIdle = 8'h01, ModeRun = 8'hfe } mode_t;
+typedef shuttle_codec_enum #(mode_t) mode_codec;
+`shuttle_register_type(mode_t, "mode_t")
+
+class ModeSink implements shuttle_sink_nb;
+  mode_t last;
+  virtual function void shuttle_invoke_nb(const ref byte payload[], input shuttle_meta meta);
+    last = shuttle_packer #(mode_t, mode_codec)::unpack(payload);
+  endfunction
+endclass
+
+shuttle_subscription sub = shuttle_subscriber #(mode_t)::sub_nb("demo.mode", new ModeSink());
+shuttle_publisher #(mode_t, mode_codec) pub = new ("demo.mode");
+pub.publish_now(ModeRun);
+```
+
+同一个特化要用多次时，通过 typedef 可以简化表达。`shuttle_register_type` 这一行提供跨语言投递需要的可移植标签；只在 SV 内部使用的 topic 可以省略，使用 `$typename(T)` 回退值即可。
 
 编解码器用 `$bits(E)` 取宽度，按大端写出枚举的原始位模式，所以 8、16、32、64 位基类型都能用，负值也保留补码字节。基类型宽度不在这四档时会触发
 `$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")`。解码用 `E'(bits)` 转回枚举，不检查结果是不是已声明的枚举成员。跨语言消息里，SV 枚举的基类型宽度必须和 C++ `std::underlying_type_t<T>` 一致。
 
-枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`）。它先写大端 `u32` 元素个数，再经 `shuttle_codec_enum #(E)` 逐个写出元素，字节布局与 C++ 的 `std::vector<Enum>` 相同：
-
-```systemverilog
-class Batch;
-  mode_t modes[$];
-  `shuttle_reflect_begin(Batch)
-    `shuttle_field(modes, shuttle_codec_vec_enum #(mode_t))
-  `shuttle_reflect_end
-endclass
-```
+枚举队列使用 `shuttle_codec_vec_enum #(E)`（等价于 `shuttle_codec_vec #(E, shuttle_codec_enum #(E))`）。它先写大端 `u32` 元素个数，再经 `shuttle_codec_enum #(E)` 逐个写出元素，字节布局与 C++ 的 `std::vector<Enum>` 相同。把队列字段的编解码器设为它，或者把它写作队列入口的编解码器类型 `C`。
 
 ## 整类型编解码
 
