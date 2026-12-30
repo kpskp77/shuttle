@@ -290,18 +290,13 @@ endclass
 codec is selected by naming that class as the codec parameter (`C`, `CReq`, `CResp`) or by
 passing it as a field codec or element codec. `encode` appends to the shared output queue `q`;
 `decode` consumes from the read-only input `b` starting at `pos` and advances `pos` past the bytes
-it read. Reflected and external codec classes follow the same convention. Passing the class to
-`shuttle_field(field, MyCodec)` or as the element codec of `shuttle_codec_vec` makes it a field or
-element codec; a whole-object codec around a reflected class calls `T::encode(q, o)` and
-`T::decode(b, pos, o)`. Codecs may use the built-in codecs such as `shuttle_codec_u8`. SV has no
-exceptions, so malformed input ends the run with `$fatal`.
+it read. Passing the class to `shuttle_field(field, MyCodec)` or as the element codec of
+`shuttle_codec_vec` makes it a field or element codec; a whole-object codec is selected as the
+codec parameter `C` of an entry that carries `T`. Codecs may use the built-in codecs such as
+`shuttle_codec_u8`. SV has no exceptions, so malformed input ends the run with `$fatal`.
 
-The two classes below show both forms. `Xor8` handles a single `byte`, XORs it with `0x5A`, and
-serves as a field codec or a `shuttle_codec_vec` element codec. `FramedCodec` is a whole-object
-codec for `Payload`, passed as the codec parameter `C` of an entry that carries `Payload`, for
-example `shuttle_publisher #(Payload, FramedCodec)`. It writes `0xA5` before calling the reflected
-`Payload::encode`, and on `decode` checks the prefix and calls `Payload::decode`, ending the run
-with `$fatal` when the prefix is wrong.
+The class below handles a single `byte`, XORs it with `0x5A`, and serves as a field codec or a
+`shuttle_codec_vec` element codec.
 
 ```systemverilog
 class Xor8;
@@ -312,19 +307,6 @@ class Xor8;
     byte tmp;
     shuttle_codec_u8::decode(b, pos, tmp);
     v = byte'(tmp ^ 8'h5a);
-  endfunction
-endclass
-
-class FramedCodec;
-  static function void encode(ref byte q[$], input Payload v);
-    shuttle_codec_u8::encode(q, 8'ha5);
-    Payload::encode(q, v);
-  endfunction
-  static function void decode(const ref byte b[], ref int pos, output Payload v);
-    byte prefix;
-    shuttle_codec_u8::decode(b, pos, prefix);
-    if (prefix != 8'ha5) $fatal(1, "bad FramedCodec prefix");
-    Payload::decode(b, pos, v);
   endfunction
 endclass
 ```

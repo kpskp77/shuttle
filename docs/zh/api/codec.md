@@ -199,9 +199,9 @@ class MyCodec;
 endclass
 ```
 
-`T` 是这个编解码器处理的值类型。系统不要求模板特化或注册：调用方把类名写进编解码器参数（`C`、`CReq`、`CResp`），或者把它作为字段编解码器、元素编解码器传入，这个类就生效。`encode` 往共享的输出队列 `q` 追加字节；`decode` 从只读输入 `b` 的 `pos` 位置开始消费，并把 `pos` 推到读过的字节之后。反射类和外部编解码器类也遵循这个约定。把类传给 `shuttle_field(field, MyCodec)`，或者作为 `shuttle_codec_vec` 的元素编解码器，它就是字段或元素编解码器；包装反射类的整对象编解码器调用 `T::encode(q, o)` 和 `T::decode(b, pos, o)`。编解码器可以调用 `shuttle_codec_u8` 这类内置编解码器。SV 没有异常，输入格式不对时用 `$fatal` 结束运行。
+`T` 是这个编解码器处理的值类型。系统不要求模板特化或注册：调用方把类名写进编解码器参数（`C`、`CReq`、`CResp`），或者把它作为字段编解码器、元素编解码器传入，这个类就生效。`encode` 往共享的输出队列 `q` 追加字节；`decode` 从只读输入 `b` 的 `pos` 位置开始消费，并把 `pos` 推到读过的字节之后。把类传给 `shuttle_field(field, MyCodec)`，或者作为 `shuttle_codec_vec` 的元素编解码器，它就是字段或元素编解码器；整对象编解码器写在承载 `T` 的入口的 `C` 参数上。编解码器可以调用 `shuttle_codec_u8` 这类内置编解码器。SV 没有异常，输入格式不对时用 `$fatal` 结束运行。
 
-下面两个类分别演示两种用法。`Xor8` 只处理一个 `byte`，把每个字节和 `0x5A` 异或，适合作为字段编解码器或 `shuttle_codec_vec` 的元素编解码器。`FramedCodec` 是 `Payload` 的整对象编解码器，写在承载 `Payload` 的入口的 `C` 参数上，例如 `shuttle_publisher #(Payload, FramedCodec)`；它先写 `0xA5`，再调用反射类 `Payload::encode`，解码时校验前缀后调用 `Payload::decode`，前缀不对就以 `$fatal` 结束。
+下面的 `Xor8` 只处理一个 `byte`，把每个字节和 `0x5A` 异或，适合作为字段编解码器或 `shuttle_codec_vec` 的元素编解码器。
 
 ```systemverilog
 class Xor8;
@@ -212,19 +212,6 @@ class Xor8;
     byte tmp;
     shuttle_codec_u8::decode(b, pos, tmp);
     v = byte'(tmp ^ 8'h5a);
-  endfunction
-endclass
-
-class FramedCodec;
-  static function void encode(ref byte q[$], input Payload v);
-    shuttle_codec_u8::encode(q, 8'ha5);
-    Payload::encode(q, v);
-  endfunction
-  static function void decode(const ref byte b[], ref int pos, output Payload v);
-    byte prefix;
-    shuttle_codec_u8::decode(b, pos, prefix);
-    if (prefix != 8'ha5) $fatal(1, "bad FramedCodec prefix");
-    Payload::decode(b, pos, v);
   endfunction
 endclass
 ```
