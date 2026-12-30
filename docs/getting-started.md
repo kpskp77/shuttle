@@ -13,7 +13,7 @@ shuttle and its dependencies are published in [`kpskp77/xmake-repo`](https://git
 Register that repository once, globally or per project:
 
 ```console
-$ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
+xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 ```
 
 ```lua
@@ -51,9 +51,10 @@ Then `import shuttle_pkg::*;` and construct publishers and subscribers. Add `-ti
 neither `weave_pkg` nor `simlog_pkg` carries a `timescale`, and VCS rejects a `timescale`-bearing
 module that follows one.
 
-The SV message class must mirror the C++ struct: same fields, same order, same type tag, packed
-with `{>>{...}}`. The reflection macro registers that tag in the SV type tag registry, so
-the publisher, mailbox, requester and subscriber entries resolve it from the class and cannot drift.
+The SV message class must mirror the C++ struct: same fields, same order, same type tag. The
+reflection macro registers that tag in the SV type tag registry and generates `encode` / `decode`
+from the listed field codecs, so the publisher, mailbox, requester and subscriber entries resolve
+the type tag from the class and cannot drift.
 [Recipes](recipes.md#cross-the-language-boundary) shows the pair.
 
 ## Run under the simulator

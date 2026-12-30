@@ -11,7 +11,7 @@
 shuttle 及其依赖都发布在 [`kpskp77/xmake-repo`](https://github.com/kpskp77/xmake-repo)。先添加一次仓库，可以全局添加，也可以写进项目：
 
 ```console
-$ xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
+xrepo add-repo eda https://github.com:kpskp77/xmake-repo.git
 ```
 
 ```lua
@@ -43,7 +43,7 @@ target("my_test")
 
 之后 `import shuttle_pkg::*;`，就可以在 SV 里构造 publisher 和 subscriber。编译选项要加 `-timescale=1ps/1ps`：`weave_pkg` 和 `simlog_pkg` 都不带 `timescale`，而 VCS 不允许后面再出现带 `timescale` 的模块。
 
-SV 消息类必须和 C++ 结构体逐字段对应：字段相同、顺序相同、类型标签相同，打包用 `{>>{...}}`。反射宏会把类型标签登记到 SV 类型标签注册表，publisher、mailbox、requester 和 subscriber 入口因此都从类上解析类型标签，两边不会漂移。两边对应的写法见[常见任务](recipes.md#cross-the-language-boundary)。
+SV 消息类必须和 C++ 结构体逐字段对应：字段相同、顺序相同、类型标签相同。反射宏会把类型标签登记到 SV 类型标签注册表，并按字段列表里的编解码器生成 `encode` / `decode`；publisher、mailbox、requester 和 subscriber 入口因此都从类上解析类型标签，两边不会漂移。两边对应的写法见[常见任务](recipes.md#cross-the-language-boundary)。
 
 ## 在仿真器里运行
 
