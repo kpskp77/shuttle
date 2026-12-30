@@ -57,7 +57,7 @@ and every bullet is checkable against a diff on its own.
 - `publish_unordered` starts one independent delivery unit per target: no chain, no
   `blocked_by` dependency, and neither order nor overlap guarantees.
 - Capture the chain tail at enqueue; never read the chain at completion.
-  `§The serial chain hands off the tail at publish time — or at trigger time`
+  `§The serial chain hands off the tail at publish or trigger time`
 - Self-wait diagnosis runs before the first blocking point in `wait()` / `wait(timeout)` /
   `shuttle_c_wait_pub_`, never at enqueue; it ends the run through `weave::fatal`, and no exception
   type for it exists or is added.

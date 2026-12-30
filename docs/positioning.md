@@ -19,8 +19,9 @@ explicit in-weave blocking points. Shuttle adds no time source, no scheduler, no
   shuttle.
 - **Delivery is countable.** Every target of every frame ends in exactly one terminal state, and
   `subscriber_count()`, `finished()` and `failures()` answer what happened without guesswork.
-- **The registration decides the callback's capability.** A blocking entry may consume simulation
-  time; a nonblocking entry may not. The publish flavor schedules work but never picks an entry.
+- **The registration decides the callback's capability.** A blocking entry may reach a weave
+  blocking point; a nonblocking entry may not. The publish flavor schedules work but never picks an
+  entry.
 - **Composition over new mechanisms.** A mailbox is a subscriber plus a queue; a requester is two
   topics plus a correlation id; an SV-defined trigger condition is a wait entered on demand. None
   of them adds a second delivery path.

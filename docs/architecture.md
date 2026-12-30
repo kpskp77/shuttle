@@ -82,16 +82,19 @@ parameter and no probing a class to register both. The entry is a property of th
 visible at the call site; hiding it in a runtime argument or a class capability would desynchronise
 behaviour between languages. A subscriber that needs both entries registers twice.
 
-### Blocking vs nonblocking describes the callback, not the call
+### Blocking vs nonblocking describes the callback, not the publish call
 
-The label says whether the callback may consume simulation time, not whether the entry blocks its
-caller. So `publish_now`'s synchronous segment invokes only nonblocking entries; with the default
-`defer` policy blocking targets still run, on the background chain after the call returns. The hard
-constraint is DPI: an export task cannot run inside an import function call chain, so the broker
-partitions targets by capability before the synchronous loop. For nonblocking targets `skip` and
-`defer` are indistinguishable.
+The label says whether the callback may reach a weave blocking point: a blocking callback may
+suspend its delivery task at one, while a nonblocking callback must contain none. It does not
+describe how the publish call behaves; the publish flavor decides where and when callbacks run.
+`weave::sleep(0)` advances no simulation time but is still a blocking point, so a nonblocking
+callback cannot call it. Thus `publish_now`'s synchronous segment invokes only nonblocking entries,
+on the publisher's stack; with the default `defer` policy blocking targets still run, on the
+background chain after the call returns. The hard constraint is DPI: an export task cannot run
+inside an import function call chain, so the broker partitions targets by capability before the
+synchronous loop. For nonblocking targets `skip` and `defer` are indistinguishable.
 
-### The serial chain hands off the tail at publish time — or at trigger time
+### The serial chain hands off the tail at publish or trigger time
 
 `publish_serial` and `publish_now(defer)` share one FIFO chain per topic; `publish_ordered`
 applies the same rule on one chain per (topic, subscriber), so subscribers run in parallel while
