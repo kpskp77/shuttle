@@ -26,24 +26,22 @@ using shuttle_test::run_case;
 
 namespace {
 // One-shot whole-buffer codec helpers used only by these assertions.
-template <typename T>
+template <typename T, typename C = shuttle::Codec<T>>
 std::vector<std::byte> encode_bytes(const T& v) {
-  static_assert(shuttle::has_codec_v<T>,
+  static_assert(shuttle::detail::codec_available_v<T, C>,
                 "shuttle: type has no codec registered; use SHUTTLE_REFLECT to register it (safe "
                 "to ignore on pure-C++ topics)");
   shuttle::Writer w;
-  // Reflected structs have a known upper bound of small fixed fields in the common case;
-  // containers reserve their exact size themselves, so avoid a redundant first allocation.
-  if constexpr (shuttle::FieldsCodec<T>::available) w.reserve(64);
-  shuttle::Codec<T>::encode(w, v);
+  if constexpr (C::available) w.reserve(64);
+  C::encode(w, v);
   return w.take();
 }
 
-template <typename T>
+template <typename T, typename C = shuttle::Codec<T>>
 T decode_bytes(const std::vector<std::byte>& b) {
-  static_assert(shuttle::has_codec_v<T>, "shuttle: type has no codec registered");
+  static_assert(shuttle::detail::codec_available_v<T, C>, "shuttle: type has no codec registered");
   shuttle::Reader r(b);
-  T v = shuttle::Codec<T>::decode(r);
+  T v = C::decode(r);
   if (!r.eof()) throw shuttle::DecodeError("shuttle: trailing extra bytes after decode");
   return v;
 }
@@ -164,7 +162,7 @@ SHUTTLE_FIELD_AS(vec, shuttle::VectorCodec<std::uint16_t, Little16>)
 SHUTTLE_FIELD_AS(arr, shuttle::ArrayCodec<std::uint16_t, 2, Little16>)
 SHUTTLE_REFLECT_END
 
-// A whole-object custom codec that wraps the reflection-generated FieldsCodec.
+// A reflected type's generated Codec<T> plus a separate whole-object custom codec selected by C.
 struct CustomWhole {
   std::uint32_t id = 0;
   std::uint16_t v = 0;
@@ -174,23 +172,21 @@ SHUTTLE_FIELD(id)
 SHUTTLE_FIELD(v)
 SHUTTLE_REFLECT_END
 
-namespace shuttle {
-template <>
-struct Codec<CustomWhole> {
+struct CustomWholeCodec {
   static constexpr bool available = true;
-  static const char* tag() { return "CustomWhole"; }
-  static void encode(Writer& w, const CustomWhole& obj) {
+  static void encode(shuttle::Writer& w, const CustomWhole& obj) {
     w.u8(0xA5);
-    FieldsCodec<CustomWhole>::encode(w, obj);
+    shuttle::Codec<std::uint32_t>::encode(w, obj.id);
+    shuttle::Codec<std::uint16_t>::encode(w, obj.v);
   }
-  static CustomWhole decode(Reader& r) {
-    if (r.u8() != 0xA5) throw DecodeError("shuttle: bad CustomWhole prefix");
+  static CustomWhole decode(shuttle::Reader& r) {
+    if (r.u8() != 0xA5) throw shuttle::DecodeError("shuttle: bad CustomWhole prefix");
     CustomWhole obj{};
-    FieldsCodec<CustomWhole>::decode_into(r, obj);
+    obj.id = shuttle::Codec<std::uint32_t>::decode(r);
+    obj.v = shuttle::Codec<std::uint16_t>::decode(r);
     return obj;
   }
 };
-}  // namespace shuttle
 
 // SHUTTLE_BASE inside the three-piece form: the derived codec delegates its base subobject.
 struct UnifiedBase {
@@ -516,19 +512,23 @@ void shuttle_tests_codec() {
     expect(back.arr == u.arr, "unified custom array field");
   });
 
-  // case15: a hand-written Codec<T> wraps FieldsCodec<T> and still exposes the standard codec
-  // surface; SHUTTLE_BASE gives the same base-prefix layout through the new form.
+  // case15: a reflected type keeps its generated Codec<T>, while a separate custom whole-object
+  // codec is selected with C; SHUTTLE_BASE gives the same base-prefix layout through the new form.
   run_case(__func__, "case15", [] {
     CustomWhole c{0x01020304, 0xABCD};
-    const bytes enc = encode_bytes(c);
+    const bytes plain = encode_bytes(c);
+    expect_bytes(plain, hex({0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}),
+                 "reflection generates Codec<T> directly");
+    const bytes enc = encode_bytes<CustomWhole, CustomWholeCodec>(c);
     expect_bytes(enc, hex({0xA5, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}),
-                 "custom whole-object codec wraps FieldsCodec");
-    const CustomWhole back = decode_bytes<CustomWhole>(enc);
+                 "a separate custom whole-object codec is selected by C");
+    const CustomWhole back = decode_bytes<CustomWhole, CustomWholeCodec>(enc);
     expect_eq(static_cast<long long>(back.id), 0x01020304, "custom codec field round trip");
     expect_eq(static_cast<long long>(back.v), 0xABCD, "custom codec second field round trip");
     bool threw = false;
     try {
-      (void)decode_bytes<CustomWhole>(hex({0x00, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}));
+      (void)decode_bytes<CustomWhole, CustomWholeCodec>(
+          hex({0x00, 0x01, 0x02, 0x03, 0x04, 0xAB, 0xCD}));
     } catch (const shuttle::DecodeError&) {
       threw = true;
     }

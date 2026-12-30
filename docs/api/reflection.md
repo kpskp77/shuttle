@@ -1,8 +1,8 @@
 # Reflection macros
 
 Reflection macros define a value message from one field list in each language. One list produces
-the codec surface and the portable type tag: C++ generates `FieldsCodec<Type>` and specializes
-`TypeTag<Type>`; SystemVerilog emits the static `encode` / `decode` functions (plus the internal
+the codec surface and the portable type tag: C++ specializes `Codec<Type>` and `TypeTag<Type>`;
+SystemVerilog emits the static `encode` / `decode` functions (plus the internal
 `_codec_` field function for a field-list message) and registers its type tag in the registry. The
 bytes are described in [Codecs](codec.md); the identity is described in
 [Type tags](typetag.md). A hand-written whole-object codec uses only the codec interface.
@@ -40,13 +40,12 @@ bytes are described in [Codecs](codec.md); the identity is described in
 ## C++ reflection
 
 The C++ three-piece form `SHUTTLE_REFLECT_BEGIN(Type)` / field entries / `SHUTTLE_REFLECT_END`
-must appear at global scope after the complete definition of `Type`. It generates
-`FieldsCodec<Type>`, a reusable field-list codec with `available = true`, `encode`, `decode_into`
-and `decode`, and specializes `TypeTag<Type>` to the stringified type name (see
-[Type tags](typetag.md)); when `FieldsCodec<Type>` is available it also makes the ordinary
-`Codec<Type>` surface available unless the user supplies an explicit `Codec<Type>` specialization.
-Field entries are evaluated in declaration order and encode with the writer/reader passed through
-the generated functions.
+must appear at global scope after the complete definition of `Type`. It generates a
+`Codec<Type>` specialization with `available = true`, `encode` and `decode`, and specializes
+`TypeTag<Type>` to the stringified type name (see [Type tags](typetag.md)). Field entries are
+evaluated in declaration order and encode with the writer/reader passed through the generated
+functions. An alternative layout is a separate codec class selected through `C`, not another
+`Codec<Type>` specialization.
 
 - `SHUTTLE_FIELD(field)` uses `Codec<std::decay_t<decltype(field)>>` for that field.
 - `SHUTTLE_FIELD_AS(field, MyCodec)` uses `MyCodec` instead; it can be a custom field codec

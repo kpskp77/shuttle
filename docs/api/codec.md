@@ -3,9 +3,9 @@
 C++ and SystemVerilog use one binary layout for every encoded value: frames that cross the language
 boundary and payloads read by byte subscribers. A type is encoded
 through a codec type that is separate from the value type: a reflected struct or class lists its
-fields in declaration order and names a codec per field; a custom whole-object codec wraps that
-field list or replaces it; a class whose definition cannot be edited can generate a separate codec
-class with the external reflection macros. The C++ and SV spellings of the same concept
+fields in declaration order and names a codec per field; a custom whole-object codec defines its
+own byte layout and is selected as a codec parameter; a class whose definition cannot be edited
+can generate a separate codec class with the external reflection macros. The C++ and SV spellings of the same concept
 are shown side by side below. Reflection macros are in [Reflection macros](reflection.md); message
 type identity is defined in [Type tags](typetag.md).
 
@@ -22,7 +22,7 @@ type identity is defined in [Type tags](typetag.md).
 | `std::vector<T>` | `Codec<std::vector<T>>` (preset of `VectorCodec<T, Codec<T>>`) | typed queue `T x[$]` of the matching element | `shuttle_codec_vec #(E, C)` (element type and element codec), or a preset such as `shuttle_codec_vec_u32` / `shuttle_codec_vec_string` / `shuttle_codec_vec_enum #(E)` |
 | `std::array<T, N>` | `Codec<std::array<T, N>>` (preset of `ArrayCodec<T, N, Codec<T>>`) | — | no built-in SV codec; write a custom codec |
 | enum | `Codec<E>` | the enum's base type | `shuttle_codec_enum #(E)` |
-| reflected struct / class | `Codec<T>` (delegates to `FieldsCodec<T>`) | reflected class | reflected class |
+| reflected struct / class | `Codec<T>` | reflected class | reflected class |
 
 All byte layouts use big-endian byte order. C++ picks the codec from the field type, so the C++
 codec column is the `Codec<...>` that the field type selects and is normally left implicit; SV
@@ -166,47 +166,144 @@ example `shuttle_publisher #(int, shuttle_codec_i32)`.
 
 ## Custom codecs {#custom-codecs}
 
-The [reflection macros](reflection.md) cover ordinary messages; most users never name `Writer` or
-`Reader` directly. A hand-written C++ whole-object codec specializes `Codec<T>`: a specialization
-sets `available = true` and provides `encode(Writer&, const T&)` and `decode(Reader&)`, which read
-and write the encoded bytes through `Writer` and `Reader`. `has_codec_v<T>` is the compile-time
-check over `Codec<T>::available`; built-in specializations cover `bool`, integral types, floating
-point, strings, enums, `std::vector`, `std::array` and reflected structs. On the SV side a
-whole-object codec is a class with static `encode` and `decode` functions; reflected and external
-codec classes follow the same convention. A whole-object codec can delegate the field list to `FieldsCodec<T>::encode(w, obj)` and
-`FieldsCodec<T>::decode_into(r, obj)`, then add its own framing around it. On the SV side any class
-with `static function void encode(ref byte q[$], input T v)` and
-`static function void decode(const ref byte b[], ref int pos, output T v)` can be a field codec
-(`shuttle_field(field, MyCodec)`) or the element codec of `shuttle_codec_vec`; a whole-object
-codec around a reflected class calls `T::encode(q, o)` and `T::decode(b, pos, o)`.
+The [reflection macros](reflection.md) cover ordinary messages; most users never write a custom
+codec. The two languages describe custom codecs differently: C++ specializes `Codec<T>` and reads
+and writes bytes through `Writer` / `Reader`, while SystemVerilog names a class with static
+`encode` / `decode` functions and passes the append buffer and read cursor as arguments. The two
+forms are covered separately below.
 
-The examples below add one byte of framing to a reflected message in each language. C++
-specializes `Codec<Framed>` in place of the reflection-generated codec; SV writes a `FramedCodec`
-class that delegates to the reflected `Payload`. Both write `0xA5` first, check that byte on
-`decode`, and then delegate the fields. The SV snippet also defines `Xor8`, an unrelated single-byte
-transform that shows a custom field or element codec; the C++ equivalent is the smaller class that
-does not specialize `Codec<T>`, described after the snippet.
+### C++ codecs
 
-::: code-group
+A hand-written whole-object codec specializes `Codec<T>` with this interface:
 
-```cpp [C++]
+```cpp
 template <>
-struct shuttle::Codec<Framed> {
+struct shuttle::Codec<T> {
   static constexpr bool available = true;
-  static void encode(shuttle::Writer& w, const Framed& obj) {
+  static void encode(shuttle::Writer& w, const T& v);
+  static T decode(shuttle::Reader& r);
+};
+
+template <typename T>
+inline constexpr bool has_codec_v = Codec<T>::available;
+```
+
+`has_codec_v<T>` is the compile-time check over `Codec<T>::available`; a specialization that omits
+`available` does not compile when that check runs. Built-in specializations cover `bool`, integral
+types, floating point, strings, enums, `std::vector`, `std::array` and reflected structs.
+
+`encode` and `decode` handle one value and share the caller's stream, which the caller passes as
+`Writer` / `Reader`. A field or container-element codec is a smaller class with only `available`,
+`encode(Writer&, const Field&)` and `decode(Reader&)`; use it through `SHUTTLE_FIELD_AS` or as a
+`VectorCodec` / `ArrayCodec` element codec. A whole-object codec with another layout is a class
+with the same interface as `Codec<T>`, selected as the `C` parameter of an entry (for example
+`shuttle::Publisher<Payload, FramedCodec>`) or as a field or element codec; `Codec<T>` remains
+the type's default codec.
+
+`Writer` and `Reader` are the byte-stream interface shared by codecs:
+
+```cpp
+class Writer {
+  void u8(std::uint8_t v);
+  void u16(std::uint16_t v);
+  void u32(std::uint32_t v);
+  void u64(std::uint64_t v);
+  void raw(const void* p, std::size_t n);
+  void reserve(std::size_t n);
+  std::size_t size() const;
+  const std::vector<std::byte>& buf() const;
+  std::vector<std::byte> take();
+};
+
+class Reader {
+  explicit Reader(const std::vector<std::byte>& buf);
+  Reader(const std::byte* p, std::size_t n);
+  std::uint8_t u8();
+  std::uint16_t u16();
+  std::uint32_t u32();
+  std::uint64_t u64();
+  void raw(void* out, std::size_t n);
+  bool eof() const;
+  std::size_t remaining() const;
+};
+```
+
+`Writer` appends big-endian integers and raw bytes; `take` moves the accumulated buffer out and
+leaves the writer reusable, while `reserve`, `size` and `buf` are buffer helpers a correct codec
+does not depend on. `Reader` is non-owning, so the caller keeps the input alive for every read.
+Each read checks the remaining size before advancing and throws
+`DecodeError("shuttle: decode out of bounds (byte stream too short)")` without advancing the
+cursor; `eof` and `remaining` support outer framing and length checks. Neither type suspends.
+
+Encoding a string longer than `UINT32_MAX` bytes or a vector with more than `UINT32_MAX` elements
+throws `PublishError` with `shuttle: string exceeds uint32 length limit` or
+`shuttle: vector exceeds uint32 element-count limit`; allocation failure is the usual
+`std::bad_alloc`. A truncated read, a vector count larger than the remaining bytes, and a
+malformed nested message throw `DecodeError`; for `std::string`, a declared length greater than
+`remaining()` throws
+`DecodeError("shuttle: decode out of bounds (string length exceeds remaining bytes)")`.
+`Codec<T>::decode` consumes exactly the bytes of its own value and leaves any following bytes for
+the caller.
+
+The example below defines a plain `Payload` struct with its own whole-object codec and no
+reflection macro. `FramedCodec` is selected as `C`, for example
+`shuttle::Publisher<Payload, FramedCodec>`: it writes `0xA5` and then the two fields through their
+field codecs, and on decode checks the prefix and throws `DecodeError` on a mismatch. The type tag
+still comes from `TypeTag<Payload>`, not from the codec; without reflection it falls back to the
+compiler-dependent `typeid` spelling unless `TypeTag<Payload>` is specialized.
+
+```cpp
+struct Payload {
+  std::uint16_t id = 0;
+  std::uint8_t data = 0;
+};
+
+struct FramedCodec {
+  static constexpr bool available = true;
+  static void encode(shuttle::Writer& w, const Payload& obj) {
     w.u8(0xA5);
-    shuttle::FieldsCodec<Framed>::encode(w, obj);
+    shuttle::Codec<std::uint16_t>::encode(w, obj.id);
+    shuttle::Codec<std::uint8_t>::encode(w, obj.data);
   }
-  static Framed decode(shuttle::Reader& r) {
-    if (r.u8() != 0xA5) throw shuttle::DecodeError("shuttle: bad Framed prefix");
-    Framed obj{};
-    shuttle::FieldsCodec<Framed>::decode_into(r, obj);
+  static Payload decode(shuttle::Reader& r) {
+    if (r.u8() != 0xA5) throw shuttle::DecodeError("shuttle: bad FramedCodec prefix");
+    Payload obj{};
+    obj.id = shuttle::Codec<std::uint16_t>::decode(r);
+    obj.data = shuttle::Codec<std::uint8_t>::decode(r);
     return obj;
   }
 };
 ```
 
-```systemverilog [SystemVerilog]
+### SystemVerilog codecs
+
+A custom codec is any class with these two static functions:
+
+```systemverilog
+class MyCodec;
+  static function void encode(ref byte q[$], input T v);
+  static function void decode(const ref byte b[], ref int pos, output T v);
+endclass
+```
+
+`T` is the value type the codec handles. No specialization or registration is involved: the
+codec is selected by naming that class as the codec parameter (`C`, `CReq`, `CResp`) or by
+passing it as a field codec or element codec. `encode` appends to the shared output queue `q`;
+`decode` consumes from the read-only input `b` starting at `pos` and advances `pos` past the bytes
+it read. Reflected and external codec classes follow the same convention. Passing the class to
+`shuttle_field(field, MyCodec)` or as the element codec of `shuttle_codec_vec` makes it a field or
+element codec; a whole-object codec around a reflected class calls `T::encode(q, o)` and
+`T::decode(b, pos, o)`. Codecs may use the built-in codecs such as `shuttle_codec_u8`. SV has no
+exceptions, so malformed input ends the run with `$fatal`.
+
+The two classes below show both forms. `Xor8` handles a single `byte`, XORs it with `0x5A`, and
+serves as a field codec or a `shuttle_codec_vec` element codec. `FramedCodec` is a whole-object
+codec for `Payload`, passed as the codec parameter `C` of an entry that carries `Payload`, for
+example `shuttle_publisher #(Payload, FramedCodec)`. It writes `0xA5` before calling the reflected
+`Payload::encode`, and on `decode` checks the prefix and calls `Payload::decode`, ending the run
+with `$fatal` when the prefix is wrong.
+
+```systemverilog
 class Xor8;
   static function void encode(ref byte q[$], input byte v);
     shuttle_codec_u8::encode(q, byte'(v ^ 8'h5a));
@@ -231,47 +328,6 @@ class FramedCodec;
   endfunction
 endclass
 ```
-
-:::
-
-The C++ specialization replaces the default `Codec<Framed>` that reflection would provide, so it
-must call `FieldsCodec<Framed>::encode` / `decode_into` explicitly to handle the fields. `Framed`
-itself is an ordinary `SHUTTLE_REFLECT` type, and its type tag still comes from `TypeTag<Framed>`,
-not from the codec. A wrong prefix throws `DecodeError`, the uniform way a
-C++ codec rejects malformed bytes.
-
-On the SV side no specialization is involved: a class qualifies by its static `encode` / `decode`
-signatures and is selected by naming it. `Xor8` handles a single `byte`, so it serves as a field
-codec (`shuttle_field(field, Xor8)`) or as a `shuttle_codec_vec` element codec. `FramedCodec` is a
-whole-object codec for `Payload`, passed as the codec parameter `C` of an entry that carries
-`Payload`, for example `shuttle_publisher #(Payload, FramedCodec)`. It delegates the reflected
-fields to `Payload::encode` / `Payload::decode`; SV has no exceptions, so a wrong prefix ends the
-run with `$fatal`.
-
-For a single field or container element, the C++ codec can be a smaller class with only the static
-field-codec surface; it does not need to specialize `Codec<T>`.
-
-C++ encodes and decodes one value through `Codec<T>::encode(w, v)` and `Codec<T>::decode(r)`: the
-caller supplies the `Writer` or `Reader`, and the codec handles only its own value. Encoding a
-string longer than `UINT32_MAX` bytes or a vector with more than `UINT32_MAX` elements throws
-`PublishError` with the `shuttle: string exceeds uint32 length limit` or
-`shuttle: vector exceeds uint32 element-count limit` message; allocation failure is the usual
-`std::bad_alloc`. A truncated read, a vector count larger than the remaining bytes, and a
-malformed nested message throw `DecodeError`; for `std::string`, a declared length greater than
-`remaining()` throws
-`DecodeError("shuttle: decode out of bounds (string length exceeds remaining bytes)")`.
-`Codec<T>::decode` consumes exactly the bytes of its own value and leaves any following bytes for
-the caller.
-
-C++ `Writer` appends values in big-endian order through `u8`, `u16`, `u32`, `u64` and `raw`;
-`take` moves the accumulated buffer out, after which the writer is reusable. `reserve`, `size`
-and `buf` only manage that buffer and are not required for a correct codec. `Reader` is
-constructed from a byte vector or a pointer/length pair and consumes the stream through the
-matching methods, with `eof` and `remaining` for cursor checks. Its input storage is non-owning,
-so the caller must keep it alive for every read. Each read checks the remaining size before
-advancing and throws `DecodeError("shuttle: decode out of bounds (byte stream too short)")` on
-failure without advancing the cursor. Neither type suspends; an `encode` that hits a protocol
-length limit throws `PublishError`.
 
 ## Failures
 

@@ -1,6 +1,6 @@
 # 反射宏
 
-C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把这份列表变成两样东西：编解码接口，以及可移植的类型标签。C++ 生成 `FieldsCodec<Type>` 并特化 `TypeTag<Type>`；SystemVerilog 生成静态 `encode` / `decode`（字段列表形式还生成内部 `_codec_` 字段函数），再把类型标签登记进注册表。字节布局见[编解码](codec.md)，标签的含义见[类型标签](typetag.md)。普通消息用反射宏定义；手写的整对象编解码器只使用编解码接口。
+C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把这份列表变成两样东西：编解码接口，以及可移植的类型标签。C++ 为 `Codec<Type>` 和 `TypeTag<Type>` 各生成特化；SystemVerilog 生成静态 `encode` / `decode`（字段列表形式还生成内部 `_codec_` 字段函数），再把类型标签登记进注册表。字节布局见[编解码](codec.md)，标签的含义见[类型标签](typetag.md)。普通消息用反射宏定义；手写的整对象编解码器只使用编解码接口。
 
 ::: code-group
 
@@ -34,7 +34,7 @@ C++ 和 SystemVerilog 都用一份字段列表来定义值消息。反射宏把�
 
 ## C++ 反射
 
-C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT_END` 写在 `Type` 完整定义之后的全局作用域。它生成可复用的字段列表编解码器 `FieldsCodec<Type>`，其中包含 `available = true`、`encode`、`decode_into` 和 `decode`，并把 `TypeTag<Type>` 特化成类型名的字符串形式（见[类型标签](typetag.md)）；只要 `FieldsCodec<Type>` 可用，普通的 `Codec<Type>` 接口也随之可用，除非用户另外提供显式的 `Codec<Type>` 特化。字段条目按声明顺序求值，由生成函数传入的 writer / reader 负责编解码。
+C++ 的三段式 `SHUTTLE_REFLECT_BEGIN(Type)` / 字段条目 / `SHUTTLE_REFLECT_END` 写在 `Type` 完整定义之后的全局作用域。它生成 `Codec<Type>` 特化，带 `available = true`、`encode` 和 `decode`，并把 `TypeTag<Type>` 特化成类型名的字符串形式（见[类型标签](typetag.md)）。字段条目按声明顺序求值，由生成函数传入的 writer / reader 负责编解码。另一种布局写成独立的编解码器类，通过 `C` 参数选用，不再特化 `Codec<Type>`。
 
 - `SHUTTLE_FIELD(field)` 使用 `Codec<std::decay_t<decltype(field)>>`。
 - `SHUTTLE_FIELD_AS(field, MyCodec)` 改用 `MyCodec`；它可以是一个自定义字段编解码类，也可以是模板特化，例如 `shuttle::VectorCodec<std::uint16_t, MyCodec>`。
