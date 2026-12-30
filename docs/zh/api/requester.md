@@ -139,7 +139,7 @@ SV 使用输出参数。`recv(ok, msg, timeout_fs)` 把最早一条应答放进 
 
 `close()` 不阻塞，且幂等。它置关闭标志、丢弃已入队的应答（不同于 `Mailbox::close()`，后者的队列仍可读）、唤醒停在阻塞点上的 `recv` 或等待（它们返回空 / `ok == 0`），并把请求句柄槽从请求方的表中删掉。之后到达的应答计入 `stale_responses()`。它不撤销请求帧。
 
-`revoke()` 组合了 `publication().revoke()` 和 `close()`。它先尝试撤销请求帧，并返回帧上 `revoke()` 的结果：帧仍在进行中时，第一次调用把它转入撤销状态并返回 true / 1；帧已经进入终态、正在撤销，或者没有 publication 时为 false / 0。无论结果如何，随后都会关闭句柄。它不阻塞且幂等。先 `close()` 再 `revoke()` 时，C++ 仍会尝试撤销帧，因为它不会因句柄的关闭标志而短路；SV 在句柄已关闭时直接返回 0，不触碰帧。broker 结算已撤销的请求；之后即使还有应答，也会丢弃或计入 `stale_responses()`。
+`revoke()` 组合了 `publication().revoke()` 和 `close()`。它先尝试撤销请求帧，并返回帧上 `revoke()` 的结果：帧仍在进行中时，第一次调用把它转入撤销状态并返回 true / 1；帧已经进入终态、正在撤销，或者没有 publication 时为 false / 0。无论结果如何，随后都会关闭句柄。它不阻塞且幂等。先 `close()` 再 `revoke()`，仍会尝试撤销帧。关闭标志不会让 `revoke()` 提前返回，返回值仍取自帧上的 `revoke()`。broker 结算已撤销的请求；之后即使还有应答，也会丢弃或计入 `stale_responses()`。
 
 ## 应答方
 

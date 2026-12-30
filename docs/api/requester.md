@@ -226,9 +226,9 @@ later count `stale_responses()`. It does not revoke the request frame.
 frame (returning the frame’s `revoke()` answer: true / 1 on the first call that moves an active
 frame into revoking; false / 0 if already terminal or revoking, or if there is no publication), then
 closes the handle regardless. It is nonblocking and idempotent. Calling `close()` first and
-`revoke()` later still attempts frame revocation in C++ (it does not short-circuit on the handle’s
-closed flag); SV returns 0 immediately when the handle is already closed, without touching the frame. A revoked
-request is settled by the broker and its later replies, if any, are discarded or counted stale.
+`revoke()` later still attempts frame revocation: the closed flag does not short-circuit, and the
+answer still comes from the frame’s `revoke()`. A revoked request is settled by the broker and its
+later replies, if any, are discarded or counted stale.
 
 ## Responder
 
