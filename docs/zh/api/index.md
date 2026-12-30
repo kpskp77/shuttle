@@ -13,5 +13,6 @@ shuttle 在 C++ 和 SystemVerilog 两侧提供同一组消息原语。绝大多�
 - [类型标签](typetag.md)：逻辑类型标识、`TypeTag<T>`、SV 类型标签注册表和登记方式。
 - [编解码](codec.md)：内置编解码器、二进制布局、自定义编解码器和对象引用。
 - [反射宏](reflection.md)：C++ 和 SystemVerilog 的字段列表反射宏、生成的消息接口和外部编解码器。
+- [诊断与日志](diagnostics.md)：logger 名称、日志级别，以及用 `SIMLOG_LEVEL` 控制输出。
 
 每个主题页说明符号的行为：调用位置、是否到达阻塞点、取消和撤销能否到达、失败如何报告，以及失败后计数器怎么读。示例说明预期用法。

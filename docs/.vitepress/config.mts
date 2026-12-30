@@ -26,6 +26,7 @@ const apiEn = [
   { text: 'Type tags', link: '/api/typetag' },
   { text: 'Codecs', link: '/api/codec' },
   { text: 'Reflection macros', link: '/api/reflection' },
+  { text: 'Diagnostics and logging', link: '/api/diagnostics' },
 ]
 
 const apiZh = [
@@ -36,6 +37,7 @@ const apiZh = [
   { text: '类型标签', link: '/zh/api/typetag' },
   { text: '编解码', link: '/zh/api/codec' },
   { text: '反射宏', link: '/zh/api/reflection' },
+  { text: '诊断与日志', link: '/zh/api/diagnostics' },
 ]
 
 const enSidebar = [

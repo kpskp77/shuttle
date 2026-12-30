@@ -750,14 +750,11 @@ SV wrapper adds no duplicate lifecycle line.
 | `reply` with a revoked request | request frame revoked | — | withholds the answer, logs a debug line, returns `null` |
 | `wait_done` | timeout or failure | — | logs `error`; normal/cancelled completion logs `trace` |
 
-Error-level lines mark failures the caller might otherwise miss: failed registration,
-`publish_serial` / `publish_ordered` / `publish_unordered` failure, `wait_done` timeout/failure,
-batch wait/quiesce timeout/failure, mailbox decode/free errors, `fire()` on a built-in trigger.
-`debug`/`trace` lines cover lifecycle and hot-path events; enable them with
-`SIMLOG_LEVEL="shuttle*=debug"`. Subscriber handles in diagnostics are `sv sid N`; C++ handles are
-`cpp sub N`. A self-wait is diagnosed before the first blocking point and ends the run through
-`weave::fatal`; no SV status represents it. `shuttle_sink_nb::shuttle_invoke_nb` reaching a blocking point
-inside `publish_now` suspends the publisher's process, violating the nonblocking entry contract.
+Failure logging and its levels are described in [Diagnostics](diagnostics.md). Subscriber handles in
+diagnostics are `sv sid N`; C++ handles are `cpp sub N`. A self-wait is diagnosed before the first
+blocking point and ends the run through `weave::fatal`; no SV status represents it.
+`shuttle_sink_nb::shuttle_invoke_nb` reaching a blocking point inside `publish_now` suspends the
+publisher's process, violating the nonblocking entry contract.
 
 ## Example
 

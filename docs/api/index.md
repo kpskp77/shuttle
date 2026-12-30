@@ -23,6 +23,8 @@ the `sv` external language interface carries frames across the language boundary
 - [Codecs](codec.md) — built-in codecs, binary layout, custom codecs and object references.
 - [Reflection macros](reflection.md) — field-list reflection in C++ and SystemVerilog, generated message
   surface and external codecs.
+- [Diagnostics and logging](diagnostics.md) — logger names, log levels and controlling output with
+  `SIMLOG_LEVEL`.
 
 Each page documents the behavior of its symbols: where they may be called from, whether they
 suspend, whether cancellation or revocation can reach them, which failures they report, and how the

@@ -486,18 +486,8 @@ property. Modularity follows weave: one logger per module, every name under the 
 the level variable can target the whole tree or one module. All eight accessors are declared in one
 installed detail header because header-only components need the same name tree and the core must
 not keep a second copy; `detail/` is not API. SV accessors cover the modules that exist in SV; the
-broker, dispatch and svdpi loggers are C++-only, and no name is defined twice.
-
-| Logger | Covers |
-| --- | --- |
-| `shuttle.broker` | type binding, single-target delivery |
-| `shuttle.sub` | subscription lifecycle from both languages: register, unsubscribe, retired deliveries |
-| `shuttle.dispatch` | scheduling: units, chain handoffs, completion, recorded failures, timed waits |
-| `shuttle.pub` | publish entries (C++ and the shared external facade) and publication wait; SV accepted and rejected publish-now |
-| `shuttle.trigger` | trigger races; SV trigger built from a dead edge |
-| `shuttle.svdpi` | the SV DPI surface and its private bridge/registry hooks |
-| `shuttle.mailbox` | overflow, receive timeout, close — both languages |
-| `shuttle.requester` | requests, reply demultiplexing, stale replies, closed handles, responders |
+broker, dispatch and svdpi loggers are C++-only, and no name is defined twice. Logger names, level
+meanings and the `SIMLOG_LEVEL` controls are documented in [Diagnostics](api/diagnostics.md).
 
 A module is a module regardless of language: simlog keeps one native logger per name, so the SV and
 C++ writers of the same name interleave in simulation order and one level rule narrows both halves.
@@ -506,13 +496,14 @@ level, and nothing prints an SV `$error` on top; silent paths log at debug. SV s
 reported by the registry, successful registration by the broker, and unsubscription by the broker's
 removal path, so each event has exactly one writer. Test pass markers are not diagnostics.
 
-Level convention is weave's: debug for lifecycle and diagnosis, trace for hot bookkeeping paths,
-error for a failure the caller would otherwise swallow. Error outranks the default info level, so a
-failing run prints its reason unasked; because no diagnostic uses SV `$error`, the test runner also
-fails a run whose log carries an error line, keeping the defect as loud as a simulator error. Fatal
-is reserved for runs that cannot continue, such as a corrupt payload whose length exceeds its
-buffer. Formatting is checked after the level, so a disabled line costs no allocation. simlog is not
-an external-language API, and `xlang.hpp` stays the only external door.
+The level convention is weave's: debug records lifecycle and diagnosis events, trace records hot
+bookkeeping paths, and error records a failure the caller would otherwise swallow. Error outranks
+the default info level, so a failing run prints its reason unasked; because no diagnostic uses SV
+`$error`, the test runner also fails a run whose log carries an error line, keeping the defect as
+loud as a simulator error. Fatal is reserved for runs that cannot continue, such as a corrupt
+payload whose length exceeds its buffer. Formatting is checked after the level, so a disabled line
+costs no allocation. simlog is not an external-language API, and `xlang.hpp` stays the only
+external door.
 
 ## The SV package spells its private half with a trailing underscore
 
