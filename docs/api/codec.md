@@ -321,8 +321,8 @@ endclass
 | custom field / element codec unavailable | compile time | — |
 | enum base width outside 8/16/32/64 | — | `$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")` |
 
-Reflection macro limits and the remaining reflection compile-time failures are in
-[Reflection macros](reflection.md#limits-and-failures).
+Reflection compile-time failures are in
+[Reflection macros](reflection.md#failures).
 
 ## Related
 

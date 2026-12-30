@@ -226,7 +226,7 @@ endclass
 | 自定义字段或元素编解码器不可用 | 编译期 | — |
 | 枚举基类型宽度不在 8/16/32/64 中 | — | `$fatal(1, "shuttle_codec: enum base width must be 8, 16, 32 or 64 bits")` |
 
-反射宏的上限和其余反射相关的编译期失败见[反射宏](reflection.md#limits-and-failures)。
+反射相关的编译期失败见[反射宏](reflection.md#failures)。
 
 ## 相关页面
 
