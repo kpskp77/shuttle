@@ -277,5 +277,109 @@ void shuttle_tests_mailbox() {
     expect(item.has_value() && item->value == -7, "native int mailbox decodes the value");
   });
 
+  // case16: drop_newest drops the incoming frame, counts it, and leaves the queued frames intact
+  run_case(__func__, "case16", [] {
+    auto box = shuttle::mailbox<MbxResp>("mbx.dropnew", 2, shuttle::OverflowPolicy::drop_newest);
+    shuttle::Publisher<MbxResp> pub("mbx.dropnew");
+
+    for (std::uint32_t i = 1; i <= 4; ++i) pub.publish_now(MbxResp{i});
+    expect_eq(static_cast<long long>(box.size()), 2, "drop_newest keeps the queue at capacity");
+    expect_eq(static_cast<long long>(box.received()), 2, "only accepted frames count as received");
+    expect_eq(static_cast<long long>(box.overflowed()), 2, "both overflowing frames are counted");
+    auto first = box.try_recv();
+    auto second = box.try_recv();
+    expect(first.has_value() && first->value.data == 1,
+           "drop_newest leaves the oldest queued frame first");
+    expect(second.has_value() && second->value.data == 2, "and the second original frame next");
+  });
+
+  // case17: timed receive on a closed mailbox throws when empty, but a frame already queued is
+  // still taken even when the timeout has already elapsed
+  run_case(__func__, "case17", [] {
+    auto box = shuttle::mailbox<MbxResp>("mbx.closedtimed");
+    shuttle::Publisher<MbxResp> pub("mbx.closedtimed");
+    pub.publish_serial(MbxResp{9}).wait();
+    box.close();
+
+    auto queued = box.recv(0_us);
+    expect(queued.has_value() && queued->value.data == 9,
+           "a queued frame is readable after close even with a zero timeout");
+
+    bool closed_threw = false;
+    try {
+      (void)box.recv(1_ms);
+    } catch (const shuttle::MailboxClosed&) {
+      closed_threw = true;
+    }
+    expect(closed_threw, "timed receive on a drained, closed mailbox throws MailboxClosed");
+  });
+
+  // case18: an invalid default mailbox answers its read-only state and rejects blocking receives;
+  // validation failures happen before any registration is added
+  run_case(__func__, "case18", [] {
+    shuttle::Mailbox<MbxResp> empty;
+    expect(!empty.valid(), "a default mailbox is invalid");
+    expect_eq(static_cast<long long>(empty.size()), 0, "invalid size is zero");
+    expect_eq(static_cast<long long>(empty.received()), 0, "invalid received is zero");
+    expect_eq(static_cast<long long>(empty.overflowed()), 0, "invalid overflowed is zero");
+    expect(!empty.closed(), "an invalid mailbox is not reported closed");
+    expect(empty.pattern().empty(), "an invalid mailbox has no pattern");
+    expect(!empty.subscription().valid(), "an invalid mailbox has an invalid subscription");
+    auto expect_empty_throws = [&empty](const char* what, auto&& fn) {
+      bool threw = false;
+      try {
+        fn();
+      } catch (const std::logic_error&) {
+        threw = true;
+      }
+      expect(threw, what);
+    };
+    expect_empty_throws("try_recv on an invalid mailbox throws logic_error",
+                        [&empty] { (void)empty.try_recv(); });
+    expect_empty_throws("blocking recv on an invalid mailbox throws logic_error",
+                        [&empty] { (void)empty.recv(); });
+    expect_empty_throws("timed recv on an invalid mailbox throws logic_error",
+                        [&empty] { (void)empty.recv(1_ms); });
+    empty.close();
+
+    auto box = shuttle::mailbox<MbxResp>("mbx.pattern");
+    expect(box.pattern() == "mbx.pattern", "pattern() returns the registered pattern");
+
+    bool bad_pattern = false;
+    try {
+      (void)shuttle::mailbox<MbxResp>("mbx.bad..pattern");
+    } catch (const shuttle::TopicPatternError&) {
+      bad_pattern = true;
+    }
+    expect(bad_pattern, "a malformed mailbox pattern throws TopicPatternError");
+
+    shuttle::Publisher<std::int32_t> occupies("mbx.conflict");
+    bool type_conflict = false;
+    try {
+      (void)shuttle::mailbox<MbxResp>("mbx.conflict");
+    } catch (const shuttle::TypeMismatchError&) {
+      type_conflict = true;
+    }
+    expect(type_conflict, "a mailbox with the wrong payload type throws TypeMismatchError");
+  });
+
+  // case19: the byte mailbox obeys its capacity and close() also stops new frames
+  run_case(__func__, "case19", [] {
+    auto box = shuttle::mailbox_bytes("mbx.bytesov", 1, shuttle::OverflowPolicy::drop_newest);
+    shuttle::Publisher<MbxResp> pub("mbx.bytesov");
+
+    pub.publish_now(MbxResp{1});
+    pub.publish_now(MbxResp{2});
+    expect_eq(static_cast<long long>(box.size()), 1, "byte mailbox capacity is enforced");
+    expect_eq(static_cast<long long>(box.received()), 1, "byte mailbox counts accepted frames");
+    expect_eq(static_cast<long long>(box.overflowed()), 1, "byte mailbox counts dropped frames");
+
+    box.close();
+    pub.publish_now(MbxResp{3});
+    expect_eq(static_cast<long long>(box.size()), 1, "a closed byte mailbox accepts no new frame");
+    auto item = box.try_recv();
+    expect(item.has_value() && item->value.size() == 4, "the surviving byte frame stays readable");
+  });
+
   report(__func__);
 }

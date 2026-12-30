@@ -69,6 +69,7 @@ module shuttle_tests;
     m_codec.case_unregistered_type_tag();
     m_publish.case_now_sync();
     m_publish.case_now_blocking();
+    m_publish.case_now_mixed_policy();
     m_publish.case_publish_serial();
     m_publish.case_publish_ordered();
     m_publish.case_publish_unordered();
@@ -110,6 +111,7 @@ module shuttle_tests;
     m_trigger.case_custom_trigger_clear();
     m_trigger.case_custom_trigger_ordered();
     m_mailbox.case_mailbox();
+    m_mailbox.case_mailbox_bounds();
     m_mailbox.case_mailbox_native();
     m_ref.run_cases();
     // SV-side request/response stays in this process: both ends are SV, so it needs no barrier.
@@ -121,6 +123,7 @@ module shuttle_tests;
     m_requester.case_sv_wait_for_untimed();
     m_requester.case_sv_responder_revoked();
     m_requester.case_sv_call_revoke();
+    m_requester.case_sv_close_then_revoke();
     m_requester.case_sv_requester_native();
     // fork...join_none only starts the group; the counter (one increment per task end) is the
     // join, because `wait fork` would also collect weave's C++-spawned delivery processes.

@@ -3,7 +3,7 @@
 //
 // Compile order: weave_pkg.sv (../weave/sv/weave) → sv/shuttle/shuttle_pkg.sv (../../sv) → shuttle_demo_msgs.sv →
 //                shuttle_demo_publish.sv / _anytype.sv / _nested.sv / _inherit.sv / _namespace.sv / _ref.sv /
-//                _mailbox.sv / _requester.sv → this file (vcs is handed the list in this order by
+//                _mailbox.sv / _requester.sv / _trigger.sv / _revoke.sv / _waits.sv / _codec.sv / _failures.sv → this file (vcs is handed the list in this order by
 //                xmake.lua).
 // Run: the simulator loads libshuttle_examples_svdpi.so via -sv_lib (which brings in
 //       libshuttle.so / libweave.so indirectly); weave_run also starts the C++-side registered
@@ -28,6 +28,9 @@ module shuttle_demo;
   shuttle_demo_requester m_requester();
   shuttle_demo_trigger   m_trigger();
   shuttle_demo_revoke    m_revoke();
+  shuttle_demo_waits     m_waits();
+  shuttle_demo_codec     m_codec();
+  shuttle_demo_failures  m_failures();
 
   initial begin : demo
     m_publish.run();      // both entries, publish_now / serial / ordered, multi-publisher
@@ -41,6 +44,9 @@ module shuttle_demo;
     m_requester.run();    // request/response with a correlation id
     m_trigger.run();      // after_delay / after_edge deferred triggers
     m_revoke.run();       // revoke() + cleanup hook, revoke_topic / revoke_all
+    m_waits.run();        // snapshot waits and quiescence
+    m_codec.run();        // custom codecs, enum codecs and portable type tags
+    m_failures.run();     // invalid patterns and conflicting type bindings
     // Unsubscribing last keeps the monitor registered while the C++ demos share "uart0.tx", which is
     // what the subscriber count in shuttle_demo_publish's introspection expects.
     m_publish.unsubscribe();

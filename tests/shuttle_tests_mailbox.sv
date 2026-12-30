@@ -87,6 +87,40 @@ module shuttle_tests_mailbox;
     end
   endtask
 
+  // Bounded raw mailbox: overflow accounting, a frame queued before close stays readable,
+  // and a closed mailbox accepts no further frame.
+  task automatic case_mailbox_bounds();
+    automatic shuttle_mailbox_bytes raw =
+        new ("sv.t.mboxbytescap", 1, SHUTTLE_OVERFLOW_DROP_NEWEST);
+    automatic shuttle_publisher #(XMsg) pub = new ("sv.t.mboxbytescap");
+    automatic shuttle_mailbox_item item;
+    automatic XMsg                m   = new ();
+    automatic shuttle_publication h;
+    automatic XMsg                got;
+    automatic bit                 ok;
+
+    for (int i = 1; i <= 3; ++i) begin
+      m.addr = i;
+      h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
+    end
+    check(raw.size() == 1, "mbox.bytes_capacity");
+    check(raw.received() == 1, "mbox.bytes_capacity_received");
+    check(raw.overflowed() == 2, "mbox.bytes_capacity_overflowed");
+
+    raw.close();
+    check(raw.closed() != 0, "mbox.bytes_closed");
+    m.addr = 99;
+    h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
+    check(raw.size() == 1, "mbox.bytes_closed_accepts_none");
+    check(raw.try_recv(item) != 0, "mbox.bytes_closed_queued_readable");
+    if (item != null) begin
+      got = shuttle_packer #(XMsg)::unpack(item.value);
+      check(got.addr == 1, "mbox.bytes_queued_payload_intact");
+    end
+    raw.recv(ok, item, weave_us(1));
+    check(ok == 0, "mbox.bytes_closed_timed_recv");
+  endtask
+
   // Native scalar mailbox with an explicit codec type: the queue stores decoded int values.
   task automatic case_mailbox_native();
     automatic shuttle_mailbox #(int, shuttle_codec_i32) box = new("sv.t.mbxnative");

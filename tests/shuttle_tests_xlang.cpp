@@ -46,7 +46,6 @@
 // in the simulator test build (xmake defines SHUTTLE_TESTS_XLANG there): the SV peer registers its
 // responder in the first SV case, so this suite cannot run without the simulator.
 #include <cstdint>
-#include <cstdio>
 #include <exception>
 #include <memory>
 #include <shuttle/shuttle.hpp>
@@ -392,16 +391,6 @@ void shuttle_tests_xlang() {
     shuttle::Publisher<XMsg, shuttle::Codec<XMsg>> pub(kMixedTopic);
     auto h = pub.publish_serial(XMsg{0xA1, 0xB2});
     h.wait();
-    for (const auto& f : h.failures()) {
-      std::string why = "unknown";
-      try {
-        std::rethrow_exception(f.error);
-      } catch (const std::exception& e) {
-        why = e.what();
-      } catch (...) {
-      }
-      std::printf("[xlang] mixed subscriber failed: %s: %s\n", f.subscriber.c_str(), why.c_str());
-    }
     expect_eq(static_cast<long long>(h.subscriber_count()), 2,
               "the mixed frame goes to the SV sink and the C++ subscriber");
     expect(h.done(), "the mixed publication should reach its terminal state");

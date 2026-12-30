@@ -176,7 +176,6 @@ class shuttle_request_handle #(type TResp);
   // shuttle_publisher::reply.
   function bit revoke();
     bit accepted = 0;
-    if (closed_) return 0;
     if (pub_ != null) accepted = pub_.revoke();
     close();
     return accepted;

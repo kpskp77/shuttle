@@ -24,6 +24,9 @@ void shuttle_demo_mailbox();
 void shuttle_demo_requester();
 void shuttle_demo_trigger();
 void shuttle_demo_revoke();
+void shuttle_demo_waits();
+void shuttle_demo_codec();
+void shuttle_demo_failures();
 
 WEAVE_TEST(shuttle_demo) {
   shuttle_demo_publish();
@@ -36,4 +39,7 @@ WEAVE_TEST(shuttle_demo) {
   shuttle_demo_requester();
   shuttle_demo_trigger();
   shuttle_demo_revoke();
+  shuttle_demo_waits();
+  shuttle_demo_codec();
+  shuttle_demo_failures();
 }

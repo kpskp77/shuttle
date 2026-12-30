@@ -109,6 +109,9 @@ if xlang_enabled("sv") then
         "examples/shuttle_demo_requester.sv",
         "examples/shuttle_demo_trigger.sv",
         "examples/shuttle_demo_revoke.sv",
+        "examples/shuttle_demo_waits.sv",
+        "examples/shuttle_demo_codec.sv",
+        "examples/shuttle_demo_failures.sv",
         "examples/shuttle_demo.sv",
       }
       os.setenv("SHUTTLE_PASS_MARKER", "SHUTTLE DEMO PASSED")

@@ -180,6 +180,41 @@ module shuttle_tests_requester;
     check(gt.gate.revoked() == 0, "svrq.rev_gate_not_revoked");
   endtask
 
+  // ── Closing a request handle stops delivery of later replies, but revoking afterwards still
+  //    revokes the in-flight request frame ──────────────────────────────────────────────────────
+  task automatic case_sv_close_then_revoke();
+    automatic SvRqDelay                            svc = new ("sv.rq.closerev.resp");
+    automatic shuttle_subscription                 sub = shuttle_subscriber #(XRqReq)::sub("sv.rq.closerev.req", svc);
+    automatic shuttle_requester #(XRqReq, XRqResp) rq  = new ("sv.rq.closerev.req", "sv.rq.closerev.resp");
+    automatic XRqReq                               req = new ();
+    automatic XRqResp                              all[$];
+    automatic shuttle_request_handle #(XRqResp)    call;
+
+    req.op = 6;
+    call   = rq.send_serial(req);
+    check(call != null && call.publication() != null, "svrq.closerev_call");
+    if (call != null) begin
+      call.close();
+      check(call.closed(), "svrq.closerev_closed");
+      check(call.revoke(), "svrq.closerev_revoke_accepted_after_close");
+      check(call.publication().revoked() == 1, "svrq.closerev_frame_revoked");
+      call.publication().wait_done();
+      check(call.publication().done() != 0, "svrq.closerev_done");
+      call.wait_for(1, all, weave_us(1));
+      check(all.size() == 0, "svrq.closerev_no_reply");
+      check(rq.stale_responses() == 0, "svrq.closerev_reply_withheld");
+    end
+
+    // Without revoke, closing alone leaves the frame alive and the late answer is stale.
+    call = rq.send_serial(req);
+    check(call != null, "svrq.closerev_second_call");
+    if (call != null) begin
+      call.close();
+      call.publication().wait_done();
+      check(rq.stale_responses() == 1, "svrq.closerev_close_only_is_stale");
+    end
+  endtask
+
   // ── A cleanup sink: the registration carries a cleanup hook (`shuttle_subscriber #(T)::sub_with_cleanup`).
   //    The hook runs in the revoking process with the raw payload before the callback's own wait is
   //    cancelled, so cleanup decodes the request again — the SV twin of C++ serve(..., on_cleanup)

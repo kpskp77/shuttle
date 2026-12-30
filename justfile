@@ -8,7 +8,7 @@ example-sc:
     xmake f --backend=systemc --xlang=none -y && xmake run shuttle_examples_sc
 
 # real simulator (VCS): compile weave_pkg → shuttle_pkg →
-# shuttle_demo and run simv, judged by the output "SHUTTLE CPP DEMO PASSED". Must use
+# shuttle_demo and run simv, judged by the output "SHUTTLE DEMO PASSED". Must use
 # xmake run so the library search path is prepared.
 example-vcs:
     xmake f --backend=svdpi --xlang=sv -y && xmake run shuttle_examples_svdpi_vcs

@@ -532,5 +532,135 @@ void shuttle_tests_requester() {
     (void)held;
   });
 
+  // case20: a default RequestHandle exposes the empty state without touching the requester
+  run_case(__func__, "case20", [] {
+    shuttle::RequestHandle<RqResp> empty;
+    expect(!empty.valid(), "a default request handle is invalid");
+    expect_eq(static_cast<long long>(empty.corr_id()), 0,
+              "an invalid handle has no correlation id");
+    expect(!empty.publication().valid(), "an invalid handle has no publication");
+    expect_eq(static_cast<long long>(empty.queued()), 0, "an invalid handle has nothing queued");
+    expect(empty.closed(), "a default handle is reported closed");
+    expect(!empty.try_recv().has_value(), "try_recv on an invalid handle is empty");
+    expect(!empty.recv().has_value(), "recv on an invalid handle is empty");
+    expect(!empty.recv(1_ms).has_value(), "timed recv on an invalid handle is empty");
+    expect(empty.wait_for(1).empty(), "untimed wait_for on an invalid handle is empty");
+    expect(empty.wait_for(2, 1_ms).empty(), "timed wait_for on an invalid handle is empty");
+    expect(!empty.revoke(), "revoke on an invalid handle is refused");
+    empty.close();
+    expect(empty.closed(), "close on an invalid handle is a no-op");
+  });
+
+  // case21: untimed recv takes a queued reply without blocking, and close wakes a parked recv
+  run_case(__func__, "case21", [] {
+    auto server = shuttle::serve<RqReq, RqResp>(
+        "rq.recv.req", "rq.recv.resp",
+        shuttle::nb([](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op + 5}; }));
+    shuttle::Requester<RqReq, RqResp> client("rq.recv.req", "rq.recv.resp");
+    auto call = client.send_now(RqReq{37});
+    auto got = call.recv();
+    expect(got.has_value() && got->data == 42, "untimed recv takes an already queued reply");
+
+    shuttle::Requester<RqReq, RqResp> idle("rq.recv.idle.req", "rq.recv.idle.resp");
+    auto pending = idle.send_serial(RqReq{1});
+    bool woke = false;
+    std::optional<RqResp> received;
+    auto waiter = weave::create_task("rq-untimed-recv", [&] {
+      received = pending.recv();
+      woke = true;
+    });
+    weave::sleep(10_us);
+    expect(!woke, "untimed recv blocks while the handle is open and empty");
+    pending.close();
+    waiter.await();
+    expect(woke && !received.has_value(), "close wakes an untimed recv with nullopt");
+    expect(pending.publication().done(), "the unanswered frame still completes");
+    (void)server;
+  });
+
+  // case22: close() then revoke() still revokes the in-flight request frame in C++
+  run_case(__func__, "case22", [] {
+    weave::Event entered;
+    weave::Event gate;
+    auto server =
+        shuttle::serve<RqReq, RqResp>("rq.closerev.req", "rq.closerev.resp",
+                                      [&entered, &gate](const RqReq& req, const shuttle::Meta&) {
+                                        entered.set();
+                                        gate.wait();
+                                        return RqResp{req.op};
+                                      });
+
+    shuttle::Requester<RqReq, RqResp> client("rq.closerev.req", "rq.closerev.resp");
+    auto call = client.send_serial(RqReq{4});
+    entered.wait();
+    call.close();
+    expect(call.closed(), "close marks the handle before the frame is terminal");
+    expect(call.revoke(), "revoke after close still revokes the in-flight frame");
+    auto pub = call.publication();
+    pub.wait();
+    expect_eq(static_cast<long long>(pub.revoked()), 1, "the request target settled revoked");
+    expect(pub.failures().empty(), "a revoked handler is not a failure");
+    expect(call.wait_for(1, 100_us).empty(), "the closed handle hands out no reply");
+    (void)server;
+  });
+
+  // case23: constructor and serve validation reject empty, same, malformed and conflicting topics
+  run_case(__func__, "case23", [] {
+    auto expect_invalid = [](const char* what, auto&& fn) {
+      bool threw = false;
+      try {
+        fn();
+      } catch (const std::invalid_argument&) {
+        threw = true;
+      }
+      expect(threw, what);
+    };
+    auto expect_pattern = [](const char* what, auto&& fn) {
+      bool threw = false;
+      try {
+        fn();
+      } catch (const shuttle::TopicPatternError&) {
+        threw = true;
+      }
+      expect(threw, what);
+    };
+    auto expect_type = [](const char* what, auto&& fn) {
+      bool threw = false;
+      try {
+        fn();
+      } catch (const shuttle::TypeMismatchError&) {
+        threw = true;
+      }
+      expect(threw, what);
+    };
+
+    expect_invalid("same request and response topics throw",
+                   [] { shuttle::Requester<RqReq, RqResp> bad("rq.val.same", "rq.val.same"); });
+    expect_invalid("empty request topic throws",
+                   [] { shuttle::Requester<RqReq, RqResp> bad("", "rq.val.resp"); });
+    expect_invalid("empty response topic throws",
+                   [] { shuttle::Requester<RqReq, RqResp> bad("rq.val.req", ""); });
+    expect_pattern("malformed request pattern throws TopicPatternError",
+                   [] { shuttle::Requester<RqReq, RqResp> bad("rq.val..req", "rq.val.resp"); });
+    expect_pattern("malformed response pattern throws TopicPatternError",
+                   [] { shuttle::Requester<RqReq, RqResp> bad("rq.val.req2", "rq.val..resp"); });
+    shuttle::Publisher<RqReq> occupied("rq.val.conflict.resp");
+    expect_type("a conflicting response topic type throws TypeMismatchError", [] {
+      shuttle::Requester<RqReq, RqResp> bad("rq.val.conflict.req", "rq.val.conflict.resp");
+    });
+    expect_pattern("serve rejects a malformed request pattern", [] {
+      auto bad = shuttle::serve<RqReq, RqResp>(
+          "rq.val..serve", "rq.val.serve.resp",
+          [](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op}; });
+      (void)bad;
+    });
+    expect_pattern("serve rejects a malformed response pattern", [] {
+      auto bad = shuttle::serve<RqReq, RqResp>(
+          "rq.val.serve2", "rq.val..serve.resp",
+          [](const RqReq& req, const shuttle::Meta&) { return RqResp{req.op}; });
+      (void)bad;
+    });
+  });
+
   report(__func__);
 }

@@ -86,6 +86,32 @@ module shuttle_tests_publish;
     check(rec.count == 0, "now_blk.skip_skips");
   endtask
 
+  // ── `publish_now` with a mixed target set: the nonblocking entry runs inline while the
+  //    blocking entry is skipped or deferred according to the policy ────────────────────────────
+  task automatic case_now_mixed_policy();
+    automatic NbRec               nb  = new ();
+    automatic BlkRec              blk = new ();
+    automatic shuttle_subscription         nsub = shuttle_subscriber #(XMsg)::sub_nb("sv.t.now.mixed", nb);
+    automatic shuttle_subscription         bsub = shuttle_subscriber #(XMsg)::sub("sv.t.now.mixed", blk);
+    automatic shuttle_publisher #(XMsg)    pub  = new ("sv.t.now.mixed");
+    automatic XMsg                         m    = new ();
+    automatic shuttle_publication          h;
+    m.addr = 1;
+
+    h = pub.publish_now(m, SHUTTLE_NOW_SKIP);
+    check(h != null && h.subscriber_count() == 1, "now_mixed.skip_targets");
+    check(nb.count == 1 && blk.count == 0, "now_mixed.skip_only_nb_inline");
+    check(h.skipped() == 1 && h.deferred() == 0, "now_mixed.skip_counts");
+    check(h.done() != 0, "now_mixed.skip_done");
+
+    h = pub.publish_now(m, SHUTTLE_NOW_DEFER);
+    check(h != null && nb.count == 2, "now_mixed.defer_nb_inline");
+    check(h.deferred() == 1 && h.skipped() == 0, "now_mixed.defer_counts");
+    h.wait_done();
+    check(blk.count == 1, "now_mixed.defer_blocking_delivered");
+    check(h.done() != 0, "now_mixed.defer_done");
+  endtask
+
   // ── `publish_serial`: background single-process, in-order callbacks, per-topic FIFO ──────────────────────────
   task automatic case_publish_serial();
     automatic Rec                 rec = new();

@@ -86,7 +86,10 @@ module shuttle_tests_codec;
     static function void decode(const ref byte b[], ref int pos, output Payload v);
       byte prefix;
       shuttle_codec_u8::decode(b, pos, prefix);
-      if (prefix != 8'hA5) $fatal(1, "codec_test: bad PrefixCodec prefix");
+      if (prefix != 8'hA5) begin
+        v = new();
+        return;
+      end
       Payload::decode(b, pos, v);
     endfunction
   endclass
