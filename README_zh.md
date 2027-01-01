@@ -49,6 +49,8 @@ target("my_test")
     add_packages("shuttle")
 ```
 
+`backend = "svdpi"` 会编译 SystemVerilog 接口。把 `sv/shuttle/shuttle_pkg.sv` 加进 simv 的编译顺序，SV 组件就能在同一个 broker 上发布和订阅。`backend = "systemc"` 只构建本地 C++ 包。
+
 ## 发布第一帧
 
 ```cpp

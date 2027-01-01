@@ -57,6 +57,10 @@ target("my_test")
     add_packages("shuttle")
 ```
 
+`backend = "svdpi"` compiles the SystemVerilog interface; add `sv/shuttle/shuttle_pkg.sv` to the
+simv compile order to publish and subscribe from SV as well. `backend = "systemc"` builds the local
+C++-only package.
+
 ## First frame
 
 ```cpp
