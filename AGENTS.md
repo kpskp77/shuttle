@@ -43,7 +43,8 @@ and every bullet is checkable against a diff on its own.
   partitioned out before the loop, and delivery never picks an entry by any parameter.
   `§Blocking vs nonblocking describes the callback, not the call`
 - Target set = name ∩ type, fixed at snapshot. A type-disjoint subscriber is no target (no
-  `target_count`, no unit, no `dropped`), and a typed subscriber never receives a `raw_ops` frame.
+  `target_count`, no unit, no `dropped`), and a typed subscriber never runs its callback on a
+  `raw_ops` frame; the frame still settles against it as `failed` (counted in `dropped`).
   `§The target set is name ∩ type, fixed at snapshot; type mismatch is not a target`
 - Replies go through `detail::pub_now` with `NowPolicy::skip`, never `publish_serial`;
   `Broker::start_now` keeps the `kMaxNowDepth` bound.
@@ -52,11 +53,13 @@ and every bullet is checkable against a diff on its own.
 **Chain and waits**
 
 - One serial FIFO chain per topic, one per (topic, subscriber) for `publish_ordered`; background
-  order equals enqueue order, `defer` reuses that chain, and `publish_unordered` joins or creates
-  no chain — no second scheduling mechanism.
+  order follows chain-join order (publish time for immediate frames, trigger time for delayed
+  frames), `defer` reuses that chain, and `publish_unordered` joins or creates no chain — no second
+  scheduling mechanism.
 - `publish_unordered` starts one independent delivery unit per target: no chain, no
   `blocked_by` dependency, and neither order nor overlap guarantees.
-- Capture the chain tail at enqueue; never read the chain at completion.
+- Capture the chain tail when the frame joins its chain — at publish time, or at trigger time
+  for a delayed trigger; never read the chain at completion.
   `§The serial chain hands off the tail at publish or trigger time`
 - Self-wait diagnosis runs before the first blocking point in `wait()` / `wait(timeout)` /
   `shuttle_c_wait_pub_`, never at enqueue; it ends the run through `weave::fatal`, and no exception
@@ -122,7 +125,8 @@ and every bullet is checkable against a diff on its own.
   `§Delayed triggers name an edge, they never pass an event id`
 - SV code reads time only through `weave_now()` and builds durations only with `weave_ns` /
   `weave_us` / `weave_ms` / `weave_s` (`weave_ps` / `weave_fs` too): no `time`, `realtime`, `$time`
-  or `$realtime` in `sv/`, every bound is a `longint ..._fs` argument (`0` = forever), and a
+  or `$realtime` in `sv/`, every wait timeout is a `longint ..._fs` argument (`0` = forever),
+  duration arguments such as `after_delay(longint fs)` are `longint` femtoseconds as well, and a
   `#delay` keeps its own unit suffix (`#(10ns)`).
 - An SV-side trigger (`SHUTTLE_TRIG_SV`) keeps its condition in SV: only the registry id crosses, in
   `trig_arg`, and the wait is entered on demand in the frame's own delivery process; built-in kinds
@@ -140,7 +144,7 @@ and every bullet is checkable against a diff on its own.
   `T` is used with publisher, mailbox, subscription, requester/serve and as a field codec; object
   references cross as a 4-byte big-endian id tagged by the ordinary reflection class token; ids
   are monotonic, never reused, `shuttle_codec_ref #(T)::free(obj)` / `shuttle_codec_ref #(T)::clear()` are the
-  only lifetime verbs, and no `alloc`, id→object lookup or id-table access exists.
+  only lifetime verbs, and no public `alloc`, id→object lookup or id-table access exists.
   `§Object references cross the boundary as an internal id`
 
 **Build and diagnostics**
@@ -154,8 +158,8 @@ and every bullet is checkable against a diff on its own.
   `§Diagnostics: one simlog logger per module`
 - Exception classes have out-of-line definitions (a key function): header-only ones break cross-DSO
   `catch` in simv.
-- SV packing is `{>>{...}}` (declaration order); strings carry a 32-bit length prefix. Never
-  `{<<{...}}`.
+- SV byte layout matches C++ `Codec<T>` byte for byte: fields in declaration order, big-endian
+  through the `shuttle_codec_*` codecs, strings with a 32-bit big-endian length prefix.
 - Call `shuttle_pkg` exports only under `SvScopeGuard`; never call weave's exports directly.
 - `add_headerfiles` in `xmake.lua` stays `include/(shuttle/**.hpp)`.
 - Shuttle has no simulation backend: weave owns it, and the `backend` option only configures weave
@@ -163,7 +167,7 @@ and every bullet is checkable against a diff on its own.
   default, and the `xlang` option selects the compiled interfaces (`auto`, `none`, or
   comma-separated names). An enabled language's sources and package dependencies are added only by
   that selection; no `SHUTTLE_BACKEND_*` macros, no cross-language includes. A new external
-  language defines one `detail::xlang::Language` table (`dispatch`, `dispatch_nb`, `revoke`)
+  language defines one `detail::xlang::Language` table (`name`, `dispatch`, `dispatch_nb`, `revoke`)
   from `src/xlang/xlang.hpp`, registers it on its subscribers, and adds only its private
   bridge/FFI/registry sources; shared external→broker orchestration stays in
   `src/xlang/broker_facade.hpp/.cpp`, and `FrameScope` / `frame_revoked()` in
@@ -183,8 +187,8 @@ just test-all      # full suites, both simulation backends: tests/*.cpp + tests/
   backends.
 - Example-only changes → `just example-all` suffices.
 - Documentation changed → `just docs-build` (the VitePress build fails on a dead cross-reference).
-- Without VCS, `tests/run-eda.sh` printing `[svdpi-test] skipped` and returning 0 counts as a
-  compile-only pass.
+- Without VCS, `tests/run-eda.sh` prints `[svdpi-test] skipped` and exits 0 before any SV compile
+  or simv run; this counts as a compile-only pass for the C++ payload only, with no SV verification.
 - Run simv only through `xmake run`; never add `add_rpathdirs` / `LD_LIBRARY_PATH` hacks for
   external or absolute paths (the repo's own `add_rpathdirs("$ORIGIN")` idiom is the exception), and
   never copy/symlink `libweave`/`libsimlog`/`libspdlog` into a build directory.
@@ -207,7 +211,7 @@ just test-all      # full suites, both simulation backends: tests/*.cpp + tests/
 | New broker state or publish scheduling | `src/broker/` + a chapter in `docs/architecture.md` |
 | New internal data model | `src/broker/model.hpp` only (external-language-independent) |
 | New DPI entry | `src/xlang/sv/dpi.cpp` + `sv/shuttle/dpi.svh` + the tables in `docs/xlang.md` (+ `docs/zh/xlang.md`) |
-| New external language | `src/xlang/<language>/` defining one `detail::xlang::Language` table (`dispatch`, `dispatch_nb`, `revoke`) + its private bridge/FFI/registry sources using the shared `src/xlang/broker_facade.hpp/.cpp` facade + its entry in the `xlang` selection in `xmake.lua` (sources and packages only when enabled) + a chapter in `docs/xlang.md` and the port contract in `docs/contributing/xlang.md` (+ `docs/zh/`) |
+| New external language | `src/xlang/<language>/` defining one `detail::xlang::Language` table (`name`, `dispatch`, `dispatch_nb`, `revoke`) + its private bridge/FFI/registry sources using the shared `src/xlang/broker_facade.hpp/.cpp` facade + its entry in the `xlang` selection in `xmake.lua` (sources and packages only when enabled) + a chapter in `docs/xlang.md` and the port contract in `docs/contributing/xlang.md` (+ `docs/zh/`) |
 | New SV-only API (no DPI) | `sv/shuttle/<name>.svh` + an `` `include `` line in `sv/shuttle/shuttle_pkg.sv` + the API list in `docs/api/index.md` (+ `docs/zh/api/index.md`) |
 | New example subject | `examples/shuttle_demo_<subject>.cpp` exposing `void shuttle_demo_<subject>()` (called by `examples/shuttle_demo.cpp`) and `examples/shuttle_demo_<subject>.sv` (listed in the SV compile order in `xmake.lua`) |
 | New test case | `caseN` in `tests/shuttle_tests_<suite>.cpp` + the case task in `tests/shuttle_tests_<suite>.sv`; a new suite also needs its call in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` and the SV file in the `xmake.lua` list |
@@ -244,8 +248,8 @@ Dependencies point downwards only.
 - One `caseN` per case in the matching `tests/shuttle_tests_<suite>.cpp`, named by the `run_case`
   label (`run_case(__func__, "caseN", ...)`); assertions go through the shared `expect()` /
   `expect_eq()` outlet in `tests/shuttle_tests_runner.hpp`, which throws the bare failure text —
-  the `"caseN: "` prefix belongs to the pre-registration `throw` in `tests/shuttle_tests_fatal.cpp`
-  only. The suites are registered by name in `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv`.
+  the `"caseN: "` prefix belongs to the guard `throw` in `tests/shuttle_tests_fatal.cpp` only.
+  The suites are called from `tests/shuttle_tests.cpp` / `tests/shuttle_tests.sv` in explicit order.
 - One suite = one subject file per language: `tests/shuttle_tests_<suite>.cpp` exposing
   `void shuttle_tests_<suite>()` and `tests/shuttle_tests_<suite>.sv` as one module with its own case
   tasks and classes; shared fixtures go to `tests/shuttle_tests_fixtures.sv`. Only
@@ -253,10 +257,11 @@ Dependencies point downwards only.
   (weave orders registered tests by name, so an explicit call list is the contract).
 - Cross-language suites are compiled out of the systemc build (`SHUTTLE_TESTS_XLANG` is defined
   only by the svdpi target), never skipped at run time.
-- A body that ends the run on purpose (the self-wait fatal path) lives in
-  `tests/shuttle_tests_fatal.cpp` plus one SV top per half (`tests/shuttle_tests_fatal_cpp.sv` via
-  `weave_run`, `tests/shuttle_tests_fatal_sv.sv` from a plain SV process), is excluded from the
-  suite targets by `remove_files`, and is judged with inverted expectation only
+- A body that ends the run on purpose (the self-wait and batch-self-wait fatal paths) lives in
+  `tests/shuttle_tests_fatal.cpp` plus the SV tops (`tests/shuttle_tests_fatal_cpp.sv` via
+  `weave_run`, `tests/shuttle_tests_fatal_sv.sv` from a plain SV process, and
+  `tests/shuttle_tests_fatal_sv_batch.sv` for the SV batch-wait path), is excluded from the suite
+  targets by `remove_files`, and is judged with inverted expectation only
   (`tests/expect_fatal.sh`, `tests/run-eda.sh --expect-fatal`). It prints no pass marker.
 - Assertion bodies stay language-agnostic in `tests/shuttle_tests_<suite>.cpp`; anything SV-only
   belongs in a file excluded from the systemc build by `remove_files` in `xmake.lua` (as
@@ -323,7 +328,7 @@ stylua <changed .lua>                   # .stylua.toml
 - simv's stderr is swallowed inside the container; debug with `$display` or logs written under
   `build/`.
 - VCS 2018.09 treats `small` and `edge` as reserved words (Verilog-AMS keywords); the SV trigger
-  field is `edge_name`, and error locations often point at the adjacent token.
+  field is `edge_name_`, and error locations often point at the adjacent token.
 - VS Code IntelliSense: `.vscode/c_cpp_properties.json` `compilerPath` must be `/usr/bin/g++`
   (plain `gcc` yields only C system headers). The container-generated `compile_commands.json`
   records `/usr/bin/g++-11`, which does not exist on the host — rewrite `arguments[0]` to the real
