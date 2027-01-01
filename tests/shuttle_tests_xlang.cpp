@@ -87,7 +87,7 @@ SHUTTLE_REFLECT(XRqResp, data)
 
 // Message type (SHUTTLE_REFLECT must be used at global scope).
 // Byte-for-byte counterpart of `class XMsg` in tests/shuttle_tests.sv:
-//   {>>{addr, data}} — two unsigned 32-bit values, big-endian; both tags are "XMsg".
+// two unsigned 32-bit fields, big-endian; both tags are "XMsg".
 struct XMsg {
   std::uint32_t addr = 0;
   std::uint32_t data = 0;

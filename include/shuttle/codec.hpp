@@ -3,10 +3,9 @@
 // Message codec: the unified binary byte layout for cross-language payloads, plus the C++-side
 // serialization entry points.
 //
-// Byte layout (semantics aligned with SV streaming operators; identical field order):
+// Byte layout (identical to the SV reflection and built-in codecs; same field order):
 //   · fields are encoded in declaration order — no field names, no padding, no alignment;
-//   · integers/floats are written big-endian (matches the SV-side {>>{...}}
-//     stream: declaration order, each field most-significant byte first);
+//   · integers/floats are written big-endian (most-significant byte first);
 //   · string / vector<T>: uint32 big-endian length prefix + elements in order;
 //   · enum: encoded as its underlying integer type (the SV-side enum base type must have
 //     the same width);

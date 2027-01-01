@@ -38,39 +38,34 @@
 //   register twice.
 //
 // Message class convention (no base class to inherit; used by shuttle_publisher #(T)).
-// Hand-written codecs stream-pack in declaration order (big-endian byte order):
+// A reflected message class declares its fields and generates the codec surface with
+// the macros in sv/shuttle/reflect.svh; the byte layout is byte-for-byte the C++
+// Codec layout (declaration order, big-endian):
 //   class Txn;
-//     int unsigned addr;
-//     int unsigned data;
-//     `shuttle_reflect_begin(Txn) // registers type tag "Txn"; matches C++
-//       (hand-written classes register via `shuttle_register_type instead)
-//     static function automatic void encode(ref byte q[$], Txn t);
-//       q.delete();
-//       q = {>>{t.addr, t.data}};   // ← must use {>>{...}} (1-bit slices, MSB first)
-//     endfunction
-//     shuttle_packer #(Txn)::unpack(bytes)
-//       Txn t = new();
-//       {>>{t.addr, t.data}} = b;
-//       return t;
-//     endfunction
-//   endclass
-// Note: a string field must first stream a 32-bit length prefix and then the
-//       bytes, i.e. {>>{32'(s.len()), s}}, aligned with the C++ Codec.
-// Byte-order hint: {>>{...}} yields "field declaration order + each field
-//           MSB-first", exactly the C++ Writer's big-endian layout; {<<{...}}
-//           reverses the entire bit stream — never mix them up.
-// The recommended route is the generated codec instead — the three-piece
-// shuttle_reflect_begin / shuttle_field / shuttle_reflect_end macros
-// (sv/shuttle/reflect.svh) expand to this same convention plus the nested /
-// string / vector codecs, byte-for-byte equal to the C++ byte layout:
-//   class Txn;
-//     logic [31:0] addr;                 // field type is free; the codec name
-//     string       tag;                  // carries the width contract
+//     logic [31:0] addr;
+//     logic [31:0] data;
 //     `shuttle_reflect_begin(Txn)
 //       `shuttle_field(addr, shuttle_codec_u32)
-//       `shuttle_field(tag, shuttle_codec_string)
+//       `shuttle_field(data, shuttle_codec_u32)
 //     `shuttle_reflect_end
 //   endclass
+// A hand-written whole-object codec is a separate class with static encode / decode
+// (docs/api/codec.md), selected as the C parameter:
+//   class TxnCodec;
+//     static function void encode(ref byte q[$], input Txn v);
+//       shuttle_codec_u32::encode(q, v.addr);
+//       shuttle_codec_u32::encode(q, v.data);
+//     endfunction
+//     static function void decode(const ref byte b[], ref int pos, output Txn v);
+//       v = new();
+//       shuttle_codec_u32::decode(b, pos, v.addr);
+//       shuttle_codec_u32::decode(b, pos, v.data);
+//     endfunction
+//   endclass
+//   `shuttle_register_type(Txn, "Txn")   // portable tag for a non-reflected type
+// Strings carry a 32-bit big-endian length prefix followed by the bytes
+// (shuttle_codec_string); nested messages, strings and vectors are expanded by the
+// field codecs, not by a streaming operator.
 // ============================================================================
 `ifndef SHUTTLE_PKG_SV
 `define SHUTTLE_PKG_SV
