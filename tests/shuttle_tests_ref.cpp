@@ -75,7 +75,7 @@ void shuttle_tests_ref() {
   // does not own the object never resolves it. The barrier first proves the SV task is past its
   // mailbox registration; the echo subscription here is registered before the barrier, so the SV
   // publish after the barrier always has its target.
-  run_case("shuttle_tests_ref", "case11", [] {
+  run_case(__func__, "case11", [] {
     auto seen = std::make_shared<std::uint32_t>(0);
     weave::Event ev;
     shuttle::Subscription echo = shuttle::subscribe<FObj, shuttle::Codec<FObj>>(
@@ -88,8 +88,8 @@ void shuttle_tests_ref() {
 
     xlang_barrier("case11");
     for (int i = 0; i < 2000 && !ev.is_set(); ++i) weave::sleep(100_us);
-    expect(ev.is_set(), "case11: the SV request never arrived or the echo never ran");
-    expect(*seen != 0, "case11: the frame carried a non-zero reference");
+    expect(ev.is_set(), "the SV request never arrived or the echo never ran");
+    expect(*seen != 0, "the frame carried a non-zero reference");
     (void)echo;
   });
 

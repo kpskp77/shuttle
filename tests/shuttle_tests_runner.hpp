@@ -16,9 +16,9 @@
 // Same style as ../weave/tests/case_runner.hpp (the two projects evolve
 // independently, so each keeps its own copy).
 //
-// The case body returning normally → [PASS] is printed; throwing (by
-// convention throw std::logic_error("case1: ...")) → [FAIL] is printed and the
-// exception is rethrown as-is, so the host reporting process judges the
+// The case body returning normally → [PASS] is printed; an assertion failure
+// (thrown by expect()/expect_eq() with the bare failure text) → [FAIL] is printed
+// and the exception is rethrown as-is, so the host reporting process judges the
 // whole test as FAILED.
 
 #include <cstdio>

@@ -1,9 +1,8 @@
 // Codec semantics self-checks: byte layout (big-endian, length prefixes, declaration order)
 //
 // The golden-byte assertions are the anchor of the cross-language contract: the expected
-// bytes in this file must match byte for byte the "Payload byte layout" section of docs/xlang.md
-// and the SV-side examples/shuttle_demo.sv ({>>{...}} packing); any change on either side fails
-// here first.
+// bytes in this file must match byte for byte the byte layout in docs/api/codec.md and the
+// SV-side reflection codecs in sv/shuttle/; any change on either side fails here first.
 
 // Suite entry: void shuttle_tests_codec() is called first by tests/shuttle_tests.cpp (byte layout
 // before any broker state exists); the [PASS] label is the function name.
@@ -13,7 +12,6 @@
 #include <shuttle/codec.hpp>
 #include <shuttle/detail/interface.hpp>
 #include <shuttle/meta.hpp>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -286,17 +284,16 @@ std::string dump(const bytes& b) {
 }
 
 void expect_bytes(const bytes& actual, const bytes& wanted, const char* what) {
-  if (!same(actual, wanted)) {
-    std::string msg = what;
-    msg += ": actual=[" + dump(actual) + "] wanted=[" + dump(wanted) + "]";
-    throw std::logic_error(msg);
-  }
+  if (same(actual, wanted)) return;
+  std::string msg = what;
+  msg += ": actual=[" + dump(actual) + "] wanted=[" + dump(wanted) + "]";
+  expect(false, msg.c_str());
 }
 
 }  // namespace
 
 void shuttle_tests_codec() {
-  // case1: golden vector — byte-for-byte counterpart of the SV {>>{32'h12, 32'h3c}}
+  // case1: golden vector — byte-for-byte counterpart of two SV shuttle_codec_u32 fields
   run_case(__func__, "case1", [] {
     UartTx tx{0x12, 0x3C};
     expect_bytes(encode_bytes(tx), hex({0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x3C}),
